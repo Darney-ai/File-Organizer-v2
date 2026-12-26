@@ -1,0 +1,848 @@
+﻿# ---------------------------------------------------------------- the state as the page gets it (step 12)
+# The page asks for the whole state often (GET /api/state, and the replies of /api/update, /api/scan,
+# /api/scan-cancel, /api/settings-ack, /api/keep-in-place): on a big scan about 5 MB of JSON, and about a second to
+# build. Most of it comes from the results alone and changes only when the results do: the duplicate rows with their
+# copies, the empty folders, the games and programs, the skipped items, the names starting with a dot, and the
+# duplicates per category. That part is built once per set of results, with its JSON, and kept, like the
+# between-games answer (Get-BetweenUnitIds): it belongs to these very arrays, to the results version, to their counts
+# and to the limit per category, and anything else is built again. Everything that follows the plan (items and
+# their status, the keep-in-place list, destinations, space, roles, moving under way, progress, the report) is built
+# for every request. The page gets the same text, byte for byte, as when the whole state was turned into JSON at once.
+# Code that changes rows, copies or these lists in place after they are listed must call Update-ResultsVersion
+# (a test lists every place that writes them), and every POST route not on the read-only list below calls it first.
+# What is kept is read-only by rule: callers of Get-OrganizerState read those objects and never change them.
+$script:ResultsFields = @('Duplicates', 'EmptyFolders', 'Units', 'UnitCount', 'DupSummary', 'Skipped', 'DotSummary', 'DotItems')
+$script:ResultsPartStore = $null
+
+# The fields of the state that come from the results alone, the duplicates per category (for Categories) and, once
+# asked for, their JSON. -Fresh builds them without the stored part (and without the stored between-games answer)
+# and keeps nothing.
+function Get-ResultsPart([switch]$Fresh) {
+    $groups = $script:DupGroups
+    $key = '{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}' -f $script:ResultsVersion, $script:ScanId, @($groups).Count, $Settings.MaxGroupsShownPerCategory,
+        @($script:EmptyFolders).Count, $script:DotItems.Count, $script:Skipped.Count, @($script:AppUnits).Count, (@($script:Categories) -join '|')
+    $store = $script:ResultsPartStore
+    if (-not $Fresh -and $store -and $store.Key -ceq $key -and [object]::ReferenceEquals($store.Groups, $groups) -and
+        [object]::ReferenceEquals($store.EmptyFolders, $script:EmptyFolders) -and [object]::ReferenceEquals($store.DotItems, $script:DotItems) -and
+        [object]::ReferenceEquals($store.Skipped, $script:Skipped) -and [object]::ReferenceEquals($store.AppUnits, $script:AppUnits)) { return $store }
+
+    # Rows where every copy is inside a different game, program or project go to a section of their own:
+    # nothing in them can be removed, so they are not counted as duplicates or as space to free.
+    $betweenIds = Get-BetweenUnitIds -Fresh:$Fresh
+    # Extra copies and space to free per category, counted the same way as in the scan report.
+    $dupByCategory = Get-DupTotalsByCategory $betweenIds $groups
+    [long]$wasted = 0
+    foreach ($entry in $dupByCategory.Values) { $wasted += [long]$entry.Bytes }
+    $shownPerCategory = @{}
+    $dupTotals = @{}
+    $topCount = 0
+    # Rows under a pair or an overlap go to the page together with it.
+    $shownParents = New-Object 'System.Collections.Generic.HashSet[string]'
+    $picked = New-Object 'System.Collections.Generic.List[object]'
+    # Rows between different games, programs and projects: the biggest ones, apart from the per-category limit.
+    $betweenShown = New-Object 'System.Collections.Generic.HashSet[string]'
+    $betweenCount = 0
+    foreach ($group in $groups) {
+        if ($betweenIds.Contains([string]$group.Id) -or ($group.ParentId -and $betweenIds.Contains([string]$group.ParentId))) {
+            if (-not $group.ParentId) {
+                $betweenCount++
+                if ($betweenShown.Count -lt $Settings.MaxGroupsShownPerCategory) { [void]$betweenShown.Add([string]$group.Id); [void]$picked.Add($group) }
+            }
+            continue
+        }
+        if ($group.ParentId) { continue }
+        $topCount++
+        $dupTotals[[string]$group.Category] = [int]$dupTotals[[string]$group.Category] + 1
+        # Groups are sorted biggest saving first; only the first ones per category go to the page.
+        if ([int]$shownPerCategory[[string]$group.Category] -ge $Settings.MaxGroupsShownPerCategory) { continue }
+        $shownPerCategory[[string]$group.Category] = [int]$shownPerCategory[[string]$group.Category] + 1
+        [void]$shownParents.Add($group.Id)
+        [void]$picked.Add($group)
+    }
+    foreach ($group in $groups) { if ($group.ParentId -and ($shownParents.Contains($group.ParentId) -or $betweenShown.Contains($group.ParentId))) { [void]$picked.Add($group) } }
+    $duplicates = foreach ($group in $picked) {
+        [pscustomobject]@{
+            Id = $group.Id; Kind = $group.Kind; Relation = $group.Relation; Category = $group.Category; Size = $group.Size; FileCount = $group.FileCount
+            Between = $betweenShown.Contains([string]$group.Id) -or ($group.ParentId -and $betweenShown.Contains([string]$group.ParentId))
+            Pct = $group.Pct; PctB = $group.PctB; Full = $group.Full; Tie = [bool]$group.Tie; Note = $group.Note
+            KeepReason = $group.KeepReason; Alias = $group.Alias; Badges = @($group.Badges); Freed = [long]$group.Freed; ParentId = [string]$group.ParentId; ChildCount = [int]$group.ChildCount
+            Differing = @($group.Differing); DifferingCount = $group.DifferingCount; DifferingBytes = $group.DifferingBytes
+            OnlyInB = @($group.OnlyInB); OnlyInBCount = $group.OnlyInBCount; OnlyInBBytes = $group.OnlyInBBytes; CountA = $group.CountA; MatchedCountA = $group.MatchedCountA
+            # A foreach over @(): the same copies as a pipeline passes (one $null when there are none), only faster.
+            Members = @(foreach ($member in @($group.Members)) {
+                [pscustomobject]@{
+                    Path = $member.Path; Name = $member.Name; Location = $member.Location; Category = $member.Category; Size = $member.Size; FileCount = $member.FileCount; Modified = $member.Modified
+                    Delete = $member.Delete; Keep = [bool]$member.Keep; Tie = [bool]$member.Tie; Locked = $member.Locked; LockReason = $member.LockReason; Note = $member.Note; NamesDiffer = [bool]$member.NamesDiffer
+                    FolderPct = $member.FolderPct; FolderFiles = $member.FolderFiles; Tier = [string]$member.Tier; Volume = $member.Volume; Role = $member.Role
+                    Unit = [string]$member.Unit; UnitPath = [string]$member.UnitPath; KeptIn = [string]$member.KeptIn
+                }
+            })
+        }
+    }
+    # In the order the page has always had them.
+    $fields = [ordered]@{}
+    $fields.Duplicates = @($duplicates)
+    $fields.EmptyFolders = @($script:EmptyFolders)
+    # The games and programs found (biggest first; the page shows at most 2,000).
+    $fields.Units = @($script:AppUnits | Select-Object -First 2000)
+    $fields.UnitCount = @($script:AppUnits).Count
+    $fields.DupSummary = [pscustomobject]@{ Groups = $topCount; WastedBytes = $wasted; Shown = $shownParents.Count; PerCategoryLimit = $Settings.MaxGroupsShownPerCategory; TotalsByCategory = [pscustomobject]$dupTotals; Between = $betweenCount }
+    $fields.Skipped = @($script:Skipped.ToArray())
+    # Names starting with a dot: folders first; the page shows at most 2,000, the scan report lists more.
+    $dotFolders = 0
+    foreach ($item in $script:DotItems) { if ($item.IsFolder) { $dotFolders++ } }
+    $fields.DotSummary = [pscustomobject]@{ Total = $script:DotItems.Count; Folders = $dotFolders; Files = $script:DotItems.Count - $dotFolders; Shown = [Math]::Min(2000, $script:DotItems.Count) }
+    $dotShown = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($item in $script:DotItems) { if ($item.IsFolder -and $dotShown.Count -lt 2000) { [void]$dotShown.Add($item) } }
+    foreach ($item in $script:DotItems) { if (-not $item.IsFolder -and $dotShown.Count -lt 2000) { [void]$dotShown.Add($item) } }
+    $fields.DotItems = @($dotShown.ToArray())
+    $part = [pscustomobject]@{
+        Key = $key; Groups = $groups; EmptyFolders = $script:EmptyFolders; DotItems = $script:DotItems; Skipped = $script:Skipped; AppUnits = $script:AppUnits
+        DupTotals = $dupByCategory; Fields = $fields; Json = $null
+    }
+    if (-not $Fresh) { $script:ResultsPartStore = $part }
+    return $part
+}
+
+# The state as JSON. The part that comes from the results is turned into JSON once per set of results and put in its
+# place between the fields before it and the fields after it, which are turned into JSON for each request: the same
+# text, byte for byte, as the whole state turned into JSON at once (each field sits at the same depth). -Fresh builds
+# it all again without the stored part.
+function Get-StateJson([switch]$Fresh) {
+    $part = if ($script:Scanned) { Get-ResultsPart -Fresh:$Fresh } else { $null }
+    $state = Get-OrganizerState $part
+    if (-not $state.Scanned) { return ConvertTo-JsonResponse $state }
+    if ($null -eq $part.Json) { $json = ConvertTo-JsonResponse ([pscustomobject]$part.Fields); $part.Json = $json.Substring(1, $json.Length - 2) }
+    $before = [ordered]@{}; $after = [ordered]@{}; $past = $false
+    foreach ($property in $state.PSObject.Properties) {
+        if ($script:ResultsFields -contains $property.Name) { $past = $true; continue }
+        if ($past) { $after[$property.Name] = $property.Value } else { $before[$property.Name] = $property.Value }
+    }
+    $head = ConvertTo-JsonResponse ([pscustomobject]$before)
+    $tail = ConvertTo-JsonResponse ([pscustomobject]$after)
+    return $head.Substring(0, $head.Length - 1) + ',' + $part.Json + ',' + $tail.Substring(1)
+}
+
+# The reply of every route that answers with the state.
+function New-StateResponse { return [pscustomobject]@{ Status = 200; Type = 'application/json; charset=utf-8'; Body = (Get-StateJson) } }
+
+function Set-OrganizerPlan($Payload) {
+    if (-not $script:Scanned) { throw 'Scan your folders first.' }
+    if (Test-ApplyRunning) { throw 'Wait until moving or removing has finished.' }
+    foreach ($entry in @($Payload.categories)) {
+        if ($null -eq $entry) { continue }
+        $category = [string]$entry.name
+        if ($script:Categories -notcontains $category) { throw "Unknown category: $category" }
+        $destination = [string]$entry.destination
+        if (-not [string]::IsNullOrWhiteSpace($destination)) { $destination = Resolve-SafeDestination $destination $script:ProtectedRoots }
+        $script:CategoryDestinations[$category] = $destination
+        $script:CategorySkipped[$category] = [bool]$entry.skip
+    }
+    $script:ItemCategory = @{}
+    foreach ($override in @($Payload.overrides)) {
+        if ($null -eq $override) { continue }
+        $id = [string]$override.id
+        $category = [string]$override.category
+        if (-not $script:TopById.ContainsKey($id)) { continue }
+        if ($script:Categories -notcontains $category) { throw "Unknown category: $category" }
+        $script:ItemCategory[$id] = $category
+    }
+    $script:ItemSkipped = @{}
+    foreach ($id in @($Payload.skips)) { if ($id -and $script:TopById.ContainsKey([string]$id)) { $script:ItemSkipped[[string]$id] = $true } }
+    # The chosen folders you switched between "moved as one group" and "sorted item by item" (only when sent).
+    if ($Payload -and $Payload.PSObject.Properties['roles']) {
+        $overrides = @{}
+        foreach ($entry in @($Payload.roles)) {
+            if ($null -eq $entry) { continue }
+            $role = [string]$entry.role
+            if ($role -notin @('group', 'container')) { throw "Unknown role: $role" }
+            foreach ($root in $script:RootRoles) {
+                if (-not ([string]$root.Path).Equals([string]$entry.path, [StringComparison]::OrdinalIgnoreCase)) { continue }
+                if (-not $root.CanSwitch) { throw "This chosen folder cannot be switched: $($root.Path)" }
+                if ($role -ne $root.AutoRole) { $overrides[[string]$root.Path] = $role }
+            }
+        }
+        $before = @{}
+        foreach ($root in $script:RootRoles) { $before[[string]$root.Path] = Get-RootRole $root }
+        $script:RoleOverrides = $overrides
+        $switched = @($script:RootRoles | Where-Object { (Get-RootRole $_) -ne $before[[string]$_.Path] })
+        foreach ($root in $switched) { Write-Log "Chosen folder switched to $(if ((Get-RootRole $root) -eq 'group') { 'moved as one group' } else { 'sorted item by item' }): $($root.Path)" }
+        if ($switched.Count) { Save-RootRoles }
+    }
+    $script:Finished = $false
+    $script:ReviewedSignature = $null
+}
+
+function Save-OrganizerReport([string]$Kind) {
+    if ($script:OpLog.Count -eq 0) { return $null }
+    try {
+        $reportPath = Join-Path $script:ReportFolder ('FileOrganizer-{0}-{1}.txt' -f $Kind, (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        $script:OpLog | Set-Content -LiteralPath $reportPath -Encoding UTF8 -ErrorAction Stop
+        $script:LastReportPath = $reportPath
+        return $reportPath
+    } catch {
+        Write-Log "Could not save report: $($_.Exception.Message)"
+        return $null
+    }
+}
+
+function Save-DecisionsCsv([string]$Kind, $Rows) {
+    try {
+        $csvPath = Join-Path $script:ReportFolder ('Decisions-{0}-{1}.csv' -f $Kind, (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        # Enumerate the rows: in PowerShell 5.1, @() around a generic List makes Export-Csv fail.
+        $Rows | ForEach-Object { $_ } | Export-Csv -LiteralPath $csvPath -NoTypeInformation -Encoding UTF8
+        $script:LastCsvPath = $csvPath
+        Write-Log "Decisions written to $csvPath"
+        return $csvPath
+    } catch {
+        Write-Log "Could not write decisions CSV: $($_.Exception.Message)"
+        return $null
+    }
+}
+
+function Get-ReviewSummary {
+    $state = Get-OrganizerState
+    if (-not $state.Scanned) { throw 'Scan your folders first.' }
+    if ($script:KeepInPlaceError) { throw "$($script:KeepInPlaceError). Nothing is moved until it is fixed." }
+    Assert-PhysicalLookup
+    if ($state.AskCount -gt 0) { throw "$($state.AskCount) folder(s) still need your choice. See 'Needs your choice'." }
+    if ($state.MoveCount -eq 0) { throw 'Nothing to move yet. Choose a destination for at least one category.' }
+    $script:ReviewedSignature = Get-PlanSignature (Get-Plan)
+    $moves = @($state.Items | Where-Object { $_.Status -eq 'move' } | ForEach-Object {
+        # Profile folders side by side on a drive: the drive and the folders that move together.
+        $from = if ($_.Kind -eq 'profiles') { $_.Path + ' (' + (@($_.MemberNames) -join ', ') + ')' } else { $_.Path }
+        [pscustomobject]@{ Name = $_.Name; Category = $_.Category; From = $from; To = $_.Target; Size = $_.Size; IsDirectory = $_.IsDirectory
+            OtherDrive = -not (Test-SameVolume $_.Path ([IO.Path]::GetDirectoryName($_.Target))) }
+    })
+    $otherDrive = @($moves | Where-Object { $_.OtherDrive }).Count
+    Write-Log "Dry run reviewed: $($moves.Count) move(s) planned, $otherDrive of them to another drive."
+    return [pscustomobject]@{ Moves = $moves; Staying = @($state.Items).Count - $moves.Count; Space = $state.Space; SpaceProblem = $state.SpaceProblem; OtherDrive = $otherDrive }
+}
+
+# ---------------------------------------------------------------- moving (step by step, pauses when a drive is full)
+# A move on the same volume is a rename (Move-Item). A move to another volume is copied, checked and only then is
+# the original removed, in slices between requests (see "moving to another drive" below). You can pause or stop
+# moving at any time; a full destination drive pauses it and asks.
+
+function Start-ApplyJob {
+    if (-not $script:Scanned -or $script:Finished) { throw 'There is no plan to apply. Scan again first.' }
+    if ((Test-ScanRunning) -or (Test-ApplyRunning)) { throw 'Another task is still running.' }
+    Sync-PartitionTypes $script:PartitionTypeWaitMs.Job
+    $entries = Get-Plan
+    if ($script:KeepInPlaceError) { throw "$($script:KeepInPlaceError). Nothing is moved until it is fixed." }
+    Assert-PhysicalLookup
+    if (-not $script:ReviewedSignature -or $script:ReviewedSignature -ne (Get-PlanSignature $entries)) {
+        throw 'The plan changed since you reviewed it. Review it again before confirming.'
+    }
+    $script:ProtectedRoots = Get-ProtectedRoots
+    $script:OpLog = New-Object 'System.Collections.Generic.List[string]'
+    $csv = New-Object 'System.Collections.Generic.List[object]'
+    $reserved = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $moving = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($entry in $entries) {
+        if ($entry.Status -ne 'move') {
+            [void]$csv.Add([pscustomobject]@{ Time = (Get-Date -Format 's'); Decision = 'Stay'; Item = $entry.Top.Path; Category = $entry.Category; Score = $entry.Top.Class.Score; Target = ''; Result = $entry.Reason; Undo = '' })
+            continue
+        }
+        if ($entry.Top.Kind -ne 'profiles') { [void]$moving.Add($entry); continue }
+        # Profile folders side by side on a drive move together: a new folder is made for them in the
+        # destination, and each of them then moves into it like any other folder.
+        try {
+            $folder = Get-UniqueDestination $entry.Destination $entry.Top.Name $reserved
+            [void][IO.Directory]::CreateDirectory($folder)
+            Add-Report "Folder made for the profile folders that move together: $folder"
+            foreach ($id in @($entry.Top.Members)) {
+                $member = $script:TopById[[string]$id]
+                if ($member) { [void]$moving.Add([pscustomobject]@{ Top = $member; Category = $entry.Category; Status = 'move'; Reason = $null; Destination = $folder }) }
+            }
+        } catch {
+            Add-Report "Left alone (the folder for them could not be made: $($_.Exception.Message)): $($entry.Top.Path)"
+            [void]$csv.Add([pscustomobject]@{ Time = (Get-Date -Format 's'); Decision = 'Move'; Item = $entry.Top.Path; Category = $entry.Category; Score = $entry.Top.Class.Score; Target = ''; Result = "Left alone: $($_.Exception.Message)"; Undo = '' })
+        }
+    }
+    $script:ApplyJob = @{
+        Phase = 'moving'; Entries = $moving.ToArray(); Index = 0
+        Reserved = $reserved; Stamp = (Get-Date -Format 'yyyyMMdd-HHmmss'); Copy = $null
+        Roots = (Get-GuardRoots $script:ProtectedRoots); Pause = $null; Moved = 0; Copied = 0; LeftAlone = 0; Csv = $csv
+    }
+    Add-Type -AssemblyName Microsoft.VisualBasic
+    Write-Log "Moving confirmed: $($script:ApplyJob.Entries.Count) item(s)."
+}
+
+# One row of the moves CSV. Every row has the same columns (Export-Csv takes them from the first row).
+function Add-MoveResult($Entry, [string]$Target, [string]$Result, [string]$Undo = '') {
+    [void]$script:ApplyJob.Csv.Add([pscustomobject]@{ Time = (Get-Date -Format 's'); Decision = 'Move'; Item = $Entry.Top.Path; Category = $Entry.Category; Score = $Entry.Top.Class.Score; Target = $Target; Result = $Result; Undo = $Undo })
+}
+
+# One slice of moving: one item on the same volume, or a piece of a move to another drive (at most $Milliseconds).
+function Invoke-ApplyStep([Diagnostics.Stopwatch]$Watch = $null, [int]$Milliseconds = 0) {
+    $job = $script:ApplyJob
+    if ($job.Phase -ne 'moving') { return $false }
+    if (-not $Watch) { $Watch = [Diagnostics.Stopwatch]::StartNew() }
+    if ($Milliseconds -le 0) { $Milliseconds = $script:MoveSliceMs }
+    if ($job.Copy) { Invoke-ApplyCopyStep $Watch $Milliseconds; return $true }
+    if ($job.Index -ge $job.Entries.Count) { Complete-ApplyJob; return $true }
+    $entry = $job.Entries[$job.Index]
+    $top = $entry.Top
+    try {
+        if (-not (Test-Path -LiteralPath $top.Path)) { throw 'no longer exists' }
+        $reason = Get-ProtectionReason $top.Path $top.IsDirectory $job.Roots
+        if ($reason) { throw $reason }
+        $destination = Resolve-SafeDestination $entry.Destination $script:ProtectedRoots
+        if ($top.IsDirectory -and (Test-Under $destination (Normalize-Path $top.Path))) { throw 'destination is inside this folder' }
+        if (-not $top.IsDirectory -and (Test-FileInUse $top.Path)) { throw 'file is in use' }
+        if (-not (Test-SameVolume $top.Path $destination)) {
+            # Another drive: copied, checked, and only then the original removed, in slices. Its size is checked
+            # against the scan while its files are listed, and a full drive pauses it.
+            $target = Get-UniqueDestination $destination $top.Name $job.Reserved
+            $job.Copy = New-CopyMove $top.Path $top.IsDirectory $target ([long]$top.MoveSize) $job.Stamp $job.Reserved
+            Write-Log "Moving to another drive (copy, check, then the original to the Recycle Bin): $($top.Path) -> $target"
+            Invoke-ApplyCopyStep $Watch $Milliseconds
+            return $true
+        }
+        if ($top.IsDirectory) {
+            $actualSize = Get-FolderSize $top.Path
+            if ($actualSize -ne $top.MoveSize) { throw 'folder changed since the scan' }
+        } else {
+            $actualSize = (Get-Item -LiteralPath $top.Path).Length
+            if ($actualSize -ne $top.MoveSize) { throw 'file changed since the scan' }
+        }
+        $target = Get-UniqueDestination $destination $top.Name $job.Reserved
+        Move-Item -LiteralPath $top.Path -Destination $target -ErrorAction Stop
+        Add-Report "Moved: $($top.Path) -> $target"
+        Add-MoveResult $entry $target 'Moved' "move '$target' back to '$($top.Path)'"
+        $job.Moved++
+        if ($top.Kind -eq 'group') { Update-MovedScanRoot $top.Path $target }
+    } catch {
+        Add-Report "Left alone ($($_.Exception.Message)): $($top.Path)"
+        Add-MoveResult $entry '' "Left alone: $($_.Exception.Message)"
+        $job.LeftAlone++
+    }
+    $job.Index++
+    return $true
+}
+
+# A slice of the move to another drive under way, and what the job does once it is over or has to pause.
+function Invoke-ApplyCopyStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
+    $job = $script:ApplyJob
+    $c = $job.Copy
+    $entry = $job.Entries[$job.Index]
+    Invoke-CopyMove $c $Watch $Milliseconds
+    if ($c.Wait) {
+        $job.Phase = 'paused'; $job.Pause = $c.Wait; $c.Wait = $null
+        Write-Log "Paused: drive $($job.Pause.Drive) is too full (needs $(Format-Bytes $job.Pause.Needed) incl. margin, $(Format-Bytes $job.Pause.Free) free) for: $($c.Source)"
+        return
+    }
+    if (-not $c.Outcome) { return }
+    Complete-CopyEntry $entry $c
+    $job.Copy = $null
+    $job.Index++
+}
+
+# The report, the CSV row and the counts for a move to another drive that is over.
+function Complete-CopyEntry($Entry, $Copy, [string]$Why = '') {
+    $job = $script:ApplyJob
+    $c = $Copy
+    switch ($c.Outcome) {
+        'moved' {
+            if ($c.Parked) { Add-Report "Moved to another drive (copied and checked; the original was moved to _to_delete on its drive): $($c.Source) -> $($c.Target); the original is now at $($c.Parked)" }
+            else { Add-Report "Moved to another drive (copied and checked; the original went to the Recycle Bin): $($c.Source) -> $($c.Target)" }
+            Add-MoveResult $Entry $c.Target $(if ($c.Parked) { "Moved: copied and checked, the original moved to $($c.Parked)" } else { 'Moved: copied and checked, the original went to the Recycle Bin' }) $c.Undo
+            $job.Moved++
+            if ($Entry.Top.Kind -eq 'group') { Update-MovedScanRoot $c.Source $c.Target }
+        }
+        'copied' {
+            Add-Report "Copied to another drive and checked, but the original stays where it was ($($c.Reason)): $($c.Source) -> $($c.Target)"
+            Add-MoveResult $Entry $c.Target "Copied and checked; the original stays where it was: $($c.Reason)" "delete the copy '$($c.Target)'; the original was not removed"
+            $job.Copied++
+        }
+        default {
+            $reason = if ($Why) { $Why } else { $c.Reason }
+            Add-Report "Left alone ($reason): $($c.Source)"
+            if ($c.Leftover) { Add-Report $c.Leftover }
+            Add-MoveResult $Entry '' "Left alone: $reason$(if ($c.LeftoverShort) { " ($($c.LeftoverShort))" })"
+            $job.LeftAlone++
+        }
+    }
+}
+
+# Pause button: the file being copied is closed and starts again when moving resumes; the original is not touched.
+function Suspend-ApplyJob {
+    $job = $script:ApplyJob
+    if (-not $job -or $job.Phase -ne 'moving') { throw 'Moving is not running.' }
+    if ($job.Copy) { Close-CopyPart $job.Copy $true }
+    $path = if ($job.Index -lt $job.Entries.Count) { $job.Entries[$job.Index].Top.Path } else { '' }
+    $job.Phase = 'paused'
+    $job.Pause = [pscustomobject]@{ ByUser = $true; Name = $(if ($path) { [IO.Path]::GetFileName($path.TrimEnd('\')) } else { '' }); Path = $path }
+    Write-Log "Moving paused by you at: $path"
+}
+
+# Stop button, while moving or paused: the item under way and the rest stay where they are.
+function Stop-ApplyJob {
+    $job = $script:ApplyJob
+    if (-not $job -or $job.Phase -notin @('moving', 'paused')) { throw 'Moving is not running.' }
+    if ($job.Phase -eq 'moving') { Suspend-ApplyJob }
+    Resume-ApplyJob 'stop'
+}
+
+function Resume-ApplyJob([string]$Action) {
+    $job = $script:ApplyJob
+    if (-not $job -or $job.Phase -ne 'paused') { throw 'Moving is not paused.' }
+    $entry = if ($job.Index -lt $job.Entries.Count) { $job.Entries[$job.Index] } else { $null }
+    $byUser = [bool]($job.Pause -and $job.Pause.ByUser)
+    switch ($Action) {
+        'retry' {
+            # After a pause, the original of a copy already checked is checked again before it is removed.
+            if ($job.Copy -and $job.Copy.Stage -in @('place', 'remove')) { $job.Copy.Stage = 'recheck'; $job.Copy.Again = $null }
+            Write-Log $(if ($byUser) { 'Moving resumed.' } else { 'Resumed after the drive-full pause.' })
+        }
+        'skip' {
+            if (-not $entry) { break }
+            $why = if ($byUser) { 'you skipped it' } else { "you skipped it because drive $($job.Pause.Drive) was too full" }
+            if ($job.Copy) {
+                Stop-CopyMove $job.Copy $why
+                Complete-CopyEntry $entry $job.Copy $why
+                $job.Copy = $null
+            } else {
+                Add-Report "Left alone ($why): $($entry.Top.Path)"
+                Add-MoveResult $entry '' $(if ($byUser) { 'Skipped by you' } else { 'Skipped by you: destination drive too full' })
+                $job.LeftAlone++
+            }
+            $job.Index++
+        }
+        'stop' {
+            $why = if ($byUser) { 'you stopped moving' } else { 'you stopped moving when the drive was full' }
+            if ($job.Copy -and $entry) {
+                Stop-CopyMove $job.Copy $why
+                Complete-CopyEntry $entry $job.Copy $why
+                $job.Copy = $null
+                $job.Index++
+            }
+            for ($i = $job.Index; $i -lt $job.Entries.Count; $i++) {
+                Add-MoveResult $job.Entries[$i] '' "Not moved: $why"
+                Add-Report "Not moved (stopped): $($job.Entries[$i].Top.Path)"
+            }
+            $job.Index = $job.Entries.Count
+        }
+        default { throw 'Unknown choice.' }
+    }
+    $job.Pause = $null
+    $job.Phase = 'moving'
+}
+
+function Complete-ApplyJob {
+    $job = $script:ApplyJob
+    $job.Phase = 'done'
+    $script:Finished = $true
+    [void](Save-OrganizerReport 'Moves')
+    [void](Save-DecisionsCsv 'Moves' $job.Csv)
+    Write-Log "Moving finished: $($job.Moved) moved, $($job.Copied) copied with the original kept, $($job.LeftAlone) left alone."
+    # A hand edit of the list of folders not to move made while moving counts from now on (step 11).
+    Sync-KeepInPlace
+}
+
+# A chosen folder that moved whole (a group) is scanned at its new place from now on: the scan list follows it, in
+# the page, in last-scan.json and in the saved results. A chosen folder that only had items moved out of it stays.
+function Update-MovedScanRoot([string]$Old, [string]$New) {
+    $from = Normalize-Path $Old; $to = Normalize-Path $New
+    $changed = $false
+    $roots = @(foreach ($root in @($script:ScanRoots)) {
+            if (Test-Under $root $from) { $changed = $true; $to + $root.Substring($from.Length) } else { $root }
+        })
+    if (-not $changed) { return }
+    $script:ScanRoots = $roots
+    $script:BootMounts = $null
+    Save-LastScan $true
+    $metaPath = Join-Path $script:ResultsPath 'meta.json'
+    try {
+        if (Test-Path -LiteralPath $metaPath) {
+            # Only the list of chosen folders changes; the rest of the saved results is left byte for byte.
+            $text = [IO.File]::ReadAllText($metaPath)
+            $found = [regex]::Matches($text, '"ScanRoots":\[(?:"(?:[^"\\]|\\.)*"(?:,"(?:[^"\\]|\\.)*")*)?\]')
+            if ($found.Count -ne 1) { throw 'its list of chosen folders was not found' }
+            $list = ConvertTo-Json -InputObject @($roots) -Compress
+            $text = $text.Substring(0, $found[0].Index) + '"ScanRoots":' + $list + $text.Substring($found[0].Index + $found[0].Length)
+            [IO.File]::WriteAllText($metaPath, $text, (New-Object System.Text.UTF8Encoding($false)))
+        }
+    } catch { Write-Log "The saved results still list the chosen folder at its old place ($($_.Exception.Message)): $metaPath" }
+    Write-Log "The list of folders to scan follows the folder that moved: $from -> $to"
+}
+
+# ---------------------------------------------------------------- moving to another drive (step 9)
+# Windows' own move to another drive (Move-Item) copies file by file and deletes each original for good as it goes:
+# a failure midway leaves the folder split between the drives, a crash can leave a full-size file that is only
+# partly written, and nothing goes to the Recycle Bin. So a move to another volume is done here, in stages:
+#   list     every file and folder of the item. Links are refused, and so is what a scan leaves out (Get-ScanSkip),
+#            the same way the scan does; the total must still be the size the scan found.
+#   space    the destination drive needs the files (in whole clusters) plus FreeSpaceMarginBytes, or moving pauses.
+#   copy     each file into a folder next to the target whose name starts with a dot (.organizer-moving-..., never
+#            scanned), hashed (SHA-256) while it is read, flushed to the disk, then read back and compared (size
+#            and SHA-256), with its times and attributes.
+#   recheck  the original listed again: nothing in it may have changed, nor be in use.
+#   place    the checked copy gets its target name.
+#   remove   only now the original goes to the Recycle Bin (or _to_delete on its own drive). When neither can take
+#            it, it stays, and the log says where both are.
+# The original is never touched before 'remove'. A copy that fails or is stopped never leaves the only good copy
+# deleted: what was copied goes to the Recycle Bin (or _to_delete), or stays and is reported. Data\moving.json
+# says what is under way, so that a crash or a closed window is reported at the next start (Read-InterruptedMove).
+
+$script:MoveSliceMs = 150
+$script:CopyChunkBytes = 1MB
+$script:MoveJournalPath = Join-Path (Split-Path $script:HashCachePath) 'moving.json'
+$script:MoveNote = $null
+$script:ClusterBytes = @{}
+
+# True when both paths are on one volume: the same drive letter and the same volume serial. A move there is a
+# rename. Two drive letters for one volume (subst) count as two: Move-Item would copy between them too.
+function Test-SameVolume([string]$Path, [string]$Folder) {
+    if (-not (Get-VolumeRoot $Path).Equals((Get-VolumeRoot $Folder), [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    $a = Get-PhysicalId $Path; $b = Get-PhysicalId $Folder
+    return [bool]($a -and $b -and $a.Id.Split(':')[0] -eq $b.Id.Split(':')[0])
+}
+
+# The cluster size of a drive (what one small file takes at least), 4096 when it cannot be read.
+function Get-ClusterBytes([string]$Path) {
+    $root = Get-VolumeRoot $Path
+    if (-not $script:ClusterBytes.ContainsKey($root)) {
+        [long]$size = 4096
+        try {
+            $volume = @(Get-CimInstance Win32_Volume -Filter ("DriveLetter='{0}'" -f $root.TrimEnd('\')) -ErrorAction Stop)
+            if ($volume.Count -and [long]$volume[0].BlockSize -gt 0) { $size = [long]$volume[0].BlockSize }
+        } catch {}
+        $script:ClusterBytes[$root] = $size
+    }
+    return [long]$script:ClusterBytes[$root]
+}
+
+# Writes one piece of a copy. A function of its own, so that the tests can make a drive look full.
+function Write-CopyChunk([IO.Stream]$Stream, [byte[]]$Buffer, [int]$Count) { $Stream.Write($Buffer, 0, $Count) }
+
+# The list of an item's files and folders, to be filled in by Step-CopyListing.
+function New-CopyListing([string]$Source, [bool]$IsDirectory) {
+    # A second guard behind the check before each move: nothing on a boot or recovery partition is copied away.
+    if (Get-BootPartitionOf (Normalize-Path $Source)) { throw $script:BootPartitionReason }
+    $listing = @{ Pending = (New-Object 'System.Collections.Generic.Stack[object]'); Dirs = (New-Object 'System.Collections.Generic.List[object]'); Files = (New-Object 'System.Collections.Generic.List[object]'); Bytes = [long]0 }
+    if ($IsDirectory) {
+        $listing.Pending.Push(@{ Rel = ''; Install = (Get-InstallRootOf $Source); Raw = $false })
+    } else {
+        $info = New-Object IO.FileInfo($Source)
+        if (-not $info.Exists) { throw 'no longer exists' }
+        [void]$listing.Files.Add(@{ Rel = ''; Size = [long]$info.Length; Written = $info.LastWriteTimeUtc.Ticks; Created = $info.CreationTimeUtc.Ticks; Attributes = $info.Attributes; Hash = $null })
+        $listing.Bytes = [long]$info.Length
+    }
+    return $listing
+}
+
+# One piece of the list ($true when it is complete). As in the scan: links are refused; a folder a scan leaves out
+# (Get-ScanSkip) is refused; inside a Windows installation (or a boot or recovery partition), hidden system entries
+# are Windows' own and go with it unread by the scan, like dot folders, so what is inside them is not judged.
+function Step-CopyListing($Listing, [string]$Source, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
+    do {
+        if ($Listing.Pending.Count -eq 0) { return $true }
+        $frame = $Listing.Pending.Pop()
+        $folder = if ($frame.Rel) { $Source.TrimEnd('\') + '\' + $frame.Rel } else { $Source }
+        $children = ([IO.DirectoryInfo]$folder).GetFileSystemInfos()
+        $installRoot = $frame.Install; $context = $script:PlainSkipContext
+        if (-not $frame.Raw) {
+            $isInstallRoot = Test-InstallRootListing $folder $children
+            if ($isInstallRoot) { $installRoot = $folder }
+            if ($installRoot) { $context = New-SkipContext $folder $isInstallRoot $installRoot }
+        }
+        foreach ($child in $children) {
+            if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Contains a link or junction: $($child.FullName)" }
+            $rel = if ($frame.Rel) { $frame.Rel + '\' + $child.Name } else { $child.Name }
+            if ($child -is [IO.DirectoryInfo]) {
+                $raw = $frame.Raw
+                if (-not $raw) {
+                    if ($installRoot -and ($child.Attributes -band [IO.FileAttributes]::Hidden) -and ($child.Attributes -band [IO.FileAttributes]::System)) { $raw = $true }
+                    elseif (Get-ScanSkip $folder $child.Name $true $context) { throw "Contains a protected Windows folder: $($child.FullName)" }
+                    elseif (Test-DotName $child.Name) { $raw = $true }
+                }
+                # A folder's time as the listing of its parent has it can be a moment behind (Windows updates it
+                # there later): read from the folder itself.
+                $child.Refresh()
+                [void]$Listing.Dirs.Add(@{ Rel = $rel; Written = $child.LastWriteTimeUtc.Ticks; Created = $child.CreationTimeUtc.Ticks; Attributes = $child.Attributes })
+                $Listing.Pending.Push(@{ Rel = $rel; Install = $installRoot; Raw = $raw })
+            } else {
+                [void]$Listing.Files.Add(@{ Rel = $rel; Size = [long]$child.Length; Written = $child.LastWriteTimeUtc.Ticks; Created = $child.CreationTimeUtc.Ticks; Attributes = $child.Attributes; Hash = $null })
+                $Listing.Bytes += [long]$child.Length
+            }
+        }
+    } while ($Watch.ElapsedMilliseconds -lt $Milliseconds)
+    return ($Listing.Pending.Count -eq 0)
+}
+
+# A move to another drive: everything it needs to go on in slices. Target is the name reserved for it.
+function New-CopyMove([string]$Source, [bool]$IsDirectory, [string]$Target, [long]$Expected, [string]$Stamp, $Reserved = $null) {
+    $folder = [IO.Path]::GetDirectoryName($Target)
+    $temp = Join-Path $folder ('.organizer-moving-{0}-{1}' -f $Stamp, [IO.Path]::GetFileName($Target))
+    $index = 1
+    while (Test-Path -LiteralPath $temp) { $temp = Join-Path $folder ('.organizer-moving-{0}-{1}-{2}' -f $Stamp, $index, [IO.Path]::GetFileName($Target)); $index++ }
+    if ($null -eq $Reserved) { $Reserved = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase) }
+    $root = $null
+    if ($IsDirectory) { $info = New-Object IO.DirectoryInfo($Source); $root = @{ Rel = ''; Written = $info.LastWriteTimeUtc.Ticks; Created = $info.CreationTimeUtc.Ticks; Attributes = $info.Attributes } }
+    return @{
+        Source = $Source; IsDirectory = $IsDirectory; Target = $Target; Temp = $temp; Expected = $Expected; Stamp = $Stamp; Reserved = $Reserved
+        Started = (Get-Date -Format 's'); Stage = 'list'; List = (New-CopyListing $Source $IsDirectory); Root = $root; Again = $null; AgainIndex = 0
+        Index = 0; Part = $null; Current = ''; CopiedBytes = [long]0; CheckedBytes = [long]0; Buffer = $null; Made = $false; DirsMade = $false; Placed = $false; AgainMap = $null
+        Wait = $null; Outcome = $null; Reason = $null; Parked = $null; Undo = $null; Leftover = $null; LeftoverShort = $null
+    }
+}
+
+# What is under way, in Data\moving.json; $null when nothing is.
+function Write-MoveJournal($Copy, [string]$Stage) {
+    try {
+        if (-not $Copy) { if ([IO.File]::Exists($script:MoveJournalPath)) { [IO.File]::Delete($script:MoveJournalPath) }; return }
+        $record = [pscustomobject]@{ Stage = $Stage; Source = $Copy.Source; Target = $Copy.Target; Temp = $Copy.Temp; Started = $Copy.Started }
+        [IO.File]::WriteAllText($script:MoveJournalPath, (ConvertTo-Json -InputObject $record -Compress), (New-Object System.Text.UTF8Encoding($false)))
+    } catch { Write-Log "The record of the move under way could not be written: $($_.Exception.Message)" }
+}
+
+# At start: a move to another drive that a crash or a closed window cut off. The log and the page say what is where.
+function Read-InterruptedMove {
+    if (-not [IO.File]::Exists($script:MoveJournalPath)) { return }
+    try {
+        $record = ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath))
+        $source = [string]$record.Source; $target = [string]$record.Target; $temp = [string]$record.Temp
+        if ($record.Stage -eq 'placed') {
+            $script:MoveNote = "A move to another drive was cut off after its copy was complete and checked. The original was not removed$(if (Test-Path -LiteralPath $source) { ' and is still where it was' }). Check both and remove one yourself. The copy, then the original: $target | $source"
+        } elseif (Test-Path -LiteralPath $temp) {
+            $script:MoveNote = "A move to another drive was cut off while copying. The original was not touched. What was copied is in a folder whose name starts with a dot; you can delete it. The original, then what was copied: $source | $temp"
+        } else {
+            $script:MoveNote = "A move to another drive was cut off before anything was copied. The original was not touched: $source"
+        }
+        Write-Log "Interrupted move found (started $($record.Started)). $($script:MoveNote)"
+        [IO.File]::Delete($script:MoveJournalPath)
+    } catch { Write-Log "The record of an interrupted move could not be read ($($_.Exception.Message)): $($script:MoveJournalPath)" }
+}
+
+function Get-InnerException($Exception) {
+    $inner = $Exception
+    while ($inner.InnerException) { $inner = $inner.InnerException }
+    return $inner
+}
+function Test-DiskFull($Exception) { $code = $Exception.HResult -band 0xFFFF; return ($code -eq 0x70 -or $code -eq 0x27) }
+
+# Why a move to another drive failed, in words.
+function Get-CopyFailure($Copy, $Exception) {
+    $code = $Exception.HResult -band 0xFFFF
+    if (($code -eq 0x20 -or $code -eq 0x21) -and $Copy.Current) { return "file is in use: $($Copy.Current)" }
+    return $Exception.Message
+}
+
+# The pause for a full destination drive: what the files still to copy need (in whole clusters, plus the margin)
+# and what is free. $null when there is room, unless the drive already said it is full ($Full).
+function Get-CopySpacePause($Copy, [bool]$Full) {
+    $cluster = Get-ClusterBytes $Copy.Temp
+    [long]$needed = [long]$Settings.FreeSpaceMarginBytes
+    for ($i = $Copy.Index; $i -lt $Copy.List.Files.Count; $i++) { $needed += [long]([Math]::Ceiling($Copy.List.Files[$i].Size / $cluster)) * $cluster }
+    $free = Get-FreeBytes $Copy.Temp
+    if (-not $Full -and $needed -le $free) { return $null }
+    return [pscustomobject]@{ ByUser = $false; Name = [IO.Path]::GetFileName($Copy.Source.TrimEnd('\')); Path = $Copy.Source; Drive = (Get-VolumeRoot $Copy.Temp); Needed = $needed; Free = $free; Missing = [Math]::Max([long]0, $needed - $free) }
+}
+
+# Closes the file being copied; it starts again from its beginning next time. With $Truncate, what was written of
+# it is cut off, so a drive that is full gets that room back.
+function Close-CopyPart($Copy, [bool]$Truncate) {
+    $part = $Copy.Part
+    if (-not $part) { return }
+    if ($Truncate -and $part.Out) { try { $part.Out.SetLength(0) } catch {} }
+    foreach ($item in @($part.In, $part.Out, $part.Sha)) { if ($item) { try { $item.Dispose() } catch {} } }
+    $Copy.Part = $null
+}
+
+# The original and the copy of a file or folder of the item.
+function Get-CopyPaths($Copy, $Entry) {
+    if ($Entry.Rel) { return @(($Copy.Source.TrimEnd('\') + '\' + $Entry.Rel), ($Copy.Temp + '\' + $Entry.Rel)) }
+    return @($Copy.Source, $Copy.Temp)
+}
+
+# Times and attributes (read-only, hidden, system, archive) of the original, on its copy.
+function Set-CopyStamp([string]$Path, $Entry, [bool]$IsDirectory) {
+    $mask = [IO.FileAttributes]'ReadOnly, Hidden, System, Archive'
+    $attributes = [IO.FileAttributes]([int]$Entry.Attributes -band [int]$mask)
+    $created = [DateTime]::new([long]$Entry.Created, [DateTimeKind]::Utc); $written = [DateTime]::new([long]$Entry.Written, [DateTimeKind]::Utc)
+    if ($IsDirectory) {
+        [IO.Directory]::SetCreationTimeUtc($Path, $created); [IO.Directory]::SetLastWriteTimeUtc($Path, $written)
+        if ([int]$attributes) { [IO.File]::SetAttributes($Path, $attributes) }
+    } else {
+        [IO.File]::SetCreationTimeUtc($Path, $created); [IO.File]::SetLastWriteTimeUtc($Path, $written)
+        [IO.File]::SetAttributes($Path, $(if ([int]$attributes) { $attributes } else { [IO.FileAttributes]::Normal }))
+    }
+}
+
+# One piece of copying ($true when every file is copied and checked): one chunk of a file at a time, written and
+# hashed, then the whole copy read back and compared.
+function Step-CopyFiles($Copy, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
+    $c = $Copy
+    if (-not $c.Made) { Write-MoveJournal $c 'copying'; $c.Made = $true }
+    if ($c.IsDirectory -and -not $c.DirsMade) {
+        [void][IO.Directory]::CreateDirectory($c.Temp)
+        foreach ($dir in $c.List.Dirs) { [void][IO.Directory]::CreateDirectory($c.Temp + '\' + $dir.Rel) }
+        $c.DirsMade = $true
+    }
+    if ($null -eq $c.Buffer -or $c.Buffer.Length -ne $script:CopyChunkBytes) { $c.Buffer = New-Object byte[] $script:CopyChunkBytes }
+    do {
+        if ($c.Index -ge $c.List.Files.Count) { return $true }
+        $file = $c.List.Files[$c.Index]
+        $paths = Get-CopyPaths $c $file
+        $from = $paths[0]; $to = $paths[1]
+        if (-not $c.Part) {
+            $c.Current = $from
+            $info = New-Object IO.FileInfo($from)
+            if (-not $info.Exists -or $info.Length -ne $file.Size -or $info.LastWriteTimeUtc.Ticks -ne $file.Written) { throw "changed since it was listed: $from" }
+            $part = @{ Phase = 'write'; Pos = [long]0; Size = [long]$file.Size; In = $null; Out = $null; Sha = $null }
+            $c.Part = $part
+            $part.In = New-Object IO.FileStream($from, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read, 65536)
+            # Unbuffered, and written through to the disk piece by piece: a full drive fails the write itself, with nothing
+            # left in a buffer, and the flush at the end of a big file does not hold up the page for seconds.
+            $part.Out = New-Object IO.FileStream($to, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None, 1, [IO.FileOptions]::WriteThrough)
+            $part.Sha = [Security.Cryptography.SHA256]::Create()
+        }
+        $part = $c.Part
+        $read = $part.In.Read($c.Buffer, 0, $c.Buffer.Length)
+        if ($read -gt 0) {
+            [void]$part.Sha.TransformBlock($c.Buffer, 0, $read, $null, 0)
+            if ($part.Phase -eq 'write') { Write-CopyChunk $part.Out $c.Buffer $read }
+            $part.Pos += $read
+            continue
+        }
+        [void]$part.Sha.TransformFinalBlock($c.Buffer, 0, 0)
+        $hash = ([BitConverter]::ToString($part.Sha.Hash)).Replace('-', '')
+        if ($part.Phase -eq 'write') {
+            # The whole original is read: its copy goes to the disk, and the original must not have changed meanwhile.
+            $part.Out.Flush($true)
+            Close-CopyPart $c $false
+            $info = New-Object IO.FileInfo($from)
+            if ($part.Pos -ne $file.Size -or -not $info.Exists -or $info.Length -ne $file.Size -or $info.LastWriteTimeUtc.Ticks -ne $file.Written) { throw "changed while it was copied: $from" }
+            $file.Hash = $hash
+            # Then the copy is read back.
+            $check = @{ Phase = 'check'; Pos = [long]0; Size = [long]$file.Size; In = $null; Out = $null; Sha = $null }
+            $c.Part = $check
+            $check.In = New-Object IO.FileStream($to, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read, 65536)
+            $check.Sha = [Security.Cryptography.SHA256]::Create()
+            continue
+        }
+        Close-CopyPart $c $false
+        if ($part.Pos -ne $file.Size -or $hash -ne $file.Hash) { throw "the copy does not match the original (size or SHA-256): $from" }
+        Set-CopyStamp $to $file $false
+        $c.CopiedBytes += $file.Size; $c.CheckedBytes += $file.Size
+        $c.Index++
+    } while ($Watch.ElapsedMilliseconds -lt $Milliseconds)
+    return ($c.Index -ge $c.List.Files.Count -and -not $c.Part)
+}
+
+# One piece of checking the original again ($true when done): listed anew, every file must be as it was copied and
+# not in use, so that it can go to the Recycle Bin whole.
+function Step-CopyRecheck($Copy, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
+    $c = $Copy
+    if ($null -eq $c.Again) {
+        $c.Again = New-CopyListing $c.Source $c.IsDirectory
+        $c.AgainIndex = 0; $c.AgainMap = $null; $c.Current = ''
+    }
+    if ($null -eq $c.AgainMap) {
+        if (-not (Step-CopyListing $c.Again $c.Source $Watch $Milliseconds)) { return $false }
+        if ($c.Again.Files.Count -ne $c.List.Files.Count -or $c.Again.Dirs.Count -ne $c.List.Dirs.Count) { throw "changed while it was copied: $($c.Source)" }
+        $map = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
+        foreach ($file in $c.Again.Files) { $map[[string]$file.Rel] = $file }
+        $c.AgainMap = $map
+    }
+    do {
+        if ($c.AgainIndex -ge $c.List.Files.Count) { return $true }
+        $file = $c.List.Files[$c.AgainIndex]
+        $from = (Get-CopyPaths $c $file)[0]
+        $now = $null
+        if (-not $c.AgainMap.TryGetValue([string]$file.Rel, [ref]$now) -or $now.Size -ne $file.Size -or $now.Written -ne $file.Written) { throw "changed while it was copied: $from" }
+        if (Test-FileInUse $from) { throw "file is in use: $from" }
+        $c.AgainIndex++
+    } while ($Watch.ElapsedMilliseconds -lt $Milliseconds)
+    return ($c.AgainIndex -ge $c.List.Files.Count)
+}
+
+# Works on a move to another drive for one slice. Throws when it cannot go on (Invoke-CopyMove handles that).
+function Step-CopyMove($Copy, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
+    $c = $Copy
+    do {
+        if ($c.Outcome -or $c.Wait) { return }
+        if ($c.Stage -eq 'list') {
+            if (-not (Step-CopyListing $c.List $c.Source $Watch $Milliseconds)) { return }
+            if ($c.List.Bytes -ne $c.Expected) { throw $(if ($c.IsDirectory) { 'folder changed since the scan' } else { 'file changed since the scan' }) }
+            $c.Stage = 'space'
+        } elseif ($c.Stage -eq 'space') {
+            $c.Wait = Get-CopySpacePause $c $false
+            if ($c.Wait) { return }
+            $c.Stage = 'copy'
+        } elseif ($c.Stage -eq 'copy') {
+            if (-not (Step-CopyFiles $c $Watch $Milliseconds)) { return }
+            $c.Stage = 'recheck'; $c.Again = $null
+        } elseif ($c.Stage -eq 'recheck') {
+            if (-not (Step-CopyRecheck $c $Watch $Milliseconds)) { return }
+            $c.Stage = if ($c.Placed) { 'remove' } else { 'place' }
+        } elseif ($c.Stage -eq 'place') {
+            # Folder times and attributes, deepest first, then the item's own; then the checked copy gets its name
+            # (a new one if something with that name turned up meanwhile).
+            if ($c.IsDirectory) {
+                for ($i = $c.List.Dirs.Count - 1; $i -ge 0; $i--) { Set-CopyStamp ($c.Temp + '\' + $c.List.Dirs[$i].Rel) $c.List.Dirs[$i] $true }
+                Set-CopyStamp $c.Temp $c.Root $true
+            }
+            if (Test-Path -LiteralPath $c.Target) { $c.Target = Get-UniqueDestination ([IO.Path]::GetDirectoryName($c.Target)) ([IO.Path]::GetFileName($c.Source.TrimEnd('\'))) $c.Reserved }
+            if ($c.IsDirectory) { [IO.Directory]::Move($c.Temp, $c.Target) } else { [IO.File]::Move($c.Temp, $c.Target) }
+            $c.Placed = $true
+            Write-MoveJournal $c 'placed'
+            $c.Stage = 'remove'
+        } elseif ($c.Stage -eq 'remove') {
+            $c.Current = ''
+            $sent = Send-ToBinOrParked $c.Source $c.IsDirectory $c.Expected $c.Stamp
+            if ($sent.How) {
+                $c.Outcome = 'moved'
+                if ($sent.How -eq 'parked') { $c.Parked = $sent.Target; $c.Undo = "move '$($c.Target)' back to '$($c.Source)' (the original is also in $($sent.Target))" }
+                else { $c.Undo = "move '$($c.Target)' back to '$($c.Source)' (the original is also in the Recycle Bin)" }
+            } else {
+                $c.Outcome = 'copied'; $c.Reason = "the original could not be removed: $($sent.Reason)"
+            }
+            Write-MoveJournal $null
+            return
+        }
+    } while ($Watch.ElapsedMilliseconds -lt $Milliseconds)
+}
+
+# One slice of a move to another drive. A full drive pauses it (Copy.Wait); any other failure ends it safely
+# (Stop-CopyMove). Copy.Outcome says when it is over: 'moved', 'copied' (the original stays too) or 'failed'.
+function Invoke-CopyMove($Copy, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
+    try { Step-CopyMove $Copy $Watch $Milliseconds }
+    catch {
+        $inner = Get-InnerException $_.Exception
+        if ((Test-DiskFull $inner) -and $Copy.Stage -eq 'copy') {
+            Close-CopyPart $Copy $true
+            $Copy.Stage = 'space'
+            $Copy.Wait = Get-CopySpacePause $Copy $true
+        } else {
+            Stop-CopyMove $Copy (Get-CopyFailure $Copy $inner)
+        }
+    }
+}
+
+# Ends a move to another drive that cannot or must not go on. The original was not touched unless the copy was
+# already in place and checked. What was copied goes to the Recycle Bin (or _to_delete), or stays and is reported.
+function Stop-CopyMove($Copy, [string]$Reason) {
+    $c = $Copy
+    Close-CopyPart $c $false
+    $c.Reason = $Reason
+    if ($c.Placed) {
+        $c.Outcome = 'copied'
+    } else {
+        $c.Outcome = 'failed'
+        if ($c.Made -and (Test-Path -LiteralPath $c.Temp)) {
+            try {
+                $sent = Send-ToBinOrParked $c.Temp $c.IsDirectory $c.List.Bytes $c.Stamp
+                if ($sent.How -eq 'bin') { $c.LeftoverShort = 'what was copied went to the Recycle Bin'; $c.Leftover = "What was copied of it went to the Recycle Bin: $($c.Temp)" }
+                elseif ($sent.How) { $c.LeftoverShort = "what was copied was moved to $($sent.Target)"; $c.Leftover = "What was copied of it was moved to _to_delete: $($c.Temp) -> $($sent.Target)" }
+                else { $c.LeftoverShort = "what was copied stays in $($c.Temp)"; $c.Leftover = "What was copied of it stays, delete it yourself ($($sent.Reason)): $($c.Temp)" }
+            } catch {
+                $c.LeftoverShort = "what was copied stays in $($c.Temp)"; $c.Leftover = "What was copied of it stays, delete it yourself ($($_.Exception.Message)): $($c.Temp)"
+            }
+        }
+    }
+    Write-MoveJournal $null
+}
+

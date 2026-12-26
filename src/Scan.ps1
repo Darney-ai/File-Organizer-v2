@@ -1,0 +1,574 @@
+﻿# ---------------------------------------------------------------- scanning (runs in time slices)
+
+function Test-ScanRunning { return [bool]($script:Job -and $script:Job.Phase -in @('restore', 'enumerate', 'partial', 'hash', 'folders')) }
+# Moving, or removing duplicates: either one keeps other tasks (and the idle shutdown) waiting.
+function Test-ApplyRunning { return [bool](($script:ApplyJob -and $script:ApplyJob.Phase -in @('moving', 'paused')) -or ($script:DedupeJob -and $script:DedupeJob.Phase -eq 'running')) }
+
+function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false, [bool]$DuplicatesOnly = $false) {
+    if (Test-ScanRunning) { throw 'A scan is already running.' }
+    if (Test-ApplyRunning) { throw 'Wait until moving or removing has finished.' }
+    Sync-SettingsFile
+    # A broken list of folders not to move is never taken for an empty one (step 11).
+    Sync-KeepInPlace
+    if ($script:KeepInPlaceError) { throw "$($script:KeepInPlaceError). No scan starts until it is fixed." }
+    $protected = Get-ProtectedRoots
+    Sync-PartitionTypes $script:PartitionTypeWaitMs.Job
+    Clear-InstallRootCache
+    $roots = New-Object 'System.Collections.Generic.List[string]'
+    # One folder typed twice in different case (D:\Games, d:\games) is scanned once, as first given.
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($rawPath in @($Paths)) {
+        if ([string]::IsNullOrWhiteSpace($rawPath)) { continue }
+        try { $resolved = Resolve-SafeScanRoot $rawPath $protected }
+        catch { throw "Invalid scan folder '$rawPath': $($_.Exception.Message)" }
+        if ($seen.Add($resolved)) { [void]$roots.Add($resolved) }
+    }
+    if ($roots.Count -eq 0) { throw 'Choose at least one folder or drive to scan.' }
+    # A folder inside another chosen folder is already covered by it, except inside a chosen Windows installation
+    # (C:\ as a whole): nothing right in one is moved, so a folder chosen inside it (Desktop, Downloads) stays a
+    # chosen folder of its own and is sorted as before. The walk of the installation skips it (read once).
+    $finalRoots = @($roots | Where-Object { $candidate = $_; -not @($roots | Where-Object { $_ -ne $candidate -and (Test-Under $candidate $_) -and -not (Test-InstallRoot $_) }).Count })
+    $script:NestedRoots = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $script:NestedParents = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($candidate in $finalRoots) {
+        if (@($finalRoots | Where-Object { $_ -ne $candidate -and (Test-Under $candidate $_) }).Count) {
+            [void]$script:NestedRoots.Add($candidate)
+            [void]$script:NestedParents.Add([IO.Path]::GetDirectoryName($candidate.TrimEnd('\')))
+        }
+    }
+    $script:ResultsNote = $null
+    # Step 11: the folders not to move as this scan starts (its keeper choice uses them), and whether nothing from
+    # this scan is moved at all. Both are saved with its results; a changed list counts from the next scan.
+    $script:ScanKeepFolders = @($script:KeepInPlace)
+    $script:ScanDuplicatesOnly = $DuplicatesOnly
+
+    $script:ScanId++
+    $script:Scanned = $false
+    $script:ScanFinished = $null
+    $script:SavedScanPath = $null
+    $script:Finished = $false
+    $script:ApplyJob = $null
+    Remove-ScanResults
+    $script:ReviewedSignature = $null
+    $script:ScanRoots = @($finalRoots)
+    $script:BootMounts = $null
+    $script:ProtectedRoots = $protected
+    $script:Files = New-Object 'System.Collections.Generic.List[object]'
+    $script:Dirs = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
+    $script:Tops = New-Object 'System.Collections.Generic.List[object]'
+    $script:TopById = @{}
+    $script:DupGroups = @()
+    # The stored parts of the old results (the between-games answer, the page state part with its JSON) go at once.
+    $script:BetweenStore = $null
+    $script:ResultsPartStore = $null
+    $script:EmptyFolders = @()
+    $script:Skipped = New-Object 'System.Collections.Generic.List[object]'
+    $script:DotItems = New-Object 'System.Collections.Generic.List[object]'
+    $script:InstallRoots = New-Object 'System.Collections.Generic.List[string]'
+    $script:UnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
+    $script:OuterUnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
+    $script:AncestorCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
+    # Running programs and installed apps inside the scanned folders: nothing in them is ever removed (Get-LockReason).
+    $script:LockRootSet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($lockRoot in (Get-GuardRoots $protected)) { if ($lockRoot) { [void]$script:LockRootSet.Add(([string]$lockRoot).TrimEnd('\')) } }
+    $script:RootRecs = $null
+    $script:AppUnits = @()
+    $script:ItemCategory = @{}
+    $script:ItemSkipped = @{}
+    $script:RootRoles = New-Object 'System.Collections.Generic.List[object]'
+    $script:GroupTops = New-Object 'System.Collections.Generic.List[object]'
+    $script:RoleOverrides = @{}
+    $script:RecycleBinCache = @{}
+    $script:RecycleVolumes = $null
+    $script:HashCache = Read-HashCache
+    foreach ($category in $script:Categories) {
+        if (-not $script:CategoryDestinations.ContainsKey($category)) { $script:CategoryDestinations[$category] = '' }
+        $script:CategorySkipped[$category] = $false
+    }
+    $catFiles = @{}; $catDups = @{}; $catBytes = @{}; $catDupBytes = @{}
+    foreach ($category in $script:Categories) { $catFiles[$category] = 0; $catDups[$category] = 0; $catBytes[$category] = [long]0; $catDupBytes[$category] = [long]0 }
+    $script:Job = @{
+        Phase = 'enumerate'; Error = $null
+        Roots = @($finalRoots); RootIndex = 0
+        LocalRoots = (Get-LocalRoots $protected)
+        GuardRoots = (Get-GuardRoots $protected)
+        Stack = New-Object 'System.Collections.Generic.Stack[object]'
+        SizeMap = New-Object 'System.Collections.Generic.Dictionary[long,object]'
+        HashCount = New-Object 'System.Collections.Generic.Dictionary[string,int]'
+        PartialQueue = $null; PartialIndex = 0
+        HashQueue = $null; HashIndex = 0; Current = $null
+        Buffer = New-Object byte[] (1MB)
+        FilesFound = 0; DirsScanned = 0; BytesFound = [long]0
+        HashTotal = [long]0; HashDone = [long]0; HashFailed = 0; CacheHits = 0; UnreadableFolders = 0
+        # For the log line at the end of steps 2 and 3: files read from disk, bytes read, files that could not be
+        # read, and (step 3) files whose full hash was already in the hash cache.
+        PartialRead = 0; PartialBytes = [long]0; PartialFailed = 0
+        FullRead = 0; FullBytes = [long]0; FullFailed = 0; FullKnown = 0
+        CatFiles = $catFiles; CatDups = $catDups; CatBytes = $catBytes; CatDupBytes = $catDupBytes
+        CurrentPath = ''; FoldersAnnounced = $false; NextTop = 0
+        Paused = $false; SavedAt = $null; LastCheckpoint = Get-Date
+        ElapsedOffset = 0.0; Reader = $null; RestoreTotal = [long]0; RestoreComplete = $false; StepOneSaved = $false
+        StepStart = @{ enumerate = 0.0 }
+        ZipPass = $null; ZipIdent = $null; Fold = $null; FoldStage = ''; FoldDone = 0; FoldTotal = 0
+        LiveGroups = $null; LiveByHash = $null; LiveTotals = $null; LiveSorted = $null; RemovedBytes = [long]0; RemovedAt = @{}
+        Removed = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        # Step 16: the folders that removing duplicates during step 4 left empty. Only these may go to the Recycle Bin
+        # while step 4 runs (Remove-EmptyFolders).
+        LiveEmptied = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        Watch = [Diagnostics.Stopwatch]::StartNew()
+    }
+    $script:ScanReportPath = $null
+    $script:UserFolders = Get-BroadFolders
+    $script:ScanStarted = Get-Date -Format 'yyyy-MM-dd HH:mm'
+    $restored = $false
+    if ($Resume) {
+        try { $restored = Start-ScanStateRestore }
+        catch { Write-Log "Saved step 1 progress could not be loaded, so step 1 starts again: $($_.Exception.Message)" }
+        if (-not $restored) {
+            # Start clean if nothing (or only part) was loaded.
+            if ($script:Job.Reader) { $script:Job.Reader.Dispose(); $script:Job.Reader = $null }
+            $script:Files.Clear(); $script:Dirs.Clear(); $script:Tops.Clear(); $script:TopById = @{}; $script:Skipped.Clear(); $script:DotItems.Clear()
+            $script:Job.Stack.Clear(); $script:Job.RootIndex = 0; $script:Job.NextTop = 0; $script:Job.DirsScanned = 0; $script:Job.ElapsedOffset = 0.0
+            $script:Job.Phase = 'enumerate'
+            # Started again: the folders not to move as they are now.
+            $script:ScanKeepFolders = @($script:KeepInPlace)
+        }
+    } else {
+        Remove-ScanState
+    }
+    Save-LastScan $false
+    Set-KeepAwake $true
+    Write-Log "Scan started: $($finalRoots -join '; ') (FolderNameMode=$($Settings.FolderNameMode), MatchRenamedContent=$($Settings.MatchRenamedContent), MostlyDuplicatePercent=$($Settings.MostlyDuplicatePercent), $($script:HashCache.Count) hashes in the cache)"
+    Write-Log "Folders not to move for this scan's keeper choice: $(Format-KeepList $script:ScanKeepFolders)$(if ($script:ScanDuplicatesOnly) { '. This scan is for duplicates only: nothing from it is moved.' })"
+}
+
+function Stop-ScanJob {
+    if ($script:Job -and $script:Job.Current) { Close-HashStream }
+    if ($script:Job -and $script:Job.Phase -eq 'enumerate') { Save-ScanState $false }
+    if ($script:Job -and $script:Job.Reader) { $script:Job.Reader.Dispose(); $script:Job.Reader = $null }
+    if (Test-ScanRunning) { Save-HashCache }
+    # One line with the time of each step so far (pauses not counted), the folders chosen at its end.
+    if ($script:Job) {
+        $times = try { Format-StepTimes (Get-StepSeconds) (Get-ScanElapsed) } catch { 'not known' }
+        Write-Log "Scan stopped by the user; checked files are saved for next time. Time per step so far (pauses not counted): $times. Folders chosen: $(@($script:Job.Roots) -join '; ')"
+    }
+    Set-KeepAwake $false
+    $script:Job = $null
+    $script:Scanned = $false
+}
+
+# Pause: finishes nothing half-way. A file being hashed is put back in the queue and
+# everything checked so far is saved, so closing the window or a restart loses nothing.
+function Set-ScanPaused([bool]$Paused) {
+    if (-not (Test-ScanRunning)) { throw 'No scan is running.' }
+    $job = $script:Job
+    if ($Paused -eq $job.Paused) { return }
+    if ($Paused) {
+        if ($job.Current) {
+            $job.HashDone -= $job.Current.Read
+            $job.HashIndex -= 1
+            Close-HashStream
+        }
+        $job.Paused = $true
+        $job.Watch.Stop()
+        if ($job.Phase -eq 'enumerate') { Save-ScanState $false }
+        Save-HashCache
+        Set-KeepAwake $false
+        Write-Log "Scan paused at $($job.CurrentPath); progress saved."
+    } else {
+        $job.Paused = $false
+        $job.Watch.Start()
+        Set-KeepAwake $true
+        Write-Log 'Scan resumed.'
+    }
+}
+
+function Close-HashStream {
+    $current = $script:Job.Current
+    if ($current) {
+        try { $current.Stream.Dispose() } catch {}
+        try { $current.Sha.Dispose() } catch {}
+        $script:Job.Current = $null
+    }
+}
+
+function Add-SkippedEntry([string]$Name, [string]$Path, [string]$Reason) {
+    [void]$script:Skipped.Add([pscustomobject]@{ Name = $Name; Path = $Path; Reason = $Reason })
+}
+
+function New-TopStats {
+    return @{
+        CategoryBytes = @{}; AssetBytes = [long]0; ExeDllCount = 0; ExeDllBytes = [long]0; HasExe = $false
+        Installer = $false; Uninstaller = $false; SteamGog = $false; Unity = $false; Unreal = $false
+        DataDir = $false; EngineDir = $false; AssetsExt = $false; AlbumArt = $false
+    }
+}
+
+function Add-TopLevelEntries([string]$Root) {
+    $job = $script:Job
+    try { $entries = ([IO.DirectoryInfo]$Root).GetFileSystemInfos() }
+    catch { throw "Cannot list '$Root': $($_.Exception.Message)" }
+    $rootLength = $Root.TrimEnd('\').Length
+    $isDriveRoot = $Root.Equals([IO.Path]::GetPathRoot($Root), [StringComparison]::OrdinalIgnoreCase)
+    # Where this chosen folder sits: a drive, the root of a Windows installation (or of a boot or recovery
+    # partition), a folder inside one.
+    $context = Get-SkipContext $Root
+    if ($context.IsInstallRoot -and -not $script:InstallRoots.Contains($Root)) { [void]$script:InstallRoots.Add($Root) }
+    # Right in a Windows installation (C:\ chosen as a whole) or a boot or recovery partition: everything is searched
+    # for duplicates, nothing is moved. A folder on it is sorted when it is chosen itself; not on a boot or recovery
+    # partition itself (E:\, E:\OEM...), where nothing moves at all.
+    $onPartition = [bool](Get-BootPartitionOf $Root)
+    $stay = if ($onPartition) { $script:BootPartitionReason }
+        elseif (-not $context.IsInstallRoot) { $null }
+        elseif ($context.Kind -eq 'Boot') { 'Right in a boot or recovery partition: searched for duplicates, never moved (choose the folder itself to sort it)' }
+        else { 'Right in a Windows installation: searched for duplicates, never moved (choose the folder itself to sort it)' }
+    foreach ($entry in $entries) {
+        $path = $entry.FullName
+        $isDirectory = $entry -is [IO.DirectoryInfo]
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { Add-SkippedEntry $entry.Name $path 'Link or junction (not followed)'; continue }
+        if (($entry.Attributes -band [IO.FileAttributes]::Hidden) -and ($entry.Attributes -band [IO.FileAttributes]::System)) { continue }
+        $skip = Get-ScanSkip $Root $entry.Name $isDirectory $context
+        if ($skip) {
+            # AppData, System Volume Information and the like are left out silently, as before; what belongs to
+            # Windows is listed under "Not touched".
+            if ($skip -ne 'Protected Windows folder') { Add-SkippedEntry $entry.Name $path $skip }
+            continue
+        }
+        # A folder chosen on its own inside this one is scanned as a chosen folder of its own.
+        if ($isDirectory -and $script:NestedRoots.Contains($path)) { continue }
+        if (Test-DotName $entry.Name) { Add-DotItem $entry $null; continue }
+        if (-not $isDirectory -and $script:JunkSet.Contains($entry.Name)) { continue }
+        $normalized = Normalize-Path $path
+        if (-not $isDirectory -and (Test-OrganizerPath $normalized)) { continue }
+
+        $blocked = Get-ProtectionReason $path $isDirectory $job.LocalRoots
+        # On a partition it is still read and compared, so it can be the copy that stays: the reason comes with $stay.
+        if ($onPartition -and $blocked -eq $script:BootPartitionReason) { $blocked = $null }
+        # C:\Users, your user folder, Desktop, Documents and the like are searched for duplicates,
+        # but never moved: Windows and your programs expect them where they are.
+        if (-not $blocked -and $isDirectory) {
+            if ($Root.Equals((Normalize-Path (Split-Path $HOME)), [StringComparison]::OrdinalIgnoreCase) -or ($isDriveRoot -and $entry.Name -eq 'Users')) { $blocked = 'Windows user folders: searched for duplicates, never moved' }
+            elseif ($Root.Equals((Normalize-Path $HOME), [StringComparison]::OrdinalIgnoreCase) -and $entry.Name.StartsWith('.')) { $blocked = 'Program settings folder in your user folder: never moved' }
+            else { foreach ($userFolder in $script:UserFolders) { if (Test-Under $userFolder $normalized) { $blocked = 'Windows user folder (or holds one): searched for duplicates, never moved'; break } } }
+            # The profile folders of any Windows installation hold its registry files: never moved as a whole.
+            if (-not $blocked -and $context.InstallRoot) { $blocked = Get-ProfileFolderReason $path }
+        }
+        if (-not $isDirectory) {
+            if ($blocked) { Add-SkippedEntry $entry.Name $path $blocked; continue }
+            try { if (Test-FileInUse $path) { Add-SkippedEntry $entry.Name $path 'File is in use'; continue } }
+            catch { Add-SkippedEntry $entry.Name $path $_.Exception.Message; continue }
+        }
+        if (-not $blocked) { $blocked = $stay }
+        $job.NextTop += 1
+        $top = [pscustomobject]@{
+            Id = 't' + $job.NextTop; Path = $path; Name = $entry.Name; IsDirectory = $isDirectory
+            Size = [long]0; MoveSize = [long]0; FileCount = 0; Root = $Root; RootLength = $rootLength
+            UnsafeReason = $blocked; Stats = (New-TopStats); Class = $null
+            Modified = $entry.LastWriteTime.ToString('yyyy-MM-dd HH:mm')
+        }
+        [void]$script:Tops.Add($top)
+        $script:TopById[$top.Id] = $top
+        if ($isDirectory) {
+            $record = [DirRec]::new()
+            $record.Path = $path; $record.Name = $entry.Name; $record.Parent = $null; $record.Depth = 1; $record.TopId = $top.Id
+            $record.Volume = Get-VolumeId $path
+            $script:Dirs[$path] = $record
+            $job.Stack.Push(@{ Path = $path; Top = $top; Dir = $record; Install = $context.InstallRoot })
+        } else {
+            Add-ScannedFile $entry $top $null $rootLength
+        }
+    }
+}
+
+function Add-ScannedFile([IO.FileInfo]$Info, $Top, $DirRecord, [int]$RootLength) {
+    $job = $script:Job
+    $name = $Info.Name
+    $size = [long]$Info.Length
+    $Top.MoveSize += $size
+    if ($script:JunkSet.Contains($name)) { return }
+    $extension = $Info.Extension.ToLowerInvariant()
+    $category = $script:ExtensionCategory[$extension]
+    if ($extension -eq '.zip') { $zipCategory = Get-ZipNameCategory $name; if ($zipCategory) { $category = $zipCategory } }
+    if (-not $category) { $category = 'Other' }
+    $file = [FileRec]::new()
+    $file.Path = $Info.FullName; $file.Name = $name; $file.Dir = $Info.DirectoryName; $file.Size = $size
+    $file.Ticks = $Info.LastWriteTimeUtc.Ticks; $file.Extension = $extension; $file.Category = $category; $file.RootLength = $RootLength
+    [void]$script:Files.Add($file)
+    if ($DirRecord) { [void]$DirRecord.Files.Add($file) }
+    $job.FilesFound += 1
+    $job.BytesFound += $size
+    $job.CatFiles[$category] += 1
+    $job.CatBytes[$category] += $size
+    if ($size -gt 0) {
+        $list = $job.SizeMap[$size]
+        if ($null -eq $list) { $list = New-Object 'System.Collections.Generic.List[object]'; $job.SizeMap[$size] = $list }
+        [void]$list.Add($file)
+    }
+
+    # Facts used to classify the top-level item this file belongs to.
+    $Top.Size += $size
+    $Top.FileCount += 1
+    $stats = $Top.Stats
+    $stats.CategoryBytes[$category] = [long]$stats.CategoryBytes[$category] + $size
+    if ($script:AssetExtensions.Contains($extension)) { $stats.AssetBytes += $size }
+    if ($extension -eq '.assets') { $stats.AssetsExt = $true }
+    if ($extension -eq '.exe' -or $extension -eq '.dll') { $stats.ExeDllCount += 1; $stats.ExeDllBytes += $size }
+    if ($extension -eq '.exe') { $stats.HasExe = $true }
+    $lower = $name.ToLowerInvariant()
+    if ($extension -eq '.msi' -or $lower -eq 'setup.exe' -or $lower -eq 'install.exe' -or $lower -eq 'installer.exe') { $stats.Installer = $true }
+    if ($lower -like 'unins*.exe') { $stats.Uninstaller = $true }
+    if ($lower -eq 'steam_api.dll' -or $lower -eq 'steam_api64.dll' -or $lower -eq 'steam_appid.txt' -or $lower -eq 'galaxy.dll' -or $lower -eq 'galaxy64.dll' -or $lower -like 'goggame-*') { $stats.SteamGog = $true }
+    if ($lower -eq 'unityplayer.dll' -or $lower -eq 'globalgamemanagers' -or $lower -eq 'gameassembly.dll') { $stats.Unity = $true }
+    if ($extension -eq '.uasset' -or $extension -eq '.uexp' -or $extension -eq '.ucas' -or $extension -eq '.utoc') { $stats.Unreal = $true }
+    if ($lower -match '^(folder|cover|front|albumart[^.]*)\.(jpe?g|png)$') { $stats.AlbumArt = $true }
+}
+
+function Invoke-EnumerateStep {
+    $job = $script:Job
+    if ($job.Stack.Count -eq 0) {
+        if ($job.RootIndex -ge $job.Roots.Count) { Start-PartialPhase; return }
+        $root = $job.Roots[$job.RootIndex]
+        $job.RootIndex += 1
+        $job.CurrentPath = $root
+        Add-TopLevelEntries $root
+        return
+    }
+    $frame = $job.Stack.Pop()
+    $top = $frame.Top
+    $job.CurrentPath = $frame.Path
+    try { $children = ([IO.DirectoryInfo]$frame.Path).GetFileSystemInfos() }
+    catch {
+        if (-not $top.UnsafeReason) { $top.UnsafeReason = "A subfolder could not be read: $($frame.Path)" }
+        $job.UnreadableFolders += 1
+        Add-SkippedEntry ([IO.Path]::GetFileName($frame.Path)) $frame.Path "Folder could not be read, so it was not compared: $($_.Exception.Message)"
+        return
+    }
+    $job.DirsScanned += 1
+    # Is this folder the root of a Windows installation (the copy of a whole PC inside a backup) or of a boot or
+    # recovery partition (a copy of one)? Then its own system folders and files are left out, as on C:\.
+    $isInstallRoot = Test-InstallRootListing $frame.Path $children
+    $installRoot = if ($isInstallRoot) { $frame.Path } else { $frame.Install }
+    if ($isInstallRoot -and -not $script:InstallRoots.Contains($frame.Path)) { [void]$script:InstallRoots.Add($frame.Path) }
+    $context = if ($installRoot) { New-SkipContext $frame.Path $isInstallRoot $installRoot } else { $script:PlainSkipContext }
+    foreach ($child in $children) {
+        if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            if (-not $top.UnsafeReason) { $top.UnsafeReason = "Contains a link or junction: $($child.FullName)" }
+            # Not followed: what is behind it was never compared, so this folder is never removed as a duplicate.
+            if (-not $frame.Dir.Links) { $frame.Dir.Links = $child.FullName }
+            continue
+        }
+        $isDirectory = $child -is [IO.DirectoryInfo]
+        # Inside a Windows installation, hidden system files and folders are Windows' own: not scanned. Their size
+        # counts, so the item that holds them moves with the size the move check finds.
+        if ($installRoot -and ($child.Attributes -band [IO.FileAttributes]::Hidden) -and ($child.Attributes -band [IO.FileAttributes]::System)) {
+            if ($isDirectory) {
+                $measured = Measure-SkippedFolder $child.FullName
+                $top.MoveSize += $measured.Bytes
+                if ($measured.Problem -and -not $top.UnsafeReason) { $top.UnsafeReason = $measured.Problem }
+            } else { $top.MoveSize += [long]$child.Length }
+            continue
+        }
+        if ($isDirectory) {
+            # What a scan leaves out (Get-ScanSkip) is not looked into, and the item that holds it is never moved.
+            # A folder that only has a protected name (Unity's Editor\Windows) is scanned like any other.
+            if (Get-ScanSkip $frame.Path $child.Name $true $context) {
+                if (-not $top.UnsafeReason) { $top.UnsafeReason = "Contains a protected Windows folder: $($child.FullName)" }
+                continue
+            }
+            if ($script:OrganizerFolder -and $child.FullName.Equals($script:OrganizerFolder, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            # A folder chosen on its own inside a chosen Windows installation is scanned as a chosen folder of its own.
+            if ($script:NestedRoots.Contains($child.FullName)) { continue }
+            if (Test-DotName $child.Name) {
+                # Not looked into. A folder that holds one is never removed as a duplicate (it was not fully
+                # compared), and on the Windows drive the item that holds one is never moved either. Its size counts
+                # (step 10): the move check compares the whole folder's size, dot folders included.
+                Add-DotItem $child $frame.Dir
+                $measured = Measure-SkippedFolder $child.FullName
+                $top.MoveSize += $measured.Bytes
+                if ($measured.Problem -and -not $top.UnsafeReason) { $top.UnsafeReason = $measured.Problem }
+                if ((Test-SystemDotFolder $child.FullName $child.Name) -and -not $top.UnsafeReason) { $top.UnsafeReason = "Holds a dot folder that was not scanned: $($child.FullName)" }
+                continue
+            }
+            $insideProtected = $false
+            foreach ($root in $job.LocalRoots) { if (Test-Under $child.FullName $root) { $insideProtected = $true; break } }
+            if ($insideProtected) { continue }
+            if ($child.Name -like '*_Data') { $top.Stats.DataDir = $true }
+            if ($child.Name -eq 'Engine') { $top.Stats.EngineDir = $true }
+            $record = [DirRec]::new()
+            $record.Path = $child.FullName; $record.Name = $child.Name; $record.Parent = $frame.Dir.Path
+            $record.Depth = $frame.Dir.Depth + 1; $record.TopId = $top.Id; $record.Volume = $frame.Dir.Volume
+            $script:Dirs[$child.FullName] = $record
+            [void]$frame.Dir.Subdirs.Add($child.FullName)
+            $job.Stack.Push(@{ Path = $child.FullName; Top = $top; Dir = $record; Install = $installRoot })
+        } elseif ($installRoot -and (Get-ScanSkip $frame.Path $child.Name $false $context)) {
+            # A registry file of a user profile, or a system file of a copied Windows: not scanned, its size counts.
+            $top.MoveSize += [long]$child.Length
+        } elseif (Test-DotName $child.Name) {
+            $top.MoveSize += [long]$child.Length
+            Add-DotItem $child $frame.Dir
+        } else {
+            Add-ScannedFile $child $top $frame.Dir $top.RootLength
+        }
+    }
+}
+
+function Register-FileHash($File) {
+    $job = $script:Job
+    $count = 0
+    [void]$job.HashCount.TryGetValue($File.Hash, [ref]$count)
+    $job.HashCount[$File.Hash] = $count + 1
+    # Duplicate files counted one by one as step 3 finds them, by each file's own type: the scan progress card
+    # shows these while a scan runs. The duplicates list and the scan report count rows (Get-DupTotalsByCategory).
+    if ($count -ge 1) { $job.CatDups[$File.Category] += 1; $job.CatDupBytes[$File.Category] += $File.Size }
+}
+
+# Steps 2 and 3 read their files in path order: drive by drive, folder by folder. Several drive letters can
+# share one hard disk, and a mixed order makes it seek back and forth between them. No position in these
+# lists is saved: a continued scan builds them again, and what was read before comes from the hash cache.
+function Get-SortedByPath($Files) {
+    [object[]]$items = $Files.ToArray()
+    $keys = New-Object 'string[]' $items.Length
+    for ($i = 0; $i -lt $items.Length; $i++) { $keys[$i] = $items[$i].Path }
+    # Every argument typed, so this is Sort(Array, Array, IComparer), which moves $items along with $keys.
+    # Untyped, PowerShell sorts a converted copy of $items and the list keeps its old order.
+    [Array]::Sort([Array]$keys, [Array]$items, [Collections.IComparer][StringComparer]::OrdinalIgnoreCase)
+    $sorted = New-Object 'System.Collections.Generic.List[object]' ($items.Length)
+    $sorted.AddRange($items)
+    return ,$sorted
+}
+
+# Step 2: a quick hash of the start and end of every file that shares its size with another file.
+function Start-PartialPhase {
+    $job = $script:Job
+    $queue = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($entry in $job.SizeMap.GetEnumerator()) {
+        if ($entry.Value.Count -ge 2) { foreach ($file in $entry.Value) { [void]$queue.Add($file) } }
+    }
+    $job.PartialQueue = Get-SortedByPath $queue
+    $job.PartialIndex = 0
+    $job.Phase = 'partial'
+    $job.StepStart['partial'] = Get-ScanElapsed
+    # Keep the finished file list, so a restart during steps 2-3 does not repeat step 1.
+    if (-not $job.StepOneSaved) { Save-ScanState $true; $job.StepOneSaved = $true }
+    Write-Log "Found $($job.FilesFound) files in $($job.DirsScanned) folders; $($queue.Count) share a size with another file."
+}
+
+function Invoke-PartialStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
+    $job = $script:Job
+    $small = 2 * [long]$Settings.PartialHashBytes
+    while ($Watch.ElapsedMilliseconds -lt $Milliseconds) {
+        if ($job.PartialIndex -ge $job.PartialQueue.Count) {
+            Write-Log ('Step 2, quick check, done in {0:N1} s: {1:N0} files share a size with another file; {2:N0} known from the hash cache, {3:N0} read ({4}), {5:N0} could not be read.' -f ((Get-ScanElapsed) - $job.StepStart['partial']), $job.PartialQueue.Count, $job.CacheHits, $job.PartialRead, (Format-Bytes $job.PartialBytes), $job.PartialFailed)
+            Start-FullPhase
+            return
+        }
+        $file = $job.PartialQueue[$job.PartialIndex]
+        $job.PartialIndex += 1
+        $job.CurrentPath = $file.Path
+        $cached = $script:HashCache[$file.Path]
+        if ($cached -and $cached[1] -eq [string]$file.Size -and $cached[2] -eq [string]$file.Ticks -and $cached[3]) {
+            $file.Partial = $cached[3]
+            if ($cached[4]) { $file.Hash = $cached[4]; Register-FileHash $file }
+            $job.CacheHits += 1
+            continue
+        }
+        try {
+            if ($file.Size -le $small) {
+                $file.Hash = Get-WholeFileHash $file.Path
+                $file.Partial = $file.Hash
+                Register-FileHash $file
+            } else {
+                $file.Partial = Get-PartialHash $file.Path $job.Buffer
+            }
+            Set-CacheEntry $file
+            $job.PartialRead += 1
+            $job.PartialBytes += [Math]::Min($file.Size, $small)
+        } catch {
+            $job.HashFailed += 1
+            $job.PartialFailed += 1
+            Write-Log "Could not read '$($file.Path)': $($_.Exception.Message)"
+            Add-SkippedEntry $file.Name $file.Path "File could not be read, so it was not compared: $($_.Exception.Message)"
+        }
+    }
+}
+
+# Step 3, the byte-for-byte check: a full SHA-256 only for files whose size and partial hash both match
+# another file. Files of the same size whose first and last bytes match can still differ in the middle.
+function Start-FullPhase {
+    $job = $script:Job
+    $small = 2 * [long]$Settings.PartialHashBytes
+    $groups = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+    foreach ($file in $job.PartialQueue) {
+        if (-not $file.Partial) { continue }
+        $key = '{0}|{1}' -f $file.Size, $file.Partial
+        $list = $groups[$key]
+        if ($null -eq $list) { $list = New-Object 'System.Collections.Generic.List[object]'; $groups[$key] = $list }
+        [void]$list.Add($file)
+    }
+    $queue = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($entry in $groups.GetEnumerator()) {
+        if ($entry.Value.Count -lt 2) { continue }
+        foreach ($file in $entry.Value) {
+            # Files up to $small were read whole in step 2; a bigger one with a hash has it from the hash cache.
+            if ($file.Hash) { if ($file.Size -gt $small) { $job.FullKnown += 1 } }
+            else { [void]$queue.Add($file); $job.HashTotal += $file.Size }
+        }
+    }
+    $job.HashQueue = Get-SortedByPath $queue
+    $job.HashIndex = 0
+    $job.Phase = 'hash'
+    $job.StepStart['hash'] = Get-ScanElapsed
+}
+
+function Invoke-HashStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
+    $job = $script:Job
+    while ($Watch.ElapsedMilliseconds -lt $Milliseconds) {
+        if (-not $job.Current) {
+            if ($job.HashIndex -ge $job.HashQueue.Count) {
+                Write-Log ('Step 3, byte-for-byte check (SHA-256), done in {0:N1} s: {1:N0} possible duplicates read in full ({2}), {3:N0} could not be read; {4:N0} more were already known from the hash cache.' -f ((Get-ScanElapsed) - $job.StepStart['hash']), $job.FullRead, (Format-Bytes $job.FullBytes), $job.FullFailed, $job.FullKnown)
+                Save-HashCache -Final
+                $job.Phase = 'folders'
+                $job.StepStart['folders'] = Get-ScanElapsed
+                return
+            }
+            $file = $job.HashQueue[$job.HashIndex]
+            $job.HashIndex += 1
+            $job.CurrentPath = $file.Path
+            try {
+                $job.Current = @{ File = $file; Stream = (Open-ReadStream $file.Path); Sha = [Security.Cryptography.SHA256]::Create(); Read = [long]0 }
+            } catch {
+                $job.HashFailed += 1
+                $job.FullFailed += 1
+                $job.HashDone += $file.Size
+                Write-Log "Could not read '$($file.Path)': $($_.Exception.Message)"
+                Add-SkippedEntry $file.Name $file.Path "File could not be read, so it was not compared: $($_.Exception.Message)"
+                continue
+            }
+        }
+        $current = $job.Current
+        try {
+            $read = $current.Stream.Read($job.Buffer, 0, $job.Buffer.Length)
+            if ($read -gt 0) {
+                [void]$current.Sha.TransformBlock($job.Buffer, 0, $read, $null, 0)
+                $current.Read += $read
+                $job.HashDone += $read
+            } else {
+                [void]$current.Sha.TransformFinalBlock($job.Buffer, 0, 0)
+                $current.File.Hash = ([BitConverter]::ToString($current.Sha.Hash)).Replace('-', '')
+                $job.FullRead += 1
+                $job.FullBytes += $current.Read
+                Close-HashStream
+                Register-FileHash $current.File
+                Set-CacheEntry $current.File
+            }
+        } catch {
+            $job.HashFailed += 1
+            $job.FullFailed += 1
+            $job.HashDone += [Math]::Max([long]0, $current.File.Size - $current.Read)
+            Write-Log "Could not hash '$($current.File.Path)': $($_.Exception.Message)"
+            Add-SkippedEntry $current.File.Name $current.File.Path "File could not be read, so it was not compared: $($_.Exception.Message)"
+            Close-HashStream
+        }
+    }
+}
+

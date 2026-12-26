@@ -1,0 +1,1537 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local File Organizer</title>
+<style>
+:root{--ink:#18222d;--muted:#5d6b79;--line:#dfe5eb;--soft:#f5f7f9;--bg:#eef2f5;--panel:#fff;--blue:#1662b8;--blue-soft:#e7f0fb;--red:#b42318;--red-soft:#fdecea;--green:#1b7a45;--green-soft:#e7f6ed;--amber:#8a5a00;--amber-soft:#fff5d6}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI",system-ui,Arial,sans-serif}
+header{display:flex;align-items:center;gap:16px;background:#14324f;color:#fff;padding:10px 20px;position:sticky;top:0;z-index:5}
+header h1{font-size:17px;margin:0;font-weight:600}header .tag{color:#b9cde0;font-size:12.5px}header .spacer{flex:1}
+header #scanStamp{color:#dbe7f3;font-size:13px}
+.field{display:inline-flex;flex-direction:column;gap:2px}.eyebrow{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);white-space:nowrap}.eyebrow .why{font-weight:400;letter-spacing:0;text-transform:none}.toolbar.fields,.row.fields{align-items:flex-end}td.tier-cell,th.tier-cell{white-space:nowrap;width:1%}.tier-help{display:grid;margin:2px 0 10px;max-width:900px}.tier-help>div{grid-area:1/1;visibility:hidden}.tier-help>div.on{visibility:visible}
+.notice.fatal{white-space:pre-wrap;font-weight:600;border:1px solid var(--red)}
+header button{background:transparent;color:#fff;border-color:#47698a}header button:hover{background:#1d4369}
+button{font:inherit;font-weight:600;border:1px solid #b8c4cf;background:#fff;border-radius:6px;padding:6px 12px;cursor:pointer;color:var(--ink)}
+button:hover{background:#f0f4f8}button:disabled{opacity:.45;cursor:not-allowed}
+button.primary{background:var(--blue);border-color:var(--blue);color:#fff}button.primary:hover{background:#0f4f97}
+button.danger-solid{background:var(--red);border-color:var(--red);color:#fff}button.danger-solid:hover{background:#8f1c13}
+button.link{border:0;background:none;color:var(--blue);padding:0;font-weight:600}
+button.choice{padding:3px 9px;font-size:12.5px;margin:2px 4px 2px 0}
+select{font:inherit;border:1px solid #b8c4cf;border-radius:6px;padding:5px 8px;background:#fff;color:var(--ink)}
+input[type=checkbox]{width:16px;height:16px;cursor:pointer;accent-color:var(--blue)}
+.notice{margin:12px 20px 0;padding:9px 12px;border-radius:6px;background:var(--blue-soft);color:#174a7c}
+.notice.error{background:var(--red-soft);color:var(--red)}.notice.warn{background:var(--amber-soft);color:var(--amber)}
+.screen{padding:16px 20px 40px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px;max-width:880px;margin:0 auto}
+.card h2{margin:0 0 6px;font-size:18px}.muted{color:var(--muted)}.small{font-size:12.5px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.chips{display:flex;flex-direction:column;gap:6px;margin:14px 0}
+.sel-panel{margin-top:12px;max-height:160px;overflow:auto}
+th.sortable{cursor:pointer;user-select:none;white-space:nowrap}th.sortable:hover{background:var(--soft)}th.sorted{color:var(--blue)}.sort-arrow{font-size:11px}.sel-panel .chips{margin:6px 0 0}
+.chip{display:flex;align-items:center;gap:8px;background:var(--soft);border:1px solid var(--line);border-radius:6px;padding:6px 10px;font-family:Consolas,monospace;font-size:13px}
+.chip span{flex:1;overflow-wrap:anywhere}.chip-x{border:0;background:none;font-size:16px;padding:0 4px;color:var(--muted)}
+.big-actions{display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:14px}
+.dry{display:inline-block;background:var(--amber-soft);color:var(--amber);border-radius:99px;padding:2px 10px;font-size:12px;font-weight:600}
+.bar{height:10px;background:#e3e9ef;border-radius:99px;overflow:hidden;margin:12px 0 6px}
+.bar>div{height:100%;background:var(--blue);width:0;transition:width .3s}
+.bar.indeterminate>div{width:35%;animation:slide 1.2s infinite ease-in-out}.bar.paused>div{animation-play-state:paused;opacity:.45}.elapsed{font-weight:600;font-variant-numeric:tabular-nums;margin-right:12px;white-space:nowrap}.step-time{margin-left:6px;font-variant-numeric:tabular-nums;font-weight:600}
+@keyframes slide{0%{margin-left:-35%}100%{margin-left:100%}}
+.progress-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px}.progress-head h2{margin:0}
+.current{font:12px Consolas,monospace;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:12px}
+.steps{display:flex;gap:6px;margin:8px 0 4px;flex-wrap:wrap}.step{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--soft);color:var(--muted)}.step.on{background:var(--blue-soft);color:#0f4f97;font-weight:600}.step.done{color:var(--green)}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{background:var(--soft);font-size:12.5px;color:var(--muted);font-weight:600;position:sticky;top:0;z-index:1}
+.num{text-align:right;white-space:nowrap}.total-row td{font-weight:700;border-top:2px solid #b8c4cf;border-bottom:0}.nowrap{white-space:nowrap}.hot{color:var(--red);font-weight:700}
+.layout{display:grid;grid-template-columns:230px minmax(0,1fr);gap:16px;align-items:start}
+nav{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px;position:sticky;top:60px}
+.nav-heading{font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:10px 8px 4px}
+.nav-item{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;text-align:left;padding:6px 8px;border-radius:6px;font-weight:500}
+.nav-item:hover{background:var(--soft)}.nav-item.active{background:var(--blue-soft);color:#0f4f97}
+.nav-icon{width:20px;text-align:center}.nav-text{flex:1;min-width:0;display:flex;flex-direction:column}
+.nav-label{font-weight:600}.nav-sub{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nav-sub.alert{color:var(--red)}
+.nav-count{font-size:12px;background:var(--soft);border-radius:99px;padding:1px 8px;color:var(--muted)}.nav-count.alert{background:var(--red-soft);color:var(--red)}
+.nav-actions{display:flex;gap:6px;padding:10px 6px 4px;border-top:1px solid var(--line);margin-top:8px}.nav-actions button{flex:1;padding:5px 6px;font-size:12.5px}
+.nav-actions.more{border-top:0;margin-top:0;padding-top:2px}.nav-note{padding:2px 6px 4px;font-size:11.5px;color:var(--muted);overflow-wrap:anywhere}
+.testing-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:920px;margin:-24px auto 0;padding:0 20px 32px}.testing-actions{display:flex;gap:8px}.testing-bar .nav-note{flex-basis:100%;padding:0}
+.content{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;min-height:300px}
+.view-head h2{margin:0 0 2px;font-size:18px}.view-head p{margin:0 0 12px}
+.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0 12px}.toolbar .spacer{flex:1}.summary{color:var(--muted);font-weight:600}
+.table-wrap{overflow:auto;max-height:calc(100vh - 250px);border:1px solid var(--line);border-radius:8px}
+.group-row td{background:#f3f6fa;font-weight:600;font-size:12.5px;color:#34495e;border-top:2px solid var(--line)}
+.group-row .pct{color:var(--amber)}.group-row .full{color:var(--green)}
+tr.marked td{background:var(--red-soft)}tr.marked td.name-cell .nm{text-decoration:line-through;text-decoration-color:#d58b84}
+.check-cell{width:58px;text-align:center}.name-cell{min-width:200px;overflow-wrap:anywhere}
+.badge{display:inline-block;font-size:11px;font-weight:700;border-radius:99px;padding:1px 7px;margin-left:6px;vertical-align:1px}
+.badge.keep{background:var(--green-soft);color:var(--green)}.badge.lock{background:var(--soft);color:var(--muted)}
+.badge.warn{background:var(--amber-soft);color:var(--amber)}.badge.bad{background:var(--red-soft);color:var(--red)}
+.ginfo{font-weight:500;font-size:12px;color:var(--ink);margin-top:3px}.ginfo .badge:first-child{margin-left:0}.ginfo .cov{font-weight:600}
+.group-row.child-row td{background:#f9fbfc;font-weight:500;padding-left:34px;border-top:1px dashed var(--line)}
+tr.child-member td.name-cell{padding-left:34px}
+.path{font:12.5px Consolas,monospace;color:#3d5063;overflow-wrap:anywhere}
+.twisty{border:0;background:none;padding:0 4px;width:22px;font-size:12px;color:var(--muted)}.twisty-space{display:inline-block;width:22px}
+.tree-row td{background:#fafbfc;padding:4px 9px 8px}
+.tree{margin-left:14px;border-left:1px dashed #cbd5df;padding-left:6px}
+.tree-item{display:flex;align-items:center;gap:4px;padding:2px 0;font-size:13px}.tree-item .muted{font-size:12px;margin-left:6px}
+.diff-list{font-size:12.5px;max-height:260px;overflow:auto}.diff-list div{display:flex;justify-content:space-between;gap:12px;padding:2px 0;border-bottom:1px dotted var(--line)}
+.dest{border:1px solid var(--line);background:var(--soft);border-radius:8px;padding:12px;margin-bottom:14px}
+.dest .chosen{flex:1;min-width:200px;background:#fff;border:1px solid var(--line);border-radius:6px;padding:6px 9px;font:13px Consolas,monospace;overflow-wrap:anywhere}
+.warn-box{background:var(--red-soft);color:var(--red);border-radius:6px;padding:7px 10px;margin-top:8px}
+.amber-box{background:var(--amber-soft);color:var(--amber);border-radius:6px;padding:9px 12px;margin:8px 0}
+.ok-box{background:var(--green-soft);color:var(--green);border-radius:6px;padding:7px 10px;margin-top:8px}
+.status-move{color:var(--green)}.status-blocked{color:var(--red)}.status-ask{color:var(--amber);font-weight:600}.status-skip,.status-nodest,.status-sorted{color:var(--muted)}
+.status-stay{color:var(--muted)}.keep-block{margin-top:18px;border-top:1px solid var(--line);padding-top:12px}.keep-block h3{margin:0 0 2px;font-size:15px}.jobs-note{margin:-6px 0 12px!important}
+.detected b{font-weight:600}.reasons{font-size:11.5px;color:var(--muted)}
+.empty{padding:40px;text-align:center;color:var(--muted)}
+.pager{padding:4px 0 8px}.pager button{padding:3px 10px;font-size:12.5px}.page-note{margin:-4px 0 8px}
+details.empty-folders{margin-top:14px;border:1px solid var(--line);border-radius:8px;padding:8px 12px}details.empty-folders summary{cursor:pointer;font-weight:600}
+.space-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin:12px 0}
+.space-card{border:1px solid var(--line);border-radius:8px;padding:10px}.space-card.bad{border-color:#e9b3ad;background:var(--red-soft)}
+.modal{position:fixed;inset:0;background:#0d1d2bb0;display:grid;place-items:center;padding:16px;z-index:20}
+.dialog{width:min(900px,100%);max-height:88vh;overflow:auto;background:#fff;border-radius:10px;padding:18px}
+.dialog h2{margin:0 0 8px;font-size:18px}.modal-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
+.modal-list{max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:6px 10px;background:var(--soft)}
+.modal-list div{padding:4px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere;font-size:13px}.modal-list div:last-child{border-bottom:0}
+.drive-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px;margin:10px 0}
+.pick{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:6px;padding:4px 6px;background:#fff}
+.pick.sel{border-color:var(--blue);background:var(--blue-soft)}.pick button{flex:1;border:0;background:none;text-align:left;padding:3px 2px;font-weight:500;overflow-wrap:anywhere}
+.folder-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px;max-height:36vh;overflow:auto;margin:8px 0}
+.browser-path{font:13px Consolas,monospace;overflow-wrap:anywhere;margin:6px 0}
+@media(max-width:820px){.layout{grid-template-columns:1fr}nav{position:static}}
+</style>
+</head>
+<body>
+<header><h1>📂 Local File Organizer</h1><span id="scanStamp" class="tag" hidden></span><span class="spacer"></span><button id="newScanBtn" type="button" hidden>New scan</button><button id="quitBtn" type="button">Quit</button></header>
+<div id="notice" class="notice" hidden></div>
+<div id="fatalBox" class="notice error fatal" hidden></div>
+<div id="settingsBanner" class="notice warn" hidden></div>
+<div id="keepBox" class="notice error" hidden></div>
+<div id="physicalBox" class="notice warn" hidden></div>
+
+<section id="setup" class="screen" hidden>
+  <div class="card">
+    <h2>Choose folders or drives to scan</h2>
+    <p class="muted">Every subfolder is searched, at any depth, across all the folders and drives you choose. The scan only reads: it finds duplicates and sorts what it finds into categories. Nothing is moved or removed until you confirm it later.</p>
+
+    <details style="margin:10px 0"><summary>Effective settings</summary><pre id="effectiveSettings" class="small" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></details>
+    <div id="resumeBox" class="amber-box" hidden></div>
+    <div id="scanList" class="chips"></div>
+    <div class="big-actions"><button id="clearScan" type="button" style="margin-right:auto">✕ Clear list</button><button id="browseScan" type="button">📁 Choose folders or drives…</button><button id="startScan" class="primary" type="button">Start scan</button></div>
+    <label id="dupOnlyRow" class="row small" style="justify-content:flex-end;margin-top:10px;font-weight:600"><input id="dupOnly" type="checkbox"> Only look for duplicates in this scan: nothing from it is moved</label>
+    <div id="keepSetup" class="keep-block"></div>
+  </div>
+</section>
+
+<section id="scanning" class="screen" hidden>
+  <div class="card">
+    <div class="progress-head"><h2 id="phaseLabel">Scanning…</h2><span id="progressPct" class="muted"></span></div>
+    <div id="steps" class="steps"></div>
+    <div id="progressBar" class="bar indeterminate"><div></div></div>
+    <div id="progressStats" class="muted"></div>
+    <div id="currentPath" class="current"></div>
+    <table><thead><tr><th>Category</th><th class="num">Files found</th><th class="num">Duplicate files</th><th class="num">Size of files</th><th class="num">Size of duplicate files</th></tr></thead><tbody id="progressTable"></tbody><tfoot id="progressTotal"></tfoot></table>
+    <div class="big-actions"><span class="elapsed" title="Total scan time (pauses not counted)">⏱ <span id="elapsed">00:00:00</span></span><span id="savedAt" class="muted small" style="margin-right:auto"></span><button id="liveBtn" type="button" disabled title="Available once step 3 has begun comparing folders">🗂 Duplicates found so far</button><button id="pauseScan" type="button">⏸ Pause</button><button id="cancelScan" type="button">Stop scan</button></div>
+  </div>
+  <div id="liveCard" class="card" style="margin-top:16px" hidden>
+    <div class="progress-head"><h2>Duplicates found so far</h2><span id="liveInfo" class="muted"></span></div>
+    <p class="muted small">Identical files, confirmed by SHA-256. Step 4 keeps comparing folders meanwhile; folder matches appear in the final results. Ticked copies go to the Recycle Bin, each one checked again first, and one copy of every group always stays.</p>
+    <div class="row fields"><label class="field"><span class="eyebrow">Category<span class="why"> · what kind of files</span></span><select id="liveCat" aria-label="Filter by category"></select></label><span class="spacer"></span><span id="liveSel" class="summary"></span><button id="liveRemove" class="danger-solid" type="button">🗑 Move ticked to Recycle Bin…</button></div>
+    <div class="table-wrap" style="margin-top:10px"><table><thead id="liveHead"></thead><tbody id="liveBody"></tbody></table></div>
+    <div class="big-actions"><span id="liveShown" class="muted small" style="margin-right:auto"></span><button id="liveMore" type="button">Show more</button></div>
+  </div>
+</section>
+
+<section id="results" class="screen" hidden>
+  <div class="layout"><nav id="nav" aria-label="Results"></nav><main id="content" class="content"></main></div>
+</section>
+<div id="testingBar" class="testing-bar" hidden></div>
+
+<div id="modal" class="modal" hidden role="dialog" aria-modal="true"><div id="modalBox" class="dialog"></div></div>
+
+<div id="folderModal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="browserTitle">
+  <div class="dialog">
+    <div class="row" style="justify-content:space-between"><h2 id="browserTitle">Choose folders</h2><button id="closeBrowser" type="button">Close</button></div>
+    <p id="browserHint" class="muted small"></p>
+    <div id="driveList" class="drive-grid"></div>
+    <div class="row"><button id="browseUp" type="button">⬆ Up</button><div id="browserPath" class="browser-path"></div></div>
+    <div id="browserError" class="warn-box" hidden></div>
+    <div id="folderList" class="folder-grid"></div>
+    <div id="selPanel" class="sel-panel"><div class="muted small">Your list (untick a folder above or press × to take it out):</div><div id="selChips" class="chips"></div></div>
+    <div class="modal-actions"><span id="selCount" class="muted" style="align-self:center"></span><button id="clearSelected" type="button" style="margin-right:auto">✕ Clear selection</button><button id="chooseCurrent" type="button">Choose this folder</button><button id="addSelected" class="primary" type="button">Add selected</button></div>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+const base = '/__SESSION__';
+const CATS = ['Movies','Music','Pictures','Documents','Books','Games','Applications','Other'];
+const ICON = {Movies:'🎬',Music:'🎵',Pictures:'🖼️',Documents:'📄',Books:'📚',Games:'🎮',Applications:'🧩',Other:'📦'};
+const RUNNING = ['restore','enumerate','partial','hash','folders'];
+const PHASES = {restore:'Loading the files found earlier…', enumerate:'Looking through folders…', partial:'Quick check of files with the same size…', hash:'Byte-for-byte check of possible duplicates (SHA-256)…', folders:'Comparing folders…'};
+const STEP_NAMES = [['enumerate','1 Find files'],['partial','2 Same size → quick check'],['hash','3 Byte-for-byte check (SHA-256)'],['folders','4 Compare folders']];
+let state = null, scanPaths = null, view = null, lastScanId = null, setupMode = false;
+// Chosen paths (lower case) that are the root of a Windows installation, or of the copy of a boot or recovery partition
+// in a folder (bootRoots), or on such a partition itself, the drive or a folder on it (bootParts), as /api/validate said;
+// resultsNoteShown: the note about saved results from an older version is shown once; moveNoteShown: so is the note
+// about a move to another drive that was cut off (it also stays at the end of Review & move).
+const windowsRoots = new Set(), bootRoots = new Set(), bootParts = new Set(); let resultsNoteShown = false, moveNoteShown = false;
+let dupFilter = 'All', pollTimer = null, applyTimer = null, closed = false, noticeTimer = null;
+let browserTarget = null, browserState = null;
+// Step 11: "Only look for duplicates in this scan" is for the next scan from this page only, never remembered.
+let dupOnly = false;
+const browserSel = new Map();
+// The list of folders not to move as it was when the dialog opened: what its ticks started from (step 11).
+let browserBase = [];
+const dupChecks = new Map();
+const $ = id => document.getElementById(id);
+
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  if (props) for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'text') el.textContent = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'checked' || k === 'disabled' || k === 'value') el[k] = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+function bytes(v) { let n = Number(v || 0), u = ['B','KB','MB','GB','TB'], i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return (i ? n.toFixed(n >= 100 ? 0 : 1) : n.toFixed(0)) + ' ' + u[i]; }
+function num(v) { return Number(v || 0).toLocaleString(); }
+function hms(s) { s = Math.max(0, Math.floor(Number(s || 0))); const p = n => String(n).padStart(2, '0'); return p(Math.floor(s / 3600)) + ':' + p(Math.floor(s / 60) % 60) + ':' + p(s % 60); }
+function plural(n, word) { return num(n) + ' ' + word + (Number(n) === 1 ? '' : 's'); }
+function extraCopies(n) { return num(n) + (Number(n) === 1 ? ' extra copy' : ' extra copies'); }
+function leaf(p) { const parts = String(p).replace(/\\+$/, '').split('\\'); return parts[parts.length - 1] || p; }
+async function api(route, method = 'GET', payload = null) {
+  const opts = { method, headers: {} };
+  if (payload !== null) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(payload); }
+  const response = await fetch(base + route, opts);
+  let data = null; try { data = await response.json(); } catch (_) {}
+  if (!response.ok) {
+    const message = (data && (data.Error || data.error)) || ('Request failed (' + response.status + ').');
+    if (data && data.Fatal) showFatal(message);
+    throw new Error(message);
+  }
+  return data;
+}
+function notify(text, kind = 'info') {
+  const el = $('notice'); el.textContent = text; el.className = 'notice ' + (kind === 'info' ? '' : kind); el.hidden = false;
+  clearTimeout(noticeTimer); if (kind !== 'error') noticeTimer = setTimeout(() => { el.hidden = true; }, 7000);
+}
+function clearNotice() { $('notice').hidden = true; }
+function showFatal(text) {
+  const box = $('fatalBox');
+  box.textContent = '⛔ ' + text + '\n\nThe organizer has stopped. Fix the settings file, then start the organizer again (Run-File-Organizer.bat).';
+  box.hidden = false; window.scrollTo(0, 0);
+}
+const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+// "2026-12-20 23:32" -> "December 20, 2026 at 23:32" (or the short form for the tab title).
+function stampText(t, short) {
+  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/.exec(String(t || ''));
+  if (!m) return String(t || '');
+  const month = MONTHS[Number(m[2]) - 1];
+  return short ? month.slice(0, 3) + ' ' + Number(m[3]) + ', ' + m[4] + ':' + m[5]
+               : month + ' ' + Number(m[3]) + ', ' + m[1] + ' at ' + m[4] + ':' + m[5];
+}
+// When the results shown were made, in the header and the tab title, so several open pages can be told apart.
+function renderHeader() {
+  const p = state.Progress, running = !!(p && RUNNING.includes(p.Phase));
+  const t = !running && state.Scanned && state.ScanFinished ? state.ScanFinished : '';
+  const el = $('scanStamp');
+  el.hidden = !t;
+  el.textContent = t ? 'Scan finished on ' + stampText(t, false) : '';
+  document.title = 'Local File Organizer' + (t ? ' · ' + stampText(t, true) : (running ? ' · scanning…' : ''));
+}
+// Unknown names in the settings file: shown on every screen until acknowledged; no scan starts before that.
+function needsSettingsAck() { return (state.SettingsWarning || []).length > 0 && !state.SettingsAcknowledged; }
+function renderSettingsBanner() {
+  const warnings = state.SettingsWarning || [], box = $('settingsBanner');
+  box.hidden = !warnings.length;
+  if (!warnings.length) return;
+  const lines = warnings.map(w => h('div', { text: "Unknown setting '" + w.Name + "' was ignored. Did you mean '" + w.Closest + "'?" }));
+  if (state.SettingsAcknowledged) {
+    box.replaceChildren(h('span', { class: 'small', text: '⚠ Unknown names in the settings file are ignored (acknowledged): ' + warnings.map(w => w.Name + ' → ' + w.Closest + '?').join(', ') }));
+    return;
+  }
+  box.replaceChildren(
+    h('strong', { text: '⚠ The settings file has names the organizer does not know. They are ignored, and no scan starts until you acknowledge this or fix the file:' }),
+    h('div', { class: 'small', style: 'margin-top:6px' }, ...lines),
+    h('button', { type: 'button', class: 'primary', style: 'margin-top:8px', text: 'Acknowledge', onclick: async () => {
+      try { state = await api('/api/settings-ack', 'POST', {}); render(); }
+      catch (e) { notify(e.message, 'error'); }
+    } }));
+}
+function showScreen(name) { for (const id of ['setup','scanning','results']) $(id).hidden = id !== name; $('newScanBtn').hidden = name !== 'results'; renderTestingBar(name); }
+
+/* ---------- folders not to move (step 11) ---------- */
+// A broken list file stops scans and moves: shown in red on every screen, with its line and position.
+function renderKeepBox() {
+  const box = $('keepBox'), err = state.KeepInPlaceError;
+  box.hidden = !err;
+  if (err) box.textContent = '⛔ ' + err + '. No scan starts and nothing is moved until the file is fixed. Correct it by hand (the copy kept before its last change is ' + (state.KeepInPlacePath || 'keep-in-place.json') + '.bak, if there is one), then reload this page.';
+}
+// Step 17: the real-path lookup could not be loaded when the organizer started.
+function renderPhysicalBox() {
+  const box = $('physicalBox'), err = state.PhysicalLookupError;
+  box.hidden = !err;
+  if (err) box.textContent = '⚠ Real-path lookup is not available (' + err + '): nothing is removed or moved, and links are not recognised. Details are in the log file.';
+}
+function keepLabel(p) { return (/^[A-Za-z]:\\$/.test(p) ? '💽 ' : '📁 ') + p; }
+function keptText() { const list = state.KeepInPlace || []; return list.length ? 'Kept in place: ' + list.join(', ') + '.' : 'No folder is kept in place.'; }
+// One line under the intro of Duplicates and of Review & move: the two jobs are separate.
+function jobsNote(where) {
+  const some = (state.KeepInPlace || []).length > 0, only = state.DuplicatesOnly ? ' This scan was for duplicates only: nothing from it is moved.' : '';
+  return where === 'dups'
+    ? '↔ Removing duplicates and moving are separate jobs: nothing here moves anything. ' + keptText() + (some ? ' Those folders are still searched for duplicates.' : '') + only
+    : '↔ Moving and removing duplicates are separate jobs: nothing here removes a copy. ' + keptText() + (some ? ' Nothing in them, and nothing that holds one, is moved.' : '') + only;
+}
+async function saveKeep(folders, base) {
+  // With the list the change started from (the block as shown, or the dialog as opened): when another tab or a hand
+  // edit changed it since, nothing is written over it.
+  try { state = await api('/api/keep-in-place', 'POST', { folders, base: [...base] }); }
+  catch (e) { notify(e.message, 'error'); return false; }
+  render();
+  return true;
+}
+// "Folders not to move", under the setup scan list and under Review & move.
+function renderKeepBlock(host, where) {
+  const list = [...(state.KeepInPlace || [])], broken = !!state.KeepInPlaceError;
+  // While moving (running or paused) the list is the one the move was confirmed with.
+  const moving = !!(state.Apply && ['moving', 'paused'].includes(state.Apply.Phase)), off = broken || moving;
+  host.replaceChildren(
+    h('h3', { text: 'Folders not to move · still searched for duplicates' }),
+    h('p', { class: 'muted small', style: 'margin:0', text: 'Nothing in these folders, and no item that holds one, is moved. Their copies are still found and listed as duplicates; from the next scan on, a copy in one of them is preferred as the one to keep and is never ticked for you. Any folder or drive can be chosen, the Windows drive too.' }),
+    h('div', { class: 'chips', id: where + 'KeepList' }, ...(list.length ? list.map(p => h('div', { class: 'chip' }, h('span', { text: keepLabel(p) }),
+      h('button', { type: 'button', class: 'chip-x', title: 'Take out of the list', 'aria-label': 'Take out ' + p, text: '×', disabled: off, onclick: () => saveKeep(list.filter(x => x.toLowerCase() !== p.toLowerCase()), list) })))
+      : [h('p', { class: 'muted small', style: 'margin:0', text: 'None yet: every folder can be moved.' })])),
+    h('div', { class: 'row' },
+      h('button', { type: 'button', text: '✕ Clear', disabled: !list.length || off, onclick: () => { if (confirm('Take every folder off the list of folders not to move? They can be moved again after that.')) saveKeep([], list); } }),
+      h('button', { type: 'button', text: '📁 Choose folders not to move…', disabled: off, onclick: () => openBrowser({ kind: 'keep' }, state.Desktop) })),
+    moving ? h('p', { id: where + 'KeepMoving', class: 'muted small', style: 'margin:6px 0 0', text: 'Finish or stop the move to change this list' }) : '');
+}
+
+function render() {
+  if (!state) return;
+  renderHeader(); renderSettingsBanner(); renderKeepBox(); renderPhysicalBox();
+  // A move to another drive that was cut off: said once, whatever the page shows.
+  if (state.MoveNote && !moveNoteShown) { moveNoteShown = true; notify('⚠ ' + state.MoveNote, 'warn'); }
+  const p = state.Progress;
+  if (p && RUNNING.includes(p.Phase)) { showScreen('scanning'); renderProgress(p); ensurePolling(); return; }
+  if (setupMode || !state.Scanned) {
+    showScreen('setup'); renderSetup();
+    // Saved results from an older version are not shown: say so once, never silently.
+    if (state.ResultsNote && !resultsNoteShown) { resultsNoteShown = true; notify('ℹ ' + state.ResultsNote, 'warn'); }
+    return;
+  }
+  if (state.ScanId !== lastScanId) {
+    lastScanId = state.ScanId; dupChecks.clear(); dupFilter = 'All'; view = null; listPages.clear();
+    for (const g of state.Duplicates) for (const m of g.Members) dupChecks.set(g.Id + '|' + m.Path, !!m.Delete);
+  }
+  if (state.Apply && ['moving','paused'].includes(state.Apply.Phase)) { view = 'organize'; ensureApplyPolling(); }
+  if (!view) { const first = state.Categories.find(c => c.ItemCount > 0); view = state.Duplicates.length ? 'dups' : (state.AskCount ? 'ask' : 'cat:' + (first ? first.Name : 'Other')); }
+  showScreen('results'); renderNav(); renderView();
+}
+
+/* ---------- setup ---------- */
+function renderSetup() {
+  // Nothing is chosen when the page opens; after that the list keeps whatever was chosen last.
+  if (scanPaths === null) scanPaths = [];
+  const list = $('scanList'); list.replaceChildren();
+  if (!scanPaths.length) list.append(h('p', { class: 'muted', text: 'Nothing chosen yet. Use “Choose folders or drives…”.' }));
+  for (const path of scanPaths) list.append(h('div', { class: 'chip' }, h('span', { text: (/^[A-Za-z]:\\$/.test(path) ? '💽 ' : '📁 ') + path }),
+    h('button', { type: 'button', class: 'chip-x', title: 'Remove', text: '×', onclick: () => { scanPaths = scanPaths.filter(p => p.toLowerCase() !== path.toLowerCase()); windowsRoots.delete(path.toLowerCase()); bootRoots.delete(path.toLowerCase()); bootParts.delete(path.toLowerCase()); renderSetup(); } })));
+  // A chosen drive or folder that holds Windows, or a boot or recovery partition: one line under the list says what
+  // its scan leaves out.
+  const held = scanPaths.filter(p => windowsRoots.has(p.toLowerCase()));
+  if (held.length) list.append(h('p', { class: 'muted small', style: 'flex-basis:100%;margin:4px 0 0', text: '🪟 ' + held.join(', ') + ' ' + (held.length > 1 ? 'hold' : 'holds') + ' Windows: Windows, Program Files, ProgramData, Recovery, the page file and every AppData are left out; nothing right in ' + held.join(', ') + ' is moved. A folder in it that you choose as well is sorted as usual.' }));
+  const boot = scanPaths.filter(p => bootRoots.has(p.toLowerCase()) && !bootParts.has(p.toLowerCase()));
+  if (boot.length) list.append(h('p', { class: 'muted small', style: 'flex-basis:100%;margin:4px 0 0', text: '🔒 ' + boot.join(', ') + ' ' + (boot.length > 1 ? 'are boot or recovery partitions' : 'is a boot or recovery partition') + ' (the files that start Windows): Boot, EFI, Recovery, bootmgr and the other boot files are left out; nothing right in ' + boot.join(', ') + ' is moved. A folder in it that you choose as well is sorted as usual.' }));
+  const part = scanPaths.filter(p => bootParts.has(p.toLowerCase()));
+  if (part.length) list.append(h('p', { class: 'muted small', style: 'flex-basis:100%;margin:4px 0 0', text: '🔒 ' + part.join(', ') + ' ' + (part.length > 1 ? 'are on boot or recovery partitions' : 'is on a boot or recovery partition') + ' (the files that start Windows): Boot, EFI, Recovery, bootmgr and the other boot files are left out; everything else is searched for duplicates, but nothing on ' + (part.length > 1 ? 'these partitions' : 'the partition') + ' is moved or removed.' }));
+  $('effectiveSettings').textContent = (state.SettingsSummary || []).join('\n');
+  $('startScan').disabled = !scanPaths.length || needsSettingsAck();
+  $('clearScan').disabled = !scanPaths.length;
+  const u = state.Unfinished, box = $('resumeBox');
+  box.hidden = !u;
+  if (u) box.replaceChildren(h('div', null, h('strong', { text: '⏯ A scan did not finish' }), ' (started ' + u.Started + ': ' + u.Roots.join(', ') + '). ' +
+    (u.OlderVersion ? 'Its progress was saved by an older version of the organizer, so continuing starts again from the beginning (files already checked are not read again).' :
+    (u.SavedFiles ? (u.StepOneDone ? 'Finding files was finished (' + num(u.SavedFiles) + ' files); continuing goes straight to comparing them, and files already checked are not read again.' : num(u.SavedFiles) + ' files were found before it stopped (saved ' + u.SavedAt + '); continuing picks up from there.') : 'Nothing was saved yet, so it starts again from the beginning.'))),
+    h('div', { class: 'big-actions', style: 'margin-top:8px' }, h('button', { type: 'button', class: 'primary', disabled: needsSettingsAck() || !!state.KeepInPlaceError, text: '▶ Continue unfinished scan', onclick: () => startScan(u.Roots, true) })));
+  // Step 11, under the list: a scan for duplicates only (not remembered), and the folders not to move.
+  $('dupOnly').checked = dupOnly;
+  renderKeepBlock($('keepSetup'), 'setup');
+  if (state.KeepInPlaceError) $('startScan').disabled = true;
+}
+async function startScan(paths, resume = false) {
+  clearNotice();
+  // A drive or folder that holds Windows, or a boot or recovery partition: asked once before its scan starts (New scan,
+  // Scan again and Continue alike).
+  try {
+    const checked = await api('/api/validate', 'POST', { purpose: 'scan', paths });
+    const results = (checked && checked.Results) || [];
+    const held = results.filter(x => x.HoldsWindows).map(x => x.Path), boot = results.filter(x => x.BootFiles && !x.BootPartition).map(x => x.Path);
+    const part = results.filter(x => x.BootPartition).map(x => x.Path);
+    for (const p of held) windowsRoots.add(p.toLowerCase());
+    for (const p of boot) bootRoots.add(p.toLowerCase());
+    for (const p of part) bootParts.add(p.toLowerCase());
+    const told = [];
+    if (held.length) told.push(held.join(', ') + ' ' + (held.length > 1 ? 'hold' : 'holds') + ' Windows.\n\nWindows, Program Files, ProgramData, Recovery, the page file, every AppData and the other system folders are left out of the scan. What sits right in ' + held.join(', ') + ' is searched for duplicates but never moved; a folder in it that you chose as well is sorted as usual.');
+    if (boot.length) told.push(boot.join(', ') + ' ' + (boot.length > 1 ? 'are boot or recovery partitions: they hold' : 'is a boot or recovery partition: it holds') + ' the files that start Windows.\n\nBoot, EFI, Recovery, bootmgr and the other boot files are left out of the scan. What sits right in ' + boot.join(', ') + ' is searched for duplicates but never moved; a folder in it that you chose as well is sorted as usual.');
+    if (part.length) told.push(part.join(', ') + ' ' + (part.length > 1 ? 'are on boot or recovery partitions, which hold' : 'is on a boot or recovery partition, which holds') + ' the files that start Windows.\n\nBoot, EFI, Recovery, bootmgr and the other boot files are left out of the scan. Everything else in ' + part.join(', ') + ' is searched for duplicates, but nothing on ' + (part.length > 1 ? 'these partitions' : 'the partition') + ' is moved or removed.');
+    if (told.length && !confirm(told.join('\n\n') + '\n\nStart the scan?')) return;
+  } catch (_) { /* /api/scan says what is wrong with the list */ }
+  try { state = await api('/api/scan', 'POST', { paths, resume, duplicatesOnly: dupOnly }); dupOnly = false; setupMode = false; render(); }
+  catch (e) {
+    notify(e.message, 'error');
+    // The settings file may have been read again: show its warning (or the stop) without a reload.
+    try { state = await api('/api/state'); renderHeader(); renderSettingsBanner(); renderKeepBox(); renderPhysicalBox(); if (!$('setup').hidden) renderSetup(); } catch (_) {}
+  }
+}
+
+/* ---------- progress ---------- */
+function ensurePolling() { if (!pollTimer) pollTimer = setInterval(poll, 500); }
+async function poll() {
+  let p;
+  try { p = await api('/api/progress'); } catch (_) { return; }
+  if (p && RUNNING.includes(p.Phase)) { renderProgress(p); return; }
+  clearInterval(pollTimer); pollTimer = null;
+  try { state = await api('/api/state'); } catch (e) { notify(e.message, 'error'); return; }
+  if (p && p.Phase === 'failed') { setupMode = true; notify('The scan stopped: ' + p.Error, 'error'); }
+  render();
+}
+function renderProgress(p) {
+  $('phaseLabel').textContent = p.Paused ? '⏸ Paused — progress is saved' : (PHASES[p.Phase] || 'Scanning…');
+  $('pauseScan').textContent = p.Paused ? '▶ Resume' : '⏸ Pause';
+  $('pauseScan').className = p.Paused ? 'primary' : '';
+  $('savedAt').textContent = p.Paused ? 'Safe to leave or close: “Continue unfinished scan” picks up from here.' : (p.SavedAt ? 'Progress saved at ' + p.SavedAt + ' (every few minutes)' : '');
+  const at = STEP_NAMES.findIndex(([k]) => k === (p.Phase === 'restore' ? 'enumerate' : p.Phase));
+  const secs = p.StepSeconds || {};
+  $('steps').replaceChildren(...STEP_NAMES.map(([k, label], i) => h('span', { class: 'step' + (i === at ? ' on' : (i < at ? ' done' : '')), title: secs[k] !== undefined ? 'Time for this step: ' + hms(secs[k]) : 'Not started yet' },
+    (i < at ? '✓ ' : '') + label, secs[k] !== undefined ? h('span', { class: 'step-time', text: hms(secs[k]) }) : null)));
+  $('elapsed').textContent = hms(p.Elapsed);
+  $('liveBtn').disabled = p.Phase !== 'folders' || !p.LiveReady;
+  if (p.Phase !== 'folders') $('liveCard').hidden = true;
+  const bar = $('progressBar');
+  let pct = null, detail = '';
+  if (p.Phase === 'folders' && p.FoldTotal > 0) { pct = p.FoldDone * 100 / p.FoldTotal; detail = p.FoldStage + ' · ' + num(p.FoldDone) + ' of ' + num(p.FoldTotal); }
+  if (p.Phase === 'restore' && p.RestoreTotal > 0) { pct = p.FilesFound * 100 / p.RestoreTotal; detail = num(p.FilesFound) + ' of ' + num(p.RestoreTotal) + ' saved files loaded'; }
+  if (p.Phase === 'partial' && p.PartialTotal > 0) { pct = p.PartialDone * 100 / p.PartialTotal; detail = num(p.PartialDone) + ' of ' + num(p.PartialTotal) + ' same-size files · ' + num(p.CacheHits) + ' from cache'; }
+  if (p.Phase === 'hash' && p.HashTotal > 0) { pct = p.HashDone * 100 / p.HashTotal; detail = num(p.HashFilesDone) + ' of ' + num(p.HashFilesTotal) + ' possible duplicates · ' + bytes(p.HashDone) + ' of ' + bytes(p.HashTotal); }
+  bar.classList.toggle('paused', !!p.Paused);
+  if (pct === null) { bar.classList.add('indeterminate'); bar.firstElementChild.style.width = ''; $('progressPct').textContent = ''; }
+  else { bar.classList.remove('indeterminate'); bar.firstElementChild.style.width = Math.min(100, pct).toFixed(1) + '%'; $('progressPct').textContent = Math.min(100, pct).toFixed(0) + '% · ' + detail; }
+  $('progressStats').textContent = plural(p.FilesFound, 'file') + ' in ' + plural(p.DirsScanned, 'folder') + ' · ' + bytes(p.BytesFound);
+  $('currentPath').textContent = p.CurrentPath || '';
+  $('progressTable').replaceChildren(...p.Categories.map(c => h('tr', null, h('td', { text: ICON[c.Name] + ' ' + c.Name }), h('td', { class: 'num', text: num(c.Files) }), h('td', { class: 'num' + (c.Dups ? ' hot' : ''), text: num(c.Dups) }),
+    h('td', { class: 'num', text: bytes(c.Bytes) }), h('td', { class: 'num' + (c.DupBytes ? ' hot' : ''), text: bytes(c.DupBytes) }))));
+  const sum = k => p.Categories.reduce((a, c) => a + Number(c[k] || 0), 0);
+  const totalDups = sum('Dups'), totalDupBytes = sum('DupBytes');
+  $('progressTotal').replaceChildren(h('tr', { class: 'total-row' }, h('td', { text: 'Total' }), h('td', { class: 'num', text: num(sum('Files')) }), h('td', { class: 'num' + (totalDups ? ' hot' : ''), text: num(totalDups) }),
+    h('td', { class: 'num', text: bytes(sum('Bytes')) }), h('td', { class: 'num' + (totalDupBytes ? ' hot' : ''), text: bytes(totalDupBytes) })));
+}
+
+/* ---------- results: navigation ---------- */
+function navItem(id, icon, label, count, sub, alert) {
+  return h('button', { type: 'button', class: 'nav-item' + (view === id ? ' active' : ''), onclick: () => { view = id; renderNav(); renderView(); window.scrollTo(0, 0); } },
+    h('span', { class: 'nav-icon', text: icon }),
+    h('span', { class: 'nav-text' }, h('span', { class: 'nav-label', text: label }), sub ? h('span', { class: 'nav-sub' + (alert ? ' alert' : ''), text: sub }) : null),
+    h('span', { class: 'nav-count' + (alert ? ' alert' : ''), text: count }));
+}
+function renderNav() {
+  const nav = $('nav'), s = state.DupSummary; nav.replaceChildren();
+  nav.append(navItem('dups', '🗂️', 'Duplicates', num(s.Groups), s.Groups ? 'up to ' + bytes(s.WastedBytes) + ' to free' : 'none found', s.Groups > 0));
+  if (state.AskCount) nav.append(navItem('ask', '❓', 'Needs your choice', num(state.AskCount), 'unclear folders', true));
+  nav.append(h('div', { class: 'nav-heading', text: 'Categories' }));
+  for (const c of state.Categories) {
+    const sub = c.DupCount ? extraCopies(c.DupCount) : (c.Skipped ? 'stays in place' : (c.Destination ? '→ ' + c.Destination : ''));
+    nav.append(navItem('cat:' + c.Name, ICON[c.Name], c.Name, num(c.ItemCount), sub, c.DupCount > 0));
+  }
+  nav.append(h('div', { class: 'nav-heading', text: 'Finish' }));
+  nav.append(navItem('skipped', '⏭️', 'Not touched', num(state.Skipped.length + state.Items.filter(i => i.Status === 'blocked' || i.Status === 'stay').length), 'protected or in use', false));
+  const dots = state.DotSummary || { Total: 0 };
+  if (dots.Total) nav.append(navItem('dots', '•', 'Names starting with a dot', num(dots.Total), 'skipped, never compared', false));
+  nav.append(navItem('organize', '➡️', 'Review & move', num(state.MoveCount), state.MoveCount ? 'ready for review' : 'choose destinations first', false));
+  nav.append(h('div', { class: 'nav-actions' },
+    h('button', { type: 'button', text: '📄 Scan report', disabled: !state.ScanReportPath, title: state.ScanReportPath ? 'Opens in a new tab. Saved at ' + state.ScanReportPath : 'Created when a scan finishes', onclick: () => window.open(base + '/report', '_blank') }),
+    h('button', { type: 'button', text: '↻ Rescan', title: 'Scan the same folders again', onclick: () => startScan(state.ScanRoots) })));
+  // Saving is done by the organizer, so it works in browsers that cannot save a page (such as one inside an editor).
+  const saved = state.SavedScanPath;
+  nav.append(h('div', { class: 'nav-actions more' },
+    h('button', { type: 'button', id: 'saveScanBtn', text: '💾 Save scan', disabled: !state.ScanReportPath, title: state.ScanReportPath ? 'Copies the scan report, the CSV of every duplicate, the logs, the settings and the saved results into a folder of their own under Reports\\Baselines, for comparing later. Nothing is overwritten.' : 'Created when a scan finishes', onclick: saveScanCopy }),
+    h('button', { type: 'button', id: 'openFolderBtn', text: '📂 Open folder', title: 'Opens ' + (saved || state.ReportFolder || 'the Reports folder') + ' in File Explorer', onclick: () => openReportFolder(saved || '') })),
+    h('div', { id: 'savedScanNote', class: 'nav-note', text: saved ? 'Saved in ' + saved : (state.ScanReportPath ? 'Report: ' + state.ScanReportPath : '') }));
+  nav.append(...testingParts('nav').filter(Boolean));
+}
+async function saveScanCopy(e) {
+  const btn = e.currentTarget || e.target; btn.disabled = true; btn.textContent = '💾 Saving…';
+  try {
+    const r = await api('/api/save-scan', 'POST', {});
+    state.SavedScanPath = r.Path;
+    notify('💾 Saved ' + plural(r.Files, 'file') + ' (' + bytes(r.Bytes) + ') in ' + r.Path);
+  } catch (err) { notify(err.message, 'error'); }
+  renderNav();
+}
+async function openReportFolder(path) {
+  try { await api('/api/open-folder', 'POST', { path }); } catch (err) { notify(err.message, 'error'); }
+}
+
+/* ---------- testing data: one zip for a tester to send us, with names coded ---------- */
+// The page's own errors go with the testing data (the organizer logs its own).
+const pageErrors = [];
+window.addEventListener('error', e => { if (pageErrors.length < 50) pageErrors.push(new Date().toISOString() + ' ' + (e.message || 'error') + (e.lineno ? ' (line ' + e.lineno + ')' : '')); });
+window.addEventListener('unhandledrejection', e => { if (pageErrors.length < 50) pageErrors.push(new Date().toISOString() + ' unhandled: ' + String((e.reason && e.reason.message) || e.reason)); });
+let collecting = false;
+function browserFacts() {
+  const s = window.screen || {};
+  let zone = ''; try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) {}
+  return { UserAgent: navigator.userAgent || '', Language: navigator.language || '', Languages: (navigator.languages || []).join(', '),
+    Window: (window.innerWidth || 0) + 'x' + (window.innerHeight || 0), Screen: (s.width || 0) + 'x' + (s.height || 0), PixelRatio: window.devicePixelRatio || 1, TimeZone: zone, PageErrors: pageErrors.slice() };
+}
+// The button, and where the zip is once it is made: under Save scan in the results, under the screen elsewhere.
+function testingParts(where) {
+  const z = state && state.TestingZip;
+  return [
+    h('div', { class: where === 'nav' ? 'nav-actions more' : 'testing-actions' },
+      h('button', { type: 'button', class: 'testing-btn', text: collecting ? '🧪 Collecting…' : '🧪 Collect testing data', disabled: collecting,
+        title: 'For testers: packs the logs, the settings, the scan report and results, and facts about this computer into one zip to send us. The names of your folders and files are replaced by codes.', onclick: confirmTestingData }),
+      z ? h('button', { type: 'button', class: 'testing-open', text: '📂 Show zip', title: 'Opens ' + z.Folder + ' in File Explorer', onclick: () => openReportFolder(z.Folder) }) : null),
+    z ? h('div', { class: 'nav-note testing-note', text: 'Testing data: ' + z.Path + ' (' + bytes(z.Bytes) + '). Send this zip. Keep the key next to it, do not send it: ' + leaf(z.KeyPath) }) : null
+  ];
+}
+// Setup and scan screens have no side panel: the button sits under the screen, so it works when no scan finished.
+function renderTestingBar(screen) {
+  const bar = $('testingBar'); if (!bar) return;
+  bar.hidden = screen === 'results';
+  if (bar.hidden) { bar.replaceChildren(); return; }
+  bar.replaceChildren(h('span', { class: 'muted small', text: 'For testers:' }), ...testingParts('bar').filter(Boolean));
+}
+function refreshTesting() { if (!$('results').hidden) renderNav(); else renderTestingBar('other'); }
+function confirmTestingData() {
+  openModal('🧪 Collect testing data', [
+    h('p', { text: 'This packs what we need to review your test run into one zip under Reports\\Testing data: the logs of recent sessions, the settings, the scan report and saved results (if a scan finished), the state of a scan that did not finish, and facts about this computer (Windows, PowerShell and .NET versions, language, the drives scanned, this browser).' }),
+    h('p', { class: 'amber-box', text: '🔒 The names of your folders and files are replaced by codes (N1, N2…), your user name by USER and your computer name by COMPUTER, in every file of the zip. Names from the organizer’s own lists (Desktop, Downloads, Games, bin…), sizes, dates and the organizer’s messages stay readable.' }),
+    h('p', { class: 'muted small', text: 'The key that turns the codes back into names is saved next to the zip, not in it. Keep it and do not send it: when we go through the results together, you can tell us what a code stands for. Nothing is sent anywhere; you send the zip yourself. The list of every file read (the hash cache) is left out.' })
+  ], [{ label: 'Cancel' }, { label: '🧪 Collect', cls: 'primary', action: collectTestingData }]);
+}
+async function collectTestingData() {
+  collecting = true; refreshTesting();
+  try {
+    const r = await api('/api/testing-data', 'POST', { browser: browserFacts() });
+    state.TestingZip = r;
+    notify('🧪 Testing data saved: ' + r.Path + ' (' + bytes(r.Bytes) + '). Send this zip; keep the key next to it.');
+  } catch (err) { notify(err.message, 'error'); }
+  collecting = false; refreshTesting();
+}
+function renderView() {
+  if (view === 'dups') renderDups();
+  else if (view === 'ask') renderAsk();
+  else if (view === 'skipped') renderSkipped();
+  else if (view === 'dots') renderDots();
+  else if (view === 'organize') renderOrganize();
+  else renderCategory(view.slice(4));
+}
+
+/* ---------- expandable folder tree ---------- */
+function treeNode(path) {
+  const box = h('div', { class: 'tree' }, h('div', { class: 'muted small', text: 'Loading…' }));
+  api('/api/list', 'POST', { path }).then(data => {
+    const rows = [];
+    for (const d of data.Dirs) {
+      const row = h('div', { class: 'tree-item' }); let child = null;
+      const tog = h('button', { type: 'button', class: 'twisty', text: '▸', title: 'Show contents' });
+      tog.addEventListener('click', () => { if (child) { child.remove(); child = null; tog.textContent = '▸'; } else { tog.textContent = '▾'; child = treeNode(d.Path); row.after(child); } });
+      row.append(tog, h('span', { text: '📁 ' + d.Name }), h('span', { class: 'muted', text: d.Size === null ? '' : bytes(d.Size) + ' · ' + plural(d.Count, 'file') }));
+      rows.push(row);
+    }
+    for (const f of data.Files) rows.push(h('div', { class: 'tree-item' }, h('span', { class: 'twisty-space' }), h('span', { text: (ICON[f.Category] || '📄') + ' ' + f.Name }), h('span', { class: 'muted', text: bytes(f.Size) })));
+    if (!rows.length) rows.push(h('div', { class: 'muted small', text: 'Empty folder' }));
+    // Long folders: 500 entries at a time, the rest on request.
+    const page = 500;
+    const showFrom = start => {
+      const part = rows.slice(start, start + page);
+      if (start + page < rows.length) part.push(h('button', { type: 'button', class: 'link small', text: '▸ show the next ' + num(Math.min(page, rows.length - start - page)) + ' of ' + num(rows.length - start - page) + ' more entries', onclick: e => { e.target.replaceWith(...showFrom(start + page)); } }));
+      return part;
+    };
+    box.replaceChildren(...showFrom(0));
+  }).catch(e => box.replaceChildren(h('div', { class: 'warn-box', text: e.message })));
+  return box;
+}
+function expander(row, make, colspan, label) {
+  let child = null;
+  const btn = h('button', { type: 'button', class: label ? 'link small' : 'twisty', title: 'Show contents', text: label ? '▸ ' + label : '▸' });
+  btn.addEventListener('click', () => {
+    if (child) { child.remove(); child = null; btn.textContent = label ? '▸ ' + label : '▸'; return; }
+    btn.textContent = label ? '▾ ' + label : '▾';
+    child = h('tr', { class: 'tree-row' }, h('td'), h('td', { colspan: String(colspan - 1) }, make())); row.after(child);
+  });
+  return btn;
+}
+
+/* ---------- pages for long lists ---------- */
+// Long lists are drawn one page at a time, so a big scan never builds thousands of rows at once (the whole
+// duplicates table took most of a second per redraw on a 564,000-file scan). Tables use the rows-per-page choice;
+// plain lists of paths show PATH_PAGE at a time. Filters and sorting apply to every row before the page is cut.
+const PAGE_SIZES = [25, 50, 100, 200], PATH_PAGE = 200;
+let pageSize = 50;
+const listPages = new Map();
+// The page shown of a list (by its name), kept inside the list's range.
+function pageOf(name, total, size) {
+  const last = Math.max(0, Math.ceil(total / size) - 1);
+  const page = Math.min(Math.max(0, listPages.get(name) || 0), last);
+  listPages.set(name, page);
+  return page;
+}
+function pageSlice(name, list, size) { const page = pageOf(name, list.length, size); return list.slice(page * size, (page + 1) * size); }
+// Page controls: ‹ Previous, the page numbers near this one, Next ›, which rows are shown and, for tables, rows per page.
+// Nothing is drawn while everything fits on one page. The controls under a table bring the ones above it into view.
+function pager(name, total, size, redraw, opts = {}) {
+  if (total <= (opts.sizes ? PAGE_SIZES[0] : size)) return null;
+  const page = pageOf(name, total, size), count = Math.ceil(total / size);
+  const go = p => {
+    listPages.set(name, p); redraw();
+    const top = opts.bottom ? $('pgtop-' + name) : null;
+    if (top && top.getBoundingClientRect && window.scrollBy) { const r = top.getBoundingClientRect(); if (r.top < 60 || r.top > window.innerHeight) window.scrollBy(0, r.top - 70); }
+  };
+  const bar = h('div', { class: 'toolbar pager', id: opts.bottom ? null : 'pgtop-' + name, role: 'navigation', 'aria-label': (opts.label || 'Pages') + (opts.bottom ? ' (under the list)' : '') });
+  bar.append(h('button', { type: 'button', text: '‹ Previous', disabled: page === 0, onclick: () => go(page - 1) }));
+  let last = -1;
+  for (let i = 0; i < count; i++) {
+    if (i !== 0 && i !== count - 1 && Math.abs(i - page) > 2) continue;
+    if (i - last > 1) bar.append(h('span', { class: 'muted', text: '…' }));
+    bar.append(h('button', { type: 'button', class: i === page ? 'primary' : null, 'aria-current': i === page ? 'page' : null, title: 'Page ' + num(i + 1), text: num(i + 1), onclick: () => go(i) }));
+    last = i;
+  }
+  bar.append(h('button', { type: 'button', text: 'Next ›', disabled: page >= count - 1, onclick: () => go(page + 1) }),
+    h('span', { class: 'muted small', text: num(page * size + 1) + '–' + num(Math.min(total, (page + 1) * size)) + ' of ' + num(total) + ' ' + (opts.noun || 'rows') }));
+  if (opts.sizes) bar.append(h('span', { class: 'spacer' }), h('span', { class: 'muted small', text: 'Rows per page:' }),
+    ...PAGE_SIZES.map(n => h('button', { type: 'button', class: n === size ? 'primary' : null, 'aria-pressed': n === size ? 'true' : 'false', text: String(n), onclick: () => {
+      // The first row shown stays on the new page.
+      listPages.set(name, Math.floor(page * size / n)); pageSize = n; redraw();
+    } })));
+  return bar;
+}
+// A plain list of paths, PATH_PAGE at a time, with page controls above it when it is longer than that.
+function pathPages(name, list, drawItem, noun) {
+  const box = items => h('div', { class: 'modal-list', style: 'margin-top:8px' }, ...items.map(drawItem));
+  if (list.length <= PATH_PAGE) return box(list);
+  const holder = h('div');
+  const draw = () => holder.replaceChildren(pager(name, list.length, PATH_PAGE, draw, { noun, label: 'Pages of ' + noun }), box(pageSlice(name, list, PATH_PAGE)));
+  draw();
+  return holder;
+}
+
+/* ---------- duplicates ---------- */
+const key = (g, m) => g.Id + '|' + m.Path;
+// The ticked copies in the rows the filters show, on every page: what the total, the CSV and the red button cover.
+// Ticks in rows the filters hide stay remembered but are not counted, exported or removed while hidden.
+// hiddenOnly: the ticked copies of the hidden rows instead.
+function dupFiltersOn() { return dupFilter !== 'All' || dupRelation !== 'All' || dupDrive !== 'All' || dupTier !== 'All' || dupUnit !== 'All'; }
+function selectedDups(hiddenOnly, rowFilter) {
+  const out = [];
+  const f = dupFiltersOn() ? (rowFilter || dupRowFilter()) : null;
+  for (const g of state.Duplicates) {
+    const isShown = !f || f.shown(g);
+    if (hiddenOnly ? isShown : !isShown) continue;
+    const del = g.Members.filter(m => !m.Locked && dupChecks.get(key(g, m))); if (del.length) out.push({ group: g, members: del });
+  }
+  return out;
+}
+function freedBytes(s) { return s.group.Kind === 'contained' ? s.group.Size - s.group.DifferingBytes : s.members.reduce((a, m) => a + m.Size, 0); }
+function updateDupSummary() {
+  const rowFilter = dupFiltersOn() ? dupRowFilter() : null;
+  const sel = selectedDups(false, rowFilter);
+  let n = 0, size = 0; for (const s of sel) { n += s.members.length; size += freedBytes(s); }
+  const el = $('dupSummary'); if (el) el.textContent = n ? n + ' selected · frees ' + bytes(size) : 'Nothing selected';
+  const b = $('recycleBtn'); if (b) b.disabled = !n;
+  const tiers = { A: 0, B: 0, R: 0 };
+  for (const s of sel) for (const m of s.members) { const t = tierOf(s.group, m); tiers[t] = (tiers[t] || 0) + memberFreed(s.group, m); }
+  const ts = $('tierSummary'); if (ts) ts.textContent = n ? 'Selected per tier: A (sure) ' + bytes(tiers.A) + ' · B (tie) ' + bytes(tiers.B) + ' · R (review) ' + bytes(tiers.R) : '';
+  // Ticked copies in rows the filters hide are kept in mind but not counted, exported or removed while hidden.
+  const hn = $('dupHiddenNote');
+  if (hn) {
+    let hidden = 0; if (dupFiltersOn()) for (const s of selectedDups(true, rowFilter)) hidden += s.members.length;
+    hn.hidden = !hidden;
+    hn.textContent = hidden ? num(hidden) + ' more ticked ' + (hidden === 1 ? 'copy is' : 'copies are') + ' in rows the filters hide. ' + (hidden === 1 ? 'It is' : 'They are') + ' not counted and won\'t be removed while hidden.' : '';
+  }
+  // Under the page controls: the buttons and totals above cover every page, not only the one shown.
+  const note = dupPageIds && $('dupPageNote');
+  if (note) {
+    let here = 0; for (const s of sel) if (dupPageIds.has(s.group.Id)) here += s.members.length;
+    note.textContent = 'Ticks stay when you change pages. The total, per-tier sums, CSV and red button count only the ticked copies in the rows the filters show, on every page; Tick all and Untick all act on the same rows. ' +
+      (n ? num(n) + ' ticked, ' + num(here) + ' of them on this page.' : 'Nothing is ticked.');
+  }
+}
+function toggleDup(g, m, cb) {
+  // A locked copy always stays, so it counts as the copy that is kept.
+  if (cb.checked && g.Kind !== 'contained' && g.Members.every(x => x.Path === m.Path || (!x.Locked && dupChecks.get(key(g, x))))) {
+    cb.checked = false; notify('⚠ At least one copy in every group must stay. Untick another copy first.', 'warn'); return;
+  }
+  dupChecks.set(key(g, m), cb.checked); cb.closest('tr').classList.toggle('marked', cb.checked); updateDupSummary();
+  if (cb.checked && g.Kind === 'contained' && !g.Full) notify('Removing this folder also removes its ' + plural(g.DifferingCount, 'different file') + ' (' + bytes(g.DifferingBytes) + ') that exist nowhere in the other folder.', 'warn');
+  else if (cb.checked && g.Relation === 'SAME_CONTENT') notify('The same files are in the other copy, but some have different names there. Check the names before removing.', 'warn');
+  else if (cb.checked && m.Note) notify('⚠ ' + m.Note, 'warn');
+}
+function groupTitle(g) {
+  const tie = g.Tie ? [h('span', { class: 'pct', text: ' · TIE: either copy is fine' })] : [];
+  if (g.Kind === 'pair') {
+    const a = g.Members.find(m => m.Role === 'pairA') || g.Members[0], b = g.Members.find(m => m.Role === 'pairB') || g.Members[1];
+    return [h('span', { text: '📁 “' + a.Name + '” and “' + b.Name + '” share ' + plural(g.ChildCount, 'duplicate file') + ' · ' + bytes(g.Size) }), h('span', { class: 'pct', text: ' · the folders differ, so only files are offered' })];
+  }
+  if (g.Kind === 'folders') {
+    if (g.Relation === 'SAME_CONTENT') return [h('span', { text: '📁 ' }), h('span', { class: 'pct', text: 'Same content, different inner names' }), h('span', { text: ': ' + g.Members.map(m => '“' + m.Name + '”').join(' ≈ ') + ' · ' + plural(g.FileCount, 'file') + ' · ' + bytes(g.Size) + ' each · not ticked for you' }), ...tie];
+    return [h('span', { text: '📁 Identical folders: ' + g.Members.map(m => '“' + m.Name + '”').join(' = ') + ' · ' + plural(g.FileCount, 'file') + ' · ' + bytes(g.Size) + ' each' }), ...tie];
+  }
+  if (g.Kind === 'contained') {
+    const inner = g.Members.find(m => m.Role === 'inside') || g.Members[0], outer = g.Members.find(m => m.Role === 'container') || g.Members[1];
+    const rest = ' “' + outer.Name + '” · ' + plural(g.FileCount, 'file') + ' · ' + bytes(g.Size);
+    if (g.Relation === 'OVERLAP') return [h('span', { text: '📁 “' + inner.Name + '” ' }), h('span', { class: 'pct', text: 'overlaps: ' + g.Pct + '% of it is in' }),
+      h('span', { text: rest + (g.PctB ? ' · ' + g.PctB + '% of the other is in it' : '') + ' · never removed automatically' })];
+    if (g.Relation === 'SAME_FILES') return [h('span', { text: '📁 “' + inner.Name + '” has ' }), h('span', { class: 'full', text: 'the same files, arranged differently, as' }), h('span', { text: rest })];
+    if (!g.Relation && !g.Full) return [h('span', { text: '📁 “' + inner.Name + '” is ' }), h('span', { class: 'pct', text: g.Pct + '% inside (mostly duplicate)' }), h('span', { text: rest })];
+    return [h('span', { text: '📁 “' + inner.Name + '” is ' }), h('span', { class: 'full', text: 'fully inside' }),
+      h('span', { text: rest + (g.OnlyInBCount ? ' · the other has ' + plural(g.OnlyInBCount, 'more file') + '; ' + g.PctB + '% of it is in this one' : '') })];
+  }
+  return [h('span', { text: '📄 Identical files · ' + g.Members.length + ' copies · ' + bytes(g.Size) + ' each' }), ...tie];
+}
+function onlyOtherList(g) {
+  return h('div', { class: 'diff-list' }, h('div', { class: 'muted', text: plural(g.OnlyInBCount, 'file') + ' (' + bytes(g.OnlyInBBytes) + ') exist only in this folder, not in the other:' }),
+    ...(g.OnlyInB || []).map(d => h('div', null, h('span', { class: 'path', text: d.Path }), h('span', { class: 'muted nowrap', text: bytes(d.Size) }))),
+    g.OnlyInBCount > (g.OnlyInB || []).length ? h('div', { class: 'muted', text: '…and ' + num(g.OnlyInBCount - (g.OnlyInB || []).length) + ' more' }) : null);
+}
+function diffList(g) {
+  return h('div', { class: 'diff-list' }, h('div', { class: 'muted', text: plural(g.DifferingCount, 'file') + ' (' + bytes(g.DifferingBytes) + ') exist only in this folder:' }),
+    ...g.Differing.map(d => h('div', null, h('span', { class: 'path', text: d.Path }), h('span', { class: 'muted nowrap', text: bytes(d.Size) }))),
+    g.DifferingCount > g.Differing.length ? h('div', { class: 'muted', text: '…and ' + num(g.DifferingCount - g.Differing.length) + ' more' }) : null);
+}
+let dupRelation = 'All', dupDrive = 'All', dupTier = 'All', dupUnit = 'All', betweenOpen = false;
+// The rows on the duplicates page shown now (top-level rows and the rows under them), for the note under the page controls.
+let dupPageIds = null;
+// Tiers by what they mean, in a word or two; what the chosen one means is shown under the filter.
+// The Tier column shows the same words; the letters A, B, R stay in the per-tier sums and in the CSV.
+const TIERS = [{ v: 'All', label: 'All' }, { v: 'A', label: 'Sure' }, { v: 'B', label: 'Tie' }, { v: 'R', label: 'Review' }];
+const TIER_HELP = {
+  All: 'Choose Sure, Tie or Review to see only those rows and what they mean.',
+  A: 'Sure: an exact duplicate (the same files, or a folder that is fully inside another), and the copy to keep is clearly the better one by its name, place or drive. “Tick all” ticks these. Tier A in the CSV and in the per-tier sums.',
+  B: 'Tie: an exact duplicate, but the copies are equally good by name, place and drive, so either one can stay. “Tick all” ticks all but one copy; check which one you would rather keep. Tier B in the CSV and in the per-tier sums.',
+  R: 'Review: never ticked for you. Look at it yourself first: the same files under other names, a folder that only partly matches, something inside project, game or program internals (bin, saves, src…), or what looks like personal papers (passport, taxes…). Tier R in the CSV and in the per-tier sums.'
+};
+const UNIT_WORD = { Game: 'game', App: 'program' };
+function hasApp(g) { return g.Members.some(m => m.Unit === 'Game' || m.Unit === 'App'); }
+// The filters on the Duplicates page, in one place: the table, "Tick all" and "Untick all" use the same rows.
+// shown(g) is true for a row the table shows on some page: its category, match, drive, tier and games filters
+// pass, and for a row under a pair, the pair or the row passes.
+function dupRowFilter() {
+  const childrenOf = new Map(), byId = new Map();
+  for (const g of state.Duplicates) { byId.set(g.Id, g); if (g.ParentId) { if (!childrenOf.has(g.ParentId)) childrenOf.set(g.ParentId, []); childrenOf.get(g.ParentId).push(g); } }
+  const passes = g => (dupRelation === 'All' || badgesOf(g).includes(dupRelation)) && (dupDrive === 'All' || groupDrives(g).includes(dupDrive))
+    && (dupTier === 'All' || tierMatches(g)) && (dupUnit === 'All' || (dupUnit === 'with') === hasApp(g));
+  // A row under a pair is shown with it; with a filter on, only the ones that pass, unless the pair itself passes.
+  const showChild = (p, c) => passes(p) || passes(c);
+  const topShown = g => !g.Between && (dupFilter === 'All' || g.Category === dupFilter) && (passes(g) || (childrenOf.get(g.Id) || []).some(passes));
+  const shown = g => { if (g.Between) return false; if (!g.ParentId) return topShown(g); const p = byId.get(g.ParentId); return !!p && topShown(p) && showChild(p, g); };
+  return { passes, childrenOf, showChild, shown };
+}
+// Tick all: the suggested copies of the rows the filters show, on every page. Copies already ticked stay
+// ticked, also in rows the filters hide. With the Tier filter on, only the copies of that tier. A locked copy is
+// never ticked, and one copy of every group stays (the same rule as ticking by hand).
+function tickAll() {
+  const { shown } = dupRowFilter();
+  for (const g of state.Duplicates) {
+    if (!shown(g)) continue;
+    for (const m of g.Members) {
+      if (!m.Delete || m.Locked || ['container', 'pairA', 'pairB'].includes(m.Role)) continue;
+      if (dupTier !== 'All' && tierOf(g, m) !== dupTier) continue;
+      if (g.Kind !== 'contained' && g.Members.every(x => x === m || (!x.Locked && dupChecks.get(key(g, x))))) continue;
+      dupChecks.set(key(g, m), true);
+    }
+  }
+  renderDups();
+}
+// Untick all: every copy of the rows the filters show, on every page; with every filter on All, everything.
+function untickAll() {
+  if (dupFilter === 'All' && dupRelation === 'All' && dupDrive === 'All' && dupTier === 'All' && dupUnit === 'All') { for (const k of dupChecks.keys()) dupChecks.set(k, false); }
+  else { const { shown } = dupRowFilter(); for (const g of state.Duplicates) if (shown(g)) for (const m of g.Members) dupChecks.set(key(g, m), false); }
+  renderDups();
+}
+function tierMatches(g) { return g.Members.some(m => !m.Locked && !['container', 'pairA', 'pairB'].includes(m.Role) && tierOf(g, m) === dupTier); }
+const SAME_BOOK_NOTE = 'Removing the unzipped copy leaves the book only as a zip.';
+// A row of copies of one book with at least one copy that is not a zip: removing that one leaves the book only zipped.
+function hasPlainCopy(g) { return g.Relation === 'SAME_BOOK' && g.Members.some(m => !/\.zip$/i.test(m.Path || '')); }
+const REL_BADGE = { SAME_CONTENT: 'SAME CONTENT', INSIDE: 'A INSIDE B', SAME_FILES: 'SAME FILES', OVERLAP: 'OVERLAP', SAME_BOOK: 'SAME BOOK' };
+const BADGE_CLS = { IDENTICAL: 'keep', 'SAME BOOK': 'keep', ZIPPED: 'lock', 'SAME FILES': 'keep', 'A INSIDE B': 'keep', 'SAME CONTENT': 'lock', OVERLAP: 'warn', TIE: 'lock', REVIEW: 'warn', ALIAS: 'bad' };
+const BADGE_TIP = { IDENTICAL: 'Same files with the same names', 'SAME BOOK': 'The same book, as a zip and as a plain file (or two zips): the file inside the zip is checked byte for byte before anything is removed.', ZIPPED: 'One copy is a zip that holds only this book. The zipped copy is kept when the copies are otherwise equal, because it takes less space', 'SAME CONTENT': 'Same files, some under other names', 'A INSIDE B': 'Every file of A is also in B', 'SAME FILES': 'Same files, arranged differently', OVERLAP: 'Partly the same: never removed automatically', TIE: 'The copies are equally good: either can stay', REVIEW: 'Look at it yourself: nothing here is ticked for you', ALIAS: 'Both paths lead to the same place on disk: blocked' };
+function badgesOf(g) { if (g.Badges && g.Badges.length) return g.Badges; const b = [REL_BADGE[g.Relation] || 'IDENTICAL']; if (g.Tie) b.push('TIE'); return b; }
+function driveOf(p) { const m = /^([A-Za-z]:)/.exec(p || ''); return m ? m[1].toUpperCase() : 'network'; }
+function groupDrives(g) { return [...new Set(g.Members.map(m => driveOf(m.Path)))]; }
+function tierOf(g, m) { return m.Tier || ((m.Note || g.Relation === 'OVERLAP' || g.Relation === 'SAME_CONTENT') ? 'R' : g.Tie ? 'B' : 'A'); }
+function memberFreed(g, m) { return g.Kind === 'contained' ? g.Size - g.DifferingBytes : m.Size; }
+// The line under a row's title: relation badges, coverage both ways, what it frees, and which copy stays and why.
+function groupInfo(g, row) {
+  const a = g.Members.find(m => m.Role === 'inside' || m.Role === 'pairA') || g.Members[0];
+  const b = g.Members.find(m => m.Role === 'container' || m.Role === 'pairB') || g.Members[1] || a;
+  const keeper = g.Members.find(m => m.Keep);
+  const box = h('div', { class: 'ginfo' }, ...badgesOf(g).map(t => h('span', { class: 'badge ' + (BADGE_CLS[t] || 'lock'), title: (BADGE_TIP[t] || '') + (t === 'SAME BOOK' && hasPlainCopy(g) ? ' ' + SAME_BOOK_NOTE : ''), text: t })));
+  if (g.Kind === 'contained' || g.Kind === 'pair') box.append(h('span', { class: 'cov', title: 'A = “' + a.Name + '”, B = “' + b.Name + '”: how much of each is in the other', text: ' A in B ' + g.Pct + '% · B in A ' + g.PctB + '%' }));
+  if (g.Freed) box.append(h('span', { class: 'cov', text: ' · frees ' + bytes(g.Freed) }));
+  if (g.KeepReason) box.append(h('span', { class: 'muted', text: ' · keep ' + (keeper && g.Kind !== 'pair' ? '“' + keeper.Name + '”' + (g.Kind === 'files' ? ' in ' + keeper.Location : '') + ': ' : '') + g.KeepReason }));
+  if (g.Relation === 'OVERLAP' || g.Tie) box.append(' ', expander(row, () => onlyBothList(g, a, b), DUP_COLS, 'only in A / only in B'));
+  // Copies of one book, zipped or not (step 22b): said under the row, where a Sure tick on the plain copy is seen.
+  if (hasPlainCopy(g)) box.append(h('div', { class: 'muted small', id: 'sameBookNote', text: SAME_BOOK_NOTE }));
+  if (g.Alias) box.append(h('div', { class: 'small', style: 'color:var(--red)', text: '⛔ ' + g.Alias }));
+  if (g.Kind === 'pair' && g.Note) box.append(h('div', { class: 'muted small', text: g.Note + ' The duplicate files are listed under this row; the folders themselves are never removed from here.' }));
+  return box;
+}
+function onlyBothList(g, a, b) {
+  if (g.Kind === 'files' || g.Kind === 'folders') return h('div', { class: 'diff-list' }, h('div', { class: 'muted', text: g.Relation === 'SAME_CONTENT' ? 'Nothing is only in one of them: the same files are in both, some under other names.' : 'Nothing is only in one of them: the copies hold the same files, so either can stay.' }));
+  const part = (title, list, count, size) => [h('div', { class: 'muted', style: 'margin-top:4px', text: title + ': ' + plural(count || 0, 'file') + (count ? ' (' + bytes(size) + ')' : '') }),
+    ...(list || []).map(d => h('div', null, h('span', { class: 'path', text: d.Path }), h('span', { class: 'muted nowrap', text: bytes(d.Size) }))),
+    (count || 0) > (list || []).length ? h('div', { class: 'muted', text: '…and ' + num(count - (list || []).length) + ' more' }) : null];
+  return h('div', { class: 'diff-list' }, ...part('Only in A “' + a.Name + '”', g.Differing, g.DifferingCount, g.DifferingBytes), ...part('Only in B “' + b.Name + '”', g.OnlyInB, g.OnlyInBCount, g.OnlyInBBytes));
+}
+// A dropdown with a small line above it (an eyebrow): its name and, in a few words, what it does.
+function field(name, why, control) {
+  return h('label', { class: 'field' }, h('span', { class: 'eyebrow' }, name, h('span', { class: 'why', text: ' · ' + why })), control);
+}
+// Columns of the duplicates table: Remove, Tier, Name, Location, Category, Size, Modified.
+const DUP_COLS = 7;
+// The tier of a copy that can be removed ('' for one that cannot), and its word in the Tier column.
+function memberTier(g, m) { return m.Locked || ['container', 'pairA', 'pairB'].includes(m.Role) ? '' : tierOf(g, m); }
+const TIER_WORD = { A: 'Sure', B: 'Tie', R: 'Review' };
+function appendGroup(tbody, g, child) {
+  const title = h('tr', { class: 'group-row' + (child ? ' child-row' : '') }, h('td', { colspan: String(DUP_COLS) }, ...groupTitle(g)));
+  title.firstChild.append(groupInfo(g, title));
+  tbody.append(title);
+  for (const m of g.Members) tbody.append(memberRow(g, m, child));
+}
+function memberRow(g, m, child) {
+  const checked = !m.Locked && !!dupChecks.get(key(g, m));
+  const row = h('tr', { class: (checked ? 'marked' : '') + (child ? ' child-member' : '') });
+  const pairSide = m.Role === 'pairA' ? 'A' : m.Role === 'pairB' ? 'B' : '';
+  const cell = pairSide ? h('td', { class: 'check-cell', title: m.LockReason || '' }, pairSide)
+    : m.Locked ? h('td', { class: 'check-cell', title: m.LockReason || 'The bigger folder always stays' }, m.Role === 'container' ? '—' : '🔒')
+    : h('td', { class: 'check-cell' }, h('input', { type: 'checkbox', checked, 'aria-label': 'Remove ' + m.Name, onchange: e => toggleDup(g, m, e.target) }));
+  const nameCell = h('td', { class: 'name-cell' });
+  if (g.Kind === 'files') nameCell.append(h('span', { class: 'twisty-space' }), h('span', { class: 'nm', text: m.Name }));
+  else nameCell.append(expander(row, () => treeNode(m.Path), DUP_COLS), h('span', { class: 'nm', text: '📁 ' + m.Name }));
+  if (m.Role === 'container') nameCell.append(g.Relation === 'OVERLAP' ? h('span', { class: 'badge lock', text: 'the other folder' }) : h('span', { class: 'badge keep', text: 'KEEP · container' }));
+  else if (g.Kind !== 'contained' && !pairSide && (m.Keep || (m.Keep === undefined && !m.Delete))) nameCell.append(h('span', { class: 'badge keep', text: 'suggested keeper' }));
+  if (m.Tie) nameCell.append(h('span', { class: 'badge lock', title: 'These copies are equally good by name, place and drive: either can stay', text: 'TIE' }));
+  if (g.Relation === 'SAME_BOOK' && /\.zip$/i.test(m.Path || '')) nameCell.append(h('span', { class: 'badge lock', title: 'A zip that holds this one book: it is smaller than a plain copy; the file inside is checked before removal', text: 'zipped' }));
+  if (m.NamesDiffer) nameCell.append(h('span', { class: 'badge lock', title: 'Same files as the keeper, but some names inside differ', text: 'inner names differ' }));
+  if (UNIT_WORD[m.Unit]) {
+    const whole = m.UnitPath === m.Path;
+    nameCell.append(h('span', { class: 'badge lock', title: whole ? 'This folder is a whole ' + UNIT_WORD[m.Unit] + ': it is compared and removed only as a whole' : 'Inside the ' + UNIT_WORD[m.Unit] + ' at ' + m.UnitPath, text: (m.Unit === 'Game' ? '🎮 ' : '🧩 ') + (whole ? 'whole ' + UNIT_WORD[m.Unit] : 'in ' + UNIT_WORD[m.Unit] + ' “' + leaf(m.UnitPath) + '”') }));
+  }
+  if (m.KeptIn) nameCell.append(h('span', { class: 'badge warn', title: 'In ' + m.KeptIn + ', a folder you keep in place: ' + (m.Keep ? 'kept for that reason' : 'never ticked for you; tick it by hand to remove it'), text: '📌 in a folder you keep in place' }));
+  if ((g.Kind === 'files' || pairSide) && m.FolderPct !== null && m.FolderPct !== undefined) nameCell.append(h('span', { class: 'badge lock', title: 'How much of this file’s folder also exists elsewhere', text: (g.Kind === 'files' && m.FolderFiles ? '1 of ' + num(m.FolderFiles) + ' files in “' + leaf(m.Location) + '”, ' : '') + 'folder ' + m.FolderPct + '% duplicated' }));
+  if (m.Locked && m.Role !== 'container' && !pairSide && m.LockReason) nameCell.append(h('div', { class: 'muted small', text: '🔒 ' + m.LockReason }));
+  if (m.Note) nameCell.append(h('div', { class: 'small', style: 'color:var(--amber)', text: '⚠ ' + m.Note }));
+  if ((g.Kind === 'contained' && m.Role === 'inside') || m.Role === 'pairA') { if (g.DifferingCount) nameCell.append(h('div', null, expander(row, () => diffList(g), DUP_COLS, plural(g.DifferingCount, 'different file')))); }
+  if ((g.Kind === 'contained' && m.Role === 'container') || m.Role === 'pairB') { if (g.OnlyInBCount) nameCell.append(h('div', null, expander(row, () => onlyOtherList(g), DUP_COLS, plural(g.OnlyInBCount, 'file') + ' only here'))); }
+  // Tier column: the word for how sure the removal is (the letter stays in the CSV and the per-tier sums).
+  const tier = memberTier(g, m);
+  const tierCell = tier ? h('td', { class: 'tier-cell', title: 'Tier ' + tier + ': ' + TIER_HELP[tier] }, h('span', { class: 'badge ' + (tier === 'R' ? 'warn' : tier === 'A' ? 'keep' : 'lock'), text: TIER_WORD[tier] }))
+    : h('td', { class: 'tier-cell muted', title: 'Not removable here, so no tier' }, '—');
+  row.append(cell, tierCell, nameCell, h('td', { class: 'path', text: m.Location }), h('td', { class: 'nowrap', text: ICON[m.Category] + ' ' + m.Category }), h('td', { class: 'num', text: bytes(m.Size) + (g.Kind !== 'files' ? ' · ' + plural(m.FileCount, 'file') : '') }), h('td', { class: 'nowrap', text: m.Modified }));
+  return row;
+}
+async function exportSelected() {
+  const sel = selectedDups(); if (!sel.length) { notify('Tick the copies to export first.', 'warn'); return; }
+  try {
+    const r = await api('/api/export-selection', 'POST', { groups: sel.map(s => ({ id: s.group.Id, delete: s.members.map(m => m.Path) })) });
+    const a = h('a', { href: URL.createObjectURL(new Blob(['\ufeff' + r.Csv], { type: 'text/csv;charset=utf-8' })), download: r.Name });
+    document.body.append(a); a.click(); a.remove();
+    notify('Exported ' + plural(r.Count, 'row') + '. Also saved as ' + r.Path);
+  } catch (e) { notify(e.message, 'error'); }
+}
+function renderDups() {
+  const host = $('content'); host.replaceChildren();
+  host.append(h('div', { class: 'view-head' }, h('h2', null, '🗂️ Duplicates ', h('span', { class: 'dry', text: 'DRY RUN · nothing changed yet' })),
+    h('p', { class: 'muted', text: 'Found across all chosen folders, at any depth. Folders are judged as a whole and matched by their contents, never by their own names' + (state.Settings.MatchRenamedContent ? '; folders with the same files under other names are shown too, but not ticked' : '') + '. Only the highest matching folder is listed, not what is inside it. Projects, games, programs, labs, versions and photo sets are only ever removed whole (🔒 shows why something cannot be ticked). The suggested keeper is marked; one copy in every group always stays. Nothing is removed until you press the red button and confirm.' }),
+    h('p', { id: 'jobsNoteDups', class: 'muted small jobs-note', text: jobsNote('dups') })));
+  // Rows where every copy is inside a different game, program or project have their own section below.
+  const mainDups = state.Duplicates.filter(g => !g.Between);
+  // A filter or a new sort order starts again from the first page.
+  const refilter = () => { listPages.set('dups', 0); listPages.set('between', 0); renderDups(); };
+  const dupHead = () => h('thead', null, h('tr', null, h('th', { class: 'check-cell', text: 'Remove' }), sortHeader('Tier', 'tier', dupSort, refilter, 'tier-cell'), sortHeader('Name', 'name', dupSort, refilter), sortHeader('Location', 'location', dupSort, refilter), sortHeader('Category', 'category', dupSort, refilter), sortHeader('Size', 'size', dupSort, refilter, 'num'), sortHeader('Modified', 'modified', dupSort, refilter)));
+  dupPageIds = null;
+  if (!mainDups.length) host.append(h('div', { class: 'empty', text: 'No duplicates found. 🎉' }));
+  else {
+    const present = CATS.filter(c => mainDups.some(g => g.Category === c));
+    const filter = h('select', { 'aria-label': 'Filter by category', onchange: e => { dupFilter = e.target.value; refilter(); } },
+      h('option', { value: 'All', text: 'All categories' }), ...present.map(c => h('option', { value: c, text: ICON[c] + ' ' + c })));
+    filter.value = dupFilter;
+    host.append(h('div', { class: 'toolbar fields' }, field('Category', 'what kind of files', filter)));
+    const ds = state.DupSummary || {};
+    if (ds.Groups > ds.Shown) host.append(h('div', { class: 'amber-box', style: 'margin:8px 0', text: 'Showing the ' + num(ds.Shown) + ' biggest of ' + num(ds.Groups) + ' duplicate groups (up to ' + num(ds.PerCategoryLimit) + ' per category, biggest savings first). After you remove these, scan again to see the next ones; the scan report CSV lists all of them.' }));
+    // Relation and drive filters, export and the selected bytes per tier (under the toolbar above).
+    const relations = ['IDENTICAL', 'SAME BOOK', 'SAME CONTENT', 'A INSIDE B', 'SAME FILES', 'OVERLAP', 'TIE', 'REVIEW', 'ALIAS'].filter(t => mainDups.some(g => badgesOf(g).includes(t)));
+    const drives = [...new Set(mainDups.flatMap(groupDrives))].sort();
+    if (!relations.includes(dupRelation)) dupRelation = 'All';
+    if (!drives.includes(dupDrive)) dupDrive = 'All';
+    const relSel = h('select', { 'aria-label': 'Filter by relation', onchange: e => { dupRelation = e.target.value; refilter(); } },
+      h('option', { value: 'All', text: 'All relations' }), ...relations.map(t => h('option', { value: t, text: t })));
+    const driveSel = h('select', { 'aria-label': 'Filter by drive', onchange: e => { dupDrive = e.target.value; refilter(); } },
+      h('option', { value: 'All', text: 'All drives' }), ...drives.map(d => h('option', { value: d, text: d })));
+    relSel.value = dupRelation; driveSel.value = dupDrive;
+    host.append(h('div', { class: 'toolbar fields' }, field('Match', 'how the copies match', relSel), field('Drive', 'rows with a copy on it', driveSel)));
+    // Tier and game/program filters, with what the chosen tier means (under the toolbars above).
+    if (!TIER_HELP[dupTier]) dupTier = 'All';
+    const tierSel = h('select', { id: 'dupTierSel', 'aria-label': 'Filter by tier', onchange: e => { dupTier = e.target.value; refilter(); } },
+      ...TIERS.map(t => h('option', { value: t.v, text: t.label })));
+    const unitSel = h('select', { id: 'dupUnitSel', 'aria-label': 'Filter by games and programs', onchange: e => { dupUnit = e.target.value; refilter(); } },
+      h('option', { value: 'All', text: 'All rows' }), h('option', { value: 'with', text: '🎮 Only rows with a game or program' }), h('option', { value: 'without', text: 'Only rows without games or programs' }));
+    tierSel.value = dupTier; unitSel.value = dupUnit;
+    // Every explanation sits in the same place and only the chosen one is visible, so the box is always as
+    // tall as the longest one and nothing under it moves when the choice changes.
+    host.append(h('div', { class: 'toolbar fields' }, field('Tier', 'how sure the removal is', tierSel), field('Games and programs', 'rows that have them or not', unitSel)), h('div', { id: 'tierHelp', class: 'muted small tier-help', 'aria-live': 'polite' },
+      ...TIERS.map(t => h('div', { class: t.v === dupTier ? 'on' : null, 'data-tier': t.v, text: TIER_HELP[t.v] }))));
+    // Under the last filter: the two buttons act on the rows all the filters show together, on every page.
+    host.append(h('div', { class: 'toolbar fields' }, h('div', { class: 'field' }, h('span', { class: 'eyebrow' }, 'Selection', h('span', { class: 'why', text: ' · rows the filters show' })),
+      h('span', { style: 'display:inline-flex;gap:8px' },
+        h('button', { type: 'button', id: 'tickAllBtn', text: 'Tick all', title: 'Ticks the suggested copies in every row the filters show, on every page (with a Tier chosen: only copies of that tier)', onclick: tickAll }),
+        h('button', { type: 'button', id: 'untickAllBtn', text: 'Untick all', title: 'Unticks every copy in the rows the filters show, on every page (with every filter on All: everything)', onclick: untickAll }))),
+      h('span', { class: 'spacer' }), h('span', { id: 'dupSummary', class: 'summary' }),
+      h('button', { type: 'button', text: '⬇ Export selected to CSV', onclick: exportSelected }),
+      h('button', { type: 'button', id: 'recycleBtn', class: 'danger-solid', text: '🗑 Move selected to Recycle Bin…', onclick: confirmRecycle })),
+      h('p', { id: 'tierSummary', class: 'summary muted small' }), h('p', { id: 'dupHiddenNote', class: 'muted small', hidden: true }));
+    const { passes, childrenOf, showChild } = dupRowFilter();
+    const tbody = h('tbody');
+    const tops = mainDups.filter(g => !g.ParentId && (dupFilter === 'All' || g.Category === dupFilter) && (passes(g) || (childrenOf.get(g.Id) || []).some(passes)));
+    // Pages of top-level rows, cut after filtering and sorting all of them; rows under a pair stay with it.
+    const sortedTops = sortGroups(tops, dupSort);
+    const pagerTop = pager('dups', sortedTops.length, pageSize, renderDups, { sizes: true, label: 'Pages of duplicates' });
+    if (pagerTop) { dupPageIds = new Set(); host.append(pagerTop, h('div', { id: 'dupPageNote', class: 'muted small page-note' })); }
+    for (const g of pageSlice('dups', sortedTops, pageSize)) {
+      appendGroup(tbody, g, false);
+      // Rows under a pair or an overlap: the first 20, then the rest on request.
+      const kids = sortGroups((childrenOf.get(g.Id) || []).filter(c => showChild(g, c)), dupSort);
+      if (dupPageIds) { dupPageIds.add(g.Id); for (const c of kids) dupPageIds.add(c.Id); }
+      for (const c of kids.slice(0, 20)) appendGroup(tbody, c, true);
+      if (kids.length > 20) {
+        const more = h('tr', { class: 'child-member' }, h('td'), h('td', { colspan: String(DUP_COLS - 1) }));
+        more.lastChild.append(h('button', { type: 'button', class: 'link small', text: '▸ show ' + plural(kids.length - 20, 'more duplicate file') + ' under this row', onclick: () => {
+          const t = document.createElement('tbody'); for (const c of kids.slice(20)) appendGroup(t, c, true); more.replaceWith(...Array.from(t.childNodes));
+        } }));
+        tbody.append(more);
+      }
+    }
+    host.append(h('div', { class: 'table-wrap' }, h('table', null, dupHead(), tbody)));
+    if (pagerTop) host.append(pager('dups', sortedTops.length, pageSize, renderDups, { sizes: true, bottom: true, label: 'Pages of duplicates' }));
+    updateDupSummary();
+  }
+  // Matches between different games, programs and projects: every copy is inside one of them, so nothing here
+  // can be removed on its own. Listed apart, for checking; the rows are built when the section is opened.
+  const between = state.Duplicates.filter(g => g.Between && !g.ParentId);
+  if (between.length) {
+    const ds = state.DupSummary || {};
+    const total = ds.Between || between.length;
+    const box = h('details', { class: 'empty-folders', id: 'betweenList', open: betweenOpen },
+      h('summary', { text: '🔗 Matches between different games, programs and projects (' + num(total) + ') — every copy sits inside one of them, so nothing here can be removed on its own; listed for checking' + (total > between.length ? ' · the ' + num(between.length) + ' biggest are listed' : '') }));
+    let filled = false;
+    const fill = () => {
+      if (filled) return; filled = true;
+      const kidsOf = new Map();
+      for (const g of state.Duplicates) if (g.Between && g.ParentId) { if (!kidsOf.has(g.ParentId)) kidsOf.set(g.ParentId, []); kidsOf.get(g.ParentId).push(g); }
+      // A page of rows at a time (the rows-per-page choice above), each with the rows under it.
+      const sortedBetween = sortGroups(between, dupSort), holder = h('div');
+      const draw = () => {
+        const tb = h('tbody');
+        for (const g of pageSlice('between', sortedBetween, pageSize)) { appendGroup(tb, g, false); for (const c of sortGroups(kidsOf.get(g.Id) || [], dupSort)) appendGroup(tb, c, true); }
+        const label = 'Pages of matches between games';
+        holder.replaceChildren(...[pager('between', sortedBetween.length, pageSize, draw, { label }), h('div', { class: 'table-wrap', style: 'margin-top:8px' }, h('table', null, dupHead(), tb)),
+          pager('between', sortedBetween.length, pageSize, draw, { label, bottom: true })].filter(Boolean));
+      };
+      draw();
+      box.append(h('p', { class: 'muted small', style: 'margin:8px 0 0', text: 'Copies inside one and the same game, program or project are never compared. These copies sit inside different ones (each copy says which), and those are only ever removed as a whole. Not counted as space to free.' }), holder);
+    };
+    box.addEventListener('toggle', () => { betweenOpen = box.open; if (box.open) fill(); });
+    if (betweenOpen) fill();
+    host.append(box);
+  }
+  if (state.EmptyFolders.length) host.append(h('details', { class: 'empty-folders' }, h('summary', { text: '📭 Empty folders (' + num(state.EmptyFolders.length) + ') — not duplicates, listed for information' }),
+    pathPages('empty', state.EmptyFolders, f => h('div', { class: 'path', text: f.Path }), 'empty folders')));
+  // Games and programs found: each is compared and removed only as a whole.
+  const units = state.Units || [];
+  if (units.length) host.append(h('details', { class: 'empty-folders', id: 'unitList' }, h('summary', { text: '🎮 Games and programs found (' + num(state.UnitCount || units.length) + ') — each is compared and removed only as a whole; what is inside one is never compared with itself' + (state.UnitCount > units.length ? ' · the ' + num(units.length) + ' biggest are listed' : '') }),
+    pathPages('units', units, u => h('div', null, h('span', { text: u.Kind === 'Game' ? '🎮 ' : '🧩 ' }), h('span', { class: 'path', text: u.Path }), h('span', { class: 'muted small', text: ' · ' + bytes(u.Size) + ' · ' + u.Reason })), 'games and programs')));
+}
+function confirmRecycle() {
+  const sel = selectedDups(); if (!sel.length) return;
+  let n = 0, size = 0, lost = 0; const list = h('div', { class: 'modal-list' });
+  for (const s of sel) {
+    size += freedBytes(s);
+    for (const m of s.members) {
+      n++;
+      let note = '';
+      if (s.group.Kind === 'contained') { note = s.group.Full ? '  (all its files stay in “' + s.group.Members[1].Name + '”)' : '  (' + bytes(s.group.DifferingBytes) + ' of different files will be lost)'; if (!s.group.Full) lost += s.group.DifferingBytes; }
+      else if (s.group.Relation === 'SAME_CONTENT') note = '  (same files, some under other names, stay in the kept copy)';
+      else if (hasPlainCopy(s.group) && !/\.zip$/i.test(m.Path || '')) note = '  (the book stays only as a zip)';
+      if (m.Note) note += '  ⚠ ' + m.Note;
+      list.append(h('div', { class: 'path', text: (s.group.Kind === 'files' ? '📄 ' : '📁 ') + m.Path + note }));
+    }
+  }
+  openModal('Final summary: move ' + plural(n, 'item') + ' to the Recycle Bin?', [
+    h('p', { text: 'This frees about ' + bytes(size) + '. Items go to the Recycle Bin, so you can restore them' + (state.Settings.UseToDeleteFolder ? ' (an item the Recycle Bin cannot take is moved to _to_delete on its own drive instead)' : '') + '. Each one and the copy that stays are hashed again first; anything that changed, is in use, is the same place on disk as its kept copy, or whose kept copy is missing is left alone. A log with how to undo each step and a CSV of every decision are saved in the Reports folder.' }),
+    lost ? h('div', { class: 'amber-box', text: '⚠ ' + bytes(lost) + ' of files that exist only in the selected “mostly duplicate” folders will go to the Recycle Bin with them.' }) : null, list],
+    [{ label: 'Cancel' }, { label: 'Confirm: move to Recycle Bin', cls: 'danger-solid', action: () => doRecycle(sel) }]);
+}
+// The list the user confirmed is the list that is removed: it is passed on from the dialog.
+async function doRecycle(sel) {
+  const payload = { groups: sel.map(s => ({ id: s.group.Id, delete: s.members.map(m => m.Path) })) };
+  const progress = h('p', { class: 'muted small path' });
+  openModal('Removing duplicates…', [h('p', { text: 'Each item and the copy that stays are hashed again and checked to be separate items on disk, then the item goes to the Recycle Bin. Large folders can take a while.' }), h('div', { class: 'bar indeterminate' }, h('div')), progress], []);
+  try {
+    // The server removes step by step; the page asks how far it is.
+    let st = await api('/api/dedupe', 'POST', payload);
+    while (st && st.Phase === 'running') {
+      progress.textContent = 'Done ' + num(st.Done) + ' of ' + num(st.Total) + ' · ' + plural(st.Hashed, 'file') + ' hashed again' + (st.Current ? ' · ' + st.Current : '');
+      await new Promise(res => setTimeout(res, 500));
+      st = await api('/api/dedupe-status');
+    }
+    const r = st && st.Result;
+    if (!r) throw new Error('Removing stopped without a result. See the log file.');
+    const empties = r.EmptyAfter || [];
+    const ticks = empties.map(p => h('input', { type: 'checkbox', checked: true, 'data-path': p }));
+    const emptyBox = empties.length ? h('div', { class: 'amber-box' },
+      h('strong', { text: '📭 ' + plural(empties.length, 'folder') + ' left empty by this removal' }),
+      h('div', { class: 'muted small', text: 'Nothing is left in them (apart from junk files such as Thumbs.db). Untick any you want to keep.' }),
+      h('div', { class: 'modal-list', style: 'margin-top:6px' }, ...empties.map((p, i) => h('label', { class: 'path', style: 'display:flex;gap:6px' }, ticks[i], h('span', { text: p }))))) : null;
+    const removeEmpty = async () => {
+      const paths = ticks.filter(t => t.checked).map(t => t.dataset.path);
+      if (!paths.length) return startScan(state.ScanRoots);
+      try {
+        const e = await api('/api/remove-empty', 'POST', { paths });
+        openModal('Empty folders', [h('p', { text: e.Removed + ' moved to the Recycle Bin, ' + e.LeftAlone + ' left alone.' }), h('div', { class: 'modal-list' }, ...e.Lines.map(l => h('div', { text: l })))],
+          [{ label: 'Scan again', cls: 'primary', action: () => startScan(state.ScanRoots) }]);
+      } catch (err) { notify(err.message, 'error'); }
+    };
+    openModal('Done', [h('p', { text: r.Recycled + ' moved to the Recycle Bin, ' + (r.Parked ? r.Parked + ' moved to _to_delete on their own drive, ' : '') + r.LeftAlone + ' left alone.' + (empties.length ? '' : ' The folders are scanned again so the lists are up to date.') }),
+      r.Halted ? h('div', { class: 'warn-box', text: '⛔ Stopped: ' + r.Halted }) : null,
+      emptyBox,
+      h('p', { class: 'muted small', text: [r.ReportPath && 'Report: ' + r.ReportPath, r.CsvPath && 'Decisions CSV: ' + r.CsvPath].filter(Boolean).join(' · ') }),
+      h('div', { class: 'modal-list' }, ...r.Lines.map(l => h('div', { text: l })))],
+      empties.length
+        ? [{ label: 'Keep them and scan again', action: () => startScan(state.ScanRoots) }, { label: 'Move ticked empty folders to Recycle Bin', cls: 'danger-solid', action: removeEmpty }]
+        : [{ label: 'Scan again', cls: 'primary', action: () => startScan(state.ScanRoots) }]);
+  } catch (e) { closeModal(); notify(e.message, 'error'); }
+}
+
+/* ---------- plan updates ---------- */
+function planFromState() {
+  return {
+    categories: state.Categories.map(c => ({ name: c.Name, destination: c.Destination || '', skip: !!c.Skipped })),
+    overrides: state.Items.filter(i => i.Overridden).map(i => ({ id: i.Id, category: i.Category })),
+    skips: state.Items.filter(i => i.UserSkipped).map(i => i.Id),
+    roles: (state.Roots || []).filter(r => r.Overridden).map(r => ({ path: r.Path, role: r.Role }))
+  };
+}
+async function updatePlan(mutate) {
+  const p = planFromState(); mutate(p);
+  try { state = await api('/api/update', 'POST', p); } catch (e) { notify(e.message, 'error'); }
+  renderNav(); renderView();
+}
+function setCategory(item, cat) { return updatePlan(p => { p.overrides = p.overrides.filter(o => o.id !== item.Id); p.overrides.push({ id: item.Id, category: cat }); }); }
+async function setDestination(name, path) { await updatePlan(p => { p.categories.find(c => c.name === name).destination = path; }); }
+function statusText(i) {
+  switch (i.Status) {
+    case 'move': return '→ ' + i.Target;
+    case 'sorted': return 'Already in place';
+    case 'nodest': return 'Choose a destination above';
+    case 'blocked': return '⛔ ' + i.Reason;
+    case 'stay': return '📌 Stays: ' + (i.Reason === 'This scan was for duplicates only' ? 'this scan was for duplicates only' : 'you chose not to move it');
+    case 'ask': return '❓ Unclear — choose a category';
+    default: return i.Reason;
+  }
+}
+function detectedCell(i) {
+  return h('td', { class: 'detected' }, h('b', { text: ICON[i.AutoCategory] + ' ' + i.AutoCategory + ' · ' + i.Score + (i.Sure ? '' : ' (unclear)') }),
+    h('div', { class: 'reasons', text: i.Reasons.join('; ') }));
+}
+function choiceButtons(i) {
+  return h('div', null, ...i.Choices.map(c => h('button', { type: 'button', class: 'choice', title: c.Reasons.join('; '), text: ICON[c.Name] + ' ' + c.Name + (c.Score ? ' · ' + c.Score : ''), onclick: () => setCategory(i, c.Name) })),
+    h('button', { type: 'button', class: 'choice', text: '⏸ Leave it where it is', onclick: () => updatePlan(p => { p.skips.push(i.Id); }) }));
+}
+
+/* ---------- needs your choice ---------- */
+function renderAsk() {
+  const host = $('content'); host.replaceChildren();
+  const items = state.Items.filter(i => i.Status === 'ask');
+  host.append(h('div', { class: 'view-head' }, h('h2', { text: '❓ Needs your choice' }),
+    h('p', { class: 'muted', text: 'The score for these folders is unclear, so the organizer does not guess. Pick a category (the score and reasons are shown) or leave the folder where it is. Each folder moves as one unit.' })));
+  if (!items.length) { host.append(h('div', { class: 'empty', text: 'All folders are decided. ✔' })); return; }
+  const pages = { sizes: true, noun: 'folders', label: 'Pages of folders to decide' };
+  const top = pager('ask', items.length, pageSize, renderAsk, pages);
+  if (top) host.append(top);
+  const tbody = h('tbody');
+  for (const i of pageSlice('ask', items, pageSize)) {
+    const row = h('tr');
+    // A disk image (.iso, .img) is a file that is asked too: no folder listing for it.
+    row.append(h('td', { class: 'name-cell' }, i.IsDirectory ? expander(row, () => treeNode(i.Path), 4) : h('span', { class: 'twisty-space' }), h('span', { text: (i.IsDirectory ? '📁 ' : '') + i.Name }), h('div', { class: 'path', text: i.Location }), i.GroupNote ? h('div', { class: 'muted small', text: i.GroupNote }) : null),
+      h('td', { class: 'num', text: bytes(i.Size) + ' · ' + plural(i.FileCount, 'file') }), detectedCell(i), h('td', null, choiceButtons(i)));
+    tbody.append(row);
+  }
+  host.append(h('div', { class: 'table-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', { text: 'Folder' }), h('th', { class: 'num', text: 'Size' }), h('th', { text: 'Best guess and reasons' }), h('th', { text: 'Your choice' }))), tbody)));
+  if (top) host.append(pager('ask', items.length, pageSize, renderAsk, Object.assign({ bottom: true }, pages)));
+}
+
+/* ---------- category view ---------- */
+function renderCategory(name) {
+  const host = $('content'); host.replaceChildren();
+  const c = state.Categories.find(x => x.Name === name); const items = state.Items.filter(i => i.Category === name);
+  const head = h('div', { class: 'view-head' }, h('h2', { text: ICON[name] + ' ' + name }));
+  const info = h('p', { class: 'muted' }, plural(c.ItemCount, 'item') + ' · ' + bytes(c.TotalSize) + ' · every folder moves as one unit');
+  if (c.DupCount) info.append(' · ', h('button', { type: 'button', class: 'link', text: extraCopies(c.DupCount) + ' in this category', onclick: () => { dupFilter = name; listPages.set('dups', 0); view = 'dups'; renderNav(); renderView(); } }));
+  head.append(info); host.append(head);
+
+  const dest = h('div', { class: 'dest' }, h('div', { class: 'row' }, h('strong', { text: 'Move ' + name + ' to' }),
+    h('div', { class: 'chosen', text: c.Destination || 'No folder chosen — items stay where they are' }),
+    h('button', { type: 'button', text: '📁 Browse…', onclick: () => openBrowser({ kind: 'dest', name }, c.Destination || state.Desktop) }),
+    c.Destination ? h('button', { type: 'button', text: 'Clear', onclick: () => setDestination(name, '') }) : null),
+    h('label', { class: 'row', style: 'font-weight:500;margin-top:8px' }, h('input', { type: 'checkbox', checked: c.Skipped, onchange: e => updatePlan(p => { p.categories.find(x => x.name === name).skip = e.target.checked; }) }), 'Leave this category where it is'));
+  if (c.DestinationDrive) dest.append(h('div', { class: 'muted small', style: 'margin-top:6px', text: 'Drive ' + c.DestinationDrive + ' · ' + (c.Free === null ? 'free space unknown' : bytes(c.Free) + ' free') + (c.Required ? ' · ' + bytes(c.Required) + ' comes from other drives' : '') }));
+  if (c.Missing > 0) dest.append(h('div', { class: 'warn-box', text: 'This drive looks too full: about ' + bytes(c.Missing) + ' short (incl. a safety margin). Moving will pause there and ask you, instead of skipping.' }));
+  if (c.Error) dest.append(h('div', { class: 'warn-box', text: 'Free space could not be checked: ' + c.Error }));
+  host.append(dest);
+
+  if (!items.length) { host.append(h('div', { class: 'empty', text: 'Nothing in this category.' })); return; }
+  const pg = 'cat:' + name, redraw = () => renderCategory(name), pages = { sizes: true, noun: 'items', label: 'Pages of ' + name };
+  const top = pager(pg, items.length, pageSize, redraw, pages);
+  if (top) host.append(top);
+  const tbody = h('tbody');
+  for (const i of pageSlice(pg, items, pageSize)) {
+    const row = h('tr');
+    const cb = h('input', { type: 'checkbox', checked: !i.UserSkipped && !['blocked', 'stay'].includes(i.Status), disabled: ['blocked', 'stay'].includes(i.Status), 'aria-label': 'Include ' + i.Name,
+      onchange: e => updatePlan(p => { p.skips = p.skips.filter(x => x !== i.Id); if (!e.target.checked) p.skips.push(i.Id); }) });
+    const nameCell = h('td', { class: 'name-cell' });
+    if (i.IsDirectory) nameCell.append(expander(row, () => treeNode(i.Path), 7), h('span', { text: '📁 ' + i.Name }), h('span', { class: 'muted small', text: '  ' + plural(i.FileCount, 'file') }));
+    else nameCell.append(h('span', { class: 'twisty-space' }), h('span', { text: i.Name }));
+    if (i.GroupNote) nameCell.append(h('div', { class: 'muted small', text: i.GroupNote }));
+    const select = h('select', { 'aria-label': 'Category for ' + i.Name, onchange: e => { setCategory(i, e.target.value); notify(i.Name + ' moved to ' + e.target.value + '.'); } },
+      ...CATS.map(x => h('option', { value: x, text: ICON[x] + ' ' + x })));
+    select.value = i.Category;
+    const status = h('td', { class: 'status-' + i.Status + ' small' }, statusText(i));
+    if (i.Status === 'ask') status.append(choiceButtons(i));
+    if (i.Status === 'stay' && i.Reason !== 'This scan was for duplicates only') status.append(h('div', { class: 'muted small', text: i.Reason }));
+    row.append(h('td', { class: 'check-cell' }, cb), nameCell, h('td', { class: 'path', text: i.Location }), h('td', { class: 'num', text: bytes(i.Size) }), detectedCell(i), h('td', null, select), status);
+    tbody.append(row);
+  }
+  host.append(h('div', { class: 'table-wrap' }, h('table', null,
+    h('thead', null, h('tr', null, h('th', { class: 'check-cell', text: 'Move' }), h('th', { text: 'Name' }), h('th', { text: 'Location' }), h('th', { class: 'num', text: 'Size' }), h('th', { text: 'Detected (score · reasons)' }), h('th', { text: 'Category' }), h('th', { text: 'What happens' }))), tbody)));
+  if (top) host.append(pager(pg, items.length, pageSize, redraw, Object.assign({ bottom: true }, pages)));
+}
+
+/* ---------- not touched ---------- */
+function renderSkipped() {
+  const host = $('content'); host.replaceChildren();
+  host.append(h('div', { class: 'view-head' }, h('h2', { text: '⏭️ Not touched' }), h('p', { class: 'muted', text: 'These items are never moved, for the reason shown: protected Windows folders, running programs, installed apps, files in use, links.' })));
+  const rows = state.Skipped.map(s => ({ Name: s.Name, Path: s.Path, Reason: s.Reason })).concat(state.Items.filter(i => i.Status === 'blocked' || i.Status === 'stay').map(i => ({ Name: i.Name, Path: i.Path, Reason: (i.Status === 'stay' ? '📌 ' : '') + i.Reason })));
+  if (!rows.length) { host.append(h('div', { class: 'empty', text: 'Nothing was left out.' })); return; }
+  const pages = { sizes: true, noun: 'items', label: 'Pages of items not touched' };
+  const top = pager('skipped', rows.length, pageSize, renderSkipped, pages);
+  if (top) host.append(top);
+  host.append(h('div', { class: 'table-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', { text: 'Name' }), h('th', { text: 'Location' }), h('th', { text: 'Why' }))),
+    h('tbody', null, ...pageSlice('skipped', rows, pageSize).map(r => h('tr', null, h('td', { class: 'name-cell', text: r.Name }), h('td', { class: 'path', text: r.Path }), h('td', { class: 'small', text: r.Reason })))))));
+  if (top) host.append(pager('skipped', rows.length, pageSize, renderSkipped, Object.assign({ bottom: true }, pages)));
+}
+
+/* ---------- names starting with a dot ---------- */
+function renderDots() {
+  const host = $('content'); host.replaceChildren();
+  const s = state.DotSummary || { Total: 0, Folders: 0, Files: 0, Shown: 0 };
+  host.append(h('div', { class: 'view-head' }, h('h2', { text: '• Names starting with a dot' }),
+    h('p', { class: 'muted', text: 'Folders and files such as .git, .idea, .vscode or .gitignore hold settings and data of tools and programs. They are skipped on every drive: never scanned, compared, moved or removed. A folder that holds one is never removed as a duplicate, because it was not fully compared. ' + plural(s.Folders, 'folder') + ', ' + plural(s.Files, 'file') + '.' })));
+  const items = state.DotItems || [];
+  if (!items.length) { host.append(h('div', { class: 'empty', text: 'None found.' })); return; }
+  if (s.Total > items.length) host.append(h('div', { class: 'amber-box', text: 'Showing the first ' + num(items.length) + ' of ' + num(s.Total) + ' (folders first). The scan report lists more.' }));
+  const pages = { sizes: true, noun: 'names', label: 'Pages of names starting with a dot' };
+  const top = pager('dots', items.length, pageSize, renderDots, pages);
+  if (top) host.append(top);
+  const tbody = h('tbody');
+  for (const d of pageSlice('dots', items, pageSize)) {
+    const row = h('tr');
+    const nameCell = h('td', { class: 'name-cell' });
+    if (d.IsFolder) nameCell.append(expander(row, () => treeNode(d.Path), 4), h('span', { text: '📁 ' + d.Name }));
+    else nameCell.append(h('span', { class: 'twisty-space' }), h('span', { text: '📄 ' + d.Name }));
+    row.append(nameCell, h('td', { class: 'path', text: d.Location }), h('td', { class: 'nowrap', text: d.IsFolder ? 'folder' : 'file' }), h('td', { class: 'num', text: d.Size === null || d.Size === undefined ? '' : bytes(d.Size) }));
+    tbody.append(row);
+  }
+  host.append(h('div', { class: 'table-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', { text: 'Name' }), h('th', { text: 'Location' }), h('th', { text: 'Type' }), h('th', { class: 'num', text: 'Size' }))), tbody)));
+  if (top) host.append(pager('dots', items.length, pageSize, renderDots, Object.assign({ bottom: true }, pages)));
+}
+
+/* ---------- review & move ---------- */
+function ensureApplyPolling() { if (!applyTimer) applyTimer = setInterval(pollApply, 700); }
+async function pollApply() {
+  let a; try { a = await api('/api/apply-status'); } catch (_) { return; }
+  if (a && ['moving','paused'].includes(a.Phase)) { state.Apply = a; if (view === 'organize') renderOrganize(); return; }
+  clearInterval(applyTimer); applyTimer = null;
+  try { state = await api('/api/state'); } catch (_) {}
+  view = 'organize'; renderNav(); renderView();
+}
+// What a move to another drive is doing (Step-CopyMove): it copies and checks every file before the original goes.
+const COPY_STAGE = { list: 'Listing its files', space: 'Checking the free space', copy: 'Copying, then reading each copy back to check it', recheck: 'Checking that the original did not change',
+  place: 'Putting the checked copy in place', remove: 'Sending the original to the Recycle Bin' };
+function renderApplyProgress(host, a) {
+  host.append(h('h3', { text: a.Phase === 'paused' ? '⏸ Moving is paused' : 'Moving… ' + num(a.Done) + ' of ' + num(a.Total) }),
+    h('div', { class: 'bar' }, h('div', { style: 'width:' + (a.Total ? (a.Done * 100 / a.Total).toFixed(1) : 0) + '%' })),
+    h('div', { class: 'path', text: a.Current }),
+    h('p', { class: 'muted small', text: a.Moved + ' moved · ' + (a.Copied ? a.Copied + ' copied, the original kept · ' : '') + a.LeftAlone + ' left alone' }));
+  if (a.Copy) {
+    const c = a.Copy, both = 2 * c.Bytes;
+    const where = c.Stage === 'list' ? ' · ' + plural(c.Files, 'file') + ' so far'
+      : ' · file ' + num(Math.min(c.FileIndex + 1, c.Files)) + ' of ' + num(c.Files) + ' · ' + bytes(c.Copied) + ' of ' + bytes(c.Bytes) + ' copied, ' + bytes(c.Checked) + ' checked';
+    host.append(h('div', { id: 'copyProgress', style: 'margin:8px 0' }, h('div', { class: 'small', text: 'To another drive: ' + (COPY_STAGE[c.Stage] || c.Stage) + where }),
+      h('div', { class: 'bar' }, h('div', { style: 'width:' + (both ? ((c.Copied + c.Checked) * 100 / both).toFixed(1) : 0) + '%' })),
+      c.Path ? h('div', { class: 'path small', text: c.Path }) : null));
+  }
+  if (a.Phase === 'moving') {
+    host.append(h('div', { class: 'big-actions' },
+      h('button', { type: 'button', text: '⏹ Stop moving (rest stays)', onclick: () => applyControl('/api/apply-stop') }),
+      h('button', { type: 'button', text: '⏸ Pause', onclick: () => applyControl('/api/apply-pause') })));
+    return;
+  }
+  if (a.Phase === 'paused' && a.Pause && a.Pause.ByUser) {
+    host.append(h('div', { class: 'amber-box', text: 'You paused moving. Nothing is half done: the original of the item in progress has not been touched, and a file that was being copied starts again when you resume.' }),
+      h('div', { class: 'big-actions' },
+        h('button', { type: 'button', text: '⏹ Stop moving (rest stays)', onclick: () => resumeApply('stop') }),
+        h('button', { type: 'button', text: '⏭ Skip this item', onclick: () => resumeApply('skip') }),
+        h('button', { type: 'button', class: 'primary', text: '▶ Resume', onclick: () => resumeApply('retry') })));
+  } else if (a.Phase === 'paused' && a.Pause) {
+    const p = a.Pause;
+    host.append(h('div', { class: 'warn-box' }, h('strong', { text: 'Drive ' + p.Drive + ' is too full. ' }),
+      '“' + p.Name + '” needs ' + bytes(p.Needed) + ' (including a ' + 'safety margin) but only ' + bytes(p.Free) + ' is free — ' + bytes(p.Missing) + ' short. Free up space on ' + p.Drive + ' and press Retry, or decide what to do with this item.'),
+      h('div', { class: 'big-actions' },
+        h('button', { type: 'button', text: '⏹ Stop moving (rest stays)', onclick: () => resumeApply('stop') }),
+        h('button', { type: 'button', text: '⏭ Skip this item', onclick: () => resumeApply('skip') }),
+        h('button', { type: 'button', class: 'primary', text: '↻ Retry', onclick: () => resumeApply('retry') })));
+  }
+}
+async function resumeApply(action) { try { state.Apply = await api('/api/apply-resume', 'POST', { action }); renderOrganize(); ensureApplyPolling(); } catch (e) { notify(e.message, 'error'); } }
+async function applyControl(route) { try { state.Apply = await api(route, 'POST', {}); renderOrganize(); ensureApplyPolling(); } catch (e) { notify(e.message, 'error'); } }
+// A move to another drive that a crash or a closed window cut off: what is where, at the end of Review & move.
+function moveNote(host) { if (state.MoveNote) host.append(h('div', { id: 'moveNote', class: 'amber-box', style: 'margin-top:18px', text: '⚠ ' + state.MoveNote })); }
+function renderOrganize() {
+  const host = $('content'); host.replaceChildren();
+  host.append(h('div', { class: 'view-head' }, h('h2', null, '➡️ Review & move ', state.Finished ? null : h('span', { class: 'dry', text: 'DRY RUN · nothing changed yet' })),
+    h('p', { class: 'muted', text: 'Top-level items move into the folder chosen for their category. Every folder moves as one unit. Categories without a destination stay where they are. A move to another drive copies and checks every file before the original goes to the Recycle Bin. If a destination drive runs too full, moving pauses and asks you.' }),
+    h('p', { id: 'jobsNoteOrganize', class: 'muted small jobs-note', text: jobsNote('organize') })));
+  if (state.Apply && ['moving','paused'].includes(state.Apply.Phase)) {
+    renderApplyProgress(host, state.Apply);
+    // Under the progress: the list the move goes by, which cannot change until it ends.
+    const keepHost = h('div', { id: 'keepOrganize', class: 'keep-block' });
+    renderKeepBlock(keepHost, 'organize');
+    host.append(keepHost);
+    return;
+  }
+  if (state.Finished) {
+    host.append(h('div', { class: 'ok-box', text: 'Moving finished.' }),
+      h('p', { class: 'muted small', text: [state.ReportPath && 'Report: ' + state.ReportPath, state.CsvPath && 'Decisions CSV: ' + state.CsvPath, 'Log: ' + state.LogPath].filter(Boolean).join(' · ') }),
+      h('div', { class: 'modal-list', style: 'margin:10px 0' }, ...state.Report.map(l => h('div', { text: l }))),
+      h('button', { type: 'button', class: 'primary', text: '↻ Scan again', onclick: () => startScan(state.ScanRoots) }));
+    moveNote(host);
+    return;
+  }
+  if (state.AskCount) host.append(h('div', { class: 'amber-box' }, '❓ ' + plural(state.AskCount, 'folder') + ' still need your choice before moving. ', h('button', { type: 'button', class: 'link', text: 'Decide now', onclick: () => { view = 'ask'; renderNav(); renderView(); } })));
+  const tbody = h('tbody');
+  for (const c of state.Categories.filter(x => x.ItemCount > 0)) {
+    const where = c.Skipped ? 'Stays where it is' : (c.Destination || 'No destination yet: stays where it is');
+    tbody.append(h('tr', null, h('td', null, h('button', { type: 'button', class: 'link', text: ICON[c.Name] + ' ' + c.Name, onclick: () => { view = 'cat:' + c.Name; renderNav(); renderView(); } })),
+      h('td', { class: 'num', text: num(c.ItemCount) }), h('td', { class: 'num', text: num(c.MoveCount) }), h('td', { class: c.Destination && !c.Skipped ? 'path' : 'muted', text: where })));
+  }
+  host.append(h('div', { class: 'table-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', { text: 'Category' }), h('th', { class: 'num', text: 'Items' }), h('th', { class: 'num', text: 'Will move' }), h('th', { text: 'Destination' }))), tbody)));
+  if (state.Space.length) host.append(h('div', { class: 'space-grid' }, ...state.Space.map(d => h('div', { class: 'space-card' + (d.Missing > 0 || d.Error ? ' bad' : '') },
+    h('strong', { text: 'Drive ' + d.Drive }), h('div', { class: 'small', text: d.Error ? d.Error : bytes(d.Free) + ' free · ' + bytes(d.Required) + ' incoming' + (d.Missing > 0 ? ' · about ' + bytes(d.Missing) + ' short: moving will pause there' : '') })))));
+  const reason = state.AskCount ? 'Answer the open questions first.' : (!state.MoveCount ? 'Choose a destination for at least one category.' : '');
+  host.append(h('div', { class: 'big-actions' }, reason ? h('span', { class: 'muted', text: reason }) : null,
+    h('button', { type: 'button', class: 'primary', disabled: !state.CanConfirm, text: 'Final summary of ' + plural(state.MoveCount, 'move') + '…', onclick: review })));
+  renderRootRoles(host);
+  const keepHost = h('div', { id: 'keepOrganize', class: 'keep-block' });
+  renderKeepBlock(keepHost, 'organize');
+  host.append(keepHost);
+  moveNote(host);
+}
+// The chosen folders, under everything else on Review & move: how each moves (as one group, or item by item), why,
+// and a switch where the guess can be changed. Drives and your user folders are always sorted item by item.
+function renderRootRoles(host) {
+  const roots = state.Roots || [];
+  if (!roots.length) return;
+  const flip = r => updatePlan(p => { p.roles = p.roles.filter(x => x.path !== r.Path); p.roles.push({ path: r.Path, role: r.Role === 'group' ? 'container' : 'group' }); });
+  const tbody = h('tbody');
+  for (const r of roots) {
+    const why = [r.Reason];
+    if (r.ProfileSet) why.push('Profile folders side by side here move together, after you choose where: ' + r.ProfileSet.join(', '));
+    if (r.Role === 'group' && r.GroupBlocked) why.push('⛔ It stays where it is: ' + r.GroupBlocked);
+    const how = (r.Role === 'group' ? '📦 Moved as one group' : '🗂️ Sorted item by item') + (r.Overridden ? ' (your choice)' : '');
+    tbody.append(h('tr', null, h('td', { class: 'path', text: r.Path }), h('td', { class: 'nowrap', text: how }), h('td', { class: 'small', text: why.join(' · ') }),
+      h('td', null, r.CanSwitch ? h('button', { type: 'button', text: r.Role === 'group' ? 'Sort item by item' : 'Move as one group', 'aria-label': (r.Role === 'group' ? 'Sort item by item: ' : 'Move as one group: ') + r.Path, onclick: () => flip(r) })
+        : h('span', { class: 'muted small', text: r.Fixed || '' }))));
+  }
+  host.append(h('div', { id: 'rootRoles', style: 'margin-top:22px' }, h('h3', { text: 'Chosen folders: moved as one group, or sorted item by item' }),
+    h('p', { class: 'muted small', text: 'A group is a chosen folder whose contents belong together, such as a backup, a copy of a flash drive or an old profile. It moves whole, and you choose where under Needs your choice. The items of the other chosen folders (drives, your user folders, Downloads, libraries, folders of games) are sorted one by one. Switch a folder if the guess is wrong.' }),
+    h('div', { class: 'table-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', { text: 'Chosen folder' }), h('th', { text: 'How it moves' }), h('th', { text: 'Why' }), h('th', { text: 'Switch' }))), tbody))));
+}
+async function review() {
+  try {
+    const r = await api('/api/review', 'POST', {});
+    openModal('Final summary: move ' + plural(r.Moves.length, 'item') + '?', [
+      h('p', { text: 'Nothing has moved yet. ' + plural(r.Staying, 'other item') + ' stay where they are. Folders move as one unit. A log and a CSV of every decision are saved in the Reports folder.' }),
+      r.SpaceProblem ? h('div', { class: 'amber-box', text: '⚠ A destination drive looks too full. Moving will pause there and ask you, instead of skipping.' }) : null,
+      r.OtherDrive ? h('p', { id: 'otherDriveNote', class: 'small', text: (r.OtherDrive === 1 ? '1 item goes' : num(r.OtherDrive) + ' items go') + ' to another drive: every file is copied and the copy is read back and checked (size and SHA-256) before the original goes to the Recycle Bin. That takes longer than a move on the same drive; you can pause or stop at any time, and nothing is left half done.' }) : null,
+      h('div', { class: 'modal-list' }, ...r.Moves.map(m => h('div', { class: 'path', text: (m.IsDirectory ? '📁 ' : '') + m.From + '  →  ' + m.To + '  (' + bytes(m.Size) + ')' + (m.OtherDrive ? '  · another drive' : '') })))],
+      [{ label: 'Back' }, { label: 'Confirm: move now', cls: 'primary', action: apply }]);
+  } catch (e) { notify(e.message, 'error'); }
+}
+async function apply() {
+  try { state.Apply = await api('/api/apply', 'POST', {}); view = 'organize'; renderOrganize(); ensureApplyPolling(); }
+  catch (e) { notify(e.message, 'error'); }
+}
+
+/* ---------- modal and folder browser (multi-select) ---------- */
+function openModal(title, body, buttons) {
+  $('modalBox').replaceChildren(h('h2', { text: title }), ...body.filter(Boolean),
+    buttons.length ? h('div', { class: 'modal-actions' }, ...buttons.map(b => h('button', { type: 'button', class: b.cls || '', text: b.label, onclick: async () => { closeModal(); if (b.action) await b.action(); } }))) : null);
+  $('modal').hidden = false;
+}
+function closeModal() { $('modal').hidden = true; }
+function openBrowser(target, start) {
+  browserTarget = target; browserSel.clear();
+  const keep = target.kind === 'keep', multi = target.kind === 'scan' || keep;
+  // Start from the list already on the setup screen, so it can be changed rather than rebuilt.
+  if (target.kind === 'scan') for (const p of (scanPaths || [])) browserSel.set(p.toLowerCase(), p);
+  if (keep) { browserBase = [...(state.KeepInPlace || [])]; for (const p of browserBase) browserSel.set(p.toLowerCase(), p); }
+  $('browserTitle').textContent = keep ? 'Choose folders not to move' : multi ? 'Choose folders or drives to scan' : 'Choose where ' + target.name + ' should go';
+  $('browserHint').textContent = keep ? 'Tick the folders and drives whose contents stay where they are; they are still searched for duplicates. Any drive can be ticked, the Windows drive too. Then press “OK”. What is on the list now is ticked already. Click a name to open it.' : multi ? 'Tick the folders and drives to scan (they stay ticked while you browse), then press “OK”. What you chose last time is ticked already. Click a name to open it.' : 'Open the folder you want, then press “Choose this folder”.';
+  $('addSelected').hidden = !multi; $('selCount').hidden = !multi; $('clearSelected').hidden = !multi; $('selPanel').hidden = !multi;
+  $('chooseCurrent').textContent = multi ? 'Tick the open folder' : 'Choose this folder';
+  $('chooseCurrent').className = multi ? '' : 'primary';
+  $('browserError').hidden = true; $('folderModal').hidden = false; loadBrowser(start || state.Desktop);
+}
+async function loadBrowser(path) {
+  try { browserState = await api('/api/browse', 'POST', { path: path || '' }); renderBrowser(); }
+  catch (e) { $('browserError').textContent = e.message; $('browserError').hidden = false; }
+}
+function pickBox(path, label, selectable, open) {
+  const multi = browserTarget.kind === 'scan' || browserTarget.kind === 'keep';
+  const box = h('div', { class: 'pick' + (browserSel.has(path.toLowerCase()) ? ' sel' : '') });
+  if (multi) box.append(h('input', { type: 'checkbox', checked: browserSel.has(path.toLowerCase()), disabled: !selectable, title: selectable ? 'Select' : 'This cannot be scanned as a whole',
+    onchange: e => { if (e.target.checked) browserSel.set(path.toLowerCase(), path); else browserSel.delete(path.toLowerCase()); box.classList.toggle('sel', e.target.checked); updateSelCount(); } }));
+  box.append(h('button', { type: 'button', text: label, onclick: open }));
+  return box;
+}
+function updateSelCount() {
+  $('selCount').textContent = browserSel.size ? browserSel.size + ' selected' : 'Nothing selected';
+  $('clearSelected').disabled = !browserSel.size;
+  $('addSelected').disabled = false;
+  $('addSelected').textContent = 'OK' + (browserSel.size ? ' (' + browserSel.size + ')' : '');
+  const chips = [...browserSel.values()].map(p => h('div', { class: 'chip' }, h('span', { text: (/^[A-Za-z]:\\$/.test(p) ? '💽 ' : '📁 ') + p }),
+    h('button', { type: 'button', class: 'chip-x', title: 'Take out of the list', text: '×', onclick: () => { browserSel.delete(p.toLowerCase()); renderBrowser(); } })));
+  $('selChips').replaceChildren(...(chips.length ? chips : [h('span', { class: 'muted small', text: 'Nothing ticked: pressing OK leaves the list empty.' })]));
+}
+function renderBrowser() {
+  $('browserPath').textContent = browserState.CurrentPath;
+  $('browseUp').disabled = !browserState.Parent;
+  $('chooseCurrent').disabled = !browserState.CanChoose;
+  $('driveList').replaceChildren(...browserState.Drives.map(d => pickBox(d.Root, '💽 ' + d.Root + (d.Label ? ' ' + d.Label : '') + (d.Free === null ? '' : ' · ' + bytes(d.Free) + ' free') + (d.HoldsWindows ? ' · holds Windows' : d.BootFiles ? ' · boot or recovery partition' : ''), browserTarget.kind === 'keep' || d.CanScan, () => loadBrowser(d.Root))));
+  $('folderList').replaceChildren(...browserState.Folders.map(f => pickBox(f.Path, '📁 ' + f.Name, true, () => loadBrowser(f.Path))));
+  if (!browserState.Folders.length) $('folderList').append(h('div', { class: 'muted small', text: 'No subfolders here.' }));
+  if (browserState.ListingError) { $('browserError').textContent = browserState.ListingError; $('browserError').hidden = false; } else $('browserError').hidden = true;
+  updateSelCount();
+}
+async function addScanPaths(paths) {
+  const r = await api('/api/validate', 'POST', { purpose: 'scan', paths });
+  const bad = r.Results.filter(x => x.Error);
+  for (const x of r.Results.filter(x => x.Path)) {
+    if (x.HoldsWindows) windowsRoots.add(x.Path.toLowerCase());
+    if (x.BootPartition) bootParts.add(x.Path.toLowerCase()); else if (x.BootFiles) bootRoots.add(x.Path.toLowerCase());
+    if (!scanPaths.some(p => p.toLowerCase() === x.Path.toLowerCase())) scanPaths.push(x.Path);
+  }
+  renderSetup();
+  return bad;
+}
+// Keep mode: the ticked set becomes the list of folders not to move. Only what was not on it yet is checked.
+async function addKeepPaths() {
+  const ticked = [...browserSel.values()];
+  const known = new Set(browserBase.map(p => p.toLowerCase()));
+  const fresh = ticked.filter(p => !known.has(p.toLowerCase()));
+  const r = fresh.length ? await api('/api/validate', 'POST', { purpose: 'keep', paths: fresh }) : { Results: [] };
+  const bad = r.Results.filter(x => x.Error);
+  if (bad.length) { $('browserError').textContent = bad.map(b => b.Input + ': ' + b.Error).join(' · '); $('browserError').hidden = false; for (const b of bad) browserSel.delete(String(b.Input).toLowerCase()); renderBrowser(); return; }
+  const resolved = new Map(r.Results.filter(x => x.Path).map(x => [String(x.Input).toLowerCase(), x.Path]));
+  const folders = ticked.map(p => known.has(p.toLowerCase()) ? p : resolved.get(p.toLowerCase())).filter(Boolean);
+  if (await saveKeep(folders, browserBase)) $('folderModal').hidden = true;
+}
+async function addSelected() {
+  if (browserTarget.kind === 'keep') { try { await addKeepPaths(); } catch (e) { $('browserError').textContent = e.message; $('browserError').hidden = false; } return; }
+  try {
+    // The ticked set is the whole list: anything unticked here is taken out.
+    scanPaths = [];
+    const bad = browserSel.size ? await addScanPaths([...browserSel.values()]) : (renderSetup(), []);
+    if (bad.length) { $('browserError').textContent = bad.map(b => b.Input + ': ' + b.Error).join(' · '); $('browserError').hidden = false; for (const b of bad) browserSel.delete(String(b.Input).toLowerCase()); renderBrowser(); return; }
+    $('folderModal').hidden = true;
+  } catch (e) { $('browserError').textContent = e.message; $('browserError').hidden = false; }
+}
+async function chooseCurrent() {
+  if (!browserState || !browserState.CanChoose) return;
+  const path = browserState.CurrentPath;
+  try {
+    if (browserTarget.kind === 'scan' || browserTarget.kind === 'keep') {
+      const r = await api('/api/validate', 'POST', { purpose: browserTarget.kind, paths: [path] });
+      if (r.Results[0].Error) throw new Error(r.Results[0].Error);
+      browserSel.set(r.Results[0].Path.toLowerCase(), r.Results[0].Path);
+      renderBrowser();
+    } else {
+      const r = await api('/api/validate', 'POST', { purpose: 'destination', paths: [path] });
+      if (r.Results[0].Error) throw new Error(r.Results[0].Error);
+      $('folderModal').hidden = true; await setDestination(browserTarget.name, r.Results[0].Path);
+    }
+  } catch (e) { $('browserError').textContent = e.message; $('browserError').hidden = false; }
+}
+
+/* ---------- wiring ---------- */
+$('browseScan').addEventListener('click', () => openBrowser({ kind: 'scan' }, state.Desktop));
+$('startScan').addEventListener('click', () => startScan(scanPaths));
+$('dupOnly').addEventListener('change', e => { dupOnly = e.target.checked; });
+/* ---------- column sorting, like File Explorer ---------- */
+// Click a header to sort by it, click again to reverse. Size and Modified start with the biggest / newest.
+const DESC_FIRST = ['size', 'modified'];
+const dupSort = { key: null, desc: false };
+function sortHeader(label, key, st, onChange, cls) {
+  const active = st.key === key;
+  return h('th', { class: ((cls || '') + ' sortable' + (active ? ' sorted' : '')).trim(), title: 'Sort by ' + label.toLowerCase() + (active ? ' (click to reverse)' : ''),
+    onclick: () => { if (st.key === key) st.desc = !st.desc; else { st.key = key; st.desc = DESC_FIRST.includes(key); } onChange(); } },
+    label, active ? h('span', { class: 'sort-arrow', text: st.desc ? ' ▼' : ' ▲' }) : null);
+}
+const natural = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+function sortGroups(groups, st) {
+  if (!st.key) return groups;
+  const first = g => g.Members[0] || {};
+  const val = {
+    name: g => first(g).Name || '', location: g => first(g).Location || '', category: g => g.Category || '',
+    size: g => Number(g.Size || 0), modified: g => first(g).Modified || '',
+    // Duplicates by tier: Sure, then Tie, then Review, then rows with nothing to remove.
+    tier: g => Math.min(9, ...g.Members.map(m => ({ A: 1, B: 2, R: 3 })[memberTier(g, m)] || 9))
+  }[st.key];
+  const cmp = (a, b) => { const x = val(a), y = val(b); return typeof x === 'number' ? x - y : natural.compare(x, y); };
+  return groups.slice().sort((a, b) => st.desc ? cmp(b, a) : cmp(a, b));
+}
+
+/* ---------- duplicates reviewed while step 4 runs ---------- */
+const live = { cat: 'All', groups: [], total: 0, extra: 0, checks: new Map(), loading: false, sort: { key: null, desc: false } };
+const liveKey = (g, m) => g.Id + '|' + m.Path;
+async function loadLive(reset) {
+  if (live.loading) return;
+  live.loading = true; $('liveMore').disabled = true;
+  if (reset) { live.groups = []; $('liveInfo').textContent = 'Loading…'; }
+  try {
+    const r = await api('/api/live-dups', 'POST', { category: live.cat, offset: live.groups.length, limit: 100, sort: live.sort.key || '', desc: !!live.sort.desc });
+    live.total = r.Total; live.extra = r.ExtraBytes; live.removed = r.RemovedCount; live.removedBytes = r.RemovedBytes;
+    for (const g of r.Groups) { live.groups.push(g); for (const m of g.Members) if (!live.checks.has(liveKey(g, m))) live.checks.set(liveKey(g, m), !m.Keep && !m.KeptIn && !m.LockReason && !m.Note); }
+    renderLive();
+  } catch (e) { $('liveInfo').textContent = ''; notify(e.message, 'error'); }
+  finally { live.loading = false; $('liveMore').disabled = false; }
+}
+function liveSelected() {
+  const out = [];
+  for (const g of live.groups) { const del = g.Members.filter(m => !m.LockReason && live.checks.get(liveKey(g, m))); if (del.length) out.push({ group: g, members: del }); }
+  return out;
+}
+function updateLiveSel() {
+  let n = 0, size = 0; for (const s of liveSelected()) { n += s.members.length; size += s.members.reduce((a, m) => a + m.Size, 0); }
+  $('liveSel').textContent = n ? n + ' ticked · frees ' + bytes(size) : 'Nothing ticked';
+  $('liveRemove').disabled = !n;
+}
+function renderLive() {
+  $('liveInfo').textContent = plural(live.total, 'group') + ' · ' + bytes(live.extra) + ' in extra copies' + (live.removed ? ' · ' + num(live.removed) + ' removed so far (' + bytes(live.removedBytes) + ')' : '');
+  const sel = $('liveCat');
+  if (!sel.options.length) { sel.append(h('option', { value: 'All', text: 'All categories' }), ...CATS.map(c => h('option', { value: c, text: ICON[c] + ' ' + c }))); }
+  sel.value = live.cat;
+  const resort = () => loadLive(true);
+  $('liveHead').replaceChildren(h('tr', null, h('th', { class: 'check-cell', text: 'Remove' }), sortHeader('Name', 'name', live.sort, resort), sortHeader('Location', 'location', live.sort, resort),
+    sortHeader('Size', 'size', live.sort, resort, 'num'), sortHeader('Modified', 'modified', live.sort, resort)));
+  const body = $('liveBody'); body.replaceChildren();
+  for (const g of live.groups) {
+    body.append(h('tr', { class: 'group-row' }, h('td', { colspan: '5', text: '📄 Identical files · ' + plural(g.Members.length, 'copy').replace('copys', 'copies') + ' · ' + bytes(g.Size) + ' each · ' + ICON[g.Category] + ' ' + g.Category })));
+    for (const m of g.Members) {
+      const box = m.LockReason ? h('span', { title: m.LockReason, text: '🔒' }) : h('input', { type: 'checkbox', checked: !!live.checks.get(liveKey(g, m)), 'aria-label': 'Remove ' + m.Name,
+        onchange: e => {
+          if (e.target.checked && g.Members.every(x => x === m || (!x.LockReason && live.checks.get(liveKey(g, x))))) { e.target.checked = false; notify('Keep at least one copy in every group.', 'error'); return; }
+          live.checks.set(liveKey(g, m), e.target.checked); updateLiveSel();
+          if (e.target.checked && m.Note) notify('⚠ ' + m.Note, 'warn');
+        } });
+      body.append(h('tr', null, h('td', { class: 'check-cell' }, box),
+        h('td', null, h('span', { text: m.Name }), m.Keep ? h('span', { class: 'muted small', text: '  (suggested keep)' }) : null,
+          m.KeptIn ? h('span', { class: 'badge warn', title: 'In ' + m.KeptIn + ', a folder you keep in place: ' + (m.Keep ? 'kept for that reason' : 'never ticked for you; tick it by hand to remove it'), text: '📌 in a folder you keep in place' }) : null,
+          m.LockReason ? h('div', { class: 'muted small', text: '🔒 ' + m.LockReason }) : null, m.Note ? h('div', { class: 'small', style: 'color:var(--amber)', text: '⚠ ' + m.Note }) : null),
+        h('td', { class: 'path', text: m.Location }), h('td', { class: 'num', text: bytes(m.Size) }), h('td', { class: 'nowrap', text: m.Modified })));
+    }
+  }
+  if (!live.groups.length) body.append(h('tr', null, h('td', { colspan: '5', class: 'muted', text: 'No duplicate files here.' })));
+  const order = live.sort.key ? 'sorted by ' + live.sort.key + (live.sort.desc ? ' (descending)' : ' (ascending)') : 'biggest savings first';
+  $('liveShown').textContent = 'Showing ' + num(live.groups.length) + ' of ' + num(live.total) + ', ' + order;
+  $('liveMore').hidden = live.groups.length >= live.total;
+  updateLiveSel();
+}
+function confirmLiveRemove() {
+  const sel = liveSelected(); if (!sel.length) return;
+  let n = 0, size = 0; const list = h('div', { class: 'modal-list' });
+  for (const s of sel) for (const m of s.members) { n++; size += m.Size; list.append(h('div', { class: 'path', text: '📄 ' + m.Path })); }
+  openModal('Move ' + plural(n, 'file') + ' to the Recycle Bin?', [
+    h('p', { text: 'This frees about ' + bytes(size) + '. Each file is checked again first (same SHA-256, not in use, the kept copy still there); anything that fails a check is left alone. The scan keeps running.' }), list],
+    [{ label: 'Cancel' }, { label: 'Confirm: move to Recycle Bin', cls: 'danger-solid', action: doLiveRemove }]);
+}
+async function doLiveRemove() {
+  const sel = liveSelected();
+  openModal('Removing duplicates…', [h('p', { text: 'Checking each file again and moving it to the Recycle Bin.' }), h('div', { class: 'bar indeterminate' }, h('div'))], []);
+  try {
+    const r = await api('/api/live-remove', 'POST', { groups: sel.map(s => ({ id: s.group.Id, delete: s.members.map(m => m.Path) })) });
+    const empties = r.EmptyAfter || [];
+    const ticks = empties.map(p => h('input', { type: 'checkbox', checked: true, 'data-path': p }));
+    const emptyBox = empties.length ? h('div', { class: 'amber-box' }, h('strong', { text: '📭 ' + plural(empties.length, 'folder') + ' left empty by this removal' }),
+      h('div', { class: 'modal-list', style: 'margin-top:6px' }, ...empties.map((p, i) => h('label', { class: 'path', style: 'display:flex;gap:6px' }, ticks[i], h('span', { text: p }))))) : null;
+    const removeEmpty = async () => {
+      const paths = ticks.filter(t => t.checked).map(t => t.dataset.path); if (!paths.length) return;
+      try { const e = await api('/api/remove-empty', 'POST', { paths }); notify(e.Removed + ' empty folders moved to the Recycle Bin, ' + e.LeftAlone + ' left alone.'); } catch (err) { notify(err.message, 'error'); }
+    };
+    openModal('Done', [h('p', { text: r.Recycled + ' moved to the Recycle Bin, ' + r.LeftAlone + ' left alone.' }), emptyBox, h('div', { class: 'modal-list' }, ...r.Lines.map(l => h('div', { text: l })))],
+      empties.length ? [{ label: 'Keep the empty folders' }, { label: 'Move ticked empty folders to Recycle Bin', cls: 'danger-solid', action: removeEmpty }] : [{ label: 'OK', cls: 'primary' }]);
+    for (const k of [...live.checks.keys()]) live.checks.delete(k);
+    await loadLive(true);
+  } catch (e) { closeModal(); notify(e.message, 'error'); }
+}
+$('liveBtn').addEventListener('click', () => { const card = $('liveCard'); card.hidden = !card.hidden; if (!card.hidden) { loadLive(true); card.scrollIntoView({ behavior: 'smooth', block: 'start' }); } });
+$('liveCat').addEventListener('change', e => { live.cat = e.target.value; loadLive(true); });
+$('liveMore').addEventListener('click', () => loadLive(false));
+$('liveRemove').addEventListener('click', confirmLiveRemove);
+
+$('pauseScan').addEventListener('click', async () => {
+  const btn = $('pauseScan'); btn.disabled = true;
+  try { const p = await api('/api/scan-pause', 'POST', { paused: btn.textContent.includes('Pause') }); if (p) renderProgress(p); }
+  catch (e) { notify(e.message, 'error'); }
+  btn.disabled = false;
+});
+$('cancelScan').addEventListener('click', async () => { try { state = await api('/api/scan-cancel', 'POST', {}); } catch (_) {} clearInterval(pollTimer); pollTimer = null; setupMode = true; render(); notify('Scan stopped. Nothing was changed.', 'warn'); });
+$('newScanBtn').addEventListener('click', () => { setupMode = true; render(); });
+$('quitBtn').addEventListener('click', async () => { if (!confirm('Close the organizer? Nothing else will be changed.')) return; closed = true; try { await api('/api/quit', 'POST', {}); } catch (_) {} document.body.replaceChildren(h('div', { class: 'empty', text: 'The organizer is closed. You can close this tab.' })); });
+$('closeBrowser').addEventListener('click', () => { $('folderModal').hidden = true; });
+$('browseUp').addEventListener('click', () => { if (browserState && browserState.Parent) loadBrowser(browserState.Parent); });
+$('chooseCurrent').addEventListener('click', chooseCurrent);
+$('addSelected').addEventListener('click', addSelected);
+$('clearSelected').addEventListener('click', () => { browserSel.clear(); renderBrowser(); });
+$('clearScan').addEventListener('click', () => { scanPaths = []; renderSetup(); });
+$('folderModal').addEventListener('click', e => { if (e.target.id === 'folderModal') $('folderModal').hidden = true; });
+window.addEventListener('pagehide', () => { if (closed) return; try { navigator.sendBeacon(base + '/close', new Blob([''], { type: 'text/plain' })); } catch (_) {} });
+setInterval(() => { if (!closed) fetch(base + '/api/ping', { cache: 'no-store' }).catch(() => {}); }, 10000);
+api('/api/state').then(s => { state = s; render(); }).catch(e => notify(e.message, 'error'));
+})();
+</script>
+</body>
+</html>
