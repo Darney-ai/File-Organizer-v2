@@ -3584,6 +3584,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 $script:Job.Phase | Should Be 'folders'
                 # Step 4's first stage (fingerprints and the list of empty folders); duplicates can be removed after it.
                 $watch = [Diagnostics.Stopwatch]::StartNew(); & $realStep $watch 60000; & $realStep $watch 60000
+                while ($script:Job.Fold.Stage -in @('fingerprint', 'zips')) { & $realStep $watch 60000 }
                 $script:Job.Fold.Stage | Should Be 'clusters'
                 (@($script:EmptyFolders | ForEach-Object { $_.Path }) -join '|') | Should Be "$root\P\E\Sub"
                 $hashOf = { param($Name) (@($script:Files | Where-Object { $_.Name -eq $Name }))[0].Hash }
@@ -4098,7 +4099,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                             Live = (Get-ErrorText { Get-LiveDuplicates $page }); Remove = (Get-ErrorText { Remove-LiveDuplicates ([pscustomobject]@{ groups = @() }) })
                             Early = (Get-LockReason "$moveSrc\U21\Games\Bar\assets\a.dat" $false); Later = $null
                         }
-                    } elseif ($script:Probe21 -and $null -eq $script:Probe21.Later -and $script:Job.Fold -and $script:Job.Fold.Stage -ne 'fingerprint') { $script:Probe21.Later = (Get-ScanProgress).LiveReady }
+                    } elseif ($script:Probe21 -and $null -eq $script:Probe21.Later -and $script:Job.Fold -and $script:Job.Fold.Stage -notin @('fingerprint', 'zips')) { $script:Probe21.Later = (Get-ScanProgress).LiveReady }
                 }
                 Invoke-TestScan @("$moveSrc\U21\Games", "$moveSrc\U21\Downloads")
                 # Step 4 had only begun: the duplicates could not be reviewed or removed, and the page was told.
@@ -4610,7 +4611,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             foreach ($entry in $Entries) {
                 $item = $zip.CreateEntry($entry)
                 $writer = New-Object IO.StreamWriter($item.Open())
-                try { $writer.Write('text ' * 60) } finally { $writer.Dispose() }
+                try { $writer.Write("text of $entry " * 60) } finally { $writer.Dispose() }
             }
         } finally { $zip.Dispose() }
     }
@@ -4622,7 +4623,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             foreach ($entry in $Entries) {
                 $item = $zip.CreateEntry($entry)
                 $writer = New-Object IO.StreamWriter($item.Open())
-                try { $writer.Write('text ' * 60) } finally { $writer.Dispose() }
+                try { $writer.Write("text of $entry " * 60) } finally { $writer.Dispose() }
             }
         } finally { $zip.Dispose() }
     }
@@ -4687,8 +4688,8 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 (Get-TopCategory (@($script:Tops | Where-Object { $_.Name -eq 'One.zip' })[0])) | Should Be 'Books'
                 @($script:Tops | Where-Object { $_.Name -eq 'One.zip' })[0].Class.Reasons[0] | Should Be 'zip that holds only book files (.fb2)'
                 @($script:Tops | Where-Object { $_.Name -eq 'Book.fb2.zip' })[0].Class.Reasons[0] | Should Be 'zip named like a book (before .zip)'
-                # Looked into: every plain-named zip, in a subfolder too (not the two named by type).
-                ($script:ZipLookReads - $reads) | Should Be 10
+                # Looked into: every plain-named zip, in a subfolder too, and the two named by type (their inner file is needed to find copies of the book).
+                ($script:ZipLookReads - $reads) | Should Be 12
                 $log = [IO.File]::ReadAllText($script:LogPath)
                 $log | Should Match ([regex]::Escape('Zips recognised by name: 2, by look inside: 4 (Books 4, Documents 2).'))
                 # No name from inside a zip is kept anywhere: the testing zip holds the log line but none of those names.
@@ -4729,7 +4730,6 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 New-Item -ItemType Directory -Path "$moveSrc\U22\Dup\b" -Force | Out-Null
                 Copy-Item -LiteralPath "$moveSrc\U22\Dup\a\One.zip" -Destination "$moveSrc\U22\Dup\b\One.zip"
                 New-File22 'Dup\b\other.bin' 42 10
-                $version = $script:ResultsVersion
                 $reads = $script:ZipLookReads
                 Invoke-TestScan @("$moveSrc\U22\Dup")
                 # Two zips share a folder (the lock answer is kept per folder) and every one is looked into once.
@@ -4738,7 +4738,6 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 $groups.Count | Should Be 1
                 $groups[0].Category | Should Be 'Books'
                 (@($groups[0].Members | ForEach-Object { $_.Category }) -join ',') | Should Be 'Books,Books'
-                $script:ResultsVersion | Should BeGreaterThan $version
                 $script:Job.CatFiles['Books'] | Should Be 3
                 $script:Job.CatFiles['Other'] | Should Be 2
                 $script:Job.CatBytes['Books'] | Should Be (@($script:Files | Where-Object { $_.Category -eq 'Books' } | Measure-Object Size -Sum).Sum)
@@ -4784,12 +4783,9 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 }
                 foreach ($k in 1..200) { New-Zip22 ('Cont\Many\Title ' + $k + '.zip') @("Book $k.fb2") }
                 New-Zip22 'Cont\Loose.zip' @('Loose.fb2')
-                # Each folder row that is worked out again takes a moment here, so that a slice ends in the middle of the pass.
-                $realDominant = (Get-Command Get-DominantCategory -CommandType Function).ScriptBlock
-                function Get-DominantCategory($Files) { Start-Sleep -Milliseconds 30; & $realDominant $Files }
                 Start-ScanJob @("$moveSrc\U22\Cont") $false
                 $slices = 0
-                while ((Test-ScanRunning) -and $slices -lt 20000 -and -not ($script:Job.ZipPass -and $script:Job.ZipPass.Groups -and $script:Job.ZipPass.GroupIndex -gt 0)) { Invoke-ScanSlice 1 | Out-Null; $slices++ }
+                while ((Test-ScanRunning) -and $slices -lt 20000 -and -not ($script:Job.ZipPass -and $script:Job.ZipPass.Index -gt 5)) { Invoke-ScanSlice 1 | Out-Null; $slices++ }
                 Test-ScanRunning | Should Be $true
                 Stop-ScanJob
                 $script:Scanned | Should Be $false
@@ -4809,26 +4805,27 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 "$($loose.Class.Category) $(Get-TopCategory $loose)" | Should Be 'Books Books'
             } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-Fixture22 }
         }
-        It 'makes the live review count its categories again when the zip pass has changed them'  {
+        It 'keeps the live review closed while the zips are looked into, and open again after, with the right categories from the start' {
             Remove-Fixture22
             try {
                 foreach ($n in 1..2) {
                     foreach ($folder in "Live$($n)a", "Live$($n)b") { New-Zip22 "Live\$folder\One$n.zip" @("Same$n.fb2") }
                     Copy-Item -LiteralPath "$moveSrc\U22\Live\Live$($n)a\One$n.zip" -Destination "$moveSrc\U22\Live\Live$($n)b\One$n.zip" -Force
                 }
-                $realDominant = (Get-Command Get-DominantCategory -CommandType Function).ScriptBlock
-                function Get-DominantCategory($Files) { Start-Sleep -Milliseconds 30; & $realDominant $Files }
+                foreach ($k in 1..60) { New-Zip22 ('Live\Many\Title ' + $k + '.zip') @("Book $k.fb2") }
                 Start-ScanJob @("$moveSrc\U22\Live") $false
                 $slices = 0
-                while ((Test-ScanRunning) -and $slices -lt 20000 -and -not ($script:Job.ZipPass -and $script:Job.ZipPass.Groups -and $script:Job.ZipPass.GroupIndex -gt 0)) { Invoke-ScanSlice 1 | Out-Null; $slices++ }
+                while ((Test-ScanRunning) -and $slices -lt 20000 -and -not ($script:Job.ZipPass -and $script:Job.ZipPass.Index -gt 5)) { Invoke-ScanSlice 1 | Out-Null; $slices++ }
                 Test-ScanRunning | Should Be $true
-                # The live list is opened in the middle of the pass: its totals are kept for the next call.
-                [void](Get-LiveDuplicates ([pscustomobject]@{ category = 'All'; offset = 0; limit = 100; sort = ''; desc = $false }))
-                $script:Job.LiveTotals | Should Not BeNullOrEmpty
+                Test-LiveReady $script:Job | Should Be $false
+                $slices = 0
+                while ((Test-ScanRunning) -and $slices -lt 20000 -and -not (Test-LiveReady $script:Job)) { Invoke-ScanSlice 20 | Out-Null; $slices++ }
+                Test-LiveReady $script:Job | Should Be $true
+                $script:Job.ZipPass | Should BeNullOrEmpty
+                @($script:Files | Where-Object { $_.Extension -eq '.zip' -and $_.Category -ne 'Books' }).Count | Should Be 0
                 $slices = 0
                 while ((Test-ScanRunning) -and $slices -lt 20000) { Invoke-ScanSlice 20 | Out-Null; $slices++ }
                 Test-ScanRunning | Should Be $false
-                $script:Job.LiveTotals | Should BeNullOrEmpty
             } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-Fixture22 }
         }
         It 'opens the zips of a whole chosen drive, but not those in protected folders or a Windows installation' {
@@ -4901,6 +4898,198 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 Invoke-TestScan @("$moveSrc\U22\dont remove please")
                 ($script:ZipLookReads - $reads) | Should Be 0
                 @($script:Tops | Where-Object { $_.Name -eq 'keep.zip' })[0].Class.Category | Should Be 'Other'
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-Fixture22 }
+        }
+    }
+    # Step 22b: a book zipped and the same book plain, or zipped twice, are copies of one book.
+    function New-Plain22([string]$Relative, [string]$EntryName) {
+        $path = Join-Path "$moveSrc\U22" $Relative
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+        [IO.File]::WriteAllText($path, ("text of $EntryName " * 60), (New-Object System.Text.UTF8Encoding($false)))
+    }
+    function Get-BookGroups { @($script:DupGroups | Where-Object { $_.Relation -eq 'SAME_BOOK' }) }
+    function Invoke-Remove22($Group, [string[]]$Paths) {
+        [void](Invoke-Dedupe ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $Group.Id; delete = $Paths }) }))
+        $steps = 0
+        while ($script:DedupeJob.Phase -eq 'running' -and $steps -lt 1000) { [void](Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) 60000); $steps++ }
+    }
+    Describe 'A zipped book and its plain copy are one group (step 22b)' {
+        It 'groups a zip with a plain copy, two zips packed differently, and a plain pair with a zip as one group; never other files of the same size' {
+            Remove-Fixture22
+            try {
+                New-Plain22 'B\a\Book.fb2' 'Book.fb2'; New-Zip22 'B\b\Book.zip' @('Book.fb2')
+                New-Zip22 'B\c\Two.zip' @('Two.fb2'); New-Zip22 'B\d\Two.zip' @('Two.fb2', '__MACOSX/._Two.fb2')
+                New-Plain22 'B\e\Tri.fb2' 'Tri.fb2'; New-Plain22 'B\f\Tri.fb2' 'Tri.fb2'; New-File22 'B\e\n1.bin' 61 500; New-File22 'B\f\n2.bin' 62 700; New-Zip22 'B\g\Tri.zip' @('Tri.fb2')
+                New-Plain22 'B\h\Boox.fb2' 'Boox.fb2'
+                New-Zip22 'B\i\Pair.zip' @('One.fb2', 'Two.fb2'); New-Plain22 'B\j\One.fb2' 'One.fb2'
+                New-File22 'B\k\Bad.zip' 5 1020
+                Invoke-TestScan @("$moveSrc\U22\B")
+                $groups = Get-BookGroups
+                $groups.Count | Should Be 3
+                $count = { param($Name) @($groups | Where-Object { @($_.Members | Where-Object { $_.Name -eq $Name }).Count })[0] }
+                @((& $count 'Book.zip').Members).Count | Should Be 2
+                @((& $count 'Tri.zip').Members).Count | Should Be 3
+                @((& $count 'Two.zip').Members).Count | Should Be 2
+                @($script:DupGroups | Where-Object { $_.Kind -eq 'files' -and @($_.Members | Where-Object { $_.Name -in 'Boox.fb2', 'Pair.zip', 'Bad.zip' }).Count }).Count | Should Be 0
+                $book = & $count 'Book.zip'
+                $book.Hash | Should Match '^[0-9A-F]{64}$'
+                $book.Category | Should Be 'Books'
+                @($book.Members | Where-Object Keep).Count | Should Be 1
+                # One group per copy of the book: the zip is not also in a group made from the bytes of the zip.
+                @($script:DupGroups | Where-Object { $_.Kind -eq 'files' -and @($_.Members | Where-Object { $_.Name -eq 'Tri.zip' }).Count }).Count | Should Be 1
+                # The badges on the page state.
+                (& $count 'Book.zip').Badges -contains 'SAME BOOK' | Should Be $true
+                (& $count 'Book.zip').Badges -contains 'ZIPPED' | Should Be $true
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-Fixture22 }
+        }
+        It 'keeps the zip when the copies are otherwise equal, and the better place when they are not' {
+            Remove-Fixture22
+            try {
+                New-Plain22 'K\x\Same.fb2' 'Same.fb2'; New-Zip22 'K\y\Same.zip' @('Same.fb2')
+                New-Plain22 'K\Fiction\Old.fb2' 'Old.fb2'; New-Zip22 'K\Downloads\Old.zip' @('Old.fb2')
+                Invoke-TestScan @("$moveSrc\U22\K")
+                $same = @(Get-BookGroups | Where-Object { @($_.Members | Where-Object { $_.Name -eq 'Same.zip' }).Count })[0]
+                $same.Tie | Should Be $false
+                @($same.Members | Where-Object { $_.Keep })[0].Name | Should Be 'Same.zip'
+                $same.KeepReason | Should Match 'zipped copy'
+                # The suggested removal is ticked for the user and sure (tier A), because the file inside the zip is checked byte for byte.
+                $other = @($same.Members | Where-Object { $_.Name -eq 'Same.fb2' })[0]
+                "$($other.Delete) $($other.Tier) $(@($same.Members | Where-Object { $_.Name -eq 'Same.zip' })[0].Delete)" | Should Be 'True A False'
+                $old = @(Get-BookGroups | Where-Object { @($_.Members | Where-Object { $_.Name -eq 'Old.zip' }).Count })[0]
+                @($old.Members | Where-Object { $_.Keep })[0].Name | Should Be 'Old.fb2'
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-Fixture22 }
+        }
+        It 'removes the copy ticked, checks the file inside the zip first, and never leaves a group without a copy' {
+            Remove-Fixture22
+            try {
+                New-Plain22 'R\x\Book.fb2' 'Book.fb2'; New-Zip22 'R\y\Book.zip' @('Book.fb2')
+                New-Plain22 'R\x\Two.fb2' 'Two.fb2'; New-Zip22 'R\y\Two.zip' @('Two.fb2')
+                New-Plain22 'R\x\Tre.fb2' 'Tre.fb2'; New-Zip22 'R\y\Tre.zip' @('Tre.fb2')
+                New-Plain22 'R\x\Fou.fb2' 'Fou.fb2'; New-Zip22 'R\y\Fou.zip' @('Fou.fb2')
+                Invoke-TestScan @("$moveSrc\U22\R")
+                $of = { param($Name) @(Get-BookGroups | Where-Object { @($_.Members | Where-Object { $_.Name -eq $Name }).Count })[0] }
+                # 1: the plain copy goes, the zip stays.
+                $g = & $of 'Book.zip'
+                $plain = @($g.Members | Where-Object { $_.Name -eq 'Book.fb2' })[0]
+                Invoke-Remove22 $g @($plain.Path)
+                "$($script:DedupeJob.Results["$($g.Id)|$($plain.Path)"])" | Should Match '^Moved to'
+                Test-Path -LiteralPath $plain.Path | Should Be $false
+                Test-Path -LiteralPath "$moveSrc\U22\R\y\Book.zip" | Should Be $true
+                # 2: the zip changed after the scan (another book inside): the plain copy is not removed on the strength of it.
+                $g = & $of 'Two.zip'
+                $plain = @($g.Members | Where-Object { $_.Name -eq 'Two.fb2' })[0]
+                Remove-Item -LiteralPath "$moveSrc\U22\R\y\Two.zip" -Force; New-Zip22 'R\y\Two.zip' @('Other.fb2')
+                Invoke-Remove22 $g @($plain.Path)
+                "$($script:DedupeJob.Results["$($g.Id)|$($plain.Path)"])" | Should Match '^Left alone'
+                Test-Path -LiteralPath $plain.Path | Should Be $true
+                # 3: the zip ticked, but the plain copy has changed: the zip is left alone.
+                $g = & $of 'Tre.zip'
+                $zip = @($g.Members | Where-Object { $_.Name -eq 'Tre.zip' })[0]
+                New-Plain22 'R\x\Tre.fb2' 'Changed!'
+                Invoke-Remove22 $g @($zip.Path)
+                "$($script:DedupeJob.Results["$($g.Id)|$($zip.Path)"])" | Should Match '^Left alone'
+                Test-Path -LiteralPath $zip.Path | Should Be $true
+                # 4: both ticked: refused, one copy stays.
+                $g = & $of 'Fou.zip'
+                $refused = Get-ErrorText { Invoke-Remove22 $g @($g.Members | ForEach-Object { $_.Path }) }
+                $refused | Should Not BeNullOrEmpty
+                Test-Path -LiteralPath "$moveSrc\U22\R\x\Fou.fb2" | Should Be $true
+                Test-Path -LiteralPath "$moveSrc\U22\R\y\Fou.zip" | Should Be $true
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-Fixture22 }
+        }
+        It 'never opens or hashes a zip or a plain file inside a game, a program or a folder never removed' {
+            Remove-Fixture22
+            try {
+                New-File22 'G\Bar\bin\Bar.exe' 21; New-File22 'G\Bar\bin\Bar.dll' 22; New-File22 'G\Bar\assets\a.dat' 23
+                New-Zip22 'G\Bar\manual.zip' @('Book.fb2'); New-Plain22 'G\Bar\docs\Book.fb2' 'Book.fb2'
+                New-Zip22 'G\Free\Book.zip' @('Book.fb2')
+                New-Plain22 'G\dont remove please\Book.fb2' 'Book.fb2'
+                $reads = $script:ZipLookReads; $hashes = $script:ZipHashReads
+                Invoke-TestScan @("$moveSrc\U22\G")
+                @(Get-BookGroups).Count | Should Be 0
+                # The loose zip is the one zip that may be opened (twice at most: the look and the hash), the others never.
+                ($script:ZipLookReads - $reads) | Should Be 1
+                ($script:ZipHashReads - $hashes) | Should BeLessThan 2
+                Invoke-TestScan @("$moveSrc\U22\G\Bar")
+                @(Get-BookGroups).Count | Should Be 0
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-Fixture22 }
+        }
+        It 'never opens a zip, or a plain copy of its book, inside the internals of a project (node_modules, .git)' {
+            Remove-Fixture22
+            try {
+                New-Zip22 'N\proj\node_modules\Book.zip' @('Book.fb2'); New-Plain22 'N\proj\docs\Book.fb2' 'Book.fb2'
+                New-Zip22 'N\other\.git\Book2.zip' @('Book2.fb2')
+                New-Zip22 'N\free\Book3.zip' @('Book3.fb2'); New-Plain22 'N\free2\Book3.fb2' 'Book3.fb2'
+                $reads = $script:ZipLookReads; $hashes = $script:ZipHashReads
+                Invoke-TestScan @("$moveSrc\U22\N")
+                @(Get-BookGroups).Count | Should Be 1
+                (@((Get-BookGroups)[0].Members | ForEach-Object { $_.Path }) -join ',') | Should Not Match 'node_modules|\.git'
+                ($script:ZipLookReads - $reads) | Should Be 1
+                ($script:ZipHashReads - $hashes) | Should Be 1
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-Fixture22 }
+        }
+        It 'leaks no name from inside a zip into the saved results or the testing zip' {
+            Remove-Fixture22
+            try {
+                $inner = "$([char]0x417)$([char]0x430)$([char]0x43F)$([char]0x456)$([char]0x432) $([char]0x41E)$([char]0x441)$([char]0x442)$([char]0x430)$([char]0x43F)"
+                New-Plain22 "L\a\Plain.fb2" "$inner.fb2"; New-Zip22 'L\b\Packed.zip' @("$inner.fb2")
+                Invoke-TestScan @("$moveSrc\U22\L")
+                @(Get-BookGroups).Count | Should Be 1
+                $log = [IO.File]::ReadAllText($script:LogPath)
+                $log | Should Match 'Zipped books found as copies of one book: 1 '
+                $zipTexts = Read-ZipTexts (New-TestingDataZip $null).Path
+                ($zipTexts.Values -join "`n") | Should Match 'Zipped books found as copies of one book: 1 '
+                (Find-NamesInZip $zipTexts @($inner) -AnyCase) -join "`n" | Should BeNullOrEmpty
+                (@(Get-ChildItem -LiteralPath $script:ResultsPath -File | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n") | Should Not Match ([regex]::Escape($inner))
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-Fixture22 }
+        }
+        It 'finds the copies in slices, so that the page keeps answering, and keeps its place when paused or continued after a stop' {
+            Remove-Fixture22
+            try {
+                foreach ($k in 1..300) { New-Plain22 ("S\a\Book $k.fb2") "Book $k.fb2"; New-Zip22 ("S\b\Book $k.zip") @("Book $k.fb2") }
+                Start-ScanJob @("$moveSrc\U22\S") $false
+                $slices = 0; $longest = 0
+                while ((Test-ScanRunning) -and $slices -lt 20000) {
+                    $clock = [Diagnostics.Stopwatch]::StartNew()
+                    Invoke-ScanSlice 20 | Out-Null
+                    if ($clock.ElapsedMilliseconds -gt $longest) { $longest = $clock.ElapsedMilliseconds }
+                    $slices++
+                }
+                Test-ScanRunning | Should Be $false
+                @(Get-BookGroups).Count | Should Be 300
+                $longest | Should BeLessThan 1500
+                # Paused in the middle: it holds its place. Stopped: continued later, it ends with the same groups.
+                Start-ScanJob @("$moveSrc\U22\S") $false
+                $slices = 0
+                while ((Test-ScanRunning) -and $slices -lt 20000 -and -not ($script:Job.ZipPass -and $script:Job.ZipPass.Index -gt 5)) { Invoke-ScanSlice 5 | Out-Null; $slices++ }
+                Test-ScanRunning | Should Be $true
+                Set-ScanPaused $true
+                $held = $script:Job.ZipPass.Index
+                1..3 | ForEach-Object { Invoke-ScanSlice 50 | Out-Null }
+                $script:Job.ZipPass.Index | Should Be $held
+                Set-ScanPaused $false
+                Stop-ScanJob
+                $script:Scanned | Should Be $false
+                Start-ScanJob @("$moveSrc\U22\S") $true
+                $slices = 0
+                while ((Test-ScanRunning) -and $slices -lt 20000) { Invoke-ScanSlice 20 | Out-Null; $slices++ }
+                Test-ScanRunning | Should Be $false
+                $script:Job.Error | Should BeNullOrEmpty
+                @(Get-BookGroups).Count | Should Be 300
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-Fixture22 }
+        }
+        It 'saves the rows of copies of one book and loads them again with their relation' {
+            Remove-Fixture22
+            try {
+                New-Plain22 'V\a\Book.fb2' 'Book.fb2'; New-Zip22 'V\b\Book.zip' @('Book.fb2')
+                Invoke-TestScan @("$moveSrc\U22\V")
+                @(Get-BookGroups).Count | Should Be 1
+                $before = (Get-BookGroups)[0].Hash
+                Import-ScanResults
+                $after = @(Get-BookGroups)
+                $after.Count | Should Be 1
+                $after[0].Hash | Should Be $before
+                @($after[0].Members).Count | Should Be 2
             } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-Fixture22 }
         }
     }

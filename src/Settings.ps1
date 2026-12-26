@@ -510,6 +510,8 @@ class FileRec {
     [string]$Category
     [string]$Partial
     [string]$Hash
+    # The hash of the book a zip holds, or of a plain copy of it (step 22b): copies of one book share it.
+    [string]$Ident
     [int]$RootLength
 }
 

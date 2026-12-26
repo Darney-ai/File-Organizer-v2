@@ -125,6 +125,11 @@ function Get-SnapshotTasks([string]$Folder, $Snapshot, [bool]$Kept) {
 
 # The copy that stays for a group: found and checked by size and time now, with the files to hash again
 # before anything in the group goes, and what to check again after each removal.
+# A zip in a row of copies of one book (step 22b): checked by the hash of the one file inside it, not of the zip.
+function Test-ZippedMember($Group, [string]$Path) {
+    return [bool]($Group.Relation -eq 'SAME_BOOK' -and $Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase))
+}
+
 function Get-KeptCopyPlan($Group, $SelectedPaths, $SelectedFolders) {
     $isSelected = { param($p) @($SelectedPaths | Where-Object { $_.Equals($p, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0 }
     $rescan = 'these results were saved before file hashes were kept for this check: scan again first'
@@ -157,7 +162,7 @@ function Get-KeptCopyPlan($Group, $SelectedPaths, $SelectedFolders) {
             $info = Get-Item -LiteralPath $keeper.Path -ErrorAction SilentlyContinue
             if (-not $info -or $info.PSIsContainer) { continue }
             $tasks = New-Object 'System.Collections.Generic.List[object]'
-            [void]$tasks.Add([pscustomobject]@{ Path = $keeper.Path; Hash = $Group.Hash; Kept = $true })
+            [void]$tasks.Add([pscustomobject]@{ Path = $keeper.Path; Hash = $Group.Hash; Kept = $true; Inner = (Test-ZippedMember $Group $keeper.Path) })
             $checks = New-Object 'System.Collections.Generic.List[object]'
             [void]$checks.Add([pscustomobject]@{ Path = $keeper.Path; Size = $info.Length; Ticks = $info.LastWriteTimeUtc.Ticks })
             return @{ Ok = $true; Path = $keeper.Path; Tasks = $tasks; Checks = $checks; Hashed = $false }
@@ -249,7 +254,7 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                     $tasks.AddRange($own)
                 } else {
                     if (Test-FileInUse $path) { throw 'file is in use' }
-                    [void]$tasks.Add([pscustomobject]@{ Path = $path; Hash = $group.Hash; Kept = $false })
+                    [void]$tasks.Add([pscustomobject]@{ Path = $path; Hash = $group.Hash; Kept = $false; Inner = (Test-ZippedMember $group $path) })
                 }
                 # The copy that stays is hashed once per group.
                 if (-not $plan.Hashed) { $tasks.AddRange($plan.Tasks) }
@@ -260,7 +265,7 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             while ($item.I -lt $item.Tasks.Count -and $Watch.ElapsedMilliseconds -lt $Milliseconds) {
                 $task = $item.Tasks[$item.I]; $item.I++
                 $actual = $null
-                try { $actual = Get-WholeFileHash $task.Path } catch { throw "could not read '$($task.Path)' to check it again: $($_.Exception.Message)" }
+                try { $actual = $(if ($task.Inner) { Get-ZipInnerHash $task.Path } else { Get-WholeFileHash $task.Path }) } catch { throw "could not read '$($task.Path)' to check it again: $($_.Exception.Message)" }
                 $job.Hashed++
                 if ($actual -ne $task.Hash) { throw $(if ($task.Kept) { "the kept copy '$($task.Path)' changed since the scan" } else { "'$($task.Path)' changed since the scan" }) }
             }
@@ -468,7 +473,7 @@ function Update-ScanAfterEmptyFolder([string]$Path) {
 function Test-LiveReady($Job) {
     if (-not $Job -or $Job.Phase -ne 'folders') { return $false }
     if (-not $Job.ContainsKey('Fold')) { return $true }
-    return [bool]($Job.Fold -and $Job.Fold.Stage -ne 'fingerprint')
+    return [bool]($Job.Fold -and $Job.Fold.Stage -notin @('fingerprint', 'zips'))
 }
 
 function Get-LiveGroupList {

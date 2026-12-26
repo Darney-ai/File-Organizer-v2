@@ -621,12 +621,14 @@ function New-DupGroup([string]$Kind, [string]$Relation, $Members) {
 }
 
 # Words for why the kept copy was chosen over the next best one.
-function Get-KeepReason($Keeper, $Next, [bool]$Tie) {
+function Get-KeepReason($Keeper, $Next, [bool]$Tie, [bool]$Book = $false) {
     if (-not $Next) { return 'the only copy left to keep' }
     $guard = { param($m) if ($m.Locked) { 3 } elseif ($m.KeptIn) { 2 } elseif ($m.Protected) { 1 } else { 0 } }
     $k = & $guard $Keeper; $n = & $guard $Next
     if ($k -gt $n) { return $(if ($k -eq 3) { "cannot be removed anyway: $($Keeper.LockReason)" } elseif ($k -eq 2) { "in a folder you keep in place ($($Keeper.KeptIn)); the other copy is not" } else { 'part of a project, game or program; the other copy is loose' }) }
     if ([double]$Keeper.Score -gt [double]$Next.Score) { return "better described by its name or drive (score $($Keeper.Score) against $($Next.Score))" }
+    # Copies of one book (step 22b): a zip stays over a plain copy when the copies are otherwise equal.
+    if ($Book -and $Keeper.Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase) -and -not $Next.Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) { return 'the zipped copy: the same book, smaller, and the copies are otherwise equal' }
     $prefix = if ($Tie) { 'TIE: names score the same; ' } else { '' }
     if ([long]$Keeper.Ticks -gt [long]$Next.Ticks) { return $prefix + 'newer copy' }
     if ([int]$Keeper.Depth -lt [int]$Next.Depth) { return $prefix + 'closer to the top of its drive' }
@@ -641,6 +643,9 @@ function Get-KeepReason($Keeper, $Next, [bool]$Tie) {
 # in a folder you keep in place that is not the keeper is never ticked for you (tier R, see Complete-Group).
 function Set-GroupKeeper($Group, $Deleted, [bool]$Suggest) {
     $isFiles = $Group.Kind -eq 'files'
+    # Copies of one book, zipped or not (step 22b): after the guards and the path score, a zip is kept over a plain file.
+    $isBook = $Group.Relation -eq 'SAME_BOOK'
+    $isZip = { param($m) $isBook -and $m.Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase) }
     $candidates = New-Object 'System.Collections.Generic.List[object]'
     $others = New-Object 'System.Collections.Generic.List[object]'
     foreach ($member in $Group.Members) {
@@ -651,15 +656,15 @@ function Set-GroupKeeper($Group, $Deleted, [bool]$Suggest) {
     $Group.Tie = $false
     if (-not $candidates.Count) { $Group.Note = 'Every copy sits inside a folder suggested for removal'; $Group.KeepReason = 'none: every copy sits inside a folder suggested for removal'; return }
     $guard = { if ($_.Locked) { 3 } elseif ($_.KeptIn) { 2 } elseif ($_.Protected) { 1 } else { 0 } }
-    $ranked = @($candidates | Sort-Object @{ Expression = $guard; Descending = $true }, @{ Expression = { [double]$_.Score }; Descending = $true }, @{ Expression = { [long]$_.Ticks }; Descending = $true }, @{ Expression = { [int]$_.Depth }; Descending = $false }, @{ Expression = { $_.Path.Length }; Descending = $false }, @{ Expression = { $_.Path }; Descending = $false })
+    $ranked = @($candidates | Sort-Object @{ Expression = $guard; Descending = $true }, @{ Expression = { [double]$_.Score }; Descending = $true }, @{ Expression = { if (& $isZip $_) { 1 } else { 0 } }; Descending = $true }, @{ Expression = { [long]$_.Ticks }; Descending = $true }, @{ Expression = { [int]$_.Depth }; Descending = $false }, @{ Expression = { $_.Path.Length }; Descending = $false }, @{ Expression = { $_.Path }; Descending = $false })
     $keeper = $ranked[0]
     $keeper.Keep = $true
-    $same = { param($a, $b) [bool]$a.Locked -eq [bool]$b.Locked -and [bool]$a.KeptIn -eq [bool]$b.KeptIn -and [bool]$a.Protected -eq [bool]$b.Protected -and [double]$a.Score -eq [double]$b.Score }
+    $same = { param($a, $b) [bool]$a.Locked -eq [bool]$b.Locked -and [bool]$a.KeptIn -eq [bool]$b.KeptIn -and [bool]$a.Protected -eq [bool]$b.Protected -and [double]$a.Score -eq [double]$b.Score -and [bool](& $isZip $a) -eq [bool](& $isZip $b) }
     if ($ranked.Count -ge 2 -and (& $same $ranked[1] $keeper)) {
         $Group.Tie = $true
         foreach ($member in $ranked) { if (& $same $member $keeper) { $member.Tie = $true } }
     }
-    $Group.KeepReason = Get-KeepReason $keeper $(if ($ranked.Count -ge 2) { $ranked[1] } else { $null }) $Group.Tie
+    $Group.KeepReason = Get-KeepReason $keeper $(if ($ranked.Count -ge 2) { $ranked[1] } else { $null }) $Group.Tie $isBook
     if ($others.Count) { $Group.KeepReason += '; the other copies sit inside folders suggested for removal' }
     if ($Suggest) { foreach ($member in $ranked) { if (-not $member.Keep -and -not $member.Locked -and -not $member.Note -and -not $member.KeptIn) { $member.Delete = $true } } }
     $Group.Members = @($ranked) + @($others.ToArray())
@@ -927,7 +932,8 @@ function Complete-Group($Group) {
         $member.Tier = if ($review -or $member.Note -or $member.KeptIn) { 'R' } elseif ($Group.Tie) { 'B' } else { 'A' }
     }
     $badges = New-Object 'System.Collections.Generic.List[string]'
-    [void]$badges.Add($(switch ($Group.Relation) { 'SAME_CONTENT' { 'SAME CONTENT' } 'INSIDE' { 'A INSIDE B' } 'SAME_FILES' { 'SAME FILES' } 'OVERLAP' { 'OVERLAP' } default { 'IDENTICAL' } }))
+    [void]$badges.Add($(switch ($Group.Relation) { 'SAME_CONTENT' { 'SAME CONTENT' } 'INSIDE' { 'A INSIDE B' } 'SAME_FILES' { 'SAME FILES' } 'OVERLAP' { 'OVERLAP' } 'SAME_BOOK' { 'SAME BOOK' } default { 'IDENTICAL' } }))
+    if ($Group.Relation -eq 'SAME_BOOK') { [void]$badges.Add('ZIPPED') }
     if ($Group.Tie) { [void]$badges.Add('TIE') }
     if ($review -or @($Group.Members | Where-Object { $_.Note }).Count -or ($Group.Kind -ne 'pair' -and $selectable -eq 0)) { [void]$badges.Add('REVIEW') }
     if ($Group.Alias) { [void]$badges.Add('ALIAS') }
@@ -935,6 +941,17 @@ function Complete-Group($Group) {
     [long]$freed = 0
     foreach ($member in $Group.Members) { if ($member.Delete) { $freed += $(if ($Group.Kind -eq 'contained') { [long]$Group.Size - [long]$Group.DifferingBytes } else { [long]$member.Size }) } }
     $Group.Freed = $freed
+}
+
+# The files of one group key in step 4: the copies of the same bytes, and the copies of the same book (step 22b).
+function Get-FileGroupSource($Fold, $Job, [string]$Key) {
+    $own = $Fold.Index[$Key]
+    $extra = if ($Job.ZipIdent) { $Job.ZipIdent[$Key] } else { $null }
+    if (-not $extra) { return $own }
+    $merged = New-Object 'System.Collections.Generic.List[object]'
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($list in @($own, $extra)) { foreach ($file in $list) { if ($file -and $seen.Add([string]$file.Path)) { [void]$merged.Add($file) } } }
+    return $merged
 }
 
 # Step 4 runs in short time slices like the other steps, so the page keeps updating and Pause works.
@@ -962,6 +979,7 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
         $script:AncestorCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ($ignoreCase)
         Update-GuardRoots
         $script:RootRecs = New-RootRecords
+        $job.ZipPass = $null; $job.ZipIdent = $null
         $job.Fold = @{
             Stage = 'fingerprint'; I = 0; Order = $order
             Groups = New-Object 'System.Collections.Generic.List[object]'
@@ -1034,6 +1052,15 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             }
             $f.Clusters = @($byKey.Values | Where-Object { $_.Count -ge 2 } | Sort-Object @{ Expression = { $_[0].Size }; Descending = $true }, @{ Expression = { $_[0].Depth }; Descending = $false })
             $f.Order = $null
+            $f.Stage = 'zips'; $f.I = 0
+            $job.FoldStage = 'Looking inside zips'; $job.FoldDone = 0; $job.FoldTotal = 0
+        }
+
+        # Step 22 and 22b: what is inside the zips, and which zips hold a book that is also somewhere else.
+        'zips' {
+            if (-not $job.ZipPass) { Start-ZipLookPass }
+            if (-not (Invoke-ZipLookStep $Watch $Milliseconds)) { return }
+            $job.ZipPass = $null
             $f.Stage = 'clusters'; $f.I = 0
             $job.FoldStage = 'Grouping matching folders'; $job.FoldDone = 0; $job.FoldTotal = $f.Clusters.Count
         }
@@ -1282,6 +1309,8 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             foreach ($group in $f.ClusterGroups) { foreach ($member in @($group.Members)) { [void]$f.FileExclude.Add($member.Path) } }
             $f.DirState = New-Object 'System.Collections.Generic.Dictionary[string,string]' ($ignoreCase)
             $f.Keys = New-Object 'System.Collections.Generic.List[string]' (, [string[]]@($f.Index.Keys))
+            # Copies of one book, zipped or not (step 22b), are grouped by the hash of the book.
+            if ($job.ZipIdent) { foreach ($identKey in $job.ZipIdent.Keys) { if (-not $f.Index.ContainsKey($identKey)) { $f.Keys.Add($identKey) } } }
             $f.Stage = 'files'; $f.I = 0
             $job.FoldStage = 'Grouping duplicate files'; $job.FoldDone = 0; $job.FoldTotal = $f.Keys.Count
         }
@@ -1292,9 +1321,11 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 $key = $f.Keys[$f.I]; $f.I++
                 $picked = New-Object 'System.Collections.Generic.List[object]'
                 $states = New-Object 'System.Collections.Generic.List[string]'
-                foreach ($file in $f.Index[$key]) {
+                foreach ($file in (Get-FileGroupSource $f $job $key)) {
                     # Already sent to the Recycle Bin from the list shown during step 4.
                     if ($job.Removed.Contains($file.Path)) { continue }
+                    # A copy of a book (a zip, or a plain file checked with one) is grouped under the hash of the book only.
+                    if ($file.Ident -and $file.Ident -ne $key) { continue }
                     $state = Get-DirState $file.Dir $f
                     if ($state -eq 'x') {
                         if ($f.MatchedB.Count -and -not $f.MatchFiles.Contains($file.Path) -and (Test-UnderSet $file.Dir $f.MatchedB) -and -not (Test-UnderSet $file.Dir $f.ContainCovered)) { $f.HiddenInB++ }
@@ -1316,8 +1347,11 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                     if (Test-SameUnit @($picked | ForEach-Object { $_.Dir })) { $f.SameUnit++ } else { $f.LockedOnly++ }
                     continue
                 }
-                $group = New-DupGroup 'files' 'IDENTICAL' $members.ToArray()
+                $zipped = $job.ZipIdent -and $job.ZipIdent.ContainsKey($key) -and @($picked | Where-Object { $_.Ident -eq $key -and $_.Extension -eq '.zip' }).Count -gt 0
+                $group = New-DupGroup 'files' $(if ($zipped) { 'SAME_BOOK' } else { 'IDENTICAL' }) $members.ToArray()
                 $group.Hash = $key; $group.Size = $members[0].Size; $group.FileCount = 1
+                # Copies of one book differ in size (a zip is smaller): the row counts the smallest.
+                if ($zipped) { $group.Size = [long](@($members | ForEach-Object { [long]$_.Size } | Measure-Object -Minimum).Minimum) }
                 [void]$f.Groups.Add($group)
             }
             $job.FoldDone = $f.I
@@ -1329,6 +1363,8 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             $newPairs = New-Object 'System.Collections.Generic.List[object]'
             foreach ($group in $f.Groups) {
                 if ($group.Kind -ne 'files') { continue }
+                # Copies of one book (a zip and a plain file) stay a row of their own: the pair rows compare byte hashes.
+                if ($group.Relation -eq 'SAME_BOOK') { continue }
                 $dirs = @($group.Members | ForEach-Object { $_.Location } | Sort-Object -Unique)
                 if ($dirs.Count -ne 2) { continue }
                 $owner = $null

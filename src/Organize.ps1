@@ -392,13 +392,20 @@ function Read-RootRoles {
     } catch { Write-Log "The roles of the chosen folders could not be read, so each has its own again: $($_.Exception.Message)" }
 }
 
-# Rule 2 of step 22, for every zip the scan found (in any folder, however deep): a plain-named .zip is looked into
-# (Get-ZipContentCategory), unless it lies in a game, program, project, running or installed app, or a folder that is
-# never removed or protected (Get-LockReason): nothing in those is opened. A zipped book or document then counts in
-# its category like the file it holds: in the file, the totals of the folder it lies in, the scan's totals and the
-# duplicate groups. The results are kept by path for the top-level files (their classification). Every zip the scan
-# saw is counted in one log line: the ones named by type (X.fb2.zip) and the ones looked into. The work runs in the
-# scan's own slices (a cursor over the zips, in the last part of step 4), so the page keeps answering.
+# Rule 2 of step 22, and the copies of one book of step 22b, for every zip the scan found (in any folder, however
+# deep). It is a stage of step 4, right after the folders are fingerprinted (what is a game, program or project is
+# known then) and before any group is made, so categories and groups are right from the start.
+# 1. Looking: a .zip is looked into (Get-ZipContentCategory), unless it lies in a game, program, project, running or
+#    installed app, or a folder that is never removed or protected (Get-LockReason): nothing in those is opened. A
+#    plain-named zip that holds only books or one document counts in that category like the file it holds: in the file,
+#    the totals of the top-level item it lies in and the scan's totals. A zip that holds exactly one book or document
+#    is kept in memory (type and size of the file inside, never its name) as a possible copy of a book.
+# 2. Sets: the zips of one inner size and type, and the plain files of that size and type (not in a locked folder).
+#    A set of two or more can hold copies of one book.
+# 3. Hashing: the file inside a zip is read as a stream and hashed (SHA-256); a plain file keeps its own hash, or is
+#    hashed whole if step 3 never did. A zip and a plain file (or two zips) with the same hash hold the same book: they
+#    get the same Ident, and the file groups of step 4 make one row of them (Relation SAME_BOOK).
+# Every zip the scan saw is counted in one log line. The work runs in the scan's own slices, so the page keeps answering.
 $script:ZipLooked = @{}
 function Start-ZipLookPass {
     $job = $script:Job
@@ -407,123 +414,152 @@ function Start-ZipLookPass {
     $script:ZipLooked = @{}
     $zips = New-Object 'System.Collections.Generic.List[object]'
     foreach ($file in $script:Files) { if ($file.Extension -eq '.zip') { [void]$zips.Add($file) } }
+    # A pass that starts again (a continued scan) forgets what an earlier pass found.
+    foreach ($file in $script:Files) { $file.Ident = $null }
+    $job.ZipIdent = $null
     $job.ZipPass = @{
-        Zips = $zips; Index = 0; Opened = 0; Elapsed = [Diagnostics.Stopwatch]::StartNew()
+        Phase = 'look'; Zips = $zips; Index = 0; Opened = 0; Elapsed = [Diagnostics.Stopwatch]::StartNew()
         ByName = @{ Books = 0; Documents = 0 }; ByLook = @{ Books = 0; Documents = 0 }
         LockedDirs = (New-Object 'System.Collections.Generic.Dictionary[string,bool]' ([StringComparer]::OrdinalIgnoreCase))
-        TopByPath = $null; Changed = @{}
+        TopByPath = $null
+        Singles = (New-Object 'System.Collections.Generic.List[object]')
+        Sets = $null; Work = $null; WorkIndex = 0; HashFailed = 0; Identity = @{}
     }
     $job.FoldStage = 'looking inside zips'; $job.FoldDone = 0; $job.FoldTotal = $zips.Count
 }
 
-# Looks into zips for up to $Milliseconds; returns $true when every zip has been seen.
+function Test-ZipPassLocked($Pass, [string]$Dir, [string]$Path) {
+    $locked = $false
+    if (-not $Pass.LockedDirs.TryGetValue($Dir, [ref]$locked)) {
+        # Nothing inside a game, a program or a project is opened: its internals (node_modules, .git, Assets...) too.
+        $locked = [bool](Get-LockReason $Path $false) -or [bool](Get-SegmentReview $Path $false)
+        $Pass.LockedDirs[$Dir] = $locked
+    }
+    return $locked
+}
+
+# Works for up to $Milliseconds; returns $true when the whole pass is done.
 function Invoke-ZipLookStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
     $job = $script:Job
     $pass = $job.ZipPass
-    while ($pass.Index -lt $pass.Zips.Count) {
-        if ($Watch.ElapsedMilliseconds -ge $Milliseconds) { $job.FoldDone = $pass.Index; return $false }
-        $file = $pass.Zips[$pass.Index]
-        $pass.Index += 1
-        $category = [string]$file.Category
-        if ($category -eq 'Books' -or $category -eq 'Documents') { $pass.ByName[$category] = [int]$pass.ByName[$category] + 1; continue }
-        if ($category -ne 'Other') { continue }
-        $locked = $false
-        if (-not $pass.LockedDirs.TryGetValue([string]$file.Dir, [ref]$locked)) {
-            $locked = [bool](Get-LockReason ([string]$file.Path) $false)
-            $pass.LockedDirs[[string]$file.Dir] = $locked
-        }
-        if ($locked) { continue }
-        $pass.Opened += 1
-        $job.CurrentPath = [string]$file.Path
-        $look = Get-ZipContentCategory ([string]$file.Path) ([long]$file.Size)
-        if (-not $look) { continue }
-        $newCategory = [string]$look.Category
-        $pass.ByLook[$newCategory] = [int]$pass.ByLook[$newCategory] + 1
-        $script:ZipLooked[[string]$file.Path] = $look
-        $pass.Changed[[string]$file.Path] = $newCategory
-        $file.Category = $newCategory
-        $job.CatFiles['Other'] -= 1; $job.CatFiles[$newCategory] += 1
-        $job.CatBytes['Other'] -= $file.Size; $job.CatBytes[$newCategory] += $file.Size
-        # The top-level item it lies in: the first folder (or the file itself) below its chosen folder.
-        if (-not $pass.TopByPath) {
-            $pass.TopByPath = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
-            foreach ($top in $script:Tops) { $pass.TopByPath[[string]$top.Path] = $top }
-        }
-        $rootPart = ([string]$file.Path).Substring(0, [int]$file.RootLength)
-        $rest = ([string]$file.Path).Substring([int]$file.RootLength).TrimStart('\')
-        $top = $null
-        if ($pass.TopByPath.TryGetValue($rootPart + '\' + $rest.Split('\')[0], [ref]$top) -and $top) {
-            $stats = $top.Stats
-            $stats.CategoryBytes['Other'] = [long]$stats.CategoryBytes['Other'] - $file.Size
-            $stats.CategoryBytes[$newCategory] = [long]$stats.CategoryBytes[$newCategory] + $file.Size
-        }
-    }
-    # Duplicate groups already made carry a category (display only: nothing that decides Keep, Delete or Locked reads
-    # it). Done in the same slices, a group at a time: a group of files takes the category of its first member; a
-    # folder row of a group that holds a changed zip is worked out again as step 4 did it (the category with most
-    # bytes; for a pair, of the folder's own files, not those below it); a pair takes what its child groups hold.
-    if ($pass.Changed.Count) {
-        if (-not $pass.Groups) {
-            $pass.Affected = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-            foreach ($zipPath in $pass.Changed.Keys) {
-                $dir = [IO.Path]::GetDirectoryName([string]$zipPath)
-                while ($dir -and $pass.Affected.Add($dir)) { $dir = [IO.Path]::GetDirectoryName($dir) }
-            }
-            $pass.Groups = @($script:DupGroups); $pass.GroupIndex = 0
-            $pass.DominantOf = @{}; $pass.Touched = New-Object 'System.Collections.Generic.HashSet[object]'
-        }
-        while ($pass.GroupIndex -lt $pass.Groups.Count) {
-            if ($Watch.ElapsedMilliseconds -ge $Milliseconds) { return $false }
-            $group = $pass.Groups[$pass.GroupIndex]
-            $pass.GroupIndex += 1
-            if (-not @($group.Members).Count) { continue }
-            if ($group.Kind -eq 'files') {
-                foreach ($member in $group.Members) { if ($pass.Changed.ContainsKey([string]$member.Path)) { $member.Category = $pass.Changed[[string]$member.Path] } }
-                $group.Category = $group.Members[0].Category
-                continue
-            }
-            $touched = $false
-            foreach ($member in $group.Members) {
-                if (-not $pass.Affected.Contains([string]$member.Path)) { continue }
-                $record = $script:Dirs[[string]$member.Path]
-                if (-not $record) { continue }
-                $key = [string]$member.Path + '|' + [string]($group.Kind -eq 'pair')
-                if (-not $pass.DominantOf.ContainsKey($key)) {
-                    $files = if ($group.Kind -eq 'pair') { $record.Files } else { Get-SubtreeFiles $record }
-                    $pass.DominantOf[$key] = Get-DominantCategory $files
+    if ($pass.Phase -eq 'look') {
+        while ($pass.Index -lt $pass.Zips.Count) {
+            if ($Watch.ElapsedMilliseconds -ge $Milliseconds) { $job.FoldDone = $pass.Index; return $false }
+            $file = $pass.Zips[$pass.Index]
+            $pass.Index += 1
+            $category = [string]$file.Category
+            $named = $category -eq 'Books' -or $category -eq 'Documents'
+            if ($named) { $pass.ByName[$category] = [int]$pass.ByName[$category] + 1 }
+            elseif ($category -ne 'Other') { continue }
+            if (Test-ZipPassLocked $pass ([string]$file.Dir) ([string]$file.Path)) { continue }
+            $pass.Opened += 1
+            $job.CurrentPath = [string]$file.Path
+            $look = Get-ZipContentCategory ([string]$file.Path) ([long]$file.Size)
+            if (-not $look) { continue }
+            if (-not $named) {
+                $newCategory = [string]$look.Category
+                $pass.ByLook[$newCategory] = [int]$pass.ByLook[$newCategory] + 1
+                $script:ZipLooked[[string]$file.Path] = $look
+                $file.Category = $newCategory
+                $job.CatFiles['Other'] -= 1; $job.CatFiles[$newCategory] += 1
+                $job.CatBytes['Other'] -= $file.Size; $job.CatBytes[$newCategory] += $file.Size
+                # The top-level item it lies in: the first folder (or the file itself) below its chosen folder.
+                if (-not $pass.TopByPath) {
+                    $pass.TopByPath = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
+                    foreach ($top in $script:Tops) { $pass.TopByPath[[string]$top.Path] = $top }
                 }
-                $member.Category = $pass.DominantOf[$key]
-                $touched = $true
+                $rootPart = ([string]$file.Path).Substring(0, [int]$file.RootLength)
+                $rest = ([string]$file.Path).Substring([int]$file.RootLength).TrimStart('\')
+                $top = $null
+                if ($pass.TopByPath.TryGetValue($rootPart + '\' + $rest.Split('\')[0], [ref]$top) -and $top) {
+                    $stats = $top.Stats
+                    $stats.CategoryBytes['Other'] = [long]$stats.CategoryBytes['Other'] - $file.Size
+                    $stats.CategoryBytes[$newCategory] = [long]$stats.CategoryBytes[$newCategory] + $file.Size
+                }
             }
-            if ($touched) {
-                [void]$pass.Touched.Add($group)
-                if ($group.Kind -ne 'pair') { $group.Category = $group.Members[0].Category }
+            if ($look.Single -and [long]$look.InnerSize -gt 0 -and [long]$look.InnerSize -le $script:ZipInnerMaxBytes) {
+                [void]$pass.Singles.Add(@{ File = $file; Size = [long]$look.InnerSize; Ext = [string]$look.InnerExt })
             }
         }
-        $childBytes = @{}
-        foreach ($group in $pass.Groups) {
-            if (-not $group.ParentId) { continue }
-            if (-not $childBytes.ContainsKey($group.ParentId)) { $childBytes[$group.ParentId] = @{} }
-            $childBytes[$group.ParentId][$group.Category] = [long]$childBytes[$group.ParentId][$group.Category] + $group.Size
+        # The sets: zips of one inner size and type, with the plain files of that size and type.
+        $sets = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+        foreach ($single in $pass.Singles) {
+            $key = '{0}|{1}' -f $single.Size, $single.Ext
+            $set = $sets[$key]
+            if ($null -eq $set) { $set = @{ Size = $single.Size; Ext = $single.Ext; Zips = (New-Object 'System.Collections.Generic.List[object]'); Plains = (New-Object 'System.Collections.Generic.List[object]') }; $sets[$key] = $set }
+            [void]$set.Zips.Add($single.File)
         }
-        foreach ($group in $pass.Groups) {
-            if ($group.Kind -ne 'pair') { continue }
-            if ($childBytes.ContainsKey($group.Id)) { $group.Category = @($childBytes[$group.Id].GetEnumerator() | Sort-Object Value -Descending)[0].Key }
-            elseif ($pass.Touched.Contains($group)) { $group.Category = $group.Members[0].Category }
+        $work = New-Object 'System.Collections.Generic.List[object]'
+        $kept = New-Object 'System.Collections.Generic.List[object]'
+        foreach ($set in $sets.Values) {
+            $sameSize = $job.SizeMap[[long]$set.Size]
+            if ($sameSize) {
+                foreach ($candidate in $sameSize) {
+                    if ($candidate.Extension -ne $set.Ext -or $job.Removed.Contains($candidate.Path)) { continue }
+                    if (Test-ZipPassLocked $pass ([string]$candidate.Dir) ([string]$candidate.Path)) { continue }
+                    [void]$set.Plains.Add($candidate)
+                }
+            }
+            if ($set.Zips.Count + $set.Plains.Count -lt 2) { continue }
+            [void]$kept.Add($set)
+            foreach ($zip in $set.Zips) { [void]$work.Add(@{ File = $zip; Zip = $true }) }
+            foreach ($plain in $set.Plains) { if (-not $plain.Hash) { [void]$work.Add(@{ File = $plain; Zip = $false }) } }
         }
+        $pass.Sets = $kept; $pass.Work = $work; $pass.WorkIndex = 0; $pass.Phase = 'hash'
+        $job.FoldStage = 'checking zipped books'; $job.FoldDone = 0; $job.FoldTotal = $work.Count
     }
-    # The rows were put in place when step 4 finished: what a category change touched is announced. The live review's
-    # counts per category (and its sorted lists) may have been made before the pass ended: they are made again when asked.
-    if ($pass.Changed.Count) { Update-ResultsVersion; $job.LiveTotals = $null; $job.LiveSorted = $null }
-    $byName = $pass.ByName; $byLook = $pass.ByLook
-    Write-Log ('Zips recognised by name: {0}, by look inside: {1} (Books {2}, Documents {3}). Looked inside {4:N0} zips in {5:N1} s.' -f ([int]$byName.Books + [int]$byName.Documents), ([int]$byLook.Books + [int]$byLook.Documents), ([int]$byName.Books + [int]$byLook.Books), ([int]$byName.Documents + [int]$byLook.Documents), $pass.Opened, $pass.Elapsed.Elapsed.TotalSeconds)
-    $job.FoldDone = $pass.Zips.Count
-    $job.CurrentPath = ''
+    if ($pass.Phase -eq 'hash') {
+        while ($pass.WorkIndex -lt $pass.Work.Count) {
+            if ($Watch.ElapsedMilliseconds -ge $Milliseconds) { $job.FoldDone = $pass.WorkIndex; return $false }
+            $item = $pass.Work[$pass.WorkIndex]
+            $pass.WorkIndex += 1
+            $file = $item.File
+            $job.CurrentPath = [string]$file.Path
+            try {
+                if (-not $item.Zip -and [int][IO.File]::GetAttributes([string]$file.Path) -band (0x1000 -bor 0x40000 -bor 0x400000)) { throw 'online-only' }
+                $pass.Identity[[string]$file.Path] = $(if ($item.Zip) { Get-ZipInnerHash ([string]$file.Path) } else { Get-WholeFileHash ([string]$file.Path) })
+            } catch { $pass.HashFailed += 1 }
+        }
+        # Copies of one book: the same hash, at least one of them a zip (plain copies are step 3's own), and not only
+        # byte-identical zips (they are an ordinary group already).
+        $ident = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+        $books = 0; $zippedCopies = 0; $plainCopies = 0
+        foreach ($set in $pass.Sets) {
+            $byId = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+            foreach ($zip in $set.Zips) {
+                $id = $pass.Identity[[string]$zip.Path]
+                if (-not $id) { continue }
+                if (-not $byId.ContainsKey($id)) { $byId[$id] = New-Object 'System.Collections.Generic.List[object]' }
+                [void]$byId[$id].Add($zip)
+            }
+            foreach ($plain in $set.Plains) {
+                $id = if ($plain.Hash) { [string]$plain.Hash } else { $pass.Identity[[string]$plain.Path] }
+                if (-not $id -or -not $byId.ContainsKey($id)) { continue }
+                [void]$byId[$id].Add($plain)
+            }
+            foreach ($entry in $byId.GetEnumerator()) {
+                $members = $entry.Value
+                if ($members.Count -lt 2) { continue }
+                $zipMembers = @($members | Where-Object { $_.Extension -eq '.zip' })
+                if (@($zipMembers | Where-Object { -not $_.Hash -or $_.Hash -ne $zipMembers[0].Hash }).Count -eq 0 -and $zipMembers.Count -eq $members.Count) { continue }
+                foreach ($member in $members) { $member.Ident = $entry.Key }
+                $ident[$entry.Key] = $members
+                $books++; $zippedCopies += $zipMembers.Count; $plainCopies += ($members.Count - $zipMembers.Count)
+            }
+        }
+        $job.ZipIdent = $ident
+        $byName = $pass.ByName; $byLook = $pass.ByLook
+        Write-Log ('Zips recognised by name: {0}, by look inside: {1} (Books {2}, Documents {3}). Looked inside {4:N0} zips in {5:N1} s.' -f ([int]$byName.Books + [int]$byName.Documents), ([int]$byLook.Books + [int]$byLook.Documents), ([int]$byName.Books + [int]$byLook.Books), ([int]$byName.Documents + [int]$byLook.Documents), $pass.Opened, $pass.Elapsed.Elapsed.TotalSeconds)
+        Write-Log ('Zipped books found as copies of one book: {0} ({1} zipped copies, {2} plain copies); {3:N0} files read to check them, {4:N0} could not be read.' -f $books, $zippedCopies, $plainCopies, $pass.Work.Count, $pass.HashFailed)
+        $job.FoldDone = $pass.Work.Count
+        $job.CurrentPath = ''
+        return $true
+    }
     return $true
 }
 
 function Complete-Scan {
-    # Update-TopUnits and the look into zips were done by Start-ZipLookPass, in the last slices of step 4.
+    # Update-TopUnits and the look into zips were done by the zip stage of step 4 (Start-ZipLookPass).
     foreach ($top in $script:Tops) { $top.Class = Get-Classification $top }
     Set-RootRoles
     $job = $script:Job
@@ -866,11 +902,8 @@ function Invoke-ScanSlice([int]$Milliseconds) {
                 'partial' { Invoke-PartialStep $watch $Milliseconds }
                 'hash' { Invoke-HashStep $watch $Milliseconds }
                 'folders' {
-                    if (-not $job.ZipPass) { Invoke-FolderStep $watch $Milliseconds }
-                    if ($job.ZipPass -or ($job.Fold -and $job.Fold.Stage -eq 'done')) {
-                        if (-not $job.ZipPass) { Start-ZipLookPass }
-                        if (Invoke-ZipLookStep $watch $Milliseconds) { $job.ZipPass = $null; $job.Fold = $null; Complete-Scan }
-                    }
+                    Invoke-FolderStep $watch $Milliseconds
+                    if ($job.Fold -and $job.Fold.Stage -eq 'done') { $job.Fold = $null; Complete-Scan }
                 }
             }
         }

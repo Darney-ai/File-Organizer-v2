@@ -28,9 +28,28 @@ function Get-ZipNameCategory([string]$Name) {
     return $null
 }
 
+$script:ZipInnerMaxBytes = [long]32MB
+$script:ZipHashReads = 0
+
+# The real files of an open zip (folders, __MACOSX and the usual junk files left out), or $null when it holds more
+# than ZipLookMaxEntries entries.
+function Get-ZipRealEntries($Archive) {
+    if ($Archive.Entries.Count -gt $script:ZipLookMaxEntries) { return $null }
+    $real = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($entry in $Archive.Entries) {
+        $name = [string]$entry.Name
+        if (-not $name) { continue }
+        $full = [string]$entry.FullName
+        if ($full.StartsWith('__MACOSX/', [StringComparison]::OrdinalIgnoreCase) -or $script:ZipLookJunk.Contains($name)) { continue }
+        [void]$real.Add($entry)
+    }
+    return , $real
+}
+
 # Books or Documents for a zip that holds only book files (any number) or one document, else $null: a corrupt,
 # encrypted-list, empty or oversized zip, one with more than ZipLookMaxEntries entries, or one with anything else in
-# it stays a plain file. Returns Category and Extensions (like '.fb2'); never a name from inside the zip.
+# it stays a plain file. Returns Category and Extensions (like '.fb2'), and, when the zip holds exactly one file,
+# Single, InnerSize and InnerExt (step 22b: the copy of a book it can be). Never a name from inside the zip.
 function Get-ZipContentCategory([string]$Path, [long]$Size) {
     if ($Size -gt $script:ZipLookMaxBytes -or $Size -lt 22) { return $null }
     # A file that is only online (a cloud placeholder) is not opened: that would download it.
@@ -41,14 +60,12 @@ function Get-ZipContentCategory([string]$Path, [long]$Size) {
         Add-Type -AssemblyName System.IO.Compression
         $stream = Open-ReadStream $Path
         $archive = New-Object IO.Compression.ZipArchive($stream, [IO.Compression.ZipArchiveMode]::Read, $false)
-        if ($archive.Entries.Count -gt $script:ZipLookMaxEntries) { return $null }
+        $real = Get-ZipRealEntries $archive
+        if ($null -eq $real -or -not $real.Count) { return $null }
         $categories = New-Object 'System.Collections.Generic.List[string]'
         $extensions = New-Object 'System.Collections.Generic.List[string]'
-        foreach ($entry in $archive.Entries) {
+        foreach ($entry in $real) {
             $name = [string]$entry.Name
-            if (-not $name) { continue }
-            $full = [string]$entry.FullName
-            if ($full.StartsWith('__MACOSX/', [StringComparison]::OrdinalIgnoreCase) -or $script:ZipLookJunk.Contains($name)) { continue }
             $dot = $name.LastIndexOf('.')
             $extension = if ($dot -ge 0) { $name.Substring($dot).ToLowerInvariant() } else { '' }
             $category = $script:ExtensionCategory[$extension]
@@ -56,14 +73,52 @@ function Get-ZipContentCategory([string]$Path, [long]$Size) {
             [void]$categories.Add($category)
             if ($extension -and -not $extensions.Contains($extension)) { [void]$extensions.Add($extension) }
         }
-        if (-not $categories.Count) { return $null }
         $result = $null
         if (@($categories | Where-Object { $_ -ne 'Books' }).Count -eq 0) { $result = 'Books' }
         elseif ($categories.Count -eq 1 -and $categories[0] -eq 'Documents') { $result = 'Documents' }
         if (-not $result) { return $null }
-        return [pscustomobject]@{ Category = $result; Extensions = @($extensions) }
+        $single = $real.Count -eq 1
+        return [pscustomobject]@{
+            Category = $result; Extensions = @($extensions)
+            Single = $single; InnerSize = $(if ($single) { [long]$real[0].Length } else { [long]0 }); InnerExt = $(if ($single) { [string]$extensions[0] } else { '' })
+        }
     } catch { return $null }
     finally {
+        if ($archive) { $archive.Dispose() }
+        if ($stream) { $stream.Dispose() }
+    }
+}
+
+# SHA-256 of the one file a zip holds, read as a stream (nothing is unpacked to disk): the identity of a zipped book
+# (step 22b), the same value as the whole-file hash of an unzipped copy. Throws when the zip no longer holds exactly
+# one file, or the file is bigger than ZipInnerMaxBytes: the callers leave such a copy alone.
+function Get-ZipInnerHash([string]$Path) {
+    $script:ZipHashReads += 1
+    $stream = $null; $archive = $null; $inner = $null
+    try {
+        # An online-only file is never fetched just to be read.
+        if ([int][IO.File]::GetAttributes($Path) -band (0x1000 -bor 0x40000 -bor 0x400000)) { throw 'the zip is online-only' }
+        Add-Type -AssemblyName System.IO.Compression
+        $stream = Open-ReadStream $Path
+        $archive = New-Object IO.Compression.ZipArchive($stream, [IO.Compression.ZipArchiveMode]::Read, $false)
+        $real = Get-ZipRealEntries $archive
+        if ($null -eq $real -or $real.Count -ne 1) { throw 'the zip does not hold exactly one file' }
+        if ([long]$real[0].Length -gt $script:ZipInnerMaxBytes) { throw 'the file inside the zip is too big to check' }
+        $inner = $real[0].Open()
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            $buffer = New-Object byte[] 81920
+            [long]$total = 0
+            while (($read = $inner.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                $total += $read
+                if ($total -gt $script:ZipInnerMaxBytes) { throw 'the file inside the zip is too big to check' }
+                [void]$sha.TransformBlock($buffer, 0, $read, $null, 0)
+            }
+            [void]$sha.TransformFinalBlock($buffer, 0, 0)
+            return ([BitConverter]::ToString($sha.Hash)).Replace('-', '')
+        } finally { $sha.Dispose() }
+    } finally {
+        if ($inner) { $inner.Dispose() }
         if ($archive) { $archive.Dispose() }
         if ($stream) { $stream.Dispose() }
     }

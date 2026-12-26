@@ -14,7 +14,7 @@ You got this link from a friend who is building it. Thank you for testing it. Yo
 
 A scan only reads your files, and that's all the test needs.
 
-**This is test version 2.0-beta.1.** It sorts zipped books with your other books: a zip such as `Story.fb2.zip`, or a zip with only book files in it. If you have zipped books, include a folder with some of them in your scan.
+**This is test version 2.0-beta.1.** It sorts zipped books with your other books: a zip such as `Story.fb2.zip`, or a zip with only book files in it. It also notices when a zip holds just one book that you also have unzipped: the two show as duplicates, marked **ZIPPED**. As with other duplicates, the copy in the better place is suggested to keep; when both are equally good, the zip is kept, because it takes less space. If you have zipped books, include a folder with some of them in your scan.
 
 ---
 
@@ -66,7 +66,7 @@ The files come from the internet, so Windows may ask before it runs them. What y
    - If you choose a drive that holds Windows, a line under the list says what is left out of the scan. This is expected.
 2. Press **Start scan**. The page shows four steps, with the time each one took. You can press **⏸ Pause** or **Stop scan** at any time. Stopping changes nothing on your disk.
 3. When the scan is finished, click around the results:
-   - **Duplicates**: groups of identical files, with one copy suggested to keep.
+   - **Duplicates**: groups of identical files, with one copy suggested to keep. A zipped book and its unzipped copy are marked **ZIPPED**.
    - **Categories**: what was found, sorted into Movies, Music, Pictures and so on. Zipped books count as Books.
    - **Not touched**: what the organizer leaves alone, and why.
 

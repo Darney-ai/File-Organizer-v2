@@ -643,12 +643,22 @@ function updateDupSummary() {
   const tiers = { A: 0, B: 0, R: 0 };
   for (const s of selectedDups()) for (const m of s.members) { const t = tierOf(s.group, m); tiers[t] = (tiers[t] || 0) + memberFreed(s.group, m); }
   const ts = $('tierSummary'); if (ts) ts.textContent = n ? 'Selected per tier: A (sure) ' + bytes(tiers.A) + ' · B (tie) ' + bytes(tiers.B) + ' · R (review) ' + bytes(tiers.R) : '';
+  // Ticked copies in rows the current filters hide are removed too; say how many, under the controls.
+  const hn = $('dupHiddenNote');
+  if (hn) {
+    let hidden = 0;
+    if (n && (dupFilter !== 'All' || dupRelation !== 'All' || dupDrive !== 'All' || dupTier !== 'All' || dupUnit !== 'All')) {
+      const { shown } = dupRowFilter(); for (const s of selectedDups()) if (!shown(s.group)) hidden += s.members.length;
+    }
+    hn.hidden = !hidden;
+    hn.textContent = hidden ? num(hidden) + ' ticked ' + (hidden === 1 ? 'copy is' : 'copies are') + ' in rows the filters hide. ' + (hidden === 1 ? 'It is' : 'They are') + ' counted in the totals and removed too.' : '';
+  }
   // Under the page controls: the buttons and totals above cover every page, not only the one shown.
   const note = dupPageIds && $('dupPageNote');
   if (note) {
     let here = 0; for (const s of selectedDups()) if (dupPageIds.has(s.group.Id)) here += s.members.length;
-    note.textContent = 'Ticks stay when you change pages. Tick suggested, Untick all, the selected total and per-tier sums, Export selected to CSV and Move selected to Recycle Bin cover every page, and rows the filters hide too' +
-      (n ? ': ' + num(n) + ' ticked, ' + num(here) + ' of them on this page.' : '. Nothing is ticked.');
+    note.textContent = 'Ticks stay when you change pages, and the total, per-tier sums, CSV and red button count every ticked copy, also in rows the filters hide. Tick all and Untick all act only on the rows the filters show. ' +
+      (n ? num(n) + ' ticked, ' + num(here) + ' of them on this page.' : 'Nothing is ticked.');
   }
 }
 function toggleDup(g, m, cb) {
@@ -701,16 +711,55 @@ let dupPageIds = null;
 const TIERS = [{ v: 'All', label: 'All' }, { v: 'A', label: 'Sure' }, { v: 'B', label: 'Tie' }, { v: 'R', label: 'Review' }];
 const TIER_HELP = {
   All: 'Choose Sure, Tie or Review to see only those rows and what they mean.',
-  A: 'Sure: an exact duplicate (the same files, or a folder that is fully inside another), and the copy to keep is clearly the better one by its name, place or drive. “Tick suggested” ticks these. Tier A in the CSV and in the per-tier sums.',
-  B: 'Tie: an exact duplicate, but the copies are equally good by name, place and drive, so either one can stay. “Tick suggested” ticks all but one copy; check which one you would rather keep. Tier B in the CSV and in the per-tier sums.',
+  A: 'Sure: an exact duplicate (the same files, or a folder that is fully inside another), and the copy to keep is clearly the better one by its name, place or drive. “Tick all” ticks these. Tier A in the CSV and in the per-tier sums.',
+  B: 'Tie: an exact duplicate, but the copies are equally good by name, place and drive, so either one can stay. “Tick all” ticks all but one copy; check which one you would rather keep. Tier B in the CSV and in the per-tier sums.',
   R: 'Review: never ticked for you. Look at it yourself first: the same files under other names, a folder that only partly matches, something inside project, game or program internals (bin, saves, src…), or what looks like personal papers (passport, taxes…). Tier R in the CSV and in the per-tier sums.'
 };
 const UNIT_WORD = { Game: 'game', App: 'program' };
 function hasApp(g) { return g.Members.some(m => m.Unit === 'Game' || m.Unit === 'App'); }
+// The filters on the Duplicates page, in one place: the table, "Tick all" and "Untick all" use the same rows.
+// shown(g) is true for a row the table shows on some page: its category, match, drive, tier and games filters
+// pass, and for a row under a pair, the pair or the row passes.
+function dupRowFilter() {
+  const childrenOf = new Map(), byId = new Map();
+  for (const g of state.Duplicates) { byId.set(g.Id, g); if (g.ParentId) { if (!childrenOf.has(g.ParentId)) childrenOf.set(g.ParentId, []); childrenOf.get(g.ParentId).push(g); } }
+  const passes = g => (dupRelation === 'All' || badgesOf(g).includes(dupRelation)) && (dupDrive === 'All' || groupDrives(g).includes(dupDrive))
+    && (dupTier === 'All' || tierMatches(g)) && (dupUnit === 'All' || (dupUnit === 'with') === hasApp(g));
+  // A row under a pair is shown with it; with a filter on, only the ones that pass, unless the pair itself passes.
+  const showChild = (p, c) => passes(p) || passes(c);
+  const topShown = g => !g.Between && (dupFilter === 'All' || g.Category === dupFilter) && (passes(g) || (childrenOf.get(g.Id) || []).some(passes));
+  const shown = g => { if (g.Between) return false; if (!g.ParentId) return topShown(g); const p = byId.get(g.ParentId); return !!p && topShown(p) && showChild(p, g); };
+  return { passes, childrenOf, showChild, shown };
+}
+// Tick all: the suggested copies of the rows the filters show, on every page. Copies already ticked stay
+// ticked, also in rows the filters hide. With the Tier filter on, only the copies of that tier. A locked copy is
+// never ticked, and one copy of every group stays (the same rule as ticking by hand).
+function tickAll() {
+  const { shown } = dupRowFilter();
+  for (const g of state.Duplicates) {
+    if (!shown(g)) continue;
+    for (const m of g.Members) {
+      if (!m.Delete || m.Locked || ['container', 'pairA', 'pairB'].includes(m.Role)) continue;
+      if (dupTier !== 'All' && tierOf(g, m) !== dupTier) continue;
+      if (g.Kind !== 'contained' && g.Members.every(x => x === m || (!x.Locked && dupChecks.get(key(g, x))))) continue;
+      dupChecks.set(key(g, m), true);
+    }
+  }
+  renderDups();
+}
+// Untick all: every copy of the rows the filters show, on every page; with every filter on All, everything.
+function untickAll() {
+  if (dupFilter === 'All' && dupRelation === 'All' && dupDrive === 'All' && dupTier === 'All' && dupUnit === 'All') { for (const k of dupChecks.keys()) dupChecks.set(k, false); }
+  else { const { shown } = dupRowFilter(); for (const g of state.Duplicates) if (shown(g)) for (const m of g.Members) dupChecks.set(key(g, m), false); }
+  renderDups();
+}
 function tierMatches(g) { return g.Members.some(m => !m.Locked && !['container', 'pairA', 'pairB'].includes(m.Role) && tierOf(g, m) === dupTier); }
-const REL_BADGE = { SAME_CONTENT: 'SAME CONTENT', INSIDE: 'A INSIDE B', SAME_FILES: 'SAME FILES', OVERLAP: 'OVERLAP' };
-const BADGE_CLS = { IDENTICAL: 'keep', 'SAME FILES': 'keep', 'A INSIDE B': 'keep', 'SAME CONTENT': 'lock', OVERLAP: 'warn', TIE: 'lock', REVIEW: 'warn', ALIAS: 'bad' };
-const BADGE_TIP = { IDENTICAL: 'Same files with the same names', 'SAME CONTENT': 'Same files, some under other names', 'A INSIDE B': 'Every file of A is also in B', 'SAME FILES': 'Same files, arranged differently', OVERLAP: 'Partly the same: never removed automatically', TIE: 'The copies are equally good: either can stay', REVIEW: 'Look at it yourself: nothing here is ticked for you', ALIAS: 'Both paths lead to the same place on disk: blocked' };
+const SAME_BOOK_NOTE = 'Removing the unzipped copy leaves the book only as a zip.';
+// A row of copies of one book with at least one copy that is not a zip: removing that one leaves the book only zipped.
+function hasPlainCopy(g) { return g.Relation === 'SAME_BOOK' && g.Members.some(m => !/\.zip$/i.test(m.Path || '')); }
+const REL_BADGE = { SAME_CONTENT: 'SAME CONTENT', INSIDE: 'A INSIDE B', SAME_FILES: 'SAME FILES', OVERLAP: 'OVERLAP', SAME_BOOK: 'SAME BOOK' };
+const BADGE_CLS = { IDENTICAL: 'keep', 'SAME BOOK': 'keep', ZIPPED: 'lock', 'SAME FILES': 'keep', 'A INSIDE B': 'keep', 'SAME CONTENT': 'lock', OVERLAP: 'warn', TIE: 'lock', REVIEW: 'warn', ALIAS: 'bad' };
+const BADGE_TIP = { IDENTICAL: 'Same files with the same names', 'SAME BOOK': 'The same book, as a zip and as a plain file (or two zips): the file inside the zip is checked byte for byte before anything is removed.', ZIPPED: 'One copy is a zip that holds only this book. The zipped copy is kept when the copies are otherwise equal, because it takes less space', 'SAME CONTENT': 'Same files, some under other names', 'A INSIDE B': 'Every file of A is also in B', 'SAME FILES': 'Same files, arranged differently', OVERLAP: 'Partly the same: never removed automatically', TIE: 'The copies are equally good: either can stay', REVIEW: 'Look at it yourself: nothing here is ticked for you', ALIAS: 'Both paths lead to the same place on disk: blocked' };
 function badgesOf(g) { if (g.Badges && g.Badges.length) return g.Badges; const b = [REL_BADGE[g.Relation] || 'IDENTICAL']; if (g.Tie) b.push('TIE'); return b; }
 function driveOf(p) { const m = /^([A-Za-z]:)/.exec(p || ''); return m ? m[1].toUpperCase() : 'network'; }
 function groupDrives(g) { return [...new Set(g.Members.map(m => driveOf(m.Path)))]; }
@@ -721,11 +770,13 @@ function groupInfo(g, row) {
   const a = g.Members.find(m => m.Role === 'inside' || m.Role === 'pairA') || g.Members[0];
   const b = g.Members.find(m => m.Role === 'container' || m.Role === 'pairB') || g.Members[1] || a;
   const keeper = g.Members.find(m => m.Keep);
-  const box = h('div', { class: 'ginfo' }, ...badgesOf(g).map(t => h('span', { class: 'badge ' + (BADGE_CLS[t] || 'lock'), title: BADGE_TIP[t] || '', text: t })));
+  const box = h('div', { class: 'ginfo' }, ...badgesOf(g).map(t => h('span', { class: 'badge ' + (BADGE_CLS[t] || 'lock'), title: (BADGE_TIP[t] || '') + (t === 'SAME BOOK' && hasPlainCopy(g) ? ' ' + SAME_BOOK_NOTE : ''), text: t })));
   if (g.Kind === 'contained' || g.Kind === 'pair') box.append(h('span', { class: 'cov', title: 'A = “' + a.Name + '”, B = “' + b.Name + '”: how much of each is in the other', text: ' A in B ' + g.Pct + '% · B in A ' + g.PctB + '%' }));
   if (g.Freed) box.append(h('span', { class: 'cov', text: ' · frees ' + bytes(g.Freed) }));
   if (g.KeepReason) box.append(h('span', { class: 'muted', text: ' · keep ' + (keeper && g.Kind !== 'pair' ? '“' + keeper.Name + '”' + (g.Kind === 'files' ? ' in ' + keeper.Location : '') + ': ' : '') + g.KeepReason }));
   if (g.Relation === 'OVERLAP' || g.Tie) box.append(' ', expander(row, () => onlyBothList(g, a, b), DUP_COLS, 'only in A / only in B'));
+  // Copies of one book, zipped or not (step 22b): said under the row, where a Sure tick on the plain copy is seen.
+  if (hasPlainCopy(g)) box.append(h('div', { class: 'muted small', id: 'sameBookNote', text: SAME_BOOK_NOTE }));
   if (g.Alias) box.append(h('div', { class: 'small', style: 'color:var(--red)', text: '⛔ ' + g.Alias }));
   if (g.Kind === 'pair' && g.Note) box.append(h('div', { class: 'muted small', text: g.Note + ' The duplicate files are listed under this row; the folders themselves are never removed from here.' }));
   return box;
@@ -765,6 +816,7 @@ function memberRow(g, m, child) {
   if (m.Role === 'container') nameCell.append(g.Relation === 'OVERLAP' ? h('span', { class: 'badge lock', text: 'the other folder' }) : h('span', { class: 'badge keep', text: 'KEEP · container' }));
   else if (g.Kind !== 'contained' && !pairSide && (m.Keep || (m.Keep === undefined && !m.Delete))) nameCell.append(h('span', { class: 'badge keep', text: 'suggested keeper' }));
   if (m.Tie) nameCell.append(h('span', { class: 'badge lock', title: 'These copies are equally good by name, place and drive: either can stay', text: 'TIE' }));
+  if (g.Relation === 'SAME_BOOK' && /\.zip$/i.test(m.Path || '')) nameCell.append(h('span', { class: 'badge lock', title: 'A zip that holds this one book: it is smaller than a plain copy; the file inside is checked before removal', text: 'zipped' }));
   if (m.NamesDiffer) nameCell.append(h('span', { class: 'badge lock', title: 'Same files as the keeper, but some names inside differ', text: 'inner names differ' }));
   if (UNIT_WORD[m.Unit]) {
     const whole = m.UnitPath === m.Path;
@@ -810,14 +862,12 @@ function renderDups() {
       h('option', { value: 'All', text: 'All categories' }), ...present.map(c => h('option', { value: c, text: ICON[c] + ' ' + c })));
     filter.value = dupFilter;
     host.append(h('div', { class: 'toolbar fields' }, field('Category', 'what kind of files', filter),
-      h('button', { type: 'button', text: 'Tick suggested', onclick: () => { for (const g of state.Duplicates) for (const m of g.Members) dupChecks.set(key(g, m), !!m.Delete); renderDups(); } }),
-      h('button', { type: 'button', text: 'Untick all', onclick: () => { for (const k of dupChecks.keys()) dupChecks.set(k, false); renderDups(); } }),
       h('span', { class: 'spacer' }), h('span', { id: 'dupSummary', class: 'summary' }),
       h('button', { type: 'button', id: 'recycleBtn', class: 'danger-solid', text: '🗑 Move selected to Recycle Bin…', onclick: confirmRecycle })));
     const ds = state.DupSummary || {};
     if (ds.Groups > ds.Shown) host.append(h('div', { class: 'amber-box', style: 'margin:8px 0', text: 'Showing the ' + num(ds.Shown) + ' biggest of ' + num(ds.Groups) + ' duplicate groups (up to ' + num(ds.PerCategoryLimit) + ' per category, biggest savings first). After you remove these, scan again to see the next ones; the scan report CSV lists all of them.' }));
     // Relation and drive filters, export and the selected bytes per tier (under the toolbar above).
-    const relations = ['IDENTICAL', 'SAME CONTENT', 'A INSIDE B', 'SAME FILES', 'OVERLAP', 'TIE', 'REVIEW', 'ALIAS'].filter(t => mainDups.some(g => badgesOf(g).includes(t)));
+    const relations = ['IDENTICAL', 'SAME BOOK', 'SAME CONTENT', 'A INSIDE B', 'SAME FILES', 'OVERLAP', 'TIE', 'REVIEW', 'ALIAS'].filter(t => mainDups.some(g => badgesOf(g).includes(t)));
     const drives = [...new Set(mainDups.flatMap(groupDrives))].sort();
     if (!relations.includes(dupRelation)) dupRelation = 'All';
     if (!drives.includes(dupDrive)) dupDrive = 'All';
@@ -840,12 +890,13 @@ function renderDups() {
     // tall as the longest one and nothing under it moves when the choice changes.
     host.append(h('div', { class: 'toolbar fields' }, field('Tier', 'how sure the removal is', tierSel), field('Games and programs', 'rows that have them or not', unitSel)), h('div', { id: 'tierHelp', class: 'muted small tier-help', 'aria-live': 'polite' },
       ...TIERS.map(t => h('div', { class: t.v === dupTier ? 'on' : null, 'data-tier': t.v, text: TIER_HELP[t.v] }))));
-    const childrenOf = new Map();
-    for (const g of state.Duplicates) if (g.ParentId) { if (!childrenOf.has(g.ParentId)) childrenOf.set(g.ParentId, []); childrenOf.get(g.ParentId).push(g); }
-    const passes = g => (dupRelation === 'All' || badgesOf(g).includes(dupRelation)) && (dupDrive === 'All' || groupDrives(g).includes(dupDrive))
-      && (dupTier === 'All' || tierMatches(g)) && (dupUnit === 'All' || (dupUnit === 'with') === hasApp(g));
-    // A row under a pair is shown with it; with a filter on, only the ones that pass, unless the pair itself passes.
-    const showChild = (p, c) => passes(p) || passes(c);
+    // Under the last filter: the two buttons act on the rows all the filters show together, on every page.
+    host.append(h('div', { class: 'toolbar fields' }, h('div', { class: 'field' }, h('span', { class: 'eyebrow' }, 'Tick', h('span', { class: 'why', text: ' · rows the filters show' })),
+      h('span', { style: 'display:inline-flex;gap:8px' },
+        h('button', { type: 'button', id: 'tickAllBtn', text: 'Tick all', title: 'Ticks the suggested copies in every row the filters show, on every page (with a Tier chosen: only copies of that tier)', onclick: tickAll }),
+        h('button', { type: 'button', id: 'untickAllBtn', text: 'Untick all', title: 'Unticks every copy in the rows the filters show, on every page (with every filter on All: everything)', onclick: untickAll })))),
+      h('p', { id: 'dupHiddenNote', class: 'muted small', hidden: true }));
+    const { passes, childrenOf, showChild } = dupRowFilter();
     const tbody = h('tbody');
     const tops = mainDups.filter(g => !g.ParentId && (dupFilter === 'All' || g.Category === dupFilter) && (passes(g) || (childrenOf.get(g.Id) || []).some(passes)));
     // Pages of top-level rows, cut after filtering and sorting all of them; rows under a pair stay with it.
@@ -916,6 +967,7 @@ function confirmRecycle() {
       let note = '';
       if (s.group.Kind === 'contained') { note = s.group.Full ? '  (all its files stay in “' + s.group.Members[1].Name + '”)' : '  (' + bytes(s.group.DifferingBytes) + ' of different files will be lost)'; if (!s.group.Full) lost += s.group.DifferingBytes; }
       else if (s.group.Relation === 'SAME_CONTENT') note = '  (same files, some under other names, stay in the kept copy)';
+      else if (hasPlainCopy(s.group) && !/\.zip$/i.test(m.Path || '')) note = '  (the book stays only as a zip)';
       if (m.Note) note += '  ⚠ ' + m.Note;
       list.append(h('div', { class: 'path', text: (s.group.Kind === 'files' ? '📄 ' : '📁 ') + m.Path + note }));
     }
