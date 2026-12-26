@@ -1,0 +1,12 @@
+# Run-time data and reports
+Data/
+Reports/
+*.log
+*.tmp
+
+# The settings file: the organizer writes it with the built-in defaults when it is missing
+Organize-Files.settings.json
+Organize-Files.settings.json*.bak
+
+# Zips received from testers
+/Tester zips/

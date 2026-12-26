@@ -1,0 +1,149 @@
+﻿# ---------------------------------------------------------------- HTTP
+
+function ConvertTo-JsonResponse($Object) { return ConvertTo-Json -InputObject $Object -Depth 12 -Compress }
+
+function New-JsonResponse($Object, [int]$Status = 200) {
+    return [pscustomobject]@{ Status = $Status; Type = 'application/json; charset=utf-8'; Body = (ConvertTo-JsonResponse $Object) }
+}
+
+function Read-JsonBody([string]$Body) {
+    if ([string]::IsNullOrWhiteSpace($Body)) { return [pscustomobject]@{} }
+    return ConvertFrom-Json -InputObject $Body -ErrorAction Stop
+}
+
+# Step 12: the POST routes that change neither the rows of the results nor any list the stored part of the state reads
+# (Get-ResultsPart). Every other POST route calls Update-ResultsVersion before it runs, so a new route is safe until it is
+# put here; a test pins the routes and this list. Why each one is here:
+#   quit, browse, list, validate, open-folder: nothing of the results is touched (folders are only read or shown);
+#   settings-ack: only the settings warning is marked as read;
+#   update: the plan only (destinations, categories, skips, chosen folder roles), never a row;
+#   keep-in-place: the list of folders not to move; the plan follows at once, the rows only at the next scan (step 11);
+#   review, export-selection, save-scan, testing-data: they read the results and write files of their own;
+#   live-dups: reads the files of a scan under way (its own list, not the results).
+$script:ReadOnlyRoutes = @('/api/browse', '/api/export-selection', '/api/keep-in-place', '/api/list', '/api/live-dups', '/api/open-folder', '/api/quit', '/api/review', '/api/save-scan', '/api/settings-ack', '/api/testing-data', '/api/update', '/api/validate')
+
+function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
+    if ($Route -ne '/close') { $script:ClosingAt = $null }
+    if ($Route -eq '/' -and $Method -eq 'GET') { return [pscustomobject]@{ Status = 200; Type = 'text/html; charset=utf-8'; Body = $script:Html } }
+    if ($Method -eq 'GET') {
+        switch ($Route) {
+            '/api/ping' { return New-JsonResponse ([pscustomobject]@{ ok = $true }) }
+            '/api/state' { return New-StateResponse }
+            '/api/progress' { return New-JsonResponse (Get-ScanProgress) }
+            '/api/apply-status' { return New-JsonResponse (Get-ApplyStatus) }
+            '/api/dedupe-status' { return New-JsonResponse (Get-DedupeStatus) }
+            '/api/keep-in-place' { Sync-KeepInPlace; return New-JsonResponse ([pscustomobject]@{ Folders = @($script:KeepInPlace); Error = $script:KeepInPlaceError; Path = $script:KeepInPlacePath }) }
+            '/report' {
+                if (-not $script:ScanReportPath -or -not (Test-Path -LiteralPath $script:ScanReportPath)) { return New-JsonResponse ([pscustomobject]@{ Error = 'No scan report yet. It is created when a scan finishes.' }) 404 }
+                return [pscustomobject]@{ Status = 200; Type = 'text/html; charset=utf-8'; Body = [IO.File]::ReadAllText($script:ScanReportPath, [Text.Encoding]::UTF8) }
+            }
+        }
+    }
+    if ($Route -eq '/close') { $script:ClosingAt = Get-Date; return New-JsonResponse ([pscustomobject]@{ ok = $true }) }
+    if ($Method -ne 'POST') { return New-JsonResponse ([pscustomobject]@{ Error = 'Not found' }) 404 }
+    # Step 12: a route not on the read-only list may change the results, so the stored part of the state is built again.
+    if ($script:ReadOnlyRoutes -notcontains $Route) { Update-ResultsVersion }
+    $payload = Read-JsonBody $Body
+    switch ($Route) {
+        '/api/quit' { $script:StopServer = $true; Write-Log 'Organizer closed.'; return New-JsonResponse ([pscustomobject]@{ ok = $true }) }
+        '/api/browse' { return New-JsonResponse (Get-BrowseState ([string]$payload.path)) }
+        '/api/list' { return New-JsonResponse (Get-FolderListing ([string]$payload.path)) }
+        '/api/validate' {
+            $roots = Get-ProtectedRoots
+            Sync-PartitionTypes $script:PartitionTypeWaitMs.Check
+            Clear-InstallRootCache
+            $results = foreach ($path in @($payload.paths)) {
+                if (-not $path) { continue }
+                try {
+                    # 'keep' (folders not to move): any folder or drive that exists, the Windows drive too. It only takes
+                    # things out of moving, so nothing else is refused.
+                    $resolved = switch ([string]$payload.purpose) {
+                        'scan' { Resolve-SafeScanRoot ([string]$path) $roots }
+                        'keep' { Resolve-ExistingFolder ([string]$path) 'Folder not to move' }
+                        default { Resolve-SafeDestination ([string]$path) $roots }
+                    }
+                    # HoldsWindows, BootFiles: a chosen folder that is the root of a Windows installation, or of a boot or
+                    # recovery partition (the page notes what is left out). BootPartition: on a boot or recovery partition
+                    # itself, the folder or one above it (the page notes that nothing on it moves).
+                    $kind = Get-InstallKind $resolved
+                    [pscustomobject]@{ Input = [string]$path; Path = $resolved; Error = $null; HoldsWindows = ($kind -eq 'Windows'); BootFiles = ($kind -eq 'Boot'); BootPartition = [bool](Find-BootPartition $resolved) }
+                } catch { [pscustomobject]@{ Input = [string]$path; Path = $null; Error = $_.Exception.Message; HoldsWindows = $false; BootFiles = $false; BootPartition = $false } }
+            }
+            return New-JsonResponse ([pscustomobject]@{ Results = @($results) })
+        }
+        '/api/settings-ack' {
+            $script:SettingsAcknowledged = $true
+            Write-Log 'Unknown settings warning acknowledged.'
+            return New-StateResponse
+        }
+        '/api/scan' { Start-ScanJob @($payload.paths | ForEach-Object { [string]$_ }) ([bool]$payload.resume) ([bool]$payload.duplicatesOnly); return New-StateResponse }
+        '/api/keep-in-place' { [void](Set-KeepInPlace $payload); return New-StateResponse }
+        '/api/scan-cancel' { Stop-ScanJob; return New-StateResponse }
+        '/api/scan-pause' { Set-ScanPaused ([bool]$payload.paused); return New-JsonResponse (Get-ScanProgress) }
+        '/api/update' { Set-OrganizerPlan $payload; return New-StateResponse }
+        '/api/dedupe' { return New-JsonResponse (Invoke-Dedupe $payload) }
+        '/api/remove-empty' { return New-JsonResponse (Remove-EmptyFolders $payload) }
+        '/api/live-dups' { return New-JsonResponse (Get-LiveDuplicates $payload) }
+        '/api/export-selection' { return New-JsonResponse (Export-Selection $payload) }
+        '/api/live-remove' { return New-JsonResponse (Remove-LiveDuplicates $payload) }
+        '/api/review' { return New-JsonResponse (Get-ReviewSummary) }
+        '/api/save-scan' { return New-JsonResponse (Save-ScanCopy) }
+        '/api/open-folder' { return New-JsonResponse (Open-ReportFolder ([string]$payload.path)) }
+        '/api/testing-data' { return New-JsonResponse (New-TestingDataZip $payload.browser) }
+        '/api/apply' { Start-ApplyJob; return New-JsonResponse (Get-ApplyStatus) }
+        '/api/apply-resume' { Resume-ApplyJob ([string]$payload.action); return New-JsonResponse (Get-ApplyStatus) }
+        '/api/apply-pause' { Suspend-ApplyJob; return New-JsonResponse (Get-ApplyStatus) }
+        '/api/apply-stop' { Stop-ApplyJob; return New-JsonResponse (Get-ApplyStatus) }
+    }
+    return New-JsonResponse ([pscustomobject]@{ Error = 'Not found' }) 404
+}
+
+function Read-HttpRequest($Client) {
+    $stream = $Client.GetStream()
+    $headerBuffer = New-Object 'System.Collections.Generic.List[byte]'
+    while ($headerBuffer.Count -lt 32768) {
+        $next = $stream.ReadByte()
+        if ($next -lt 0) { return $null }
+        $headerBuffer.Add([byte]$next)
+        $count = $headerBuffer.Count
+        if ($count -ge 4 -and $headerBuffer[$count - 4] -eq 13 -and $headerBuffer[$count - 3] -eq 10 -and
+            $headerBuffer[$count - 2] -eq 13 -and $headerBuffer[$count - 1] -eq 10) { break }
+    }
+    if ($headerBuffer.Count -ge 32768) { throw 'HTTP request headers are too large.' }
+    $headerText = [Text.Encoding]::ASCII.GetString($headerBuffer.ToArray())
+    $headerEnd = $headerText.IndexOf("`r`n`r`n", [StringComparison]::Ordinal)
+    if ($headerEnd -lt 0) { throw 'Malformed HTTP request.' }
+    $lines = $headerText.Substring(0, $headerEnd) -split "`r`n"
+    $requestLine = $lines[0] -split ' '
+    if ($requestLine.Count -lt 2) { throw 'Malformed HTTP request line.' }
+    $headers = @{}
+    foreach ($line in $lines | Select-Object -Skip 1) {
+        $colon = $line.IndexOf(':')
+        if ($colon -gt 0) { $headers[$line.Substring(0, $colon).Trim().ToLowerInvariant()] = $line.Substring($colon + 1).Trim() }
+    }
+    [int]$length = 0
+    if ($headers.ContainsKey('content-length')) {
+        if (-not [int]::TryParse($headers['content-length'], [ref]$length) -or $length -lt 0) { throw 'Invalid request body size.' }
+    }
+    if ($length -gt 8388608) { throw 'Request body exceeds 8 MB.' }
+    $bodyBytes = New-Object byte[] $length
+    $offset = 0
+    while ($offset -lt $length) {
+        $read = $stream.Read($bodyBytes, $offset, $length - $offset)
+        if ($read -le 0) { throw 'Incomplete HTTP request body.' }
+        $offset += $read
+    }
+    return [pscustomobject]@{ Stream = $stream; Method = $requestLine[0].ToUpperInvariant(); Target = $requestLine[1]; Body = [Text.Encoding]::UTF8.GetString($bodyBytes) }
+}
+
+function Write-HttpResponse($Stream, [int]$Status, [string]$Type, [string]$Body) {
+    $reason = switch ($Status) { 200 { 'OK' } 400 { 'Bad Request' } 404 { 'Not Found' } 409 { 'Conflict' } default { 'Internal Server Error' } }
+    $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes($Body)
+    $headers = "HTTP/1.1 $Status $reason`r`nContent-Type: $Type`r`nContent-Length: $($bytes.Length)`r`nConnection: close`r`nCache-Control: no-store`r`nX-Content-Type-Options: nosniff`r`nReferrer-Policy: no-referrer`r`nContent-Security-Policy: default-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'`r`n`r`n"
+    $headerBytes = [Text.Encoding]::ASCII.GetBytes($headers)
+    $Stream.Write($headerBytes, 0, $headerBytes.Length)
+    if ($bytes.Length -gt 0) { $Stream.Write($bytes, 0, $bytes.Length) }
+    $Stream.Flush()
+}
+
+$script:Html = [IO.File]::ReadAllText((Join-Path $script:AppRoot 'web\index.html'), (New-Object System.Text.UTF8Encoding($false)))

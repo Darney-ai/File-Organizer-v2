@@ -1,0 +1,610 @@
+﻿# ---------------------------------------------------------------- paths and protection
+
+function Normalize-Path([string]$Path) {
+    $fullPath = [IO.Path]::GetFullPath($Path)
+    $root = [IO.Path]::GetPathRoot($fullPath)
+    if ($fullPath.TrimEnd('\', '/').Equals($root.TrimEnd('\', '/'), [StringComparison]::OrdinalIgnoreCase)) { return $root }
+    return $fullPath.TrimEnd('\', '/')
+}
+
+# Both arguments must already be normalized.
+function Test-Under([string]$Path, [string]$Root) {
+    if ($Path.Equals($Root, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    $prefix = if ($Root.EndsWith('\')) { $Root } else { $Root + '\' }
+    return $Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
+}
+
+# The removal side: a path with a protected name in any part (the whole list, a folder that only has the name
+# "Windows" too) is never removed. Scanning and moving go by Get-ScanSkip instead.
+function Test-ProtectedName([string]$Path) {
+    foreach ($part in ($Path -split '[\\/]')) { if (Test-ProtectedFolderName $part) { return $true } }
+    return $false
+}
+
+function Test-ProtectedFolderName([string]$Name) {
+    return ($script:ProtectedNameSet.Contains($Name) -or $script:ProtectedNameRegex.IsMatch($Name))
+}
+
+# ---- Windows installations, wherever they are (not only on the drive Windows runs from)
+$script:RunningWindowsFolder = $null
+if ($env:SystemRoot) { try { $script:RunningWindowsFolder = Normalize-Path $env:SystemRoot } catch {} }
+
+# A real Windows folder holds System32 with its config folder or ntoskrnl.exe. A folder that only has the name
+# (Unity's Editor\Windows, GameMaker's Configs\Default\windows) is not one. Looked up once per folder per scan.
+function Test-RealWindowsFolder([string]$Path) {
+    $known = $false
+    if ($script:RealWindowsCache.TryGetValue($Path, [ref]$known)) { return $known }
+    $real = [bool]($script:RunningWindowsFolder -and $Path.TrimEnd('\').Equals($script:RunningWindowsFolder, [StringComparison]::OrdinalIgnoreCase))
+    if (-not $real) {
+        try {
+            $system32 = [IO.Path]::Combine($Path, 'System32')
+            $real = [IO.Directory]::Exists($system32) -and ([IO.Directory]::Exists([IO.Path]::Combine($system32, 'config')) -or [IO.File]::Exists([IO.Path]::Combine($system32, 'ntoskrnl.exe')))
+        } catch { $real = $false }
+    }
+    $script:RealWindowsCache[$Path] = $real
+    return $real
+}
+
+# A boot or recovery partition (the "System Reserved" drive, the EFI partition or a recovery partition given a letter,
+# or a copy of one) holds bootmgr, Boot\BCD, EFI\Microsoft\Boot\BCD, Recovery\WindowsRE\Winre.wim or a $WINRE...
+# marker right in it. A folder that only has one of those names is not one. Looked up once per folder per scan. A
+# partition of a recovery, EFI or OEM type is one whatever it holds (step 20, Get-PartitionTypeKind).
+$script:BootSignFiles = @('bootmgr', 'Boot\BCD', 'EFI\Microsoft\Boot\BCD', 'Recovery\WindowsRE\Winre.wim')
+function Test-BootRoot([string]$Folder) {
+    $known = $false
+    if ($script:BootRootCache.TryGetValue($Folder, [ref]$known)) { return $known }
+    $boot = $false
+    try {
+        # A recovery, EFI or OEM partition by its type: the root of its drive, or a folder it is mounted on.
+        if (Get-PartitionTypeKind $Folder) { $boot = $true }
+        if (-not $boot) { foreach ($sign in $script:BootSignFiles) { if ([IO.File]::Exists([IO.Path]::Combine($Folder, $sign))) { $boot = $true; break } } }
+        # The pattern also matches short 8.3 names ("$ WINRE notes.txt" is $WINRE~1.TXT): only the long name counts,
+        # as in Test-InstallRootListing. A drive whose root cannot be listed still gets the Recovery check below.
+        if (-not $boot) { try { foreach ($marker in [IO.Directory]::EnumerateFiles($Folder, ($script:InstallPrefix + '*'))) { if ([IO.Path]::GetFileName($marker).StartsWith($script:InstallPrefix, [StringComparison]::OrdinalIgnoreCase)) { $boot = $true; break } } } catch {} }
+        # Recovery\WindowsRE\Winre.wim of a recovery partition can only be read with admin rights, and the organizer
+        # runs without them: at the root of a small drive, a Recovery folder (or its WindowsRE) that cannot be opened
+        # counts as that sign. One that can be opened counts only with the file in it; a big drive is a data drive,
+        # even when an older Windows on it left its closed Recovery folder behind.
+        if (-not $boot -and [IO.Path]::GetPathRoot($Folder).Equals($Folder, [StringComparison]::OrdinalIgnoreCase)) {
+            $recovery = [IO.Path]::Combine($Folder, 'Recovery')
+            if ([IO.Directory]::Exists($recovery)) {
+                $windowsRE = [IO.Path]::Combine($recovery, 'WindowsRE')
+                if ((Test-ClosedFolder $recovery) -or ([IO.Directory]::Exists($windowsRE) -and (Test-ClosedFolder $windowsRE))) {
+                    $bytes = Get-VolumeBytes $Folder
+                    $boot = $bytes -gt 0 -and $bytes -le $script:RecoveryPartitionMaxBytes
+                }
+            }
+        }
+    } catch { $boot = $false }
+    $script:BootRootCache[$Folder] = $boot
+    return $boot
+}
+
+# True when a folder that exists cannot be opened (its listing is refused). A function of its own, so that the tests
+# can stand in for a folder only an administrator can open.
+function Test-ClosedFolder([string]$Path) {
+    try { $entries = [IO.Directory]::EnumerateFileSystemEntries($Path).GetEnumerator(); [void]$entries.MoveNext(); return $false }
+    catch { return (($_.Exception -is [UnauthorizedAccessException]) -or ($_.Exception.InnerException -is [UnauthorizedAccessException])) }
+}
+
+# The size of the drive $Root (a drive root), or -1 when it cannot be read (a network path, a drive that is not ready).
+# A function of its own, so that the tests can stand in for a small recovery partition. A recovery partition is small:
+# Windows' own about 1 GB, a maker's with its recovery image some 20 GB.
+$script:RecoveryPartitionMaxBytes = 32GB
+function Get-VolumeBytes([string]$Root) {
+    try { return [long](New-Object IO.DriveInfo($Root)).TotalSize } catch { return [long]-1 }
+}
+
+# Step 20: a recovery, EFI or OEM partition is known by its partition type too, whatever it holds and however big it
+# is. Windows' storage classes give the type without admin rights but can take seconds, so the types are read in a
+# runspace of their own and kept until the drive letters change. While they are not read, or when reading them fails,
+# the boot files decide alone: the type only adds, and a read that fails never protects more.
+# GPT: recovery, EFI system. MBR: 0x27 (WinRE), 0x12 (OEM), 0xEF (an EFI system partition on an MBR disk).
+$script:PartitionGptKinds = @{ 'de94bba4-06d1-4d40-a16a-bfd50179d6ac' = 'recovery'; 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b' = 'EFI' }
+$script:PartitionMbrKinds = @{ 0x27 = 'recovery'; 0x12 = 'OEM'; 0xEF = 'EFI' }
+# How long a request waits for a read that is still running: the folder browser, a check of chosen folders, and the
+# start of a scan, a move or a removal. Only one start waits that long per run: after a read too slow for it, none does.
+# A read with no answer after GiveUp is given up (its CIM call should stop by itself after 15 seconds).
+$script:PartitionTypeWaitMs = @{ Browse = 300; Check = 2000; Job = 20000; GiveUp = 60000 }
+# The read. It runs in a runspace of its own and sees nothing of this script (the tests put a stand-in here).
+$script:PartitionTypeReader = {
+    @(Get-CimInstance -Namespace 'root\Microsoft\Windows\Storage' -ClassName MSFT_Partition -OperationTimeoutSec 15 -ErrorAction Stop | ForEach-Object {
+        [pscustomobject]@{ Paths = @($_.AccessPaths); GptType = [string]$_.GptType; MbrType = [int]$_.MbrType }
+    })
+}
+# Access path -> kind, from the last read ($null before the first); the drive letters it was read for; the read that
+# is running; whether the last read failed; whether a start already waited in vain.
+$script:PartitionTypeMap = $null
+$script:PartitionTypeLetters = $null
+$script:PartitionTypeRead = $null
+$script:PartitionTypeFailed = $false
+$script:PartitionTypeLongWaitOver = $false
+
+# The drive letters there are now; a function of its own, so that the tests can stand in for a change.
+function Get-DriveLetterSet { return (@([IO.Directory]::GetLogicalDrives()) -join ',') }
+
+# What a read gives: each access path (E:\, or the folder a partition is mounted on) with the kind of its partition.
+function ConvertTo-PartitionTypeMap($Rows) {
+    $map = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($row in @($Rows)) {
+        if ($null -eq $row) { continue }
+        $gpt = ([string]$row.GptType).Trim('{', '}', ' ').ToLowerInvariant()
+        $mbr = 0
+        [void][int]::TryParse([string]$row.MbrType, [ref]$mbr)
+        $kind = if ($gpt -and $script:PartitionGptKinds.ContainsKey($gpt)) { $script:PartitionGptKinds[$gpt] } elseif ($script:PartitionMbrKinds.ContainsKey($mbr)) { $script:PartitionMbrKinds[$mbr] } else { $null }
+        if (-not $kind) { continue }
+        foreach ($accessPath in @($row.Paths)) {
+            # A \\?\Volume{...}\ path names the partition, not a place in the folder tree.
+            $text = [string]$accessPath
+            if ([string]::IsNullOrWhiteSpace($text) -or $text.StartsWith('\\')) { continue }
+            try { $map[(Normalize-Path $text)] = $kind } catch {}
+        }
+    }
+    return , $map
+}
+
+# Takes a read that failed: no types are known, so the boot files decide alone, and one line goes to the log.
+function Set-PartitionTypesFailed([string]$Problem, [string]$Letters) {
+    $script:PartitionTypeMap = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
+    $script:PartitionTypeLetters = $Letters
+    $script:PartitionTypeFailed = $true
+    Write-Log "Partition types could not be read ($Problem): boot and recovery partitions are known by their files only."
+    Clear-InstallRootCache
+}
+
+# Starts a read when none was made yet or the drive letters changed (and again at the start of a scan, a move or a
+# removal after one that failed), waits up to $WaitMs for one that is running, and takes what it gave. A start that
+# takes a read made for drive letters that changed since reads again for the ones there are now. Never throws.
+function Sync-PartitionTypes([int]$WaitMs = 0) {
+    try {
+        $isStart = $WaitMs -ge $script:PartitionTypeWaitMs.Job
+        if ($isStart -and $script:PartitionTypeLongWaitOver) { $WaitMs = 0 }
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        for ($round = 0; $round -lt 2; $round++) {
+            $letters = Get-DriveLetterSet
+            if ($null -eq $script:PartitionTypeRead -and ($null -eq $script:PartitionTypeLetters -or $script:PartitionTypeLetters -ne $letters -or ($script:PartitionTypeFailed -and $isStart -and $round -eq 0))) {
+                $shell = $null
+                try {
+                    $shell = [PowerShell]::Create()
+                    [void]$shell.AddScript($script:PartitionTypeReader.ToString())
+                    $script:PartitionTypeRead = @{ Shell = $shell; Async = $shell.BeginInvoke(); Letters = $letters; Age = [Diagnostics.Stopwatch]::StartNew() }
+                } catch {
+                    if ($shell) { try { $shell.Dispose() } catch {} }
+                    Set-PartitionTypesFailed $_.Exception.Message $letters
+                    return
+                }
+            }
+            $read = $script:PartitionTypeRead
+            if ($null -eq $read) { return }
+            $left = [Math]::Max(0, $WaitMs - [int]$watch.ElapsedMilliseconds)
+            $done = $read.Async.IsCompleted
+            if (-not $done -and $left -gt 0) { $done = $read.Async.AsyncWaitHandle.WaitOne($left) }
+            if (-not $done) {
+                if ($read.Age.ElapsedMilliseconds -ge $script:PartitionTypeWaitMs.GiveUp) {
+                    # No answer at all: it is left to stop by itself, and a start or new drive letters read again.
+                    $script:PartitionTypeRead = $null
+                    try { [void]$read.Shell.BeginStop($null, $null) } catch {}
+                    Set-PartitionTypesFailed "no answer within $([int]($script:PartitionTypeWaitMs.GiveUp / 1000)) seconds" $read.Letters
+                } elseif ($isStart -and $WaitMs -gt 0) {
+                    $script:PartitionTypeLongWaitOver = $true
+                    Write-Log "Partition types were not read within $([int]($WaitMs / 1000)) seconds: boot and recovery partitions are known by their files only for now."
+                }
+                return
+            }
+            $script:PartitionTypeRead = $null
+            $map = $null
+            $problem = $null
+            try {
+                $rows = $read.Shell.EndInvoke($read.Async)
+                if ($read.Shell.Streams.Error.Count -and -not @($rows).Count) { $problem = $read.Shell.Streams.Error[0].Exception.Message }
+                else { $map = ConvertTo-PartitionTypeMap $rows }
+            } catch {
+                $problem = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
+            } finally { try { $read.Shell.Dispose() } catch {} }
+            if ($problem) { Set-PartitionTypesFailed $problem $read.Letters }
+            else {
+                $script:PartitionTypeFailed = $false
+                $script:PartitionTypeMap = $map
+                $script:PartitionTypeLetters = $read.Letters
+                # What was found out about boot and recovery partitions is looked up again with the new types.
+                Clear-InstallRootCache
+            }
+            # Drive letters that came or went while the read ran: a start reads again for the ones there are now.
+            if (-not ($isStart -and $read.Letters -ne $letters)) { return }
+        }
+    } catch {}
+}
+
+# The kind of partition $Folder (normalized) is the root of, by its type: 'recovery', 'EFI', 'OEM' or $null. Only what
+# a read gave: it never reads or waits.
+function Get-PartitionTypeKind([string]$Folder) {
+    $map = $script:PartitionTypeMap
+    $kind = $null
+    if ($null -ne $map -and $Folder -and $map.TryGetValue($Folder, [ref]$kind)) { return $kind }
+    return $null
+}
+
+# What a folder is the root of: 'Windows' (a Windows installation: C:\, an older Windows on another drive, the copy of
+# a whole PC inside a backup folder), 'Boot' (a boot or recovery partition), or $null. Windows comes first: a C:\ that
+# also holds bootmgr is a Windows installation.
+function Get-InstallKind([string]$Folder) {
+    if (Test-RealWindowsFolder ([IO.Path]::Combine($Folder, 'Windows'))) { return 'Windows' }
+    if (Test-BootRoot $Folder) { return 'Boot' }
+    return $null
+}
+
+# The root of a Windows installation or of a boot or recovery partition: the built-in lists are left out right in
+# it, and nothing right in it is moved.
+function Test-InstallRoot([string]$Folder) { return [bool](Get-InstallKind $Folder) }
+
+# Each scan, folder browse and check of chosen folders looks again.
+function Clear-InstallRootCache { $script:RealWindowsCache.Clear(); $script:BootRootCache.Clear(); $script:BootPartitionCache.Clear(); $script:BootMounts = $null }
+
+# A boot or recovery partition itself, not the copy of one inside a folder (D:\Backup\SysRes, an unpacked installer):
+# a boot root that is the root of a drive, or a folder a partition is mounted on (a junction to one counts too).
+# Everything on it is searched for duplicates, but nothing is moved or removed: Windows needs it to start or to repair
+# itself. Copies keep the rules of a boot root: only their boot files and what is right in them stay.
+function Test-BootPartitionRoot([string]$Folder) {
+    $known = $false
+    if ($script:BootPartitionCache.TryGetValue($Folder, [ref]$known)) { return $known }
+    $partition = $false
+    if ((Get-InstallKind $Folder) -eq 'Boot') {
+        $partition = [IO.Path]::GetPathRoot($Folder).Equals($Folder, [StringComparison]::OrdinalIgnoreCase)
+        if (-not $partition) { try { $partition = [bool]([IO.File]::GetAttributes($Folder) -band [IO.FileAttributes]::ReparsePoint) } catch {} }
+    }
+    $script:BootPartitionCache[$Folder] = $partition
+    return $partition
+}
+
+# The partition $Folder is on, the folder itself or one above it, or $null. Reads each folder on the way up once. A
+# folder that really is on one, reached through a junction or a subst drive (C:\J or X:\ for E:\OEM), counts as on it:
+# it is returned itself, so that everything below it is on the partition too.
+function Find-BootPartition([string]$Folder) {
+    $start = Normalize-Path $Folder
+    $current = $start
+    while ($current) {
+        if (Test-BootPartitionRoot $current) { return $current }
+        $current = [IO.Path]::GetDirectoryName($current)
+    }
+    $id = Get-PhysicalId $start
+    if (-not $id -or -not $id.Real) { return $null }
+    # Windows gives a whole drive as "X:": its backslash comes back.
+    $real = if ($id.Real -match '^[A-Za-z]:$') { $id.Real + '\' } else { $id.Real }
+    if ($real.Equals($start, [StringComparison]::OrdinalIgnoreCase)) { return $null }
+    $current = $real
+    while ($current) {
+        if (Test-BootPartitionRoot $current) { return $start }
+        $current = [IO.Path]::GetDirectoryName($current)
+    }
+    return $null
+}
+
+# The partition $Path (normalized) is on, or $null; quick enough for every duplicate. A drive is looked up once. A
+# mounted one is found above the chosen folders only: the scan never goes through a mount point (or a link), so
+# nothing else it reads can be on one.
+function Get-BootPartitionOf([string]$Path) {
+    $root = [IO.Path]::GetPathRoot($Path)
+    if ($root -and (Test-BootPartitionRoot $root)) { return $root }
+    if ($null -eq $script:BootMounts) {
+        $mounts = New-Object 'System.Collections.Generic.List[string]'
+        foreach ($chosen in $script:ScanRoots) {
+            $found = $null
+            # One that cannot be looked up is kept on the safe side: as if it were on a partition.
+            try { $found = Find-BootPartition ([string]$chosen) } catch { $found = [string]$chosen }
+            if ($found -and -not $mounts.Contains($found)) { [void]$mounts.Add($found) }
+        }
+        $script:BootMounts = $mounts
+    }
+    foreach ($mount in $script:BootMounts) { if (Test-Under $Path $mount) { return $mount } }
+    return $null
+}
+
+# Is the folder whose entries are $Children the root of a Windows installation or of a boot or recovery partition?
+# Only an entry with one of the telling names is looked at more closely, so other folders cost no extra reads.
+function Test-InstallRootListing([string]$Folder, $Children) {
+    foreach ($child in $Children) {
+        $name = $child.Name
+        if ($child -is [IO.DirectoryInfo]) {
+            if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ($name -eq 'Windows') { if (Test-RealWindowsFolder $child.FullName) { return $true } }
+            elseif ($name -eq 'Boot' -or $name -eq 'EFI' -or $name -eq 'Recovery') { if (Test-BootRoot $Folder) { return $true } }
+        } elseif ($name -eq 'bootmgr' -or $name.StartsWith($script:InstallPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            if (Test-BootRoot $Folder) { return $true }
+        }
+    }
+    return $false
+}
+
+# The Windows installation a folder belongs to: the folder itself or the nearest folder above it that is the root
+# of one, or $null.
+function Get-InstallRootOf([string]$Path) {
+    $current = Normalize-Path $Path
+    while ($current) {
+        if (Test-InstallRoot $current) { return $current }
+        $current = [IO.Path]::GetDirectoryName($current)
+    }
+    return $null
+}
+
+# What Get-ScanSkip needs to know about the folder whose entries it judges: is it a drive, and the nearest root of a
+# Windows installation or of a boot or recovery partition at or above it (Kind: which of the two).
+function New-SkipContext([string]$Folder, [bool]$IsInstallRoot, [string]$InstallRoot) {
+    $kind = if ($InstallRoot) { Get-InstallKind $InstallRoot } else { $null }
+    return @{ Folder = $Folder; IsDriveRoot = [IO.Path]::GetPathRoot($Folder).Equals($Folder, [StringComparison]::OrdinalIgnoreCase); IsInstallRoot = $IsInstallRoot; InstallRoot = $InstallRoot; Kind = $kind }
+}
+
+# The Windows installation whose Users folder $Folder is (J:\Users of J:\, Backup\Old PC\Users of a copied PC), or
+# $null. Judged by the folder's own place, not by the nearest root: a boot sign in Users or Users\<name> (a stray
+# bootmgr) makes a nearer root, and the profile rules still hold.
+function Get-UsersFolderRoot([string]$Folder) {
+    $trimmed = $Folder.TrimEnd('\')
+    if (-not [IO.Path]::GetFileName($trimmed).Equals('Users', [StringComparison]::OrdinalIgnoreCase)) { return $null }
+    $root = [IO.Path]::GetDirectoryName($trimmed)
+    if ($root -and (Get-InstallKind $root) -eq 'Windows') { return $root }
+    return $null
+}
+function Get-SkipContext([string]$Folder) {
+    $normalized = Normalize-Path $Folder
+    $installRoot = Get-InstallRootOf $normalized
+    return New-SkipContext $normalized ([bool]($installRoot -and $installRoot.Equals($normalized, [StringComparison]::OrdinalIgnoreCase))) $installRoot
+}
+
+# THE one place that decides what a scan leaves out, for scanning, moving, the folder browser, choosing folders to
+# scan and the move check before each move: why the entry $Name of $Folder is left out, or $null. Removal is stricter
+# still (Test-ProtectedName). Hidden system entries inside a Windows installation are left out by the scan itself.
+#   - AppData, System Volume Information, $RECYCLE.BIN, WindowsApps, .Trash-N (and names added in the settings): any depth.
+#   - Right in the root of a Windows installation or of a boot or recovery partition: Windows, Program Files,
+#     ProgramData, Recovery, Boot, EFI... and pagefile.sys, bootmgr..., and every name that starts with $WINRE.
+#   - At the top of every drive: Program Files, Program Files (x86), WpSystem, and SkipAtDriveRoot from the settings.
+#   - In a Windows installation: Users\Default, and the registry files right in each Users\<name>.
+function Get-ScanSkip([string]$Folder, [string]$Name, [bool]$IsDirectory, $Context) {
+    if ($IsDirectory) {
+        if ($script:AnyDepthNameSet.Contains($Name) -or $script:ProtectedNameRegex.IsMatch($Name)) { return 'Protected Windows folder' }
+        if ($Context.IsInstallRoot -and ($script:InstallFolderSet.Contains($Name) -or $Name.StartsWith($script:InstallPrefix, [StringComparison]::OrdinalIgnoreCase))) { return (Get-InstallPartReason $Context) }
+        if ($Context.IsDriveRoot) {
+            if ($script:DriveRootProgramSet.Contains($Name)) { return 'Program folder at the top of a drive (not scanned)' }
+            if ($script:DriveRootSkipSet.Contains($Name)) { return 'Windows system folder (not scanned)' }
+        }
+        if ($Context.InstallRoot -and $Name -eq 'Default' -and (Get-UsersFolderRoot $Folder)) { return 'Template of new Windows user profiles (not scanned)' }
+        return $null
+    }
+    if ($Context.IsInstallRoot -and ($script:InstallFileSet.Contains($Name) -or $Name.StartsWith($script:InstallPrefix, [StringComparison]::OrdinalIgnoreCase))) { return (Get-InstallPartReason $Context) }
+    if ($Context.InstallRoot -and $script:ProfileHiveRegex.IsMatch($Name) -and (Get-UsersFolderRoot ([IO.Path]::GetDirectoryName($Folder.TrimEnd('\'))))) { return 'Registry file of a Windows user profile (not scanned)' }
+    return $null
+}
+function Get-InstallPartReason($Context) {
+    if ($Context.Kind -eq 'Boot') { return 'Part of a boot or recovery partition (not scanned)' }
+    return 'Part of the Windows installation (not scanned)'
+}
+
+# Get-ScanSkip for a whole path: the reason for the first part of it that a scan leaves out, or $null.
+function Get-SystemPathReason([string]$Path, [bool]$IsDirectory) {
+    $normalized = Normalize-Path $Path
+    $folder = [IO.Path]::GetPathRoot($normalized)
+    if ($normalized.Length -le $folder.Length) { return $null }
+    $parts = $normalized.Substring($folder.Length).Split('\')
+    $installRoot = $null
+    for ($i = 0; $i -lt $parts.Length; $i++) {
+        $isInstallRoot = Test-InstallRoot $folder
+        if ($isInstallRoot) { $installRoot = $folder }
+        $reason = Get-ScanSkip $folder $parts[$i] ($IsDirectory -or $i -lt $parts.Length - 1) (New-SkipContext $folder $isInstallRoot $installRoot)
+        if ($reason) { return $reason }
+        $folder = [IO.Path]::Combine($folder, $parts[$i])
+    }
+    return $null
+}
+
+# A Windows user profile (Users\<name> of any Windows installation): it holds that Windows' registry files, so it
+# never moves as a whole. Returns the reason, or $null.
+function Get-ProfileFolderReason([string]$Path) {
+    $parent = [IO.Path]::GetDirectoryName((Normalize-Path $Path))
+    $root = if ($parent) { Get-UsersFolderRoot $parent } else { $null }
+    if ($root) { return "A Windows user profile (it holds the registry files of the Windows in $root): never moved as a whole; its items can be sorted one by one" }
+    return $null
+}
+
+# The size of a folder the scan does not look into (a dot folder, a hidden system folder inside a Windows
+# installation), so that the item holding it moves with the size the move check finds (Get-FolderSize).
+# Problem names a link inside (the move check refuses one) or a folder that cannot be read.
+function Measure-SkippedFolder([string]$Path) {
+    [long]$total = 0
+    $pending = New-Object 'System.Collections.Generic.Stack[string]'
+    $pending.Push($Path)
+    try {
+        while ($pending.Count -gt 0) {
+            foreach ($child in ([IO.DirectoryInfo]$pending.Pop()).GetFileSystemInfos()) {
+                if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { return [pscustomobject]@{ Bytes = $total; Problem = "Contains a link or junction: $($child.FullName)" } }
+                if ($child -is [IO.DirectoryInfo]) { $pending.Push($child.FullName) } else { $total += [long]$child.Length }
+            }
+        }
+    } catch { return [pscustomobject]@{ Bytes = $total; Problem = "A subfolder could not be read: $Path" } }
+    return [pscustomobject]@{ Bytes = $total; Problem = $null }
+}
+
+$script:OrganizerFolder = $null
+$script:OrganizerFiles = New-Object 'System.Collections.Generic.List[string]'
+if (-not [string]::IsNullOrWhiteSpace($script:AppRoot)) {
+    $script:OrganizerFolder = Normalize-Path $script:AppRoot
+    foreach ($organizerFile in @($script:AppScript, (Join-Path $script:AppRoot 'Run-File-Organizer.bat')) + @($script:PartFiles)) {
+        if (-not [string]::IsNullOrWhiteSpace($organizerFile)) { [void]$script:OrganizerFiles.Add((Normalize-Path $organizerFile)) }
+    }
+    $script:ReportFolder = Join-Path $script:AppRoot 'Reports'
+    $script:HashCachePath = Join-Path $script:AppRoot 'Data\hash-cache.tsv'
+} else {
+    $script:ReportFolder = Join-Path $script:Desktop 'FileOrganizer Reports'
+    $script:HashCachePath = Join-Path $env:LOCALAPPDATA 'FileOrganizer\hash-cache.tsv'
+}
+foreach ($folder in @($script:ReportFolder, (Split-Path $script:HashCachePath))) {
+    if (-not (Test-Path -LiteralPath $folder)) { [void](New-Item -ItemType Directory -Path $folder) }
+}
+$script:SessionStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$script:LogPath = Join-Path $script:ReportFolder ("FileOrganizer-$($script:SessionStamp).log")
+
+function Write-Log([string]$Text) {
+    $line = '{0:yyyy-MM-dd HH:mm:ss}  {1}' -f (Get-Date), $Text
+    try { [IO.File]::AppendAllText($script:LogPath, $line + [Environment]::NewLine, [Text.Encoding]::UTF8) } catch {}
+}
+
+function Add-Report([string]$Text) {
+    [void]$script:OpLog.Add($Text)
+    Write-Host $Text
+    Write-Log $Text
+}
+
+function Format-Bytes([double]$Bytes) {
+    $units = @('B', 'KB', 'MB', 'GB', 'TB'); $i = 0
+    while ($Bytes -ge 1024 -and $i -lt $units.Count - 1) { $Bytes /= 1024; $i++ }
+    if ($i -eq 0) { return '{0:N0} {1}' -f $Bytes, $units[$i] }
+    return '{0:N1} {1}' -f $Bytes, $units[$i]
+}
+
+# True for the organizer's own files and for any folder that is or contains the organizer folder.
+function Test-OrganizerPath([string]$NormalizedPath) {
+    foreach ($file in $script:OrganizerFiles) {
+        if ($NormalizedPath.Equals($file, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return [bool]($script:OrganizerFolder -and (Test-Under $script:OrganizerFolder $NormalizedPath))
+}
+
+# Folders too broad to protect as a whole: a program started from the Desktop must not block the
+# whole Desktop. The program file itself stays protected.
+function Get-BroadFolders {
+    $list = New-Object 'System.Collections.Generic.List[string]'
+    $userFolders = @($HOME, $script:Desktop, (Join-Path $HOME 'Downloads')) + @('MyDocuments', 'MyPictures', 'MyMusic', 'MyVideos' | ForEach-Object { [Environment]::GetFolderPath($_) })
+    foreach ($candidate in $userFolders) {
+        if (-not [string]::IsNullOrWhiteSpace($candidate)) { try { [void]$list.Add((Normalize-Path $candidate)) } catch {} }
+    }
+    return ,$list
+}
+
+function Add-ProtectedRoot([string]$Path, [System.Collections.Generic.List[string]]$Roots, $Broad) {
+    if ([string]::IsNullOrWhiteSpace($Path)) { return }
+    $candidate = $Path.Trim().Trim('"')
+    if (-not [IO.Path]::IsPathRooted($candidate)) { return }
+    try {
+        $full = Normalize-Path $candidate
+        if ($full.Equals((Normalize-Path ([IO.Path]::GetPathRoot($full))), [StringComparison]::OrdinalIgnoreCase)) { return }
+        foreach ($broadFolder in $Broad) { if ($full.Equals($broadFolder, [StringComparison]::OrdinalIgnoreCase)) { return } }
+        if (-not $Roots.Contains($full)) { [void]$Roots.Add($full) }
+    } catch {
+        Write-Log "Could not interpret a protected application path '$candidate': $($_.Exception.Message)"
+    }
+}
+
+# Folders and files of running programs and installed applications. Nothing inside them is touched.
+function Get-ProtectedRoots {
+    $roots = New-Object 'System.Collections.Generic.List[string]'
+    $broad = Get-BroadFolders
+    try {
+        $processes = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop)
+    } catch {
+        throw "Cannot inspect running processes safely: $($_.Exception.Message)"
+    }
+    foreach ($process in $processes) {
+        if (-not [string]::IsNullOrWhiteSpace($process.ExecutablePath)) {
+            Add-ProtectedRoot ([IO.Path]::GetDirectoryName($process.ExecutablePath)) $roots $broad
+            Add-ProtectedRoot $process.ExecutablePath $roots $broad
+        }
+    }
+    $registryPaths = @(
+        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+        'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
+        'Registry::HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+    )
+    foreach ($registryPath in $registryPaths) {
+        if (-not (Test-Path -LiteralPath $registryPath)) { continue }
+        try {
+            foreach ($appKey in @(Get-ChildItem -LiteralPath $registryPath -ErrorAction Stop)) {
+                $app = Get-ItemProperty -LiteralPath $appKey.PSPath -ErrorAction Stop
+                Add-ProtectedRoot $app.InstallLocation $roots $broad
+                foreach ($valueName in @('DisplayIcon', 'UninstallString')) {
+                    $value = [string]$app.$valueName
+                    if ([string]::IsNullOrWhiteSpace($value)) { continue }
+                    $exe = $null
+                    if ($value -match '^\s*"([^"]+\.exe)"') { $exe = $matches[1] }
+                    elseif ($value -match '^\s*(.+?\.exe)(?:,\d+)?(?:\s|$)') { $exe = $matches[1].Trim('"') }
+                    if ($exe) {
+                        Add-ProtectedRoot ([IO.Path]::GetDirectoryName($exe)) $roots $broad
+                        Add-ProtectedRoot $exe $roots $broad
+                    }
+                }
+            }
+        } catch {
+            throw "Cannot inspect installed-application registry data safely at '$registryPath': $($_.Exception.Message)"
+        }
+    }
+    return ,$roots
+}
+
+# Only protected roots inside the scanned folders matter while scanning; a short list keeps it fast.
+function Get-LocalRoots($Roots) {
+    $local = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($root in $Roots) {
+        foreach ($scanRoot in $script:ScanRoots) { if (Test-Under $root $scanRoot) { [void]$local.Add($root); break } }
+    }
+    return ,$local
+}
+
+# The protected roots that hold a chosen folder (D:\Apps\Foo is installed or running, D:\Apps\Foo\data is chosen). They are
+# kept apart from Get-LocalRoots: the scan skips what is inside a local root, but a chosen folder is still read and
+# compared. Nothing in it is moved or removed (step 21b).
+function Get-AncestorRoots($Roots) {
+    $above = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($root in $Roots) {
+        if ([string]::IsNullOrWhiteSpace([string]$root)) { continue }
+        foreach ($scanRoot in $script:ScanRoots) {
+            if ((Test-Under $scanRoot $root) -and -not ([string]$scanRoot).TrimEnd('\').Equals(([string]$root).TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) { [void]$above.Add($root); break }
+        }
+    }
+    return ,$above
+}
+
+# What removal, moving, locks and groups guard: the protected roots inside the chosen folders and those holding them.
+function Get-GuardRoots($Roots) {
+    $guard = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($root in (Get-LocalRoots $Roots)) { [void]$guard.Add($root) }
+    foreach ($root in (Get-AncestorRoots $Roots)) { if (-not $guard.Contains($root)) { [void]$guard.Add($root) } }
+    return ,$guard
+}
+
+# Worked out again when step 4 begins: a program started or an app installed after the scan began is guarded too (21b).
+function Update-GuardRoots {
+    if (-not $script:Job) { return }
+    try { $guard = Get-GuardRoots (Get-ProtectedRoots) } catch { return }
+    $script:Job.GuardRoots = $guard
+    foreach ($root in $guard) { if ($root) { [void]$script:LockRootSet.Add(([string]$root).TrimEnd('\')) } }
+}
+
+# The protected root that holds a folder (the folder is not the root itself), from the guard list of the scan, or $null.
+function Get-GuardHolder([string]$Path) {
+    if (-not $script:Job -or -not $script:Job.GuardRoots) { return $null }
+    $trimmed = $Path.TrimEnd('\')
+    foreach ($root in $script:Job.GuardRoots) {
+        if ((Test-Under $trimmed $root) -and -not $trimmed.Equals(([string]$root).TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) { return $root }
+    }
+    return $null
+}
+
+# Why an item must not be moved (or, with $ForRemoval, removed), or $null. Moves go by what a scan leaves out
+# (Get-ScanSkip); removal is stricter: a protected name anywhere in the path, even on a folder that only has it.
+# Nothing on a boot or recovery partition is moved or removed, though the scan reads it (Get-BootPartitionOf).
+function Get-ProtectionReason([string]$Path, [bool]$IsDirectory, $Roots, [bool]$ForRemoval = $false) {
+    $normalized = Normalize-Path $Path
+    if ($ForRemoval -and (Test-ProtectedName $normalized)) { return 'Protected Windows folder' }
+    $system = Get-SystemPathReason $normalized $IsDirectory
+    if ($system) { return $system }
+    if (Get-BootPartitionOf $normalized) { return $script:BootPartitionReason }
+    if (Test-OrganizerPath $normalized) { return 'Is or contains this organizer' }
+    foreach ($root in $Roots) {
+        if (Test-Under $normalized $root) { return "Belongs to a running program or installed app ($root)" }
+        if ($IsDirectory -and (Test-Under $root $normalized)) { return "Contains a running program or installed app ($root)" }
+    }
+    return $null
+}
+
+function Get-ProtectingRoot([string]$Path, $Roots) {
+    $normalized = Normalize-Path $Path
+    foreach ($root in $Roots) { if (Test-Under $normalized $root) { return $root } }
+    return $null
+}
+

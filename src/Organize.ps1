@@ -1,0 +1,1267 @@
+﻿# ---------------------------------------------------------------- classification
+
+function Get-Classification($Top) {
+    if (-not $Top.IsDirectory) {
+        $extension = [IO.Path]::GetExtension($Top.Name).ToLowerInvariant()
+        # A disk image is a program's installer as often as a game (an Office .iso, a game's .iso): you choose,
+        # with Applications as the best guess and Games offered.
+        if ($extension -eq '.iso' -or $extension -eq '.img') {
+            return [pscustomobject]@{ Category = 'Applications'; Score = 50; Sure = $false; Reasons = @("disk image ($extension): a program's installer or a game"); Choices = @(
+                [pscustomobject]@{ Name = 'Applications'; Score = 50; Reasons = @("disk image ($extension), most often a program's installer") }
+                [pscustomobject]@{ Name = 'Games'; Score = 40; Reasons = @("disk image ($extension) of a game") }
+                [pscustomobject]@{ Name = 'Other'; Score = 0; Reasons = @('none of the above') }) }
+        }
+        $category = Get-Category $Top.Name
+        $reason = "file type $extension"
+        if ($extension -eq '.zip') {
+            if ($category -ne 'Other') { $reason = "zip named like a $($category.ToLowerInvariant().TrimEnd('s')) (before .zip)" }
+            # Rule 2 (step 22) was done for every plain-named zip before this (Invoke-ZipLookPass).
+            elseif ($script:ZipLooked.ContainsKey([string]$Top.Path)) {
+                $look = $script:ZipLooked[[string]$Top.Path]
+                $category = $look.Category
+                $reason = "zip that holds $(if ($category -eq 'Books') { 'only book files' } else { 'one document' }) ($(@($look.Extensions) -join ' '))"
+            }
+        }
+        return [pscustomobject]@{ Category = $category; Score = 100; Sure = $true; Reasons = @($reason); Choices = @() }
+    }
+    $stats = $Top.Stats
+    if ($Top.FileCount -eq 0) {
+        return [pscustomobject]@{ Category = 'Other'; Score = 100; Sure = $true; Reasons = @('empty folder'); Choices = @() }
+    }
+    $size = [Math]::Max([double]1, [double]$Top.Size)
+    $share = @{}
+    foreach ($category in $script:Categories) { $share[$category] = [long]$stats.CategoryBytes[$category] / $size }
+    $scores = [ordered]@{}
+    $reasons = @{}
+    foreach ($category in $script:Categories) { $scores[$category] = 0; $reasons[$category] = New-Object 'System.Collections.Generic.List[string]' }
+
+    # A game or program found in step 4: the item itself, or what most of it holds.
+    $units = if ($script:TopUnits) { $script:TopUnits[$Top.Id] } else { $null }
+    if ($units) {
+        if ($units.Self -eq 'Game') { $scores.Games += 60; $reasons.Games.Add("a $($units.SelfReason)") }
+        elseif ($units.Self -eq 'App') { $scores.Applications += 60; $reasons.Applications.Add("a $($units.SelfReason)") }
+        else {
+            $gameShare = $units.Game / $size; $appShare = $units.App / $size
+            if ($gameShare -ge 0.5) { $scores.Games += [int](70 * [Math]::Min(1, $gameShare)); $reasons.Games.Add(('holds {0} game(s) ({1:P0} of size)' -f $units.GameCount, [Math]::Min(1, $gameShare))) }
+            if ($appShare -ge 0.5) { $scores.Applications += [int](70 * [Math]::Min(1, $appShare)); $reasons.Applications.Add(('holds {0} program(s) ({1:P0} of size)' -f $units.AppCount, [Math]::Min(1, $appShare))) }
+        }
+    }
+
+    # Game
+    if ($stats.SteamGog) { $scores.Games += 40; $reasons.Games.Add('Steam or GOG files (steam_api, goggame)') }
+    if ($stats.Unity -or ($stats.DataDir -and $stats.AssetsExt)) { $scores.Games += 40; $reasons.Games.Add('Unity data folder') }
+    if ($stats.Unreal -or ($stats.EngineDir -and $stats.AssetBytes -gt 0)) { $scores.Games += 40; $reasons.Games.Add('Unreal Engine files') }
+    $assetShare = $stats.AssetBytes / $size
+    if ($assetShare -ge 0.3) { $scores.Games += 30; $reasons.Games.Add(('large asset archives ({0:P0} of size)' -f $assetShare)) }
+    elseif ($assetShare -ge 0.1) { $scores.Games += 15; $reasons.Games.Add(('asset archives ({0:P0} of size)' -f $assetShare)) }
+    if ($stats.Uninstaller) { $scores.Games += 10; $reasons.Games.Add('has an uninstaller') }
+    if ($Top.Size -ge $Settings.LargeGameBytes -and $stats.HasExe) { $scores.Games += 15; $reasons.Games.Add("very large ($(Format-Bytes $Top.Size)) with a program") }
+    if ($share.Games -ge 0.5) { $scores.Games += [int](60 * $share.Games); $reasons.Games.Add(('game images/ROMs ({0:P0})' -f $share.Games)) }
+
+    # Application or tools
+    $exeShare = if ($assetShare -lt 0.1) { $stats.ExeDllCount / [double]$Top.FileCount } else { 0 }
+    if ($exeShare -ge 0.3) { $scores.Applications += 40; $reasons.Applications.Add(('mostly exe/dll files ({0:P0} of files)' -f $exeShare)) }
+    elseif ($exeShare -ge 0.1) { $scores.Applications += 20; $reasons.Applications.Add(('many exe/dll files ({0:P0} of files)' -f $exeShare)) }
+    if ($stats.Installer) { $scores.Applications += 30; $reasons.Applications.Add('installer (setup.exe or .msi)') }
+    if ($stats.ExeDllCount -gt 0 -and ($stats.ExeDllBytes / $stats.ExeDllCount) -lt 20MB) { $scores.Applications += 10; $reasons.Applications.Add('small program files') }
+    if ($stats.HasExe -and $Top.Size -lt 2GB) { $scores.Applications += 10; $reasons.Applications.Add("modest size ($(Format-Bytes $Top.Size))") }
+
+    # Music, Movies, Pictures, Books, Documents: by the dominant file types
+    if ($share.Music -gt 0) { $scores.Music += [int](80 * $share.Music); $reasons.Music.Add(('audio files ({0:P0} of size)' -f $share.Music)) }
+    if ($stats.AlbumArt -and $share.Music -ge 0.3) { $scores.Music += 20; $reasons.Music.Add('album art') }
+    foreach ($category in @('Movies', 'Pictures', 'Books', 'Documents')) {
+        if ($share[$category] -gt 0) { $scores[$category] += [int](100 * $share[$category]); $reasons[$category].Add(('{0} files ({1:P0} of size)' -f $category.ToLowerInvariant(), $share[$category])) }
+    }
+
+    $ranked = @($script:Categories | Where-Object { $_ -ne 'Other' } | ForEach-Object {
+        [pscustomobject]@{ Name = $_; Score = [Math]::Min(100, [int]$scores[$_]); Reasons = @($reasons[$_]) }
+    } | Sort-Object Score -Descending)
+    $first = $ranked[0]; $second = $ranked[1]
+    $sure = $first.Score -ge $Settings.ClassifySureScore -and ($first.Score - $second.Score) -ge $Settings.ClassifySureMargin
+    $choices = @($ranked | Where-Object { $_.Score -gt 0 } | Select-Object -First 3)
+    $choices += [pscustomobject]@{ Name = 'Other'; Score = 0; Reasons = @('none of the above') }
+    if ($first.Score -eq 0) {
+        return [pscustomobject]@{ Category = 'Other'; Score = 0; Sure = $false; Reasons = @('no file type stands out'); Choices = $choices }
+    }
+    return [pscustomobject]@{ Category = $first.Name; Score = $first.Score; Sure = $sure; Reasons = $first.Reasons; Choices = $choices }
+}
+
+# Why an item of a chosen folder that is one game, program or project is not moved by itself.
+function Get-UnitPartReason($Info, [string]$RootPath) {
+    return "Part of the $($Info.Reason) at $($RootPath): only the whole $(Get-UnitWord $Info.Kind) can be moved"
+}
+
+# Games and programs for sorting top-level items into categories: the games and programs each one is or holds,
+# and a chosen folder that is one game or program as a whole (its parts are never moved one by one).
+function Update-TopUnits {
+    $script:TopUnits = @{}
+    # Get-AppUnits hands back one array; @() around it would wrap it in another.
+    $script:AppUnits = Get-AppUnits
+    if ($script:RootRecs) {
+        foreach ($rootRecord in $script:RootRecs.Values) {
+            # A chosen folder that is one game, program or project: every item in it is a part of it.
+            $info = Get-UnitInfo $rootRecord
+            if (-not $info) { continue }
+            Write-Log "The chosen folder $($rootRecord.Path) is one $($info.Reason): its parts are not compared with each other or moved one by one."
+            foreach ($top in $script:Tops) {
+                if (-not ([string]$top.Root).Equals($rootRecord.Path, [StringComparison]::OrdinalIgnoreCase)) { continue }
+                if (-not $top.UnsafeReason) { $top.UnsafeReason = Get-UnitPartReason $info $rootRecord.Path }
+            }
+        }
+        # A chosen folder inside a game, program or project (D:\Games\Foo\Mods): still searched for duplicates, but
+        # nothing in it is moved or removed (step 21).
+        foreach ($rootRecord in $script:RootRecs.Values) {
+            $above = Get-AncestorUnit $rootRecord.Path $false $false
+            if (-not $above) { continue }
+            Write-Log "The chosen folder $($rootRecord.Path) is inside the $($above.Reason) at $($above.Path): it is searched for duplicates, but nothing in it is moved or removed."
+            foreach ($top in $script:Tops) {
+                if (-not ([string]$top.Root).Equals($rootRecord.Path, [StringComparison]::OrdinalIgnoreCase)) { continue }
+                if (-not $top.UnsafeReason) { $top.UnsafeReason = Get-UnitPartReason $above $above.Path }
+            }
+        }
+        # A chosen folder inside a running program or an installed app (D:\Apps\Foo\data, Foo installed): the same (step 21b).
+        $guardRoots = if ($script:Job -and $script:Job.GuardRoots) { @($script:Job.GuardRoots) } else { @() }
+        foreach ($rootRecord in $script:RootRecs.Values) {
+            $holder = $null
+            foreach ($guardRoot in $guardRoots) { if ((Test-Under $rootRecord.Path $guardRoot) -and -not $rootRecord.Path.TrimEnd('\').Equals(([string]$guardRoot).TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) { $holder = $guardRoot; break } }
+            if (-not $holder) { continue }
+            Write-Log "The chosen folder $($rootRecord.Path) is inside a running program or installed app ($holder): it is searched for duplicates, but nothing in it is moved or removed."
+            foreach ($top in $script:Tops) {
+                if (-not ([string]$top.Root).Equals($rootRecord.Path, [StringComparison]::OrdinalIgnoreCase)) { continue }
+                if (-not $top.UnsafeReason) { $top.UnsafeReason = "Belongs to a running program or installed app ($holder)" }
+            }
+        }
+    }
+    # Game data (Documents\BioWare and the games' folders in it) stays where its games look for it.
+    if ($script:GameDataTails -and $script:GameDataTails.Count) {
+        foreach ($top in $script:Tops) {
+            if ($top.UnsafeReason) { continue }
+            $dataFolder = Get-LibraryMatch $top.Path $script:GameDataTails
+            if (-not $dataFolder) { $dataFolder = Get-LibraryMatch ([IO.Path]::GetDirectoryName($top.Path)) $script:GameDataTails }
+            if ($dataFolder) { $top.UnsafeReason = "Game data in $($dataFolder): saves, settings and add-ins that games look for in this place, so it stays where it is" }
+        }
+    }
+    foreach ($unit in $script:AppUnits) {
+        $record = $script:Dirs[$unit.Path]
+        if (-not $record) { continue }
+        $entry = $script:TopUnits[$record.TopId]
+        if (-not $entry) { $entry = @{ Self = $null; SelfReason = $null; Game = [long]0; App = [long]0; GameCount = 0; AppCount = 0 }; $script:TopUnits[$record.TopId] = $entry }
+        if ($record.Depth -eq 1) { $entry.Self = $unit.Kind; $entry.SelfReason = $unit.Reason }
+        $entry[$unit.Kind] += [long]$unit.Size
+        $entry[$unit.Kind + 'Count'] += 1
+    }
+    $games = @($script:AppUnits | Where-Object { $_.Kind -eq 'Game' }).Count
+    if ($script:AppUnits.Count) { Write-Log "Found $games games and $($script:AppUnits.Count - $games) programs. Each is compared and moved only as a whole; what is inside one is never compared with itself." }
+}
+
+# ---- step 8: a chosen folder is a container or a group
+# A container has its items sorted one by one: a drive, one of your Windows user folders or a folder that holds
+# one, a library folder (Pictures, Music...), a folder of games or programs, or a catch-all name (ContainerNames:
+# Downloads, New folder, Unsorted...). Any other chosen folder is a group: what is in it already belongs together
+# (a backup, a flash-drive copy, an old profile), so it is one item that moves whole, and you are always asked
+# where. A chosen folder that is one game, program or project is a group too. A switch on the page turns a group
+# into a container and back. Profile folders side by side on a drive (3 or more of Desktop, Documents,
+# Downloads...) are one group as well, asked the same way; they move together into one new folder.
+$script:ProfileFolderNames = New-RuleSet @('Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos', 'Favorites', 'Contacts', 'Links', 'Searches', 'Saved Games', '3D Objects')
+# An archive goes with the folder of the same name next to it (Lab5.zip with Lab5).
+$script:ArchiveExtensions = New-RuleSet @('.zip', '.7z', '.rar', '.tar', '.gz', '.tgz', '.bz2', '.xz')
+# Shortcuts point at a place; moving them sorts nothing, so they stay.
+$script:ShortcutExtensions = New-RuleSet @('.lnk', '.url')
+
+# A catch-all name from ContainerNames; copy marks in any language (" - Copy", " - копія") are taken off first.
+function Test-ContainerName([string]$Name) {
+    $plain = $script:CopyNameRegex.Replace($Name.Trim(), '').Trim()
+    if (-not $plain) { $plain = $Name.Trim() }
+    return $script:ContainerNameRegex.IsMatch($plain)
+}
+
+# The role a chosen folder gets by itself: Role ('container' or 'group'), Reason (for the page), Short (for the log,
+# without names), CanSwitch, and Unit (the game, program or project it is, if it is one).
+function Get-ChosenFolderRole([string]$Path) {
+    $trimmed = $Path.TrimEnd('\')
+    $name = [IO.Path]::GetFileName($trimmed)
+    $role = { param($Role, $Reason, $Short, $CanSwitch, $Unit, $Above, $Holder) [pscustomobject]@{ Role = $Role; Reason = $Reason; Short = $Short; CanSwitch = [bool]$CanSwitch; Unit = $Unit; Above = $Above; Holder = $Holder } }
+    if ($trimmed.Length -le 2) { return & $role 'container' 'a whole drive: its items are sorted one by one' 'a whole drive' $false $null }
+    foreach ($folder in @($script:UserFolders)) {
+        if (-not $folder) { continue }
+        $userFolder = ([string]$folder).TrimEnd('\')
+        if ($trimmed.Equals($userFolder, [StringComparison]::OrdinalIgnoreCase)) { return & $role 'container' 'one of your Windows user folders: it stays, its items are sorted one by one' 'a Windows user folder' $false $null }
+        if (Test-Under $userFolder $trimmed) { return & $role 'container' 'holds your Windows user folders: it stays, its items are sorted one by one' 'holds Windows user folders' $false $null }
+    }
+    $record = $null
+    if ($script:RootRecs) { [void]$script:RootRecs.TryGetValue($Path, [ref]$record) }
+    $unit = if ($record) { Get-UnitInfo $record } else { $null }
+    # Inside a game, program or project (step 21): a blocked group with no switch; it is still searched for duplicates.
+    # Also a unit of its own (a project inside a game): it does not move out of the game.
+    $above = Get-AncestorUnit $trimmed $false $false
+    if ($unit -and $above) { return & $role 'group' "inside the $($above.Reason) at $($above.Path): it stays where it is; it is still searched for duplicates" "inside a $(Get-UnitWord $above.Kind)" $false $unit $above }
+    # Inside a running program or an installed app (step 21b): the same, a blocked group with no switch.
+    $holder = Get-GuardHolder $trimmed
+    if ($holder) { return & $role 'group' "inside a running program or installed app ($holder): it stays where it is; it is still searched for duplicates" 'inside a running program or installed app' $false $unit $null $holder }
+    if ($unit) { return & $role 'group' "one $($unit.Reason): it moves only as a whole" "one $(Get-UnitWord $unit.Kind)" $false $unit }
+    if ($above) { return & $role 'group' "inside the $($above.Reason) at $($above.Path): it stays where it is; it is still searched for duplicates" "inside a $(Get-UnitWord $above.Kind)" $false $null $above }
+    if ($script:LibraryNameRegex.IsMatch($name)) { return & $role 'container' 'a library folder (Pictures, Music, Documents...): its items are sorted one by one' 'a library folder' $true $null }
+    if (Get-LibraryMatch $trimmed $script:GameLibraryTails) { return & $role 'container' 'a folder of games: each game is sorted on its own' 'a folder of games' $true $null }
+    if (Get-LibraryMatch $trimmed $script:AppLibraryTails) { return & $role 'container' 'a folder of programs: each program is sorted on its own' 'a folder of programs' $true $null }
+    if (Test-ContainerName $name) { return & $role 'container' 'a catch-all name (Downloads, New folder, Unsorted..., see ContainerNames): its items are sorted one by one' 'a catch-all name' $true $null }
+    return & $role 'group' 'a folder of its own: what is in it already belongs together, so it moves as one' 'a folder of its own' $true $null
+}
+
+# One item made of several top-level items: a chosen folder that moves whole (Kind 'group', Path the folder), or
+# profile folders side by side on a drive (Kind 'profiles', Path the drive). Its file-type facts are those of its
+# items together, so it gets a best guess like any folder. It is blocked when one of its items is (for a chosen
+# folder that is one game, program or project, not for being a part of it).
+function New-GroupTop([string]$Id, [string]$Kind, [string]$Path, [string]$Name, $Members, $Unit) {
+    $stats = New-TopStats
+    $units = @{ Self = $null; SelfReason = $null; Game = [long]0; App = [long]0; GameCount = 0; AppCount = 0 }
+    if ($Unit) { $units.Self = $Unit.Kind; $units.SelfReason = $Unit.Reason }
+    $partReason = if ($Unit) { Get-UnitPartReason $Unit $Path } else { $null }
+    [long]$size = 0; [long]$moveSize = 0; $fileCount = 0; $blocked = $null; $modified = ''
+    $ids = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($member in @($Members)) {
+        [void]$ids.Add([string]$member.Id)
+        $size += [long]$member.Size; $moveSize += [long]$member.MoveSize; $fileCount += [int]$member.FileCount
+        if ([string]::CompareOrdinal([string]$member.Modified, $modified) -gt 0) { $modified = [string]$member.Modified }
+        if (-not $blocked -and $member.UnsafeReason -and $member.UnsafeReason -ne $partReason) { $blocked = "Holds an item that is never moved, $($member.Name): $($member.UnsafeReason)" }
+        $memberStats = $member.Stats
+        if ($memberStats) {
+            foreach ($category in @($memberStats.CategoryBytes.Keys)) { $stats.CategoryBytes[$category] = [long]$stats.CategoryBytes[$category] + [long]$memberStats.CategoryBytes[$category] }
+            $stats.AssetBytes += [long]$memberStats.AssetBytes; $stats.ExeDllCount += [int]$memberStats.ExeDllCount; $stats.ExeDllBytes += [long]$memberStats.ExeDllBytes
+            foreach ($flag in 'HasExe', 'Installer', 'Uninstaller', 'SteamGog', 'Unity', 'Unreal', 'DataDir', 'EngineDir', 'AssetsExt', 'AlbumArt') { if ($memberStats[$flag]) { $stats[$flag] = $true } }
+        }
+        $memberUnits = if ($script:TopUnits) { $script:TopUnits[[string]$member.Id] } else { $null }
+        if ($memberUnits) { foreach ($key in 'Game', 'App', 'GameCount', 'AppCount') { $units[$key] += $memberUnits[$key] } }
+    }
+    $group = [pscustomobject]@{
+        Id = $Id; Kind = $Kind; Path = $Path; Name = $Name; IsDirectory = $true; Size = $size; MoveSize = $moveSize; FileCount = $fileCount
+        Root = $Path; RootLength = $Path.TrimEnd('\').Length; UnsafeReason = $blocked; Stats = $stats; Class = $null; Modified = $modified; Members = $ids.ToArray()
+    }
+    if (-not $script:TopUnits) { $script:TopUnits = @{} }
+    $script:TopUnits[$Id] = $units
+    $group.Class = Get-Classification $group
+    return $group
+}
+
+# Why a chosen folder cannot move as one group, from the folder itself and what sits right in it but was left out
+# of the scan (a link, a protected folder, a file in use...), or $null.
+function Get-GroupFolderBlock([string]$Path, $LocalRoots) {
+    $reason = Get-ProtectionReason $Path $true $LocalRoots
+    if ($reason) { return $reason }
+    # A user profile of any Windows installation (J:\Users\<name>) holds its registry files: never moved whole.
+    $reason = Get-ProfileFolderReason $Path
+    if ($reason) { return $reason }
+    $folder = $Path.TrimEnd('\')
+    foreach ($skipped in $script:Skipped) {
+        $parent = [IO.Path]::GetDirectoryName([string]$skipped.Path)
+        if ($parent -and $parent.Equals($folder, [StringComparison]::OrdinalIgnoreCase)) { return "Holds an item that was left out of the scan, $($skipped.Name): $($skipped.Reason)" }
+    }
+    # The same rule as the scan at the top of a chosen folder (Add-TopLevelEntries): what it leaves out of the scan
+    # blocks the group, what it scans does not.
+    $context = Get-SkipContext $Path
+    try {
+        foreach ($entry in ([IO.DirectoryInfo]$Path).GetFileSystemInfos()) {
+            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { return "Contains a link or junction: $($entry.FullName)" }
+            if ($entry -isnot [IO.DirectoryInfo]) { continue }
+            if (Get-ScanSkip $context.Folder $entry.Name $true $context) { return "Contains a protected Windows folder: $($entry.FullName)" }
+            if (Test-SystemDotFolder $entry.FullName $entry.Name) { return "Holds a dot folder that was not scanned: $($entry.FullName)" }
+        }
+    } catch { return "Could not be read: $($_.Exception.Message)" }
+    return $null
+}
+
+# Works out the role of every chosen folder when a scan finishes, and makes the group items: one for every chosen
+# folder that could move whole (so the switch needs no new scan), and one for profile folders side by side on a
+# drive. The roles you switch start again from these with every new scan.
+function Set-RootRoles {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $script:RootRoles = New-Object 'System.Collections.Generic.List[object]'
+    $script:GroupTops = New-Object 'System.Collections.Generic.List[object]'
+    $script:RoleOverrides = @{}
+    $localRoots = if ($script:Job -and $script:Job.GuardRoots) { $script:Job.GuardRoots } elseif ($script:Job -and $script:Job.LocalRoots) { $script:Job.LocalRoots } else { @() }
+    $byRoot = @{}
+    foreach ($top in $script:Tops) {
+        $key = [string]$top.Root
+        if (-not $byRoot.ContainsKey($key)) { $byRoot[$key] = New-Object 'System.Collections.Generic.List[object]' }
+        [void]$byRoot[$key].Add($top)
+    }
+    $index = 0; $groups = 0; $sets = 0
+    foreach ($rootPath in @($script:ScanRoots)) {
+        $children = if ($byRoot.ContainsKey($rootPath)) { $byRoot[$rootPath].ToArray() } else { @() }
+        $role = Get-ChosenFolderRole $rootPath
+        $info = [pscustomobject]@{ Path = $rootPath; AutoRole = $role.Role; Reason = $role.Reason; CanSwitch = $role.CanSwitch; GroupId = $null; SetId = $null }
+        if ($rootPath.TrimEnd('\').Length -le 2) {
+            $members = @($children | Where-Object { $_.IsDirectory -and $script:ProfileFolderNames.Contains([string]$_.Name) })
+            if ($members.Count -ge 3) {
+                $index++
+                $set = New-GroupTop ('g' + $index) 'profiles' $rootPath ('Profile folders from ' + $rootPath.Substring(0, 1).ToUpperInvariant()) $members $null
+                [void]$script:GroupTops.Add($set); $script:TopById[$set.Id] = $set; $info.SetId = $set.Id; $sets++
+                Write-Log ("Profile folders side by side on a drive ({0}) are one group: they move together, after you choose where. {1}" -f (@($members | ForEach-Object { $_.Name }) -join ', '), $rootPath)
+            }
+        } elseif ($role.CanSwitch -or $role.Unit -or $role.Above -or $role.Holder) {
+            $index++
+            $group = New-GroupTop ('g' + $index) 'group' $rootPath ([IO.Path]::GetFileName($rootPath.TrimEnd('\'))) $children $role.Unit
+            # Inside a game, program or project: it stays where it is, whatever else is true of it (step 21).
+            if ($role.Above) { $group.UnsafeReason = Get-UnitPartReason $role.Above $role.Above.Path }
+            if ($role.Holder) { $group.UnsafeReason = "Belongs to a running program or installed app ($($role.Holder))" }
+            # On a boot or recovery partition it stays as a whole too, for the same reason as its items.
+            if (-not $role.Above -and -not $role.Holder -and (Get-BootPartitionOf $rootPath)) { $group.UnsafeReason = $script:BootPartitionReason }
+            if (-not $group.UnsafeReason) { $group.UnsafeReason = Get-GroupFolderBlock $rootPath $localRoots }
+            if (-not $group.UnsafeReason) {
+                # It moves whole, so the size checked just before moving is all of it, what the scan skips included.
+                try { $group.MoveSize = Get-FolderSize $rootPath } catch { $group.UnsafeReason = $_.Exception.Message }
+            }
+            [void]$script:GroupTops.Add($group); $script:TopById[$group.Id] = $group; $info.GroupId = $group.Id
+        }
+        if ($role.Role -eq 'group') { $groups++ }
+        [void]$script:RootRoles.Add($info)
+        Write-Log "Chosen folder $(if ($role.Above -or $role.Holder) { 'kept in place as one group' } elseif ($role.Role -eq 'group') { 'moved as one group' } else { 'sorted item by item' }) ($($role.Short)): $rootPath"
+    }
+    Write-Log ('Chosen folders: {0} moved as one group, {1} sorted item by item, {2} set(s) of profile folders side by side on a drive; worked out in {3:N1} s.' -f $groups, ($script:RootRoles.Count - $groups), $sets, $watch.Elapsed.TotalSeconds)
+}
+
+# The role a chosen folder has now: yours if you switched it, else its own.
+function Get-RootRole($Root) {
+    if ($Root.CanSwitch -and $script:RoleOverrides.ContainsKey([string]$Root.Path)) { return [string]$script:RoleOverrides[[string]$Root.Path] }
+    return [string]$Root.AutoRole
+}
+
+# The items the plan is made of: the groups in use (a chosen folder whose role is 'group', profile folders side by
+# side on a drive), and every other top-level item that is not inside one of them.
+function Get-PlanTops {
+    $inside = New-Object 'System.Collections.Generic.HashSet[string]'
+    $parts = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($root in $script:RootRoles) {
+        foreach ($id in @($root.GroupId, $root.SetId)) {
+            if (-not $id) { continue }
+            $group = $script:TopById[[string]$id]
+            if (-not $group) { continue }
+            if ($group.Kind -eq 'group' -and (Get-RootRole $root) -ne 'group') { continue }
+            [void]$parts.Add($group)
+            foreach ($memberId in @($group.Members)) { [void]$inside.Add([string]$memberId) }
+        }
+    }
+    foreach ($top in $script:Tops) { if (-not $inside.Contains([string]$top.Id)) { [void]$parts.Add($top) } }
+    return , $parts
+}
+
+# For an archive (.zip, .7z, .rar...): its name without the extension (also without ".tar" of "x.tar.gz"), or $null.
+function Get-ArchiveBase([string]$Name) {
+    $extension = [IO.Path]::GetExtension($Name)
+    if (-not $extension -or -not $script:ArchiveExtensions.Contains($extension)) { return $null }
+    $base = [IO.Path]::GetFileNameWithoutExtension($Name)
+    if ($base.EndsWith('.tar', [StringComparison]::OrdinalIgnoreCase)) { $base = $base.Substring(0, $base.Length - 4) }
+    if ($base) { return $base }
+    return $null
+}
+
+# What the page says about a group item, or $null for any other item.
+function Get-GroupNote($Top) {
+    if ($Top.Kind -eq 'group') {
+        $why = $null
+        foreach ($root in $script:RootRoles) { if ($root.GroupId -eq $Top.Id) { $why = $root.Reason } }
+        return "One group: the $(@($Top.Members).Count) item(s) in this chosen folder move together, as this folder$(if ($why) { " ($why)" })"
+    }
+    if ($Top.Kind -eq 'profiles') {
+        $names = @(foreach ($id in @($Top.Members)) { $member = $script:TopById[[string]$id]; if ($member) { $member.Name } })
+        return "Profile folders side by side on $($Top.Path) ($($names -join ', ')): they move together into one new folder, '$($Top.Name)'"
+    }
+    return $null
+}
+
+# The roles you switched, kept next to the saved results so a restart keeps them.
+function Save-RootRoles([string]$Folder = $script:ResultsPath) {
+    try {
+        if (-not (Test-Path -LiteralPath $Folder)) { return }
+        $roles = @(foreach ($entry in $script:RoleOverrides.GetEnumerator()) { [pscustomobject]@{ Path = [string]$entry.Key; Role = [string]$entry.Value } })
+        [IO.File]::WriteAllText((Join-Path $Folder 'roles.json'), (ConvertTo-Json -InputObject ([pscustomobject]@{ Roles = $roles }) -Depth 4 -Compress), (New-Object System.Text.UTF8Encoding($false)))
+    } catch { Write-Log "The roles of the chosen folders could not be saved: $($_.Exception.Message)" }
+}
+
+function Read-RootRoles {
+    $script:RoleOverrides = @{}
+    $path = Join-Path $script:ResultsPath 'roles.json'
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    try {
+        $saved = ConvertFrom-Json ([IO.File]::ReadAllText($path))
+        foreach ($entry in @($saved.Roles)) {
+            if (-not $entry -or [string]$entry.Role -notin @('group', 'container')) { continue }
+            foreach ($root in $script:RootRoles) {
+                if ($root.CanSwitch -and ([string]$root.Path).Equals([string]$entry.Path, [StringComparison]::OrdinalIgnoreCase) -and [string]$entry.Role -ne $root.AutoRole) { $script:RoleOverrides[[string]$root.Path] = [string]$entry.Role }
+            }
+        }
+    } catch { Write-Log "The roles of the chosen folders could not be read, so each has its own again: $($_.Exception.Message)" }
+}
+
+# Rule 2 of step 22, for every zip the scan found (in any folder, however deep): a plain-named .zip is looked into
+# (Get-ZipContentCategory), unless it lies in a game, program, project, running or installed app, or a folder that is
+# never removed or protected (Get-LockReason): nothing in those is opened. A zipped book or document then counts in
+# its category like the file it holds: in the file, the totals of the folder it lies in, the scan's totals and the
+# duplicate groups. The results are kept by path for the top-level files (their classification). Every zip the scan
+# saw is counted in one log line: the ones named by type (X.fb2.zip) and the ones looked into. The work runs in the
+# scan's own slices (a cursor over the zips, in the last part of step 4), so the page keeps answering.
+$script:ZipLooked = @{}
+function Start-ZipLookPass {
+    $job = $script:Job
+    # What is a game, program or project must be known before any zip is judged.
+    Update-TopUnits
+    $script:ZipLooked = @{}
+    $zips = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($file in $script:Files) { if ($file.Extension -eq '.zip') { [void]$zips.Add($file) } }
+    $job.ZipPass = @{
+        Zips = $zips; Index = 0; Opened = 0; Elapsed = [Diagnostics.Stopwatch]::StartNew()
+        ByName = @{ Books = 0; Documents = 0 }; ByLook = @{ Books = 0; Documents = 0 }
+        LockedDirs = (New-Object 'System.Collections.Generic.Dictionary[string,bool]' ([StringComparer]::OrdinalIgnoreCase))
+        TopByPath = $null; Changed = @{}
+    }
+    $job.FoldStage = 'looking inside zips'; $job.FoldDone = 0; $job.FoldTotal = $zips.Count
+}
+
+# Looks into zips for up to $Milliseconds; returns $true when every zip has been seen.
+function Invoke-ZipLookStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
+    $job = $script:Job
+    $pass = $job.ZipPass
+    while ($pass.Index -lt $pass.Zips.Count) {
+        if ($Watch.ElapsedMilliseconds -ge $Milliseconds) { $job.FoldDone = $pass.Index; return $false }
+        $file = $pass.Zips[$pass.Index]
+        $pass.Index += 1
+        $category = [string]$file.Category
+        if ($category -eq 'Books' -or $category -eq 'Documents') { $pass.ByName[$category] = [int]$pass.ByName[$category] + 1; continue }
+        if ($category -ne 'Other') { continue }
+        $locked = $false
+        if (-not $pass.LockedDirs.TryGetValue([string]$file.Dir, [ref]$locked)) {
+            $locked = [bool](Get-LockReason ([string]$file.Path) $false)
+            $pass.LockedDirs[[string]$file.Dir] = $locked
+        }
+        if ($locked) { continue }
+        $pass.Opened += 1
+        $job.CurrentPath = [string]$file.Path
+        $look = Get-ZipContentCategory ([string]$file.Path) ([long]$file.Size)
+        if (-not $look) { continue }
+        $newCategory = [string]$look.Category
+        $pass.ByLook[$newCategory] = [int]$pass.ByLook[$newCategory] + 1
+        $script:ZipLooked[[string]$file.Path] = $look
+        $pass.Changed[[string]$file.Path] = $newCategory
+        $file.Category = $newCategory
+        $job.CatFiles['Other'] -= 1; $job.CatFiles[$newCategory] += 1
+        $job.CatBytes['Other'] -= $file.Size; $job.CatBytes[$newCategory] += $file.Size
+        # The top-level item it lies in: the first folder (or the file itself) below its chosen folder.
+        if (-not $pass.TopByPath) {
+            $pass.TopByPath = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
+            foreach ($top in $script:Tops) { $pass.TopByPath[[string]$top.Path] = $top }
+        }
+        $rootPart = ([string]$file.Path).Substring(0, [int]$file.RootLength)
+        $rest = ([string]$file.Path).Substring([int]$file.RootLength).TrimStart('\')
+        $top = $null
+        if ($pass.TopByPath.TryGetValue($rootPart + '\' + $rest.Split('\')[0], [ref]$top) -and $top) {
+            $stats = $top.Stats
+            $stats.CategoryBytes['Other'] = [long]$stats.CategoryBytes['Other'] - $file.Size
+            $stats.CategoryBytes[$newCategory] = [long]$stats.CategoryBytes[$newCategory] + $file.Size
+        }
+    }
+    # Duplicate groups already made carry a category (display only: nothing that decides Keep, Delete or Locked reads
+    # it). Done in the same slices, a group at a time: a group of files takes the category of its first member; a
+    # folder row of a group that holds a changed zip is worked out again as step 4 did it (the category with most
+    # bytes; for a pair, of the folder's own files, not those below it); a pair takes what its child groups hold.
+    if ($pass.Changed.Count) {
+        if (-not $pass.Groups) {
+            $pass.Affected = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+            foreach ($zipPath in $pass.Changed.Keys) {
+                $dir = [IO.Path]::GetDirectoryName([string]$zipPath)
+                while ($dir -and $pass.Affected.Add($dir)) { $dir = [IO.Path]::GetDirectoryName($dir) }
+            }
+            $pass.Groups = @($script:DupGroups); $pass.GroupIndex = 0
+            $pass.DominantOf = @{}; $pass.Touched = New-Object 'System.Collections.Generic.HashSet[object]'
+        }
+        while ($pass.GroupIndex -lt $pass.Groups.Count) {
+            if ($Watch.ElapsedMilliseconds -ge $Milliseconds) { return $false }
+            $group = $pass.Groups[$pass.GroupIndex]
+            $pass.GroupIndex += 1
+            if (-not @($group.Members).Count) { continue }
+            if ($group.Kind -eq 'files') {
+                foreach ($member in $group.Members) { if ($pass.Changed.ContainsKey([string]$member.Path)) { $member.Category = $pass.Changed[[string]$member.Path] } }
+                $group.Category = $group.Members[0].Category
+                continue
+            }
+            $touched = $false
+            foreach ($member in $group.Members) {
+                if (-not $pass.Affected.Contains([string]$member.Path)) { continue }
+                $record = $script:Dirs[[string]$member.Path]
+                if (-not $record) { continue }
+                $key = [string]$member.Path + '|' + [string]($group.Kind -eq 'pair')
+                if (-not $pass.DominantOf.ContainsKey($key)) {
+                    $files = if ($group.Kind -eq 'pair') { $record.Files } else { Get-SubtreeFiles $record }
+                    $pass.DominantOf[$key] = Get-DominantCategory $files
+                }
+                $member.Category = $pass.DominantOf[$key]
+                $touched = $true
+            }
+            if ($touched) {
+                [void]$pass.Touched.Add($group)
+                if ($group.Kind -ne 'pair') { $group.Category = $group.Members[0].Category }
+            }
+        }
+        $childBytes = @{}
+        foreach ($group in $pass.Groups) {
+            if (-not $group.ParentId) { continue }
+            if (-not $childBytes.ContainsKey($group.ParentId)) { $childBytes[$group.ParentId] = @{} }
+            $childBytes[$group.ParentId][$group.Category] = [long]$childBytes[$group.ParentId][$group.Category] + $group.Size
+        }
+        foreach ($group in $pass.Groups) {
+            if ($group.Kind -ne 'pair') { continue }
+            if ($childBytes.ContainsKey($group.Id)) { $group.Category = @($childBytes[$group.Id].GetEnumerator() | Sort-Object Value -Descending)[0].Key }
+            elseif ($pass.Touched.Contains($group)) { $group.Category = $group.Members[0].Category }
+        }
+    }
+    # The rows were put in place when step 4 finished: what a category change touched is announced. The live review's
+    # counts per category (and its sorted lists) may have been made before the pass ended: they are made again when asked.
+    if ($pass.Changed.Count) { Update-ResultsVersion; $job.LiveTotals = $null; $job.LiveSorted = $null }
+    $byName = $pass.ByName; $byLook = $pass.ByLook
+    Write-Log ('Zips recognised by name: {0}, by look inside: {1} (Books {2}, Documents {3}). Looked inside {4:N0} zips in {5:N1} s.' -f ([int]$byName.Books + [int]$byName.Documents), ([int]$byLook.Books + [int]$byLook.Documents), ([int]$byName.Books + [int]$byLook.Books), ([int]$byName.Documents + [int]$byLook.Documents), $pass.Opened, $pass.Elapsed.Elapsed.TotalSeconds)
+    $job.FoldDone = $pass.Zips.Count
+    $job.CurrentPath = ''
+    return $true
+}
+
+function Complete-Scan {
+    # Update-TopUnits and the look into zips were done by Start-ZipLookPass, in the last slices of step 4.
+    foreach ($top in $script:Tops) { $top.Class = Get-Classification $top }
+    Set-RootRoles
+    $job = $script:Job
+    $job.SizeMap = $null
+    $job.PartialQueue = $null
+    $job.HashQueue = $null
+    $job.Watch.Stop()
+    $job.StepStart['done'] = Get-ScanElapsed
+    $job.Phase = 'done'
+    $job.CurrentPath = ''
+    $script:Scanned = $true
+    $script:ScanFinished = Get-Date -Format 'yyyy-MM-dd HH:mm'
+    Save-LastScan $true
+    Remove-ScanState
+    Set-KeepAwake $false
+    $kindCounts = @{}
+    foreach ($group in $script:DupGroups) { $label = "$($group.Kind) $($group.Relation)".ToLowerInvariant(); $kindCounts[$label] = [int]$kindCounts[$label] + 1 }
+    $byKind = $kindCounts.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Value) $($_.Key)" }
+    Write-Log ("Scan finished in {0:N0} s: {1} files, {2} cache hits, {3} files and {4} folders unreadable, {5} names starting with a dot skipped; duplicate groups: {6}; empty folders: {7}." -f $job.Watch.Elapsed.TotalSeconds, $job.FilesFound, $job.CacheHits, $job.HashFailed, $job.UnreadableFolders, $script:DotItems.Count, ($(if ($byKind) { $byKind -join ', ' } else { 'none' })), $script:EmptyFolders.Count)
+    try {
+        $script:ScanReportPath = Save-ScanReport
+        Write-Log "Scan report saved: $($script:ScanReportPath)"
+    } catch {
+        $script:ScanReportPath = $null
+        Write-Log "Scan report could not be saved: $($_.Exception.Message)"
+    }
+    Save-ScanResults
+}
+
+# ---------------------------------------------------------------- scan report (written automatically when a scan finishes)
+
+function Get-HtmlText([string]$Text) { return [Net.WebUtility]::HtmlEncode($Text) }
+function Format-Count($Value) { return '{0:N0}' -f [double]$Value }
+function Format-Hms([double]$Seconds) { $s = [long][Math]::Floor($Seconds); return '{0:00}:{1:00}:{2:00}' -f [Math]::Floor($s / 3600), ([Math]::Floor($s / 60) % 60), ($s % 60) }
+function Write-CsvRow([IO.StreamWriter]$Writer, [object[]]$Values) {
+    $parts = New-Object 'string[]' $Values.Length
+    for ($i = 0; $i -lt $Values.Length; $i++) { $parts[$i] = '"' + ([string]$Values[$i]).Replace('"', '""') + '"' }
+    $Writer.WriteLine([string]::Join(',', $parts))
+}
+
+function Get-ExtraBytes($Group) {
+    # A pair or an overlap is counted through the duplicate files listed under it.
+    if ($Group.Kind -eq 'pair' -or $Group.Relation -eq 'OVERLAP') { return [double]0 }
+    if ($Group.Kind -eq 'contained') { return [double]$Group.Size - [double]$Group.DifferingBytes }
+    return [double]$Group.Size * ($Group.Members.Count - 1)
+}
+
+# The copies in a row beyond the one that stays: a duplicate folder counts as one copy, however many files it
+# holds. A pair or an overlap is counted through the duplicate files listed under it, as its bytes are.
+function Get-ExtraCopies($Group) {
+    if ($Group.Kind -eq 'pair' -or $Group.Relation -eq 'OVERLAP') { return 0 }
+    return [Math]::Max(0, $Group.Members.Count - 1)
+}
+
+# Duplicates per category, counted one way for the page and the scan report: the rows of the main duplicates
+# list, the extra copies in them and the space those take. A row under a pair or an overlap counts with that
+# row's category, where the list, its category filter, the report and its CSV show it. Rows between different
+# games, programs and projects ($BetweenIds: ids of top-level rows) are left out with the rows under them, so
+# the bytes add up to the page's "up to ... to free" (DupSummary.WastedBytes).
+function Get-DupTotalsByCategory($BetweenIds, $Groups = $script:DupGroups) {
+    $totals = @{}
+    foreach ($category in $script:Categories) { $totals[$category] = @{ Rows = 0; Copies = 0; Bytes = [double]0 } }
+    $categoryOf = @{}
+    foreach ($group in $Groups) { if (-not $group.ParentId) { $categoryOf[[string]$group.Id] = [string]$group.Category } }
+    foreach ($group in $Groups) {
+        $topId = if ($group.ParentId) { [string]$group.ParentId } else { [string]$group.Id }
+        if ($BetweenIds.Contains($topId)) { continue }
+        $category = if ($group.ParentId -and $categoryOf.ContainsKey($topId)) { $categoryOf[$topId] } else { [string]$group.Category }
+        $entry = $totals[$category]; if ($null -eq $entry) { $entry = $totals['Other'] }
+        if (-not $group.ParentId) { $entry.Rows++ }
+        $entry.Copies += Get-ExtraCopies $group
+        $entry.Bytes += Get-ExtraBytes $group
+    }
+    return $totals
+}
+
+# A row where every copy sits inside a game, program, project or photo set (copies inside one and the same
+# are never listed), so nothing in it can be removed on its own. Such rows are listed in a section of their
+# own, for checking, and are not counted as space to free.
+function Test-BetweenUnits($Group) {
+    if (@($Group.Members).Count -lt 2) { return $false }
+    $units = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($member in $Group.Members) {
+        if (-not $member.UnitPath -or [string]::Equals([string]$member.UnitPath, [string]$member.Path, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+        if (-not $member.Locked -and $member.Role -notin @('container', 'pairA', 'pairB')) { return $false }
+        [void]$units.Add([string]$member.UnitPath)
+    }
+    # At least two different ones: copies all inside one and the same are never listed at all.
+    return $units.Count -ge 2
+}
+
+# Every copy sits inside one and the same game, program or project and none can be removed: such a row is
+# never listed. Used for results saved before step 4 checked this again after copies left a row.
+function Test-InOneUnit($Members) {
+    $first = $null
+    foreach ($member in $Members) {
+        if ($member.Delete -or -not $member.Locked -or -not $member.UnitPath -or [string]::Equals([string]$member.UnitPath, [string]$member.Path, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+        if ($null -eq $first) { $first = [string]$member.UnitPath }
+        elseif (-not [string]::Equals($first, [string]$member.UnitPath, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    }
+    return $null -ne $first
+}
+
+# Ids of the top-level rows that go to that section. A row under a pair or an overlap goes with it; if one
+# of those rows has a copy that can be removed, the pair or overlap stays in the main list.
+# Worked out once per set of results and stored: checking every row took about half a second on a big scan,
+# on every page request. Results are only ever replaced whole: a scan starting, step 4 finishing and loading
+# saved results each put a new array in $script:DupGroups. So the stored answer belongs to that one array (and
+# to the results version), and any other array is worked out again. Code that changes rows or copies in place
+# after they are listed must call Update-ResultsVersion; a test lists every place that writes what the check
+# reads. -Fresh works it out without the stored answer. The caller always gets a set of its own to change.
+$script:ResultsVersion = 0
+$script:BetweenStore = $null
+function Update-ResultsVersion { $script:ResultsVersion++ }
+function Get-BetweenUnitIds([switch]$Fresh) {
+    $groups = $script:DupGroups
+    $store = $script:BetweenStore
+    if (-not $Fresh -and $store -and [object]::ReferenceEquals($store.Groups, $groups) -and $store.Version -eq $script:ResultsVersion -and $store.Count -eq $groups.Count) {
+        return , [System.Collections.Generic.HashSet[string]]::new([string[]]$store.Ids)
+    }
+    $ids = New-Object 'System.Collections.Generic.HashSet[string]'
+    $mixed = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($group in $groups) {
+        $between = Test-BetweenUnits $group
+        if ($group.ParentId) { if (-not $between) { [void]$mixed.Add([string]$group.ParentId) } }
+        elseif ($between) { [void]$ids.Add([string]$group.Id) }
+    }
+    foreach ($id in $mixed) { [void]$ids.Remove($id) }
+    if (-not $Fresh) { $script:BetweenStore = @{ Groups = $groups; Version = $script:ResultsVersion; Count = $groups.Count; Ids = [string[]]@($ids) } }
+    return , $ids
+}
+
+# Writes Reports\Scan-Report-<date>.html (summary, where files are, every duplicate group, empty and
+# skipped folders) and a CSV of every duplicate copy. Read-only: it only describes the scan.
+function Save-ScanReport {
+    $job = $script:Job
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
+    $sb = New-Object Text.StringBuilder
+    $null = $sb.Append('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Scan report</title><style>body{font:14px/1.45 "Segoe UI",Arial,sans-serif;color:#18222d;background:#eef2f5;margin:0;padding:24px}main{max-width:1200px;margin:0 auto;background:#fff;border:1px solid #dfe5eb;border-radius:10px;padding:24px}h1{margin:0 0 4px;font-size:22px}h2{font-size:18px;margin:28px 0 8px;border-bottom:2px solid #dfe5eb;padding-bottom:4px}.muted{color:#5d6b79}table{border-collapse:collapse;width:100%;margin:8px 0}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #dfe5eb;vertical-align:top}th{background:#f5f7f9;font-size:12.5px;color:#5d6b79}.num{text-align:right;white-space:nowrap}tfoot td{font-weight:700;border-top:2px solid #b8c4cf}.path{font:12.5px Consolas,monospace;overflow-wrap:anywhere}.hot{color:#b42318;font-weight:700}details{border:1px solid #dfe5eb;border-radius:8px;padding:6px 12px;margin:8px 0}summary{cursor:pointer;font-weight:600}.group{margin:6px 0 10px;padding:6px 10px;background:#f5f7f9;border-radius:6px}.group b{font-size:12.5px}.keep{color:#1b7a45;font-size:11.5px;font-weight:700}.lock{color:#b54708;font-size:11.5px;font-weight:600}.badge{display:inline-block;font-size:11px;font-weight:700;border-radius:99px;padding:0 7px;background:#e7f0fb;color:#1662b8}.group.child{margin:6px 0 6px 24px;background:#fff;border:1px dashed #dfe5eb}</style></head><body><main>')
+    $null = $sb.Append("<h1>Scan report</h1><p class='muted'>Created $(Get-Date -Format 'yyyy-MM-dd HH:mm') &middot; Scanned: $(Get-HtmlText ($script:ScanRoots -join ', ')) &middot; $(Format-Count $job.FilesFound) files in $(Format-Count $job.DirsScanned) folders &middot; $(Format-Bytes $job.BytesFound) &middot; scan time $([int]((Get-ScanElapsed) / 60)) min &middot; $(Format-Count $job.CacheHits) files reused from earlier checks &middot; $(Format-Count $job.HashFailed) files and $(Format-Count $job.UnreadableFolders) folders unreadable &middot; $(Format-Count $script:DotItems.Count) names starting with a dot skipped</p>")
+
+    $stepSeconds = Get-StepSeconds
+    $stepLabels = [ordered]@{ enumerate = '1 Find files'; partial = '2 Same size &rarr; quick check'; hash = '3 Byte-for-byte check (SHA-256)'; folders = '4 Compare folders' }
+    $stepParts = foreach ($stepName in $stepLabels.Keys) { if ($null -ne $stepSeconds.$stepName) { "$($stepLabels[$stepName]) <b>$(Format-Hms $stepSeconds.$stepName)</b>" } }
+    $null = $sb.Append("<p class='muted'>Time per step (pauses not counted): $($stepParts -join ' &middot; ') &middot; total <b>$(Format-Hms (Get-ScanElapsed))</b></p>")
+
+    # Rows where every copy is inside a different game, program or project: listed in their own section.
+    $betweenIds = Get-BetweenUnitIds
+
+    # Summary by category: what was found, then the duplicates, counted the way the page counts them.
+    $dupByCategory = Get-DupTotalsByCategory $betweenIds
+    $null = $sb.Append('<h2>Summary by category</h2><table><thead><tr><th>Category</th><th class="num">Files found</th><th class="num">Size of files</th><th class="num">Items to sort (top level)</th><th class="num">Rows in the duplicates list</th><th class="num">Extra copies (a folder counts as one)</th><th class="num">Space to free (up to)</th></tr></thead><tbody>')
+    $totals = @{ Files = 0.0; Bytes = 0.0; Items = 0.0; Rows = 0.0; Copies = 0.0; Free = 0.0 }
+    foreach ($category in $script:Categories) {
+        $itemCount = @($script:Tops | Where-Object { $_.Class.Category -eq $category }).Count
+        $dups = $dupByCategory[$category]
+        $totals.Files += $job.CatFiles[$category]; $totals.Bytes += $job.CatBytes[$category]; $totals.Items += $itemCount
+        $totals.Rows += $dups.Rows; $totals.Copies += $dups.Copies; $totals.Free += $dups.Bytes
+        $null = $sb.Append("<tr><td>$category</td><td class='num'>$(Format-Count $job.CatFiles[$category])</td><td class='num'>$(Format-Bytes $job.CatBytes[$category])</td><td class='num'>$(Format-Count $itemCount)</td><td class='num'>$(Format-Count $dups.Rows)</td><td class='num$(if ($dups.Copies) { ' hot' })'>$(Format-Count $dups.Copies)</td><td class='num$(if ($dups.Bytes) { ' hot' })'>$(Format-Bytes $dups.Bytes)</td></tr>")
+    }
+    $null = $sb.Append("</tbody><tfoot><tr><td>Total</td><td class='num'>$(Format-Count $totals.Files)</td><td class='num'>$(Format-Bytes $totals.Bytes)</td><td class='num'>$(Format-Count $totals.Items)</td><td class='num'>$(Format-Count $totals.Rows)</td><td class='num'>$(Format-Count $totals.Copies)</td><td class='num'>$(Format-Bytes $totals.Free)</td></tr></tfoot></table>")
+    $null = $sb.Append('<ul class="muted" style="margin:4px 0;padding-left:20px">' +
+        '<li><b>Files found</b>, <b>Size of files</b>: every file in the scanned folders, counted one by one by its own type, so a game&rsquo;s .dll and .pak files count as Other.</li>' +
+        '<li><b>Items to sort (top level)</b>: the items right inside the scanned folders, each judged as a whole: a game folder is one Games item. These are what Review &amp; move sorts.</li>' +
+        '<li><b>Rows in the duplicates list</b>: the rows of the main duplicates list, on the page and below. Duplicate files listed under a pair of folders count with that pair. Matches between different games, programs and projects are not counted; they have a section of their own.</li>' +
+        '<li><b>Extra copies</b>: the copies beyond the one that stays, in those rows. A duplicate folder counts as one copy, however many files it holds; a pair of folders that only partly match counts through the duplicate files listed under it. The Categories list on the page shows the same number.</li>' +
+        '<li><b>Space to free (up to)</b>: the space those extra copies take; for a folder inside another, only the part also found elsewhere. The total is the page&rsquo;s &ldquo;up to &hellip; to free&rdquo;. Locked copies are counted too, so removing what can be removed may free less.</li>' +
+        '<li>While a scan runs, the progress card on the page counts duplicate files one by one, before folders are compared, so its numbers are bigger.</li></ul>')
+
+    # Where each category was found
+    $null = $sb.Append('<h2>Where files were found, by category</h2><p class="muted">Top-level items of the scanned folders, biggest first. A folder counts as one unit.</p>')
+    foreach ($category in $script:Categories) {
+        $inCategory = @($script:Tops | Where-Object { $_.Class.Category -eq $category } | Sort-Object MoveSize -Descending)
+        if (-not $inCategory.Count) { continue }
+        $byDrive = $inCategory | Group-Object { [IO.Path]::GetPathRoot($_.Path) } | ForEach-Object { '{0} {1} items ({2})' -f $_.Name, (Format-Count $_.Count), (Format-Bytes (($_.Group | Measure-Object MoveSize -Sum).Sum)) }
+        $null = $sb.Append("<details><summary>$category &mdash; $(Format-Count $inCategory.Count) items &middot; $(@($byDrive | ForEach-Object { Get-HtmlText $_ }) -join ' &middot; ')</summary><table><thead><tr><th>Name</th><th>Location</th><th class='num'>Files</th><th class='num'>Size</th><th>Note</th></tr></thead><tbody>")
+        foreach ($top in $inCategory) {
+            $note = if ($top.UnsafeReason) { $top.UnsafeReason } elseif (-not $top.Class.Sure) { "unclear type (score $($top.Class.Score))" } else { '' }
+            $null = $sb.Append("<tr><td>$(if ($top.IsDirectory) { '&#128193; ' })$(Get-HtmlText $top.Name)</td><td class='path'>$(Get-HtmlText ([IO.Path]::GetDirectoryName($top.Path)))</td><td class='num'>$(Format-Count $top.FileCount)</td><td class='num'>$(Format-Bytes $top.MoveSize)</td><td class='muted'>$(Get-HtmlText $note)</td></tr>")
+        }
+        $null = $sb.Append('</tbody></table></details>')
+    }
+
+    # Duplicates by category, biggest saving first
+    $null = $sb.Append('<h2>Duplicates by category</h2><p class="muted">One row per match, at the highest folder that matches: identical folders, and folders inside others, are listed as folders, and nothing inside them is listed again. Duplicate files of two folders that only partly match are listed under that pair of folders. Each row shows its relation, coverage both ways, what it frees and which copy stays and why; tiers: A sure, B a tie, R review by hand. Every copy is also listed in the CSV next to this report.</p>')
+    # One pass into categories (rows under a pair or an overlap go with it); groups are already sorted biggest saving first.
+    $byCategory = @{}
+    $childrenOf = @{}
+    $betweenGroups = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($category in $script:Categories) { $byCategory[$category] = New-Object 'System.Collections.Generic.List[object]' }
+    foreach ($group in $script:DupGroups) {
+        if ($group.ParentId) {
+            if (-not $childrenOf.ContainsKey($group.ParentId)) { $childrenOf[$group.ParentId] = New-Object 'System.Collections.Generic.List[object]' }
+            [void]$childrenOf[$group.ParentId].Add($group); continue
+        }
+        if ($betweenIds.Contains([string]$group.Id)) { [void]$betweenGroups.Add($group); continue }
+        $bucket = $byCategory[[string]$group.Category]; if ($null -eq $bucket) { $bucket = $byCategory['Other'] }; [void]$bucket.Add($group)
+    }
+    $csvPath = Join-Path $script:ReportFolder "Scan-Report-$stamp-duplicates.csv"
+    $csv = New-Object System.IO.StreamWriter($csvPath, $false, (New-Object System.Text.UTF8Encoding($true)))
+    $csv.WriteLine('"Category","Group","Kind","Match","Copies","Size","Files","SuggestedKeep","Path","Modified","Relation","Role","CoverageThisInOther","CoverageOtherInThis","Tie","SuggestedRemove","LockedBecause","Note","FolderDuplicatePct","Volume","Tier","Badges","Parent","KeepReason","Freed"')
+    $writeMember = {
+        param($Group, $Member, [string]$Category)
+        $keeper = if ($Group.Kind -eq 'contained') { $Member.Role -eq 'container' } else { [bool]$Member.Keep }
+        $match = if ($Group.Kind -in @('contained', 'pair')) { "$($Group.Pct)%" } else { 'identical' }
+        $coverThis = ''; $coverOther = ''
+        if ($Group.Kind -in @('contained', 'pair')) {
+            if ($Member.Role -in @('container', 'pairB')) { $coverThis = "$($Group.PctB)%"; $coverOther = "$($Group.Pct)%" } else { $coverThis = "$($Group.Pct)%"; $coverOther = "$($Group.PctB)%" }
+        }
+        Write-CsvRow $csv @($Category, $Group.Id, $Group.Kind, $match, $Group.Members.Count, $Member.Size, $Member.FileCount, $keeper, $Member.Path, $Member.Modified,
+            $Group.Relation, $Member.Role, $coverThis, $coverOther, [bool]$Member.Tie, [bool]$Member.Delete, $Member.LockReason, $Member.Note, $Member.FolderPct, $Member.Volume,
+            $Member.Tier, (@($Group.Badges) -join ' '), $Group.ParentId, $Group.KeepReason, $Group.Freed)
+    }
+    $writeGroup = {
+        param($Group, [string]$Category, [bool]$InHtml, [bool]$Child)
+        if (-not $InHtml) { foreach ($member in $Group.Members) { & $writeMember $Group $member $Category }; return }
+        $title = switch ($Group.Kind) {
+            'folders' {
+                if ($Group.Relation -eq 'SAME_CONTENT') { "Same content, different inner names &middot; $(Format-Count $Group.FileCount) files &middot; $(Format-Bytes $Group.Size) each &middot; $($Group.Members.Count) copies &middot; not ticked for you" }
+                else { "Identical folders &middot; $(Format-Count $Group.FileCount) files &middot; $(Format-Bytes $Group.Size) each &middot; $($Group.Members.Count) copies" }
+            }
+            'contained' {
+                switch ($Group.Relation) {
+                    'SAME_FILES' { "Same files, arranged differently &middot; $(Format-Count $Group.FileCount) files &middot; $(Format-Bytes $Group.Size)" }
+                    'OVERLAP' { "Overlap: $($Group.Pct)% of this folder is in the other, $($Group.PctB)% of the other is in this one &middot; never removed automatically &middot; $(Format-Count $Group.DifferingCount) files ($(Format-Bytes $Group.DifferingBytes)) exist only here" }
+                    default { "Folder fully inside another (100% of its $(Format-Count $Group.CountA) files) &middot; the other holds $(Format-Count $Group.OnlyInBCount) more files; $($Group.PctB)% of it is in this one &middot; $(Format-Bytes $Group.Size)" }
+                }
+            }
+            'pair' { "Two folders share $(Format-Count $Group.ChildCount) duplicate $(if ($Group.ChildCount -eq 1) { 'file' } else { 'files' }) ($(Format-Bytes $Group.Size)): A in B $($Group.Pct)%, B in A $($Group.PctB)% (files directly in each) &middot; the folders differ, so only the files are offered" }
+            default { "Identical files &middot; $(Format-Bytes $Group.Size) each &middot; $($Group.Members.Count) copies" }
+        }
+        if ($Group.Tie) { $title += ' &middot; TIE: either copy is fine' }
+        $badges = (@($Group.Badges) | ForEach-Object { "<span class=badge>$(Get-HtmlText $_)</span>" }) -join ' '
+        $extra = @()
+        if ($Group.Freed) { $extra += "frees $(Format-Bytes $Group.Freed)" }
+        if ($Group.KeepReason) { $extra += "keep: $(Get-HtmlText $Group.KeepReason)" }
+        if ($Group.Alias) { $extra += "<span class=hot>$(Get-HtmlText $Group.Alias)</span>" }
+        $null = $sb.Append("<div class='group$(if ($Child) { ' child' })'>$badges <b>$title</b>$(if ($extra.Count) { "<div class=muted>$($extra -join ' &middot; ')</div>" })")
+        foreach ($member in $Group.Members) {
+            $keeper = if ($Group.Kind -eq 'contained') { $member.Role -eq 'container' } else { [bool]$member.Keep }
+            $tag = if ($member.Role -eq 'pairA') { ' <span class=muted>A</span>' } elseif ($member.Role -eq 'pairB') { ' <span class=muted>B</span>' } elseif ($keeper) { $(if ($Group.Kind -eq 'contained') { ' <span class=keep>CONTAINER (keeps the files)</span>' } else { ' <span class=keep>SUGGESTED KEEP</span>' }) } else { '' }
+            if ($member.LockReason -and $member.Role -notin @('container', 'pairA', 'pairB')) { $tag += " <span class=lock>LOCKED: $(Get-HtmlText $member.LockReason)</span>" }
+            if ($member.Tier -and -not $member.Locked) { $tag += " <span class=muted>tier $($member.Tier)</span>" }
+            if ($member.Note) { $tag += " <span class=lock>$(Get-HtmlText $member.Note)</span>" }
+            if ($member.KeptIn) { $tag += " <span class=muted>in a folder you keep in place ($(Get-HtmlText $member.KeptIn))</span>" }
+            if ($null -ne $member.FolderPct -and $Group.Kind -eq 'files') { $tag += " <span class=muted>(1 of $(Format-Count $member.FolderFiles) files in its folder, folder $($member.FolderPct)% duplicated)</span>" }
+            $null = $sb.Append("<div class='path'>$(Get-HtmlText $member.Path)$tag</div>")
+            & $writeMember $Group $member $Category
+        }
+    }
+    # A row with the rows under it (the first 50 of those in the HTML, all of them in the CSV).
+    $writeTree = {
+        param($Group, [string]$Category, [bool]$InHtml)
+        & $writeGroup $Group $Category $InHtml $false
+        if ($childrenOf.ContainsKey($Group.Id)) {
+            $childShown = 0
+            foreach ($child in $childrenOf[$Group.Id]) {
+                $childInHtml = $InHtml -and $childShown -lt 50
+                $childShown++
+                & $writeGroup $child $Category $childInHtml $true
+                if ($childInHtml) { $null = $sb.Append('</div>') }
+            }
+            if ($InHtml -and $childShown -gt 50) { $null = $sb.Append("<div class=muted>&hellip;and $(Format-Count ($childShown - 50)) more duplicate files under this row, all in the CSV</div>") }
+        }
+        if ($InHtml) { $null = $sb.Append('</div>') }
+    }
+    $limit = [int]$Settings.MaxGroupsShownPerCategory
+    try {
+    foreach ($category in $script:Categories) {
+        $groups = $byCategory[$category]
+        if (-not $groups.Count) { continue }
+        # The same space to free as in the summary above: the rows here and the rows under them.
+        [double]$extraTotal = $dupByCategory[$category].Bytes
+        $note = if ($groups.Count -gt $limit) { " &middot; the $(Format-Count $limit) biggest are listed here, all of them in the CSV" } else { '' }
+        $null = $sb.Append("<details><summary>$category &mdash; $(Format-Count $groups.Count) $(if ($groups.Count -eq 1) { 'row' } else { 'rows' }) &middot; $(Format-Bytes $extraTotal) in extra copies$note</summary>")
+        $shown = 0
+        foreach ($group in $groups) {
+            & $writeTree $group $category ($shown -lt $limit)
+            $shown++
+        }
+        $null = $sb.Append('</details>')
+    }
+    # Matches between different games, programs and projects: nothing in them can be removed on its own.
+    if ($betweenGroups.Count) {
+        $note = if ($betweenGroups.Count -gt $limit) { " &middot; the $(Format-Count $limit) biggest are listed here, all of them in the CSV" } else { '' }
+        $null = $sb.Append("<h2>Matches between different games, programs and projects</h2><p class='muted'>Every copy in these rows sits inside a game, program, project or photo set, and those are only ever removed as a whole, so nothing here can be removed on its own. What is inside one and the same game is never compared; these are matches between different ones, listed for checking. They are not counted as space to free.</p>")
+        $null = $sb.Append("<details><summary>$(Format-Count $betweenGroups.Count) $(if ($betweenGroups.Count -eq 1) { 'row' } else { 'rows' })$note</summary>")
+        $shown = 0
+        foreach ($group in $betweenGroups) {
+            $category = if ($byCategory.ContainsKey([string]$group.Category)) { [string]$group.Category } else { 'Other' }
+            & $writeTree $group $category ($shown -lt $limit)
+            $shown++
+        }
+        $null = $sb.Append('</details>')
+    }
+    } finally { $csv.Dispose() }
+    if (-not $script:DupGroups.Count) { Remove-Item -LiteralPath $csvPath -ErrorAction SilentlyContinue }
+    if ($script:EmptyFolders.Count) {
+        $null = $sb.Append("<h2>Empty folders</h2><details><summary>$(Format-Count $script:EmptyFolders.Count) empty folders (not duplicates)</summary>")
+        foreach ($folder in $script:EmptyFolders) { $null = $sb.Append("<div class='path'>$(Get-HtmlText $folder.Path)</div>") }
+        $null = $sb.Append('</details>')
+    }
+    if ($script:Skipped.Count) {
+        $null = $sb.Append("<h2>Not scanned or skipped</h2><details><summary>$(Format-Count $script:Skipped.Count) items</summary><table><thead><tr><th>Path</th><th>Why</th></tr></thead><tbody>")
+        foreach ($skippedItem in $script:Skipped) { $null = $sb.Append("<tr><td class='path'>$(Get-HtmlText $skippedItem.Path)</td><td>$(Get-HtmlText $skippedItem.Reason)</td></tr>") }
+        $null = $sb.Append('</tbody></table></details>')
+    }
+    if ($script:DotItems.Count) {
+        $dotFolders = @($script:DotItems | Where-Object IsFolder).Count
+        $null = $sb.Append("<h2>Names starting with a dot (skipped)</h2><p class='muted'>Folders and files such as .git, .idea or .gitignore hold tool and program data. They are never scanned, compared, moved or removed, and a folder that holds one is never removed as a duplicate.</p><details><summary>$(Format-Count $dotFolders) folders, $(Format-Count ($script:DotItems.Count - $dotFolders)) files</summary><table><thead><tr><th>Path</th><th>Type</th><th class='num'>Size</th></tr></thead><tbody>")
+        $listed = 0
+        foreach ($item in @($script:DotItems | Sort-Object @{ Expression = { -not $_.IsFolder } }, Path)) {
+            if ($listed -ge 20000) { $null = $sb.Append("<tr><td colspan='3' class='muted'>&hellip;and $(Format-Count ($script:DotItems.Count - $listed)) more</td></tr>"); break }
+            $null = $sb.Append("<tr><td class='path'>$(Get-HtmlText $item.Path)</td><td>$(if ($item.IsFolder) { 'folder' } else { 'file' })</td><td class='num'>$(if ($null -ne $item.Size) { Format-Bytes $item.Size })</td></tr>")
+            $listed++
+        }
+        $null = $sb.Append('</tbody></table></details>')
+    }
+    $null = $sb.Append('</main></body></html>')
+
+    $htmlPath = Join-Path $script:ReportFolder "Scan-Report-$stamp.html"
+    [IO.File]::WriteAllText($htmlPath, $sb.ToString(), (New-Object System.Text.UTF8Encoding($true)))
+    return $htmlPath
+}
+
+# Runs scan work for up to $Milliseconds; called by the server loop when no request is waiting.
+function Invoke-ScanSlice([int]$Milliseconds) {
+    if (-not (Test-ScanRunning) -or $script:Job.Paused) { return $false }
+    $job = $script:Job
+    if ($job.Phase -in @('enumerate', 'partial', 'hash') -and ((Get-Date) - $job.LastCheckpoint).TotalMinutes -ge $Settings.CheckpointMinutes) {
+        if ($job.Phase -eq 'enumerate') { Save-ScanState $false } else { Save-HashCache }
+        return $true
+    }
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        while ($watch.ElapsedMilliseconds -lt $Milliseconds -and (Test-ScanRunning)) {
+            switch ($job.Phase) {
+                'restore' { Invoke-RestoreStep $watch $Milliseconds }
+                'enumerate' { Invoke-EnumerateStep }
+                'partial' { Invoke-PartialStep $watch $Milliseconds }
+                'hash' { Invoke-HashStep $watch $Milliseconds }
+                'folders' {
+                    if (-not $job.ZipPass) { Invoke-FolderStep $watch $Milliseconds }
+                    if ($job.ZipPass -or ($job.Fold -and $job.Fold.Stage -eq 'done')) {
+                        if (-not $job.ZipPass) { Start-ZipLookPass }
+                        if (Invoke-ZipLookStep $watch $Milliseconds) { $job.ZipPass = $null; $job.Fold = $null; Complete-Scan }
+                    }
+                }
+            }
+        }
+    } catch {
+        $job.Error = $_.Exception.Message
+        $job.Phase = 'failed'
+        Close-HashStream
+        Save-HashCache
+        Set-KeepAwake $false
+        Write-Log "Scan failed: $($job.Error)"
+    }
+    return $true
+}
+
+function Get-ScanProgress {
+    $job = $script:Job
+    if (-not $job) { return $null }
+    $categories = foreach ($category in $script:Categories) {
+        [pscustomobject]@{ Name = $category; Files = [int]$job.CatFiles[$category]; Dups = [int]$job.CatDups[$category]; Bytes = [long]$job.CatBytes[$category]; DupBytes = [long]$job.CatDupBytes[$category] }
+    }
+    return [pscustomobject]@{
+        Phase = $job.Phase; Error = $job.Error
+        FilesFound = $job.FilesFound; DirsScanned = $job.DirsScanned; BytesFound = $job.BytesFound
+        PartialDone = $job.PartialIndex; PartialTotal = if ($job.PartialQueue) { $job.PartialQueue.Count } else { 0 }
+        HashDone = $job.HashDone; HashTotal = $job.HashTotal
+        HashFilesDone = $job.HashIndex; HashFilesTotal = if ($job.HashQueue) { $job.HashQueue.Count } else { 0 }
+        CacheHits = $job.CacheHits
+        UnreadableFiles = $job.HashFailed; UnreadableFolders = [int]$job.UnreadableFolders; DotNames = $script:DotItems.Count
+        Paused = [bool]$job.Paused
+        SavedAt = if ($job.SavedAt) { $job.SavedAt.ToString('HH:mm') } else { $null }
+        Elapsed = [int](Get-ScanElapsed)
+        RestoreTotal = $job.RestoreTotal
+        FoldStage = $job.FoldStage; FoldDone = $job.FoldDone; FoldTotal = $job.FoldTotal
+        LiveReady = [bool](Test-LiveReady $job)
+        StepSeconds = Get-StepSeconds
+        CurrentPath = $job.CurrentPath
+        Categories = @($categories)
+    }
+}
+
+# ---------------------------------------------------------------- folders not to move (step 11)
+# Removing duplicates and moving are separate jobs. The folders on this list stay where they are: nothing in them, and
+# no item that holds one, is moved (status 'stay', see Get-StayReason), while they are still scanned and their copies
+# are still listed as duplicates. A copy in one of them is preferred as the copy to keep, from the next scan on: the
+# list a scan started with is saved with its results (KeepInPlace in meta.json), and only that one is used for the keeper.
+# The list lives in Data\keep-in-place.json, never in the settings file. It is read strictly (OrganizerJson): a broken
+# file is never taken for an empty list. It is shown in red on the page with its line and position, and no scan, review
+# or move starts until it is fixed. Every write keeps the file before it as keep-in-place.json.bak, and is written to
+# keep-in-place.json.tmp first, which then takes the file's place.
+$script:KeepInPlacePath = Join-Path (Split-Path $script:HashCachePath) 'keep-in-place.json'
+$script:KeepInPlace = @()
+$script:KeepInPlaceError = $null
+$script:KeepInPlaceStamp = $null
+# The list when the scan behind the results shown started (the keeper choice used it), and whether that scan was for
+# duplicates only (nothing from it is moved). Both are saved with the results.
+$script:ScanKeepFolders = @()
+$script:ScanDuplicatesOnly = $false
+$script:KeepInPlaceAbout = 'Folders not to move. Organize-Files.ps1 never moves them, anything in them, or anything that holds one; they are still searched for duplicates. Change the list on the page ("Folders not to move"). Full paths, with each \ written \\.'
+
+# Reads the list file strictly: Folders (full paths, as Normalize-Path gives them) and Error (with the line and the
+# position for a JSON mistake). A missing file is an empty list.
+function Read-KeepInPlaceFile([string]$Path) {
+    $result = [pscustomobject]@{ Folders = @(); Error = $null; ReadFailed = $false }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $result }
+    $lead = "The list of folders not to move ($Path)"
+    try { $text = [IO.File]::ReadAllText($Path) }
+    catch {
+        $problem = $_.Exception.GetBaseException()
+        # In use by another program for a moment (an editor saving it, say), or not readable at all.
+        $result.Error = if ($problem -is [IO.IOException]) { "$lead is in use; try again ($($problem.Message))" } else { "$lead could not be read: $($problem.Message)" }
+        $result.ReadFailed = $true
+        return $result
+    }
+    try { $parsed = [OrganizerJson]::Parse($text) }
+    catch {
+        $problem = $_.Exception.GetBaseException()
+        $result.Error = if ($problem -is [OrganizerJsonException]) { "$lead is not valid JSON at line $($problem.Line), position $($problem.Column): $($problem.Message)" } else { "$lead is not valid JSON: $($problem.Message)" }
+        return $result
+    }
+    if ($parsed -isnot [Collections.Specialized.OrderedDictionary]) { $result.Error = "$lead must hold one { } such as { `"Folders`": [`"D:\\Photos`"] }"; return $result }
+    foreach ($key in @($parsed.Keys)) {
+        $name = [string]$key
+        if ($name.StartsWith('_') -or $name -eq 'Folders') { continue }
+        $result.Error = "$lead has a name the organizer does not know: '$name' (only `"Folders`" and notes starting with _)"
+        return $result
+    }
+    if (-not $parsed.Contains('Folders')) { $result.Error = "$lead has no `"Folders`" list"; return $result }
+    $items = $parsed['Folders']
+    if ($items -isnot [object[]]) { $result.Error = "$lead`: `"Folders`" must be a list in [ ], such as [`"D:\\Photos`"]"; return $result }
+    $folders = New-Object 'System.Collections.Generic.List[string]'
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    for ($i = 0; $i -lt $items.Length; $i++) {
+        $item = $items[$i]
+        if ($item -isnot [string] -or $item -notmatch '^[A-Za-z]:\\') { $result.Error = "$lead`: item $($i + 1) of `"Folders`" must be a full path in double quotes, such as `"D:\\Photos`" or `"C:\\`""; return $result }
+        try { $normalized = Normalize-Path $item } catch { $result.Error = "$lead`: item $($i + 1) of `"Folders`" is not a valid path: $item"; return $result }
+        if ($seen.Add($normalized)) { [void]$folders.Add($normalized) }
+    }
+    $result.Folders = $folders.ToArray()
+    return $result
+}
+
+# Reads the file again when it changed (a hand edit too). A broken file leaves the list in use as it was and sets
+# KeepInPlaceError, which stops scans, reviews and moves until it is fixed. A file that could not be read at all (in
+# use by another program for a moment, say) is tried again at the next call; a file read but wrong waits for a change.
+# While moving (running or paused), the list in use is the one the move was confirmed with: a change to the file is
+# read once the move has ended (Complete-ApplyJob), with one line in the log, and a broken file is shown only then.
+function Sync-KeepInPlace {
+    $stamp = Get-SettingsStamp $script:KeepInPlacePath
+    if ($stamp -eq $script:KeepInPlaceStamp) { return }
+    if (Test-MoveUnderWay) { $script:KeepInPlaceChangedWhileMoving = $true; return }
+    $afterMove = [bool]$script:KeepInPlaceChangedWhileMoving
+    $script:KeepInPlaceChangedWhileMoving = $false
+    $read = Read-KeepInPlaceFile $script:KeepInPlacePath
+    if (-not $read.ReadFailed) { $script:KeepInPlaceStamp = $stamp }
+    if ($read.Error) {
+        if ($read.Error -ne $script:KeepInPlaceError) {
+            Write-Host $read.Error -ForegroundColor Red
+            Write-Log "STOPPED: $($read.Error). No scan or move starts until it is fixed; the list in use is not changed.$(if ($afterMove) { ' (The file was changed while moving and is read now that moving has ended.)' })"
+        }
+        $script:KeepInPlaceError = $read.Error
+        return
+    }
+    $script:KeepInPlaceError = $null
+    $script:KeepInPlace = @($read.Folders)
+    Write-Log "Folders not to move$(if ($afterMove) { ' (the file was changed while moving; used from now on)' }): $(Format-KeepList $script:KeepInPlace)"
+}
+
+# Moving has been confirmed and is not over (running or paused): the list of folders not to move cannot change.
+function Test-MoveUnderWay { return [bool]($script:ApplyJob -and $script:ApplyJob.Phase -in @('moving', 'paused')) }
+$script:KeepInPlaceChangedWhileMoving = $false
+$script:KeepInPlaceMovingText = 'Finish or stop the move to change this list'
+
+# A list of folders for the log, each in double quotes ("D:\Photos", "E:\"), or 'none'.
+function Format-KeepList($Folders) {
+    $list = @($Folders | Where-Object { $_ })
+    if (-not $list.Count) { return 'none' }
+    return ($list | ForEach-Object { '"' + $_ + '"' }) -join ', '
+}
+
+# Writes the list: the file before it is kept as .bak, the new one goes to .tmp first and then takes the file's place.
+function Save-KeepInPlace([string[]]$Folders) {
+    $path = $script:KeepInPlacePath
+    $temporary = $path + '.tmp'
+    $text = ConvertTo-SettingsJson ([ordered]@{ _about = $script:KeepInPlaceAbout; Folders = [object[]]@($Folders) })
+    $folder = Split-Path $path
+    if (-not (Test-Path -LiteralPath $folder)) { [void](New-Item -ItemType Directory -Path $folder) }
+    if (Test-Path -LiteralPath $path -PathType Leaf) { Copy-Item -LiteralPath $path -Destination ($path + '.bak') -Force }
+    [IO.File]::WriteAllText($temporary, $text, (New-Object System.Text.UTF8Encoding($false)))
+    $check = Read-KeepInPlaceFile $temporary
+    if ($check.Error) { throw "The list of folders not to move was not saved: $($check.Error)" }
+    if (Test-Path -LiteralPath $path -PathType Leaf) { [IO.File]::Replace($temporary, $path, [NullString]::Value) } else { [IO.File]::Move($temporary, $path) }
+    $script:KeepInPlace = @($check.Folders)
+    $script:KeepInPlaceError = $null
+    $script:KeepInPlaceStamp = Get-SettingsStamp $path
+}
+
+# POST /api/keep-in-place: the whole list as the page has it ("folders"), and the list the page loaded ("base"). When
+# "base" is not the list in the file now (another tab or a hand edit changed it), nothing is written: the page would
+# otherwise put back what was changed. A folder already on the list stays as it is (it may be gone by now); a new one
+# must exist (any folder or drive, the Windows drive too). The plan follows at once; the keeper choice of the
+# duplicates follows at the next scan, so no row of the results changes here. The route answers with the state.
+function Set-KeepInPlace($Payload) {
+    if (-not $Payload -or -not $Payload.PSObject.Properties['folders'] -or $null -eq $Payload.folders) { throw 'The list of folders not to move was not sent ("folders").' }
+    if (-not $Payload.PSObject.Properties['base'] -or $null -eq $Payload.base) { throw 'The list this page loaded was not sent ("base"). Reload the page.' }
+    if ($Payload.base -isnot [Array]) { throw 'The list this page loaded must be sent as a list ("base": [ ]). Reload the page.' }
+    # The list is the one the move was confirmed with until moving has ended.
+    if (Test-MoveUnderWay) { throw $script:KeepInPlaceMovingText }
+    Sync-KeepInPlace
+    if ($script:KeepInPlaceError) { throw "$($script:KeepInPlaceError). Fix the file by hand (or take it away) first: the organizer does not write over it." }
+    # Folder by folder, in order (case aside).
+    $loaded = @($Payload.base); $now = @($script:KeepInPlace)
+    $same = $loaded.Count -eq $now.Count
+    for ($i = 0; $same -and $i -lt $now.Count; $i++) { $same = ($loaded[$i] -is [string]) -and [string]::Equals($loaded[$i], $now[$i], [StringComparison]::OrdinalIgnoreCase) }
+    if (-not $same) { throw 'The list changed since this page loaded. Reload the page.' }
+    $current = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($folder in $script:KeepInPlace) { [void]$current.Add($folder) }
+    $folders = New-Object 'System.Collections.Generic.List[string]'
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($raw in @($Payload.folders)) {
+        $text = [string]$raw
+        if ([string]::IsNullOrWhiteSpace($text)) { continue }
+        $path = if ($current.Contains($text)) { $text } else { Resolve-ExistingFolder $text 'Folder not to move' }
+        if ($seen.Add($path)) { [void]$folders.Add($path) }
+    }
+    $added = @($folders | Where-Object { -not $current.Contains($_) })
+    $removed = @($script:KeepInPlace | Where-Object { -not $seen.Contains($_) })
+    Save-KeepInPlace $folders.ToArray()
+    Write-Log "Folders not to move changed$(if ($added.Count) { "; added: $(Format-KeepList $added)" })$(if ($removed.Count) { "; taken out: $(Format-KeepList $removed)" }). Now: $(Format-KeepList $folders)"
+}
+
+# Why an item of the plan stays because of the list, or $null: it is a listed folder, sits inside one, or holds one.
+# Profile folders side by side on a drive (Path = the drive) are judged by their own folders, never by the drive.
+function Get-KeepInPlaceReason($Top) {
+    if (-not $script:KeepInPlace.Count) { return $null }
+    $held = if ($Top.Kind -eq 'profiles') { @(foreach ($id in @($Top.Members)) { $member = $script:TopById[[string]$id]; if ($member) { [string]$member.Path } }) } else { @([string]$Top.Path) }
+    # Profile folders side by side: one of them on the list is held by the set, not the set itself.
+    $isSet = $Top.Kind -eq 'profiles'
+    foreach ($folder in $script:KeepInPlace) {
+        foreach ($path in $held) { if ($path -and (Test-Under $path $folder) -and -not ($isSet -and $path.Equals($folder, [StringComparison]::OrdinalIgnoreCase))) { return "You chose not to move $folder" } }
+    }
+    if ($Top.IsDirectory) {
+        foreach ($folder in $script:KeepInPlace) {
+            foreach ($path in $held) { if ($path -and (Test-Under $folder $path)) { return "Holds $folder, which you chose not to move" } }
+        }
+    }
+    return $null
+}
+
+# For the keeper choice (step 4): the listed folder a copy is in (or, for a folder, holds), from the list the scan
+# started with, or ''. Callers ask only when that list is not empty.
+function Get-KeptInFolder([string]$Path, [bool]$IsFolder) {
+    foreach ($folder in $script:ScanKeepFolders) { if (Test-Under $Path $folder) { return [string]$folder } }
+    if ($IsFolder) { foreach ($folder in $script:ScanKeepFolders) { if (Test-Under $folder $Path) { return [string]$folder } } }
+    return ''
+}
+
+# ---------------------------------------------------------------- organize plan
+
+function Get-TopCategory($Top) {
+    if ($script:ItemCategory.ContainsKey($Top.Id)) { return $script:ItemCategory[$Top.Id] }
+    return $Top.Class.Category
+}
+
+# Items that are never moved, whatever their category: Status 'stay' when you chose so (a folder not to move, a scan
+# for duplicates only) or 'blocked' (shortcuts and empty folders, step 8), with the Reason; or $null. Every rule of
+# this kind sits here, and Get-Plan asks in one place. Inside a group they move (or stay) with it.
+function Get-StayReason($Top) {
+    if ($script:ScanDuplicatesOnly) { return [pscustomobject]@{ Status = 'stay'; Reason = 'This scan was for duplicates only' } }
+    $kept = Get-KeepInPlaceReason $Top
+    if ($kept) { return [pscustomobject]@{ Status = 'stay'; Reason = $kept } }
+    if ($Top.IsDirectory) {
+        # A group is one item made of others: it is never called empty for its file count.
+        if (-not $Top.Kind -and [int]$Top.FileCount -eq 0) { return [pscustomobject]@{ Status = 'blocked'; Reason = 'Empty folder (no files found in it): stays where it is' } }
+    } elseif ($script:ShortcutExtensions.Contains([IO.Path]::GetExtension([string]$Top.Name))) { return [pscustomobject]@{ Status = 'blocked'; Reason = 'Shortcut: stays where it is' } }
+    return $null
+}
+
+function Get-Plan {
+    Sync-KeepInPlace
+    $destinations = @($script:Categories | ForEach-Object { [string]$script:CategoryDestinations[$_] } | Where-Object { $_ })
+    $entries = New-Object 'System.Collections.Generic.List[object]'
+    $parts = Get-PlanTops
+    # Folders by chosen folder and name, for an archive that goes with the folder of the same name next to it.
+    $folderByName = @{}
+    foreach ($top in $parts) { if ($top.IsDirectory -and -not $top.Kind) { $folderByName[[string]$top.Root + '|' + $top.Name] = $top } }
+    $followers = New-Object 'System.Collections.Generic.List[object]'
+    $entryById = @{}
+    foreach ($top in $parts) {
+        if (-not $top.IsDirectory -and -not $script:ItemCategory.ContainsKey($top.Id)) {
+            $base = Get-ArchiveBase $top.Name
+            $folder = if ($base) { $folderByName[[string]$top.Root + '|' + $base] } else { $null }
+            if ($folder) { [void]$followers.Add([pscustomobject]@{ Top = $top; Folder = $folder }); continue }
+        }
+        $category = Get-TopCategory $top
+        $destination = [string]$script:CategoryDestinations[$category]
+        $status = 'move'; $reason = $null
+        # Profile folders side by side on a drive hold what their own folders hold, not the whole drive.
+        $held = if ($top.Kind -eq 'profiles') { @(foreach ($id in @($top.Members)) { $member = $script:TopById[[string]$id]; if ($member) { $member.Path } }) } else { @($top.Path) }
+        $holdsDestination = @($destinations | Where-Object { $destinationPath = $_; @($held | Where-Object { Test-Under $destinationPath $_ }).Count }).Count -gt 0
+        $stayReason = Get-StayReason $top
+        # Protection reasons first (a protected item, one that could not be read whole, a link): they show as they are.
+        # Then your choice: a folder not to move (or what is in it, or holds it) and a scan for duplicates only stay,
+        # whatever else is true of them; a C:\ on the list keeps everything on it, the folders chosen on it too. Then
+        # shortcuts and empty folders (step 8), then a folder that is or holds a destination.
+        if ($top.UnsafeReason) { $status = 'blocked'; $reason = $top.UnsafeReason }
+        elseif ($stayReason -and $stayReason.Status -eq 'stay') { $status = 'stay'; $reason = $stayReason.Reason }
+        elseif ($stayReason) { $status = 'blocked'; $reason = $stayReason.Reason }
+        elseif ($holdsDestination) { $status = 'blocked'; $reason = 'Is or contains a destination folder' }
+        elseif ($script:ItemSkipped[$top.Id]) { $status = 'skip'; $reason = 'Unticked by you' }
+        # A group is always asked: it moves as one, so where it goes is your choice.
+        elseif ($top.Kind -and -not $script:ItemCategory.ContainsKey($top.Id)) { $status = 'ask'; $reason = 'A group that moves as one: please choose where' }
+        elseif (-not $top.Class.Sure -and -not $script:ItemCategory.ContainsKey($top.Id)) { $status = 'ask'; $reason = 'Unclear what this folder is: please choose' }
+        elseif ($script:CategorySkipped[$category]) { $status = 'skip'; $reason = "Category '$category' stays where it is" }
+        elseif (-not $destination) { $status = 'nodest'; $reason = "No destination chosen for $category" }
+        elseif ($top.Kind -ne 'profiles' -and [IO.Path]::GetDirectoryName($top.Path).Equals($destination, [StringComparison]::OrdinalIgnoreCase)) { $status = 'sorted'; $reason = 'Already in its destination' }
+        $entry = [pscustomobject]@{ Top = $top; Category = $category; Status = $status; Reason = $reason; Destination = $destination }
+        [void]$entries.Add($entry)
+        $entryById[[string]$top.Id] = $entry
+    }
+    # An archive next to a folder of the same name goes where that folder goes, and stays when it stays.
+    foreach ($follower in $followers) {
+        $top = $follower.Top; $folder = $follower.Folder
+        $folderEntry = $entryById[[string]$folder.Id]
+        $category = $folderEntry.Category; $destination = $folderEntry.Destination
+        $status = $folderEntry.Status; $reason = "Goes with the folder '$($folder.Name)' next to it"
+        $ownStay = Get-StayReason $top
+        if ($top.UnsafeReason) { $status = 'blocked'; $reason = $top.UnsafeReason }
+        elseif ($ownStay -and $ownStay.Status -eq 'stay') { $status = 'stay'; $reason = $ownStay.Reason }
+        # Next to a folder that stays because you chose so, it stays too, ticked or not, like the folder (step 11).
+        elseif ($status -eq 'stay') { $reason = "Stays with the folder '$($folder.Name)' next to it" }
+        elseif ($script:ItemSkipped[$top.Id]) { $status = 'skip'; $reason = 'Unticked by you' }
+        elseif ($status -eq 'ask') { $status = 'follow'; $reason = "Goes with the folder '$($folder.Name)' next to it, once you choose for that folder" }
+        elseif ($status -eq 'blocked') { $reason = "Stays with the folder '$($folder.Name)' next to it, which is not moved" }
+        elseif ($status -eq 'skip') { $reason = "Stays with the folder '$($folder.Name)' next to it" }
+        elseif ($status -eq 'nodest') { $reason = $folderEntry.Reason }
+        [void]$entries.Add([pscustomobject]@{ Top = $top; Category = $category; Status = $status; Reason = $reason; Destination = $destination })
+    }
+    return ,$entries
+}
+
+function Get-PlanSignature($Entries) {
+    $lines = foreach ($entry in $Entries) { '{0}|{1}|{2}' -f $entry.Status, $entry.Top.Path, $entry.Destination }
+    return Get-TextHash (($lines | Sort-Object) -join "`n")
+}
+
+# ---------------------------------------------------------------- saved copies of a scan, for comparing later
+# Not every browser can save a page (the one inside an editor cannot), so the page asks the organizer to do it:
+# the scan report, the CSV of every duplicate, the logs, the settings and the saved results go into a folder of
+# their own under Reports\Baselines. Nothing is ever overwritten: a second copy of a scan gets "-2" and so on.
+
+# The log of the session that ran the scan: the log with the line "Scan finished in" written in the minute the
+# scan finished (or the next one, if the clock turned between the two).
+function Find-ScanLog {
+    if (-not $script:ScanFinished) { return $null }
+    $finished = [datetime]::ParseExact($script:ScanFinished, 'yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+    $pattern = '^(' + [regex]::Escape($finished.ToString('yyyy-MM-dd HH:mm')) + '|' + [regex]::Escape($finished.AddMinutes(1).ToString('yyyy-MM-dd HH:mm')) + '):\d\d  Scan finished in '
+    $logs = @(Get-ChildItem -LiteralPath $script:ReportFolder -Filter 'FileOrganizer-*.log' -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -ge $finished } | Sort-Object Name -Descending)
+    foreach ($log in $logs) { if (Select-String -LiteralPath $log.FullName -Pattern $pattern -Quiet) { return $log.FullName } }
+    return $null
+}
+
+function Save-ScanCopy {
+    if (Test-ScanRunning) { throw 'A scan is running. Save a copy once it has finished.' }
+    if (-not $script:Scanned -or -not $script:ScanReportPath -or -not (Test-Path -LiteralPath $script:ScanReportPath)) { throw 'No scan report yet. It is created when a scan finishes.' }
+    $state = Get-OrganizerState
+    $finished = [datetime]::ParseExact($script:ScanFinished, 'yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+    $parent = Join-Path $script:ReportFolder 'Baselines'
+    $name = 'Scan-' + $finished.ToString('yyyyMMdd-HHmm')
+    $target = Join-Path $parent $name
+    for ($copyNumber = 2; Test-Path -LiteralPath $target; $copyNumber++) { $target = Join-Path $parent "$name-$copyNumber" }
+    [void](New-Item -ItemType Directory -Path $target -Force)
+    $listed = New-Object 'System.Collections.Generic.List[string]'
+    $copyFile = {
+        param([string]$Source, [string]$Note)
+        if ($Source -and (Test-Path -LiteralPath $Source -PathType Leaf)) {
+            Copy-Item -LiteralPath $Source -Destination $target
+            $listed.Add(('  {0,-46} {1}' -f [IO.Path]::GetFileName($Source), $Note))
+        }
+    }
+    & $copyFile $script:ScanReportPath 'the scan report'
+    & $copyFile ($script:ScanReportPath -replace '\.html$', '-duplicates.csv') 'every duplicate copy, one line each'
+    $scanLog = Find-ScanLog
+    & $copyFile $scanLog 'the log of the session that ran the scan'
+    if ($script:LogPath -ne $scanLog) { & $copyFile $script:LogPath 'the log of the session that saved this copy (settings in effect, what was done since)' }
+    & $copyFile $script:SettingsPath 'the settings file when this copy was saved'
+    & $copyFile $script:LastScanPath 'the folders chosen'
+    & $copyFile $script:KeepInPlacePath 'the folders not to move when this copy was saved'
+    if (Test-Path -LiteralPath $script:ResultsPath -PathType Container) {
+        Copy-Item -LiteralPath $script:ResultsPath -Destination (Join-Path $target 'results') -Recurse
+        $listed.Add(('  {0,-46} {1}' -f 'results\', 'the saved results the page loads'))
+    }
+    $summary = $state.DupSummary
+    $units = @($script:AppUnits)
+    $lines = @(
+        'Saved scan, for later testing and comparing'
+        '============================================'
+        "Scan finished: $($script:ScanFinished); this copy saved $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
+        $(if ($script:OrganizerFiles.Count -and (Test-Path -LiteralPath $script:OrganizerFiles[0])) { "Organizer script: last changed $((Get-Item -LiteralPath $script:OrganizerFiles[0]).LastWriteTime.ToString('yyyy-MM-dd HH:mm'))" })
+        ''
+        "Folders scanned ($(@($script:ScanRoots).Count)):"
+    ) + @($script:ScanRoots | ForEach-Object { "  $_" }) + @(
+        ''
+        'On the page when this copy was saved:'
+        "  main list: $(Format-Count $summary.Groups) rows, up to $(Format-Bytes $summary.WastedBytes) to free"
+        "  matches between different games, programs and projects: $(Format-Count $summary.Between) rows"
+        "  games and programs found: $(Format-Count $units.Count) ($(Format-Count @($units | Where-Object { $_.Kind -eq 'Game' }).Count) games, $(Format-Count @($units | Where-Object { $_.Kind -ne 'Game' }).Count) others)"
+        "  copies removed since the scan are no longer in results\ (the report and the CSV still list them)"
+        ''
+        'Files here:'
+    ) + @($listed) + @(
+        ''
+        "To look at these results on the page again: quit the organizer, copy results\ over $($script:ResultsPath)"
+        '(after saving the folder that is there now), and start it.'
+    )
+    [IO.File]::WriteAllLines((Join-Path $target 'README.txt'), [string[]]$lines, (New-Object System.Text.UTF8Encoding($true)))
+    $saved = @(Get-ChildItem -LiteralPath $target -Recurse -File)
+    $script:SavedScanPath = $target
+    Write-Log "Scan copy saved for comparing: $target ($($saved.Count) files)."
+    return [pscustomobject]@{ Path = $target; Files = $saved.Count; Bytes = [long](($saved | Measure-Object Length -Sum).Sum) }
+}
+
+# Opens a folder in File Explorer: only the Reports folder or a folder inside it.
+function Open-ReportFolder([string]$Path) {
+    $root = [IO.Path]::GetFullPath($script:ReportFolder).TrimEnd('\')
+    $folder = if ([string]::IsNullOrWhiteSpace($Path)) { $root } else { [IO.Path]::GetFullPath($Path).TrimEnd('\') }
+    if (-not ([string]::Equals($folder, $root, [StringComparison]::OrdinalIgnoreCase) -or $folder.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase))) {
+        throw "Only the Reports folder ($root) and the folders inside it can be opened from the page."
+    }
+    if (-not (Test-Path -LiteralPath $folder -PathType Container)) { throw "The folder is no longer there: $folder" }
+    Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $folder + '"')
+    return [pscustomobject]@{ ok = $true; Path = $folder }
+}
+

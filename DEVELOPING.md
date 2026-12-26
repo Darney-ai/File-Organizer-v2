@@ -1,0 +1,66 @@
+# Developing the File Organizer
+
+What the organizer does, and how testers download, run and test it, is in [README.md](README.md). This page is for working on the code.
+
+## What you need
+
+- **Windows PowerShell 5.1** (the `powershell.exe` that comes with Windows). Not PowerShell 7.
+- **Pester 3.4** for the tests.
+- **A git that handles SHA-256 repositories.** This repository uses SHA-256 object IDs. Git 2.46 for Windows clones and works with it; older git versions and GitHub Desktop may fail. Testers don't need git: they use **Code → Download ZIP**.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `Organize-Files.ps1` | The entry point: the default rules, then the loader that reads `src\*.ps1` in order, then the server loop (a small web server on `127.0.0.1`, a random port and a random address key). |
+| `src\*.ps1` | The code, in loading order: `Settings` (reading the settings file), `Protection` (paths, protected places, partition types), `Storage` (files, hash cache, saved results, real-path lookup, the category of a zip by its name or by a look at its list of contents), `Scan` (the four steps), `Duplicates` (step 4, games and programs, locks), `Organize` (categories, the pass over zips at the end of step 4 that sorts zipped books and documents, roles of chosen folders, scan report, plan), `TesterZip` (the testing data), `Moving`, `Duplicates-Removal` (removing duplicates, empty folders, the live list) and `Server` (the routes and the page). They are read one after another at the top level of `Organize-Files.ps1`, so they share one scope, as if it were one file. |
+| `csharp\*.cs` | Three pieces of C# that PowerShell compiles when it needs them: the strict JSON reader, the real-path lookup and the name coder of the testing zip. |
+| `web\index.html` | The page the server serves (HTML, CSS and JavaScript in one file). `src\Server.ps1` reads it into the text that is served. |
+| `Run-File-Organizer.bat` | Starts `Organize-Files.ps1` with `powershell.exe -NoProfile -ExecutionPolicy Bypass`, and keeps the window open if the script ends with an error. It has CRLF line ends. |
+| `Organize-Files.Tests.ps1` | The tests (one file). |
+| `README.md` | The testers' guide. It is the repository's front page, so write it for people who are not programmers. |
+| `DEVELOPING.md` | This page. |
+| `.gitattributes` | Keeps LF line ends in the organizer's files when git checks them out (the `.bat` is left as it is). |
+| `.gitignore` | Keeps run-time data, the settings file and testers' zips out of git. |
+| `Organize-Files.settings.json` | Not in the repository. The organizer writes it next to `Organize-Files.ps1` with the built-in defaults when it is missing. It holds the rules (names, patterns, limits), and is read strictly: a mistake stops the organizer with a message. The defaults are in `Organize-Files.ps1`. |
+| `Data\`, `Reports\` | Made at run time: saved results and caches; logs, reports and testing data. Not tracked by git. |
+
+**The organizer's folder must stay together.** `Organize-Files.ps1` stops with "Organizer file missing" when one of its files in `src`, `csharp` or `web` is not next to it. Testers get the whole repository with **Code → Download ZIP** and start `Run-File-Organizer.bat`. The tests and these two pages come along in that zip, and the organizer doesn't use them.
+
+## Running it
+
+- Double-click `Run-File-Organizer.bat`, or run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Organize-Files.ps1`.
+- `-NoBrowser` starts the server without opening a browser.
+- `-TestMode` loads all the functions (every part) without starting the server.
+
+## Tests
+
+- Run `Invoke-Pester .\Organize-Files.Tests.ps1` from this folder, with Pester 3.4.
+- The tests copy the whole organizer (the script and `src`, `csharp`, `web`) into a new folder `%TEMP%\organize-files-tests-<time>-<id>`, and reach it through temporary `subst` drives.
+  - Several tests move and park files, but only files they create themselves in that folder.
+  - The Recycle Bin call is always a stand-in, so the real Recycle Bin is never used.
+- While the suite runs, it needs up to 13 free drive letters, from Z down to M.
+- The test folder is kept after the run, and each run makes a new one. Delete old ones from `%TEMP%` yourself.
+- Run one suite at a time: two runs would compete for the same drive letters.
+- A run that was stopped can leave its `subst` drives behind. `subst` lists them, and `subst X: /D` removes one.
+
+## Encodings and line ends
+
+- Every `.ps1` file is UTF-8 with a byte order mark and uses LF line ends.
+- The `.cs` files, `web\index.html` and the `.md` files are UTF-8 without a mark, also with LF.
+- `Run-File-Organizer.bat` uses CRLF.
+- `.gitattributes` asks git for LF in `*.ps1`, `*.cs`, `*.html`, `*.json` and `*.md`, and leaves `*.bat` as it is.
+
+## Testing data from testers
+
+Testers send a zip made with **🧪 Collect testing data**. Their folder and file names are replaced by codes; the key that turns the codes back stays with the tester.
+
+- Put zips you receive into the folder `Tester zips`, which git ignores.
+- Never commit a tester's zip, and never ask for the key.
+
+## Working on it
+
+- **Versions:** this split version is 2.0, and test releases are numbered 2.0-beta.1, 2.0-beta.2 and on. The testers' guide names the current one at its top.
+- **Work on a branch and open a pull request.** Don't commit to `main` directly. Testers download `main` (Code → Download ZIP takes the default branch), so whatever is merged into `main` is what they get next.
+- **This repository is public.** Don't commit real folder or file names, user names, computer names, drive labels or email addresses. Use made-up names in tests.
+- **Commit with your GitHub no-reply email address,** not a private one.
