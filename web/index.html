@@ -630,34 +630,42 @@ function pathPages(name, list, drawItem, noun) {
 
 /* ---------- duplicates ---------- */
 const key = (g, m) => g.Id + '|' + m.Path;
-function selectedDups() {
+// The ticked copies in the rows the filters show, on every page: what the total, the CSV and the red button cover.
+// Ticks in rows the filters hide stay remembered but are not counted, exported or removed while hidden.
+// hiddenOnly: the ticked copies of the hidden rows instead.
+function dupFiltersOn() { return dupFilter !== 'All' || dupRelation !== 'All' || dupDrive !== 'All' || dupTier !== 'All' || dupUnit !== 'All'; }
+function selectedDups(hiddenOnly, rowFilter) {
   const out = [];
-  for (const g of state.Duplicates) { const del = g.Members.filter(m => !m.Locked && dupChecks.get(key(g, m))); if (del.length) out.push({ group: g, members: del }); }
+  const f = dupFiltersOn() ? (rowFilter || dupRowFilter()) : null;
+  for (const g of state.Duplicates) {
+    const isShown = !f || f.shown(g);
+    if (hiddenOnly ? isShown : !isShown) continue;
+    const del = g.Members.filter(m => !m.Locked && dupChecks.get(key(g, m))); if (del.length) out.push({ group: g, members: del });
+  }
   return out;
 }
 function freedBytes(s) { return s.group.Kind === 'contained' ? s.group.Size - s.group.DifferingBytes : s.members.reduce((a, m) => a + m.Size, 0); }
 function updateDupSummary() {
-  let n = 0, size = 0; for (const s of selectedDups()) { n += s.members.length; size += freedBytes(s); }
+  const rowFilter = dupFiltersOn() ? dupRowFilter() : null;
+  const sel = selectedDups(false, rowFilter);
+  let n = 0, size = 0; for (const s of sel) { n += s.members.length; size += freedBytes(s); }
   const el = $('dupSummary'); if (el) el.textContent = n ? n + ' selected · frees ' + bytes(size) : 'Nothing selected';
   const b = $('recycleBtn'); if (b) b.disabled = !n;
   const tiers = { A: 0, B: 0, R: 0 };
-  for (const s of selectedDups()) for (const m of s.members) { const t = tierOf(s.group, m); tiers[t] = (tiers[t] || 0) + memberFreed(s.group, m); }
+  for (const s of sel) for (const m of s.members) { const t = tierOf(s.group, m); tiers[t] = (tiers[t] || 0) + memberFreed(s.group, m); }
   const ts = $('tierSummary'); if (ts) ts.textContent = n ? 'Selected per tier: A (sure) ' + bytes(tiers.A) + ' · B (tie) ' + bytes(tiers.B) + ' · R (review) ' + bytes(tiers.R) : '';
-  // Ticked copies in rows the current filters hide are removed too; say how many, under the controls.
+  // Ticked copies in rows the filters hide are kept in mind but not counted, exported or removed while hidden.
   const hn = $('dupHiddenNote');
   if (hn) {
-    let hidden = 0;
-    if (n && (dupFilter !== 'All' || dupRelation !== 'All' || dupDrive !== 'All' || dupTier !== 'All' || dupUnit !== 'All')) {
-      const { shown } = dupRowFilter(); for (const s of selectedDups()) if (!shown(s.group)) hidden += s.members.length;
-    }
+    let hidden = 0; if (dupFiltersOn()) for (const s of selectedDups(true, rowFilter)) hidden += s.members.length;
     hn.hidden = !hidden;
-    hn.textContent = hidden ? num(hidden) + ' ticked ' + (hidden === 1 ? 'copy is' : 'copies are') + ' in rows the filters hide. ' + (hidden === 1 ? 'It is' : 'They are') + ' counted in the totals and removed too.' : '';
+    hn.textContent = hidden ? num(hidden) + ' more ticked ' + (hidden === 1 ? 'copy is' : 'copies are') + ' in rows the filters hide. ' + (hidden === 1 ? 'It is' : 'They are') + ' not counted and won\'t be removed while hidden.' : '';
   }
   // Under the page controls: the buttons and totals above cover every page, not only the one shown.
   const note = dupPageIds && $('dupPageNote');
   if (note) {
-    let here = 0; for (const s of selectedDups()) if (dupPageIds.has(s.group.Id)) here += s.members.length;
-    note.textContent = 'Ticks stay when you change pages, and the total, per-tier sums, CSV and red button count every ticked copy, also in rows the filters hide. Tick all and Untick all act only on the rows the filters show. ' +
+    let here = 0; for (const s of sel) if (dupPageIds.has(s.group.Id)) here += s.members.length;
+    note.textContent = 'Ticks stay when you change pages. The total, per-tier sums, CSV and red button count only the ticked copies in the rows the filters show, on every page; Tick all and Untick all act on the same rows. ' +
       (n ? num(n) + ' ticked, ' + num(here) + ' of them on this page.' : 'Nothing is ticked.');
   }
 }
@@ -861,9 +869,7 @@ function renderDups() {
     const filter = h('select', { 'aria-label': 'Filter by category', onchange: e => { dupFilter = e.target.value; refilter(); } },
       h('option', { value: 'All', text: 'All categories' }), ...present.map(c => h('option', { value: c, text: ICON[c] + ' ' + c })));
     filter.value = dupFilter;
-    host.append(h('div', { class: 'toolbar fields' }, field('Category', 'what kind of files', filter),
-      h('span', { class: 'spacer' }), h('span', { id: 'dupSummary', class: 'summary' }),
-      h('button', { type: 'button', id: 'recycleBtn', class: 'danger-solid', text: '🗑 Move selected to Recycle Bin…', onclick: confirmRecycle })));
+    host.append(h('div', { class: 'toolbar fields' }, field('Category', 'what kind of files', filter)));
     const ds = state.DupSummary || {};
     if (ds.Groups > ds.Shown) host.append(h('div', { class: 'amber-box', style: 'margin:8px 0', text: 'Showing the ' + num(ds.Shown) + ' biggest of ' + num(ds.Groups) + ' duplicate groups (up to ' + num(ds.PerCategoryLimit) + ' per category, biggest savings first). After you remove these, scan again to see the next ones; the scan report CSV lists all of them.' }));
     // Relation and drive filters, export and the selected bytes per tier (under the toolbar above).
@@ -876,9 +882,7 @@ function renderDups() {
     const driveSel = h('select', { 'aria-label': 'Filter by drive', onchange: e => { dupDrive = e.target.value; refilter(); } },
       h('option', { value: 'All', text: 'All drives' }), ...drives.map(d => h('option', { value: d, text: d })));
     relSel.value = dupRelation; driveSel.value = dupDrive;
-    host.append(h('div', { class: 'toolbar fields' }, field('Match', 'how the copies match', relSel), field('Drive', 'rows with a copy on it', driveSel),
-      h('button', { type: 'button', text: '⬇ Export selected to CSV', onclick: exportSelected }),
-      h('span', { class: 'spacer' }), h('span', { id: 'tierSummary', class: 'summary muted' })));
+    host.append(h('div', { class: 'toolbar fields' }, field('Match', 'how the copies match', relSel), field('Drive', 'rows with a copy on it', driveSel)));
     // Tier and game/program filters, with what the chosen tier means (under the toolbars above).
     if (!TIER_HELP[dupTier]) dupTier = 'All';
     const tierSel = h('select', { id: 'dupTierSel', 'aria-label': 'Filter by tier', onchange: e => { dupTier = e.target.value; refilter(); } },
@@ -891,11 +895,14 @@ function renderDups() {
     host.append(h('div', { class: 'toolbar fields' }, field('Tier', 'how sure the removal is', tierSel), field('Games and programs', 'rows that have them or not', unitSel)), h('div', { id: 'tierHelp', class: 'muted small tier-help', 'aria-live': 'polite' },
       ...TIERS.map(t => h('div', { class: t.v === dupTier ? 'on' : null, 'data-tier': t.v, text: TIER_HELP[t.v] }))));
     // Under the last filter: the two buttons act on the rows all the filters show together, on every page.
-    host.append(h('div', { class: 'toolbar fields' }, h('div', { class: 'field' }, h('span', { class: 'eyebrow' }, 'Tick', h('span', { class: 'why', text: ' · rows the filters show' })),
+    host.append(h('div', { class: 'toolbar fields' }, h('div', { class: 'field' }, h('span', { class: 'eyebrow' }, 'Selection', h('span', { class: 'why', text: ' · rows the filters show' })),
       h('span', { style: 'display:inline-flex;gap:8px' },
         h('button', { type: 'button', id: 'tickAllBtn', text: 'Tick all', title: 'Ticks the suggested copies in every row the filters show, on every page (with a Tier chosen: only copies of that tier)', onclick: tickAll }),
-        h('button', { type: 'button', id: 'untickAllBtn', text: 'Untick all', title: 'Unticks every copy in the rows the filters show, on every page (with every filter on All: everything)', onclick: untickAll })))),
-      h('p', { id: 'dupHiddenNote', class: 'muted small', hidden: true }));
+        h('button', { type: 'button', id: 'untickAllBtn', text: 'Untick all', title: 'Unticks every copy in the rows the filters show, on every page (with every filter on All: everything)', onclick: untickAll }))),
+      h('span', { class: 'spacer' }), h('span', { id: 'dupSummary', class: 'summary' }),
+      h('button', { type: 'button', text: '⬇ Export selected to CSV', onclick: exportSelected }),
+      h('button', { type: 'button', id: 'recycleBtn', class: 'danger-solid', text: '🗑 Move selected to Recycle Bin…', onclick: confirmRecycle })),
+      h('p', { id: 'tierSummary', class: 'summary muted small' }), h('p', { id: 'dupHiddenNote', class: 'muted small', hidden: true }));
     const { passes, childrenOf, showChild } = dupRowFilter();
     const tbody = h('tbody');
     const tops = mainDups.filter(g => !g.ParentId && (dupFilter === 'All' || g.Category === dupFilter) && (passes(g) || (childrenOf.get(g.Id) || []).some(passes)));
@@ -975,10 +982,11 @@ function confirmRecycle() {
   openModal('Final summary: move ' + plural(n, 'item') + ' to the Recycle Bin?', [
     h('p', { text: 'This frees about ' + bytes(size) + '. Items go to the Recycle Bin, so you can restore them' + (state.Settings.UseToDeleteFolder ? ' (an item the Recycle Bin cannot take is moved to _to_delete on its own drive instead)' : '') + '. Each one and the copy that stays are hashed again first; anything that changed, is in use, is the same place on disk as its kept copy, or whose kept copy is missing is left alone. A log with how to undo each step and a CSV of every decision are saved in the Reports folder.' }),
     lost ? h('div', { class: 'amber-box', text: '⚠ ' + bytes(lost) + ' of files that exist only in the selected “mostly duplicate” folders will go to the Recycle Bin with them.' }) : null, list],
-    [{ label: 'Cancel' }, { label: 'Confirm: move to Recycle Bin', cls: 'danger-solid', action: doRecycle }]);
+    [{ label: 'Cancel' }, { label: 'Confirm: move to Recycle Bin', cls: 'danger-solid', action: () => doRecycle(sel) }]);
 }
-async function doRecycle() {
-  const payload = { groups: selectedDups().map(s => ({ id: s.group.Id, delete: s.members.map(m => m.Path) })) };
+// The list the user confirmed is the list that is removed: it is passed on from the dialog.
+async function doRecycle(sel) {
+  const payload = { groups: sel.map(s => ({ id: s.group.Id, delete: s.members.map(m => m.Path) })) };
   const progress = h('p', { class: 'muted small path' });
   openModal('Removing duplicates…', [h('p', { text: 'Each item and the copy that stays are hashed again and checked to be separate items on disk, then the item goes to the Recycle Bin. Large folders can take a while.' }), h('div', { class: 'bar indeterminate' }, h('div')), progress], []);
   try {
