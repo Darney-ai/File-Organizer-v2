@@ -178,7 +178,10 @@ $script:ExitNow = 0
 foreach ($partFile in $script:PartFiles) {
     if (-not (Test-Path -LiteralPath $partFile -PathType Leaf)) { Write-Host "Organizer file missing: $partFile (keep the whole organizer folder together: Organize-Files.ps1, src, csharp and web)" -ForegroundColor Red; exit 1 }
 }
-foreach ($sourcePart in $script:SourceParts) { . $sourcePart; if ($script:ExitNow) { exit $script:ExitNow } }
+# A path that is run is a pattern to PowerShell: escaped, a folder such as "Organizer [2]" runs its own parts, not
+# those of a folder "Organizer 2" next to it (and an unmatched "[" is no error). A backtick is escaped too, which
+# WildcardPattern.Escape leaves as it is in Windows PowerShell.
+foreach ($sourcePart in $script:SourceParts) { . ($sourcePart -replace '[`\[\]]', '`$0'); if ($script:ExitNow) { exit $script:ExitNow } }
 
 
 # ---------------------------------------------------------------- server loop

@@ -14,7 +14,9 @@ You got this link from a friend who is building it. Thank you for testing it. Yo
 
 A scan only reads your files, and that's all the test needs.
 
-**This is test version 2.0-beta.1.** It sorts zipped books with your other books: a zip such as `Story.fb2.zip`, or a zip with only book files in it. It also notices when a zip holds just one book that you also have unzipped: the two show as duplicates, marked **ZIPPED**. As with other duplicates, the copy in the better place is suggested to keep; when both are equally good, the zip is kept, because it takes less space. If you have zipped books, include a folder with some of them in your scan.
+**This is test version 2.0-beta.2.** New in this version: it starts from any folder, also one with square brackets `[ ]` in its name, and **🧪 Collect testing data** also works on a PC set to the Persian calendar.
+
+It sorts zipped books with your other books: a zip such as `Story.fb2.zip`, or a zip with only book files in it. It also notices when a zip holds just one book that you also have unzipped: the two show as duplicates, marked **ZIPPED**. As with other duplicates, the copy in the better place is suggested to keep; when both are equally good, the zip is kept, because it takes less space. If you have zipped books, include a folder with some of them in your scan.
 
 ---
 

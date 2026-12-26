@@ -3027,10 +3027,11 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 'Ковальчук'' (did you mean ''JunkFiles''?). Acknowledge the warning at the top of the page, or fix the file, before a scan starts.'
                 '2026-12-20 14.53.13  Request /api/scan failed: ''Q:\x\Organize-Files.settings.json'' is not valid JSON at line 2, position 33: Invalid object passed in, '':'' or ''}'' expected. (36): {'
                 '  "NeverRemoveNames": ["Стефанія" "Гнатюк"]'
+                'Kateryna-Lviv-Hutsul 12 03 19  "MinFolderFiles": 1'
                 '}')
             $tdOne.LearnLogText($tdOld -join "`r`n")
             $tdCoded = @($tdOld | ForEach-Object { $tdOne.Code($_) }) -join "`n"
-            foreach ($tdName in 'Ольг', 'Лес', 'Петренк', 'family', 'Ярин', 'Bohdan', 'Ганн', 'oks', 'Тарас', 'Yevheni', 'осін', 'olena', 'petro', 'Svitlana', 'Мирослав', 'Ковальчук', 'Стефан', 'Гнатюк') { $tdCoded | Should Not Match $tdName }
+            foreach ($tdName in 'Ольг', 'Лес', 'Петренк', 'family', 'Ярин', 'Bohdan', 'Ганн', 'oks', 'Тарас', 'Yevheni', 'осін', 'olena', 'petro', 'Svitlana', 'Мирослав', 'Ковальчук', 'Стефан', 'Гнатюк', 'Kateryna') { $tdCoded | Should Not Match $tdName }
             $tdCoded | Should Match '(?m)^2026-12-20 14\.53\.10    \* GenericNames = \{ any: \["dcim", "tmp"\]; N\d+: \["N\d+"\] \}$'
             $tdCoded | Should Match '(?m)^2026-12-20 14\.53\.11  Organize-Files did not start: ''Q:\\x\\'
             $tdOne.Code("The chosen folder $tdDrive\Ігри\Відьмак is one game (has a Ганна_Saves folder): its parts are not compared") | Should Not Match 'Ганн'
@@ -3132,6 +3133,8 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
         It 'codes a stopped scan, a broken list file, results of an older version and what writes left in Data, and names what it does not take' {
             $tdData = Split-Path $script:HashCachePath
             $tdOldLog = Join-Path $script:ReportFolder 'FileOrganizer-20261201-120000.log'
+            # A log named in the Persian calendar (fa-IR) on a day no Gregorian date has (month 2, day 31).
+            $tdFaLog = Join-Path $script:ReportFolder 'FileOrganizer-14050231-120000.log'
             try {
                 # The tester's own words in the settings file, and a setting no longer used.
                 [IO.File]::WriteAllText($script:SettingsPath, '{ "AllowWholeSystemDrive": true, "NeverRemoveNames": ["dont remove please", "Скриня Остапа"], "_note": "Налаштування Тараса Петренка" }', $tdUtf8)
@@ -3168,6 +3171,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                         '2026-12-01 12.00.03    * NeverRemoveNames = ["dont remove please", "Зоряна'
                         'Бойко"]'
                         '2026-12-01 12.00.04  Kept Зоряна and Бойко: in use'), $tdUtf8)
+                [IO.File]::WriteAllLines($tdFaLog, @('1405-02-31 12:00:00  Scan started: Q:\Скриня Дарини (FolderNameMode=ignore_folder_name)'), $tdUtf8)
 
                 $tdZip = New-TestingDataZip $null
                 $tdTexts = Read-ZipTexts $tdZip.Path
@@ -3178,7 +3182,8 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                     'Знімок Остапа', 'Листи Петра', 'Старий архів Петра', 'Олени', 'Секрети', 'Скарби Оксани')
                 & $tdLeaks $tdTexts $tdNames | Should BeNullOrEmpty
                 $tdEntries -contains 'logs/FileOrganizer-20261201-120000.log' | Should Be $true
-                (Find-NamesInZip $tdTexts @('Скарби Оксани', 'Зоряна', 'Бойко') -AnyCase) -join "`n" | Should BeNullOrEmpty
+                $tdEntries -contains 'logs/FileOrganizer-14050231-120000.log' | Should Be $true
+                (Find-NamesInZip $tdTexts @('Скарби Оксани', 'Зоряна', 'Бойко', 'Дарини') -AnyCase) -join "`n" | Should BeNullOrEmpty
                 (Find-NamesInZip $tdTexts (@($tdSerials) + @($env:USERNAME, $env:COMPUTERNAME)) -AnyCase) -join "`n" | Should BeNullOrEmpty
                 & $tdMissing ($tdTexts.Values -join "`n") @(
                     'Scan stopped by the user; checked files are saved for next time\. Time per step so far \(pauses not counted\): 1 Find files \d\d:\d\d:\d\d \S total \d\d:\d\d:\d\d\. Folders chosen: [A-Z]:\\N\d+; [A-Z]:\\N\d+'
@@ -3209,7 +3214,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 [bool]$tdInfo.State.DuplicatesOnly | Should Be $true
                 $tdInfo.State.ResultsNote | Should Match 'older version'
             } finally {
-                foreach ($tdLeft in @(($script:KeepInPlacePath + '.tmp'), ($script:HashCachePath + '.tmp'), (Join-Path $tdData 'Нотатки Остапа.txt'), $script:MoveJournalPath, $tdOldLog)) { if ([IO.File]::Exists($tdLeft)) { [IO.File]::Delete($tdLeft) } }
+                foreach ($tdLeft in @(($script:KeepInPlacePath + '.tmp'), ($script:HashCachePath + '.tmp'), (Join-Path $tdData 'Нотатки Остапа.txt'), $script:MoveJournalPath, $tdOldLog, $tdFaLog)) { if ([IO.File]::Exists($tdLeft)) { [IO.File]::Delete($tdLeft) } }
                 if (Test-Path -LiteralPath ($script:ResultsPath + '.tmp')) { Remove-Item -LiteralPath ($script:ResultsPath + '.tmp') -Recurse -Force }
                 [IO.File]::WriteAllText($script:KeepInPlacePath, '{ "Folders": [] }', $tdUtf8)
                 Sync-KeepInPlace
@@ -4077,6 +4082,70 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 $version.ChangedFile | Should Be 'src\Server.ps1'
             }
             finally { [IO.File]::SetLastWriteTimeUtc($serverPart, $serverWritten) }
+        }
+        It 'starts from a folder with [ ] in its name with its own files, also next to a folder those brackets would match' {
+            # To PowerShell, "Organizer [2]" is a pattern that "Organizer 2" matches. A copy there marks every part and
+            # every piece of C# it gives: none of them may be run or compiled. An unmatched "[" and a backtick before a
+            # bracket must start too.
+            $brRoot = Join-Path $runRoot 'brackets'
+            $brDecoy = Join-Path $brRoot 'Organizer 2'
+            $brCopies = @((Join-Path $brRoot 'Organizer [2]'), (Join-Path $brRoot 'Organizer [x'), (Join-Path $brRoot 'Organizer `[3]'))
+            foreach ($brFolder in @($brDecoy) + $brCopies) {
+                # Copy-Item reads a backtick in its destination as an escape: each copy is made under a plain name first.
+                $brPlain = Join-Path $brRoot ('copy-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+                [void][IO.Directory]::CreateDirectory($brPlain); Copy-OrganizerTree $brPlain
+                [IO.Directory]::Move($brPlain, $brFolder)
+            }
+            foreach ($brPart in @(Get-ChildItem -LiteralPath (Join-Path $brDecoy 'src') -Filter *.ps1)) { [IO.File]::AppendAllText($brPart.FullName, "`n`$script:WrongParts += @('$($brPart.BaseName)')`n") }
+            foreach ($brCs in @(Get-ChildItem -LiteralPath (Join-Path $brDecoy 'csharp') -Filter *.cs)) { [IO.File]::AppendAllText($brCs.FullName, "`npublic static class WrongCopy$($brCs.BaseName) { public static int Mark = 1; }`n") }
+            # The probe loads a copy the way Run-File-Organizer.bat starts it.
+            $brProbe = Join-Path $brRoot 'probe.ps1'
+            [IO.File]::WriteAllText($brProbe, @'
+$script:WrongParts = @()
+. ((Join-Path $args[0] 'Organize-Files.ps1') -replace '[`\[\]]', '`$0') -TestMode
+Initialize-NameCoder
+'root=' + $script:AppRoot
+'wrong=' + ((@($script:WrongParts) + @('OrganizerJson', 'OrganizerPhysical', 'OrganizerNameCoder' | Where-Object { "WrongCopy$_" -as [type] })) -join ',')
+'loaded=' + @('OrganizerJson', 'OrganizerPhysical', 'OrganizerNameCoder' | Where-Object { $_ -as [type] }).Count + ';' + $script:PhysicalLoadError
+'@, (New-Object System.Text.UTF8Encoding($true)))
+            foreach ($brCopy in $brCopies) {
+                $brOut = Join-Path $brRoot 'probe-out.txt'; $brErr = Join-Path $brRoot 'probe-err.txt'
+                $brProcess = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}" "{1}"' -f $brProbe, $brCopy) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $brOut -RedirectStandardError $brErr
+                $brText = [IO.File]::ReadAllText($brOut) + "`n" + [IO.File]::ReadAllText($brErr)
+                $brProcess.ExitCode | Should Be 0
+                $brText | Should Match ('(?m)^root=' + [regex]::Escape($brCopy) + '\r?$')
+                $brText | Should Match '(?m)^wrong=\r?$'
+                $brText | Should Match '(?m)^loaded=3;\r?$'
+            }
+            # Run-File-Organizer.bat starts the Organize-Files.ps1 next to it: here stand-ins that write down where they ran.
+            $brStdin = Join-Path $brRoot 'stdin.txt'; [IO.File]::WriteAllText($brStdin, '')
+            $brStub = "[IO.File]::WriteAllText((Join-Path `$PSScriptRoot 'ran.txt'), `$PSCommandPath, (New-Object System.Text.UTF8Encoding(`$false)))`n"
+            $brStarts = @('Start [2]', 'Start [x', 'Start `[3]', "Start O'Neil$([char]0x2019)s & 100% (1)")
+            foreach ($brName in @('Start 2') + $brStarts) {
+                $brFolder = Join-Path $brRoot $brName
+                [void][IO.Directory]::CreateDirectory($brFolder)
+                [IO.File]::WriteAllText((Join-Path $brFolder 'Organize-Files.ps1'), $brStub, (New-Object System.Text.UTF8Encoding($true)))
+                [IO.File]::Copy((Join-Path $projectRoot 'Run-File-Organizer.bat'), (Join-Path $brFolder 'Run-File-Organizer.bat'))
+            }
+            foreach ($brName in $brStarts) {
+                $brFolder = Join-Path $brRoot $brName
+                Start-Process -FilePath $env:ComSpec -ArgumentList ('/c ""' + (Join-Path $brFolder 'Run-File-Organizer.bat') + '""') -Wait -NoNewWindow -RedirectStandardInput $brStdin -RedirectStandardOutput (Join-Path $brRoot 'bat-out.txt') -RedirectStandardError (Join-Path $brRoot 'bat-err.txt')
+                [IO.File]::ReadAllText((Join-Path $brFolder 'ran.txt')) | Should Be (Join-Path $brFolder 'Organize-Files.ps1')
+            }
+            [IO.File]::Exists((Join-Path $brRoot 'Start 2\ran.txt')) | Should Be $false
+            # Its command ends as powershell -File did, which keeps the window open on an error: the script's own exit
+            # code, 1 when the script cannot run (a mistake in it) or stops on an error, and 0 when it ends.
+            $brLine = @([IO.File]::ReadAllLines((Join-Path $projectRoot 'Run-File-Organizer.bat')) | Where-Object { $_ -like 'powershell.exe *' })
+            $brLine.Count | Should Be 1
+            $brCases = [ordered]@{ 'ends.ps1' = @("'ended'", 0); 'exits.ps1' = @('exit 3', 3); 'broken.ps1' = @("'broken' + (", 1); 'throws.ps1' = @("`$ErrorActionPreference = 'Stop'; throw 'stopped'", 1) }
+            foreach ($brCase in $brCases.Keys) {
+                $brScript = Join-Path $brRoot $brCase
+                [IO.File]::WriteAllText($brScript, $brCases[$brCase][0] + "`n", (New-Object System.Text.UTF8Encoding($true)))
+                $env:ORGANIZER_SCRIPT = $brScript
+                try { $brProcess = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $brLine[0].Substring('powershell.exe '.Length) -Wait -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $brRoot 'line-out.txt') -RedirectStandardError (Join-Path $brRoot 'line-err.txt') }
+                finally { Remove-Item -LiteralPath Env:\ORGANIZER_SCRIPT }
+                $brProcess.ExitCode | Should Be $brCases[$brCase][1]
+            }
         }
     }
     Describe 'Nothing inside a game or program is moved or removed on its own (step 21)' {
