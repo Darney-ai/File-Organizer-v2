@@ -529,8 +529,12 @@ async function openReportFolder(path) {
 /* ---------- testing data: one zip for a tester to send us, with names coded ---------- */
 // The page's own errors go with the testing data (the organizer logs its own).
 const pageErrors = [];
-window.addEventListener('error', e => { if (pageErrors.length < 50) pageErrors.push(new Date().toISOString() + ' ' + (e.message || 'error') + (e.lineno ? ' (line ' + e.lineno + ')' : '')); });
-window.addEventListener('unhandledrejection', e => { if (pageErrors.length < 50) pageErrors.push(new Date().toISOString() + ' unhandled: ' + String((e.reason && e.reason.message) || e.reason)); });
+window.addEventListener('error', e => { if (pageErrors.length < 50) pageErrors.push(new Date().toISOString() + ' ' + (e.message || 'error') + (e.lineno ? ' (line ' + e.lineno + ')' : '')); showTestingForError(); });
+window.addEventListener('unhandledrejection', e => { if (pageErrors.length < 50) pageErrors.push(new Date().toISOString() + ' unhandled: ' + String((e.reason && e.reason.message) || e.reason)); showTestingForError(); });
+// An error of the page is worth sending: the testers' bar shows from then on (after the error, never inside it).
+function showTestingForError() {
+  setTimeout(() => { try { const r = $('results'), bar = $('testingBar'); if (state && r && bar && r.hidden && bar.hidden) renderTestingBar('other'); } catch (_) {} }, 0);
+}
 let collecting = false;
 function browserFacts() {
   const s = window.screen || {};
@@ -546,13 +550,17 @@ function testingParts(where) {
       h('button', { type: 'button', class: 'testing-btn', text: collecting ? '🧪 Collecting…' : '🧪 Collect testing data', disabled: collecting,
         title: 'For testers: packs the logs, the settings, the scan report and results, and facts about this computer into one zip to send us. The names of your folders and files are replaced by codes.', onclick: confirmTestingData }),
       z ? h('button', { type: 'button', class: 'testing-open', text: '📂 Show zip', title: 'Opens ' + z.Folder + ' in File Explorer', onclick: () => openReportFolder(z.Folder) }) : null),
+    h('div', { class: 'nav-note testing-what', text: 'Packs the logs of this and earlier runs, the settings and any scan results into one zip for you to send. Folder and file names become codes; nothing is sent by itself.' }),
     z ? h('div', { class: 'nav-note testing-note', text: 'Testing data: ' + z.Path + ' (' + bytes(z.Bytes) + '). Send this zip. Keep the key next to it, do not send it: ' + leaf(z.KeyPath) }) : null
   ];
 }
-// Setup and scan screens have no side panel: the button sits under the screen, so it works when no scan finished.
+// Setup and scan screens have no side panel: the button sits under the screen, so it works when no scan finished. It
+// shows there only when there is something to send besides the settings and facts about this PC (TestingWorth: a log
+// of an earlier run, a scan, a warning or an error in the log), or when this page caught an error of its own.
+function testingWorth() { return !!(state && state.TestingWorth) || pageErrors.length > 0; }
 function renderTestingBar(screen) {
   const bar = $('testingBar'); if (!bar) return;
-  bar.hidden = screen === 'results';
+  bar.hidden = screen === 'results' || !testingWorth();
   if (bar.hidden) { bar.replaceChildren(); return; }
   bar.replaceChildren(h('span', { class: 'muted small', text: 'For testers:' }), ...testingParts('bar').filter(Boolean));
 }
@@ -1616,6 +1624,9 @@ pingTimer = setInterval(async () => {
     pingFailures = 0;
     let d = null; try { d = await r.json(); } catch (_) {}
     if (d) renderSleep(d.PreventSleep);
+    // Something to send since the page last asked (a warning in the log, say): the testers' bar shows. (In a try of its
+    // own: a ping that was answered never counts as one without an answer.)
+    if (d && state && typeof d.TestingWorth === 'boolean' && d.TestingWorth !== !!state.TestingWorth) { state.TestingWorth = d.TestingWorth; try { if ($('results').hidden) renderTestingBar('other'); } catch (_) {} }
   } catch (_) { if (!closed && ++pingFailures >= 2) showGone(); }
 }, 10000);
 api('/api/state').then(s => { state = s; render(); }).catch(e => notify(e.message, 'error'));

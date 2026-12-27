@@ -3313,6 +3313,112 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
         }
     }
 
+    # 2.0-beta.5: the first and the scanning screen show "Collect testing data" only when there is something to send besides
+    # the settings and facts about this PC. The organizer works it out from what it holds: an earlier run, looked for once
+    # (a log of it, saved results, a scan's record or saved progress), and, as it happens, a scan of this run, results
+    # shown, or a warning or an error written to this run's log. The page adds errors of its own.
+    Describe 'Testing data: the button only when there is something to send' {
+        It 'has nothing to send on a very first start; a log of an earlier run, saved results or a scan''s record count, looked for once' {
+            $wSaved = @{ Earlier = $script:TestingEarlier; ThisRun = $script:ScanThisRun; Problem = $script:LogProblem; Scanned = $script:Scanned; Job = $script:Job
+                Reports = $script:ReportFolder; Log = $script:LogPath; Results = $script:ResultsPath; Last = $script:LastScanPath; State = $script:ScanStatePath }
+            $wRoot = Join-Path $runRoot ('worth-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            try {
+                $wData = Join-Path $wRoot 'Data'
+                $script:ReportFolder = Join-Path $wRoot 'Reports'
+                [void][IO.Directory]::CreateDirectory($script:ReportFolder); [void][IO.Directory]::CreateDirectory($wData)
+                $script:LogPath = Join-Path $script:ReportFolder 'FileOrganizer-20261226-120000.log'
+                $script:ResultsPath = Join-Path $wData 'results'; $script:LastScanPath = Join-Path $wData 'last-scan.json'; $script:ScanStatePath = Join-Path $wData 'scan-state'
+                $script:TestingEarlier = $null; $script:ScanThisRun = $false; $script:LogProblem = $false; $script:Scanned = $false; $script:Job = $null
+                # A very first start: the settings, and the first lines of this run's log (the tester's own words in the
+                # effective settings are not a warning, whatever they say).
+                Write-Log "Rules written to $wRoot\Organize-Files.settings.json with the built-in defaults"
+                Write-Log 'Effective settings (source: built-in defaults; * differs from built-in defaults):'
+                Write-Log '  * NeverRemoveNames = ["failed", "could not", "WARNING: cannot"]'
+                Write-Log 'Organizer started (localhost port 50000).'
+                Test-TestingWorth | Should Be $false
+                (Get-OrganizerState).TestingWorth | Should Be $false
+                ((Get-ApiResponse '/api/ping' 'GET' '').Body | ConvertFrom-Json).TestingWorth | Should Be $false
+                # Looked for once: a log that turns up after that is not looked for (nothing is read on each ask).
+                $wOld = Join-Path $script:ReportFolder 'FileOrganizer-20261201-090000.log'
+                [IO.File]::WriteAllText($wOld, 'x')
+                Test-TestingWorth | Should Be $false
+                # The next start looks again: a log of an earlier run counts (one named in another calendar too).
+                $wStart = { $script:TestingEarlier = Find-EarlierTestingData; Test-TestingWorth }
+                & $wStart | Should Be $true
+                Remove-Item -LiteralPath $wOld
+                [IO.File]::WriteAllText((Join-Path $script:ReportFolder 'FileOrganizer-14050231-120000.log'), 'x')
+                & $wStart | Should Be $true
+                Remove-Item -LiteralPath (Join-Path $script:ReportFolder 'FileOrganizer-14050231-120000.log')
+                # This run's own log, a report of a move and a zip are no log of an earlier run.
+                [IO.File]::WriteAllText((Join-Path $script:ReportFolder 'FileOrganizer-Moves-20261201-090000.txt'), 'x')
+                [void][IO.Directory]::CreateDirectory((Join-Path $script:ReportFolder 'Testing data'))
+                & $wStart | Should Be $false
+                # Saved results, the record of a scan (finished or not), or the saved progress of an unfinished one.
+                [void][IO.Directory]::CreateDirectory($script:ResultsPath); [IO.File]::WriteAllText((Join-Path $script:ResultsPath 'meta.json'), '{}')
+                & $wStart | Should Be $true
+                Remove-Item -LiteralPath $script:ResultsPath -Recurse
+                [IO.File]::WriteAllText($script:LastScanPath, '{"Completed": false}')
+                & $wStart | Should Be $true
+                Remove-Item -LiteralPath $script:LastScanPath
+                [void][IO.Directory]::CreateDirectory($script:ScanStatePath)
+                & $wStart | Should Be $true
+                Remove-Item -LiteralPath $script:ScanStatePath
+                & $wStart | Should Be $false
+            } finally {
+                $script:TestingEarlier = $wSaved.Earlier; $script:ScanThisRun = $wSaved.ThisRun; $script:LogProblem = $wSaved.Problem; $script:Scanned = $wSaved.Scanned; $script:Job = $wSaved.Job
+                $script:ReportFolder = $wSaved.Reports; $script:LogPath = $wSaved.Log; $script:ResultsPath = $wSaved.Results; $script:LastScanPath = $wSaved.Last; $script:ScanStatePath = $wSaved.State
+            }
+        }
+        It 'notes a warning or an error written to this run''s log, and a scan of this run, as they happen' {
+            $wSaved = @{ Earlier = $script:TestingEarlier; ThisRun = $script:ScanThisRun; Problem = $script:LogProblem; Scanned = $script:Scanned; Job = $script:Job; Log = $script:LogPath }
+            try {
+                # The lines go to a log of their own, so the other tests' log is not changed.
+                $script:LogPath = Join-Path $runRoot ('worth-' + [Guid]::NewGuid().ToString('N').Substring(0, 6) + '.log')
+                $script:TestingEarlier = $false; $script:ScanThisRun = $false; $script:LogProblem = $false; $script:Scanned = $false; $script:Job = $null
+                $wProblem = { param([string]$Text) $script:LogProblem = $false; Write-Log $Text; [bool]$script:LogProblem }
+                foreach ($wLine in @(
+                        "WARNING: Unknown setting 'MostlyDuplicatePercnt' ignored; closest valid key: 'MostlyDuplicatePercent'."
+                        'WARNING: Real-path lookup is not available (stand-in): nothing is removed or moved, and links are not recognised.'
+                        'STOPPED: The list of folders not to move (X:\Data\keep-in-place.json) is not valid JSON at line 3'
+                        'Request /api/list failed: Access to the path is denied.'
+                        'Scan failed: The device is not ready.'
+                        "Could not read 'X:\a.txt': The process cannot access the file because it is being used by another process."
+                        'Hash cache could not be read, starting fresh: stand-in'
+                        'Partition types were not read within 5 seconds: boot and recovery partitions are known by their files only.'
+                        'Interrupted move found (started 2026-12-22T01:00:00). A move to another drive was cut off.'
+                        "The organizer stopped before scanning: 'X:\Organize-Files.settings.json' must be fixed first:"
+                        'The organizer stopped after an error: stand-in'
+                        'While the server stopped, saving the unfinished scan failed: stand-in')) {
+                    "$wLine => $(& $wProblem $wLine)" | Should Be "$wLine => True"
+                }
+                foreach ($wLine in @('Scan stopped by the user; checked files are saved for next time.', 'Scan resumed.', 'Organizer closed.', 'Server stopped.',
+                        'No browser heartbeat for five minutes; stopping the local server.', 'Unknown settings warning acknowledged.',
+                        'Step 2, quick check, done in 0.1 s: 23 files share a size with another file; 0 known from the hash cache, 23 read (92.0 KB), 0 could not be read.',
+                        'Step 3, byte-for-byte check (SHA-256), done in 0.0 s: 0 possible duplicates read in full (0 B), 1,234 could not be read; 0 more were already known from the hash cache.',
+                        '  * NeverRemoveNames = ["failed"]', '  - line 2, position 25: a stray comma')) {
+                    "$wLine => $(& $wProblem $wLine)" | Should Be "$wLine => False"
+                }
+                Test-TestingWorth | Should Be $false
+                Write-Log 'Request /api/browse failed: stand-in'
+                Test-TestingWorth | Should Be $true
+                ((Get-ApiResponse '/api/ping' 'GET' '').Body | ConvertFrom-Json).TestingWorth | Should Be $true
+                # A scan of this run counts from its start, and results shown count (loaded at start, or a scan finished).
+                $script:LogProblem = $false
+                Test-TestingWorth | Should Be $false
+                Invoke-TestScan @($fixtureDrive)
+                $script:ScanThisRun | Should Be $true
+                # From here on the state is the one this scan left, as after any test that scans.
+                $wSaved.Scanned = $script:Scanned; $wSaved.Job = $script:Job
+                $script:ScanThisRun = $false
+                Test-TestingWorth | Should Be $true
+                $script:Scanned = $false; $script:Job = $null
+                Test-TestingWorth | Should Be $false
+            } finally {
+                $script:TestingEarlier = $wSaved.Earlier; $script:ScanThisRun = $wSaved.ThisRun; $script:LogProblem = $wSaved.Problem; $script:Scanned = $wSaved.Scanned; $script:Job = $wSaved.Job; $script:LogPath = $wSaved.Log
+            }
+        }
+    }
+
     Describe 'Removing: only what the Recycle Bin can take, every group checked first, the kept copy checked before each removal (step 15)' {
         # The fixture drive is a subst drive: the Recycle Bin can take nothing there, as on a network drive. Where a test
         # needs it to take something, $useBin stands in for the check and for Windows' call, which then moves the item to

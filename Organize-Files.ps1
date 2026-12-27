@@ -202,6 +202,8 @@ try {
     Import-ScanResults
     Read-InterruptedMove
     Sync-KeepInPlace
+    # Whether an earlier run left something for "Collect testing data" to send: looked for once, here.
+    $script:TestingEarlier = Find-EarlierTestingData
     $script:Listener = New-Object System.Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0)
     $script:Listener.Start()
     $port = ([Net.IPEndPoint]$script:Listener.LocalEndpoint).Port

@@ -27,7 +27,8 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
     if ($Route -eq '/' -and $Method -eq 'GET') { return [pscustomobject]@{ Status = 200; Type = 'text/html; charset=utf-8'; Body = $script:Html } }
     if ($Method -eq 'GET') {
         switch ($Route) {
-            '/api/ping' { return New-JsonResponse ([pscustomobject]@{ ok = $true; PreventSleep = Get-PreventSleepState }) }
+            # The ping also says whether testing data has something to send, so the first screen follows it (Test-TestingWorth).
+            '/api/ping' { return New-JsonResponse ([pscustomobject]@{ ok = $true; PreventSleep = Get-PreventSleepState; TestingWorth = Test-TestingWorth }) }
             '/api/state' { return New-StateResponse }
             '/api/progress' { return New-JsonResponse (Add-PreventSleepState (Get-ScanProgress)) }
             '/api/apply-status' { return New-JsonResponse (Add-PreventSleepState (Get-ApplyStatus)) }
