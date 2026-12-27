@@ -24,7 +24,7 @@ For the test, scanning is enough. You don't need to move or remove anything.
 
 - **A scan only reads.** Scanning never changes, moves or removes anything. It also reads the file list of ZIP archives, and for an archive that holds just one book or document, it reads that file to compare it with your other copies. Nothing is extracted or changed.
 - **Online-only files.** A file that OneDrive (or a similar service) keeps online-only is skipped, so it is not downloaded. A drive that streams files from the cloud, such as Google Drive for desktop, may download files as they are read: leave such a drive out of the test.
-- **Folders in OneDrive are not scanned yet.** This version skips every file in OneDrive, including locally available ones. If OneDrive backs up your Desktop, Documents or Pictures, those folders are in OneDrive too (their path contains "OneDrive"): choose other folders for now.
+- **Folders in OneDrive are not scanned yet.** With Files On-Demand on (the default), this version skips every file in OneDrive, including locally available ones. If OneDrive backs up your Desktop, Documents or Pictures, those folders are in OneDrive too (their path contains "OneDrive"): choose other folders for now.
 - **Nothing changes until you confirm.** The page says **DRY RUN · nothing changed yet** until then. Before anything is moved or removed, you see a list of every item and press a confirm button. **Back** or **Cancel** leaves everything as it is.
 - **Removed items go to the Recycle Bin,** so you can get them back. If the Recycle Bin can't take an item (for example, it is too big), the item goes into a folder named `_to_delete` on the same drive. If that isn't possible either, the item stays where it is.
 - **One copy of every duplicate always stays.**
@@ -44,7 +44,6 @@ For the test, scanning is enough. You don't need to move or remove anything.
 1. Open [github.com/Darney-ai/File-Organizer-v2](https://github.com/Darney-ai/File-Organizer-v2). Press the green **Code** button, then **Download ZIP**. If the browser warns about the download, choose **Keep**.
    - **Use Download ZIP only.** Cloning (with git or GitHub Desktop) may not work with this repository.
 2. Right-click `File-Organizer-v2-main.zip` (usually in Downloads), choose **Extract All…**, and press **Extract**.
-   - **Extract it to Downloads or Documents,** not to Program Files or another system folder: the organizer writes its settings, logs and notes to its own folder.
    - **Don't run it from inside the ZIP archive.** Windows would extract only that one file, and the organizer needs all of them.
 3. Open the extracted folder `File-Organizer-v2-main` (usually also the folder of the same name inside it) until you see **Start File Organizer** (type: Windows Batch File).
 4. Double-click **Start File Organizer** (not `Organize-Files.ps1`, which opens in a text editor instead of running).
@@ -109,6 +108,10 @@ When you send the archive, a few words help:
 
 - **In the archive:**
   - the organizer's logs and its report of your scan;
+  - the saved results of the last scan, and the folders chosen for it;
+  - the saved state of an unfinished scan;
+  - your **Folders not to move** list;
+  - the lists of what was removed, moved or exported in the sessions whose logs it holds, and the record of a move to another drive that is under way or was cut off;
   - its settings;
   - facts about your computer: the Windows, PowerShell and .NET versions, language and time zone, processor and memory, the drives involved (type, size and free space), and your browser and window size.
 - **Hidden:**
@@ -135,6 +138,7 @@ When you send the archive, a few words help:
 - **The page says the organizer is closed or no longer running, or it stops answering.** The organizer has stopped. Start it again with **Start File Organizer**, and use the page it opens. Each start gets a new address, so an old tab doesn't work.
 - **Microsoft Defender or another antivirus blocks or removes Start File Organizer.** Don't turn the protection off. Tell the friend who sent you this link.
 - **The terminal window shows "Organizer file missing" in red.** Some files were not extracted. Extract the ZIP archive again with **Extract All…**, and start it from the extracted folder.
+- **The terminal window shows "Organize-Files did not start" in red, with "Access to the path … is denied".** The message names the settings file, but the cause is the folder: the organizer can't write to its own folder, for example in Program Files. Extract the ZIP archive again to a folder you can write to, such as Downloads, and start it from there.
 - **A warning says "Real-path lookup is not available".** While this warning shows, the organizer moves and removes nothing. Scanning and collecting the testing data still work. Restart it once. If the warning stays, collect the testing data and send it to your friend.
 - **A red ⛔ error about the settings file, or a note that results were "saved by an older version".** Neither should happen in a new folder. For the settings: close the terminal window, delete the file `Organize-Files.settings.json` from the organizer's folder, and start the organizer again; it writes a fresh settings file. For older results: choose your folder and scan again.
 
