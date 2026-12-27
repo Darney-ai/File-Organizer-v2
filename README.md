@@ -6,7 +6,7 @@ The organizer runs only on Windows, not on a Mac or Linux.
 
 You got this link from a friend who is building it. Thank you for testing it. No programming, installation or setting changes are needed.
 
-**This is test version 2.0-beta.7.** What is new in it is [at the end of this page](#9-new-in-this-version).
+**This is test version 2.0-beta.8.** What is new in it is [at the end of this page](#9-new-in-this-version).
 
 **The short version**
 
@@ -50,7 +50,7 @@ For the test, scanning is enough. You don't need to move or remove anything.
 5. A terminal window opens and shows the organizer's output. **Keep it open while you test.**
 6. The organizer's page opens in your browser. If it doesn't, copy the address after `Organizer page:` from the terminal window into your browser.
 
-**Keep the extracted folder intact:** don't move single files out of it. It holds only the organizer and this guide.
+**Keep the extracted folder intact:** don't move single files out of it. When extracted, it holds only the organizer and this guide; as it runs, the organizer adds its settings file and the folders `Data` and `Reports`.
 
 ### What Windows may show
 
@@ -169,12 +169,10 @@ When you send the archive, a few words help:
 
 ## 9. New in this version
 
-**2.0-beta.7:**
+**2.0-beta.8:**
 
-- **The testing data holds every scan.** The archive now has the report and the list of duplicates of every scan in your recent sessions, not only the last one, so collecting once after several scans is enough.
-- **A copy of the testing data in Downloads.** A verified copy of the archive and its key is saved in your Downloads folder, in `File Organizer testing data`, so it stays when the organizer's folder is deleted.
-- **Quit can remove the organizer.** Tick **Also remove the organizer from this PC** in the Quit dialog ([section 8](#8-a-new-test-version-and-removing-it)).
-- **Folders in OneDrive are compared.** The files that OneDrive (or another service that keeps a folder in sync) stores on your PC are now read, compared and listed as duplicates. Nothing in such a folder is moved or removed, and files kept online only are still skipped, so nothing is downloaded ([section 1](#1-what-it-promises)).
+- **A clearer message when the organizer can't write to its folder.** Started from a folder it can't write to, such as one in Program Files, it now says "Organize-Files did not start: the organizer's own folder … cannot be written to", names that folder, and says where to extract it instead. Before, the message blamed the settings file ([section 7](#7-if-something-goes-wrong)).
+- **A smaller download.** The ZIP archive now holds only the organizer and this guide. The tests and the developers' page stay on GitHub.
 
 ---
 
