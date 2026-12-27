@@ -15,6 +15,28 @@
 
 $script:TestingZip = $null
 
+# Whether the zip would hold more than the settings, facts about this PC and the first lines of this run's log: the page
+# shows "Collect testing data" on its first and scanning screens only then (always on the results screen). Looked for
+# once, at start (Find-EarlierTestingData): a log of an earlier run, saved results, or a scan's record or saved progress
+# in Data. Kept current as it happens: a scan started in this run, results shown, a warning or an error in this run's
+# log (Write-Log notes it). No file is read for it after start. Errors of the page itself the page counts on its own.
+$script:TestingEarlier = $null
+$script:ScanThisRun = $false
+function Find-EarlierTestingData {
+    $own = [IO.Path]::GetFileName($script:LogPath)
+    foreach ($log in @(Get-ChildItem -LiteralPath $script:ReportFolder -Filter 'FileOrganizer-*.log' -File -ErrorAction SilentlyContinue)) {
+        if ($log.Name -match '^FileOrganizer-\d{8}-\d{6}\.log$' -and $log.Name -ne $own) { return $true }
+    }
+    foreach ($path in @((Join-Path $script:ResultsPath 'meta.json'), $script:LastScanPath, $script:ScanStatePath)) {
+        if (Test-Path -LiteralPath $path) { return $true }
+    }
+    return $false
+}
+function Test-TestingWorth {
+    if ($null -eq $script:TestingEarlier) { $script:TestingEarlier = Find-EarlierTestingData }
+    return [bool]($script:TestingEarlier -or $script:ScanThisRun -or $script:Scanned -or $script:LogProblem -or (Test-ScanRunning))
+}
+
 # The coder is compiled the first time testing data is collected, so starting the organizer takes no longer.
 function Initialize-NameCoder {
     if ('OrganizerNameCoder' -as [type]) { return }
@@ -782,7 +804,7 @@ function Get-OrganizerState($ResultsPart = $null) {
         Report = @($script:OpLog.ToArray()); ReportPath = $script:LastReportPath; CsvPath = $script:LastCsvPath; LogPath = $script:LogPath; ScanReportPath = $script:ScanReportPath
         SavedScanPath = $script:SavedScanPath; ReportFolder = $script:ReportFolder
         Unfinished = Get-UnfinishedScan
-        TestingZip = $script:TestingZip
+        TestingZip = $script:TestingZip; TestingWorth = Test-TestingWorth
         SettingsNote = $script:SettingsNote; SettingsSummary = @($script:SettingsSummary.ToArray())
         SettingsWarning = @($script:UnknownSettings); SettingsAcknowledged = [bool]$script:SettingsAcknowledged
         Settings = [pscustomobject]@{ FolderNameMode = $Settings.FolderNameMode; MatchRenamedContent = $Settings.MatchRenamedContent; MostlyDuplicatePercent = $Settings.MostlyDuplicatePercent; UseToDeleteFolder = [bool]$Settings.UseToDeleteFolder }

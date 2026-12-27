@@ -10,15 +10,13 @@ You got this link from a friend who is building it. Thank you for testing it. Yo
 2. Unpack it: right-click the zip → **Extract All…** → **Extract**.
 3. Start it: double-click **Start File Organizer** in the unpacked folder.
 4. Scan one small folder: **📁 Choose folders or drives…** → **Start scan**.
-5. Press **🧪 Collect testing data**, then send the zip it makes to the friend who sent you this link, privately (in a message or an email). Keep the key file; never send it.
+5. Press **🧪 Collect testing data** (it appears once there is something to send, such as that scan), then send the zip it makes to the friend who sent you this link, privately (in a message or an email). Keep the key file; never send it.
 
 A scan only reads your files, and that's all the test needs.
 
-**This is test version 2.0-beta.4.** New in this version:
+**This is test version 2.0-beta.5.** New in this version:
 
-- When the organizer stops, its log now says why: you pressed **Quit**, its page was closed, there was no sign of the page for five minutes, an error stopped it, or the black window was closed. The log goes into the testing data, so the friend who sent you this link can see how a run ended.
-- **💾 Save scan** on the results screen, which keeps a copy of a scan's results in the organizer's folder, now also works on a PC set to the Persian calendar. Results saved by an earlier version still load.
-- If the organizer can't read the list of running programs and installed apps again during a scan, the log now says so. It keeps protecting the ones it found when the scan started.
+- The **🧪 Collect testing data** button on the first screen and while scanning now appears only once there is something to send: you see it from your first scan on, and at every later start. One line under it says what it packs: "Packs the logs of this and earlier runs, the settings and any scan results into one zip for you to send. Folder and file names become codes; nothing is sent by itself."
 
 It sorts zipped books with your other books: a zip such as `Story.fb2.zip`, or a zip with only book files in it. It also notices when a zip holds just one book that you also have unzipped: the two show as duplicates, marked **ZIPPED**. As with other duplicates, the copy in the better place is suggested to keep; when both are equally good, the zip is kept, because it takes less space. If you have zipped books, include a folder with some of them in your scan.
 
@@ -81,9 +79,9 @@ The files come from the internet, so Windows may ask before it runs them. What y
 
 ## 5. Collect the testing data and send it
 
-You can do this at any time: after a scan, during one, or after something went wrong. A run where something went wrong is the most useful one to send.
+You can do this at any time once there is something to send: during a scan, after one, or after something went wrong. A run where something went wrong is the most useful one to send.
 
-1. Press **🧪 Collect testing data**. On the first screen and while scanning, it is in the bar at the bottom of the page, next to "For testers:". On the results screen, it is in the list on the left.
+1. Press **🧪 Collect testing data**. On the first screen and while scanning, it is in the bar at the bottom of the page, next to "For testers:". That bar is there only once there is something to send: from your first scan on, and at every later start. On a very first start, before any scan, it is not there yet. On the results screen, the button is always in the list on the left. One line under the button says what it packs.
 2. A window explains what is packed. Press **🧪 Collect**.
 3. Press **📂 Show zip**. A folder opens with two new files:
    - `Testing-data-<date>-<time>.zip`: **send this file** to the friend who sent you this link, privately (in a message or an email). Never put it in a public place, such as a public chat or a comment on this page.
