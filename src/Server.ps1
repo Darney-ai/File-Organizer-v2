@@ -112,11 +112,31 @@ function Add-PreventSleepState($Status) {
 # seconds instead, so this may not run: Windows lets the PC sleep again anyway, and the next start finds the scan's last
 # checkpoint and the record of a move cut off, as before. Each part has its own try, so one that fails is logged and the
 # rest still runs, in this order: the scan's and the move's files, the removal, the keep-awake, then "Server stopped.".
+# Why it stops is in the log before that: Quit and a broken settings file write their own lines; the stops by itself
+# and an error that ends the server loop go through Write-StopReason; anything else came from its console window.
 $script:QuitPressed = $false
+$script:StopReason = $null
+function Write-StopReason([string]$Text, [switch]$LogOnly) {
+    $script:StopReason = $Text
+    if (-not $LogOnly) { Write-Host $Text }
+    Write-Log $Text
+}
+# The server stops by itself when the page was closed and no request followed within 15 seconds, or after five
+# minutes without any sign of the page; never while moving or removing (or while a move is paused). $true when it
+# stops; the reason is then on the console and in the log.
+function Test-SelfStop {
+    $why = $null
+    if ($null -ne $script:ClosingAt -and ((Get-Date) - $script:ClosingAt).TotalSeconds -gt 15) { $why = 'No browser request followed page close; stopping the local server.' }
+    elseif (((Get-Date) - $script:LastHeartbeat).TotalSeconds -gt 300) { $why = 'No browser heartbeat for five minutes; stopping the local server.' }
+    if (-not $why -or (Test-ApplyRunning)) { return $false }
+    Write-StopReason $why
+    return $true
+}
 function Invoke-StopPart([string]$What, [scriptblock]$Part) {
     try { & $Part } catch { Write-Log "While the server stopped, $What failed: $($_.Exception.Message)" }
 }
 function Stop-OrganizerWork {
+    if (-not ($script:StopReason -or $script:QuitPressed -or $script:SettingsFatal)) { Write-Log 'The server was stopped from its console window (Ctrl+C or Ctrl+Break, or the window was closed).' }
     Invoke-StopPart 'closing the file being checked' { if ($script:Job -and $script:Job.Current) { Close-HashStream } }
     # A move to another drive under way: its files are closed; Data\moving.json tells the next start what is where.
     Invoke-StopPart 'closing the move to another drive' { if ($script:ApplyJob -and $script:ApplyJob.Copy) { Close-CopyPart $script:ApplyJob.Copy $false; Write-Log "Server stopped during a move to another drive; the original is where it was: $($script:ApplyJob.Copy.Source)" } }

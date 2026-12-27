@@ -564,11 +564,27 @@ function Get-GuardRoots($Roots) {
 }
 
 # Worked out again when step 4 begins: a program started or an app installed after the scan began is guarded too (21b).
+# When that fails, the log says why and the list made when the scan started stays (a scan does not start without one),
+# so nothing is guarded less than then; removing and moving read the list again before they act, and refuse when they
+# cannot. A path that cannot be read is logged where it is read (Add-ProtectedRoot). A folder that cannot be added here
+# is logged with its full path, and the scan then stops as it always did ("Scan failed"), so it is never left unguarded.
 function Update-GuardRoots {
     if (-not $script:Job) { return }
-    try { $guard = Get-GuardRoots (Get-ProtectedRoots) } catch { return }
+    try { $guard = Get-GuardRoots (Get-ProtectedRoots) }
+    catch {
+        Write-Log "WARNING: Running programs and installed apps could not be read again when comparing began, so the list from the start of the scan stays in use: $($_.Exception.Message)"
+        return
+    }
     $script:Job.GuardRoots = $guard
-    foreach ($root in $guard) { if ($root) { [void]$script:LockRootSet.Add(([string]$root).TrimEnd('\')) } }
+    foreach ($root in $guard) {
+        if (-not $root) { continue }
+        try { [void]$script:LockRootSet.Add(([string]$root).TrimEnd('\')) }
+        catch {
+            # The folder in quotes, as in "Could not read '...'": the testing zip then codes it whole, not with the words after it.
+            Write-Log "WARNING: A folder of a running program or installed app could not be added to the protected folders, so the scan stops: '$root': $($_.Exception.Message)"
+            throw
+        }
+    }
 }
 
 # The protected root that holds a folder (the folder is not the root itself), from the guard list of the scan, or $null.

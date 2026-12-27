@@ -63,6 +63,8 @@ Testers send a zip made with **🧪 Collect testing data**. Their folder and fil
 
 - **Versions:** this split version is 2.0, and test releases are numbered 2.0-beta.1, 2.0-beta.2 and on. The testers' guide names the current one at its top.
 - **Leave nothing outside the organizer's folder.** It writes only into its own folder (`Data`, `Reports` and the settings file): never to the Desktop, AppData or a browser download, and it makes no shortcuts. Deleting the folder must remove everything it made. Keep it that way for anything new it writes.
+- **Put it in the log.** Write what the organizer does, and why it stops, to its log file, not only to the console window: testers send the log, not the console. A stop reason goes through `Write-StopReason`.
+- **Dates in files are Gregorian.** Write a time that is read back later with `Get-OrganizerStamp`, whatever the PC's calendar, and read it with `ConvertFrom-OrganizerStamp`. On a PC set to the Persian calendar, a date written in the PC's own calendar doesn't read back.
 - **Work on a branch and open a pull request.** Don't commit to `main` directly. Testers download `main` (Code → Download ZIP takes the default branch), so whatever is merged into `main` is what they get next.
 - **This repository is public.** Don't commit real folder or file names, user names, computer names, drive labels or email addresses. Use made-up names in tests.
 - **Commit with your GitHub no-reply email address,** not a private one.

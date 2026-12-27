@@ -14,12 +14,11 @@ You got this link from a friend who is building it. Thank you for testing it. Yo
 
 A scan only reads your files, and that's all the test needs.
 
-**This is test version 2.0-beta.3.** New in this version:
+**This is test version 2.0-beta.4.** New in this version:
 
-- Everything the organizer writes stays in its own folder. **⬇ Export selected to CSV** on the Duplicates page saves the list into the folder `Reports`, with an **📂 Open folder** button, instead of downloading it.
-- A **Prevent sleep** switch at the top right keeps the PC awake while a scan, a move or a removal runs, and turns off when the work ends.
-- After **Quit**, or when the black window is closed, the page says the organizer is closed.
-- On the page: **✕ Clear** on both lists, the Duplicates filters in three boxes side by side, and thin lines between the table's columns, with each heading over its values.
+- When the organizer stops, its log now says why: you pressed **Quit**, its page was closed, there was no sign of the page for five minutes, an error stopped it, or the black window was closed. The log goes into the testing data, so the friend who sent you this link can see how a run ended.
+- **💾 Save scan** on the results screen, which keeps a copy of a scan's results in the organizer's folder, now also works on a PC set to the Persian calendar. Results saved by an earlier version still load.
+- If the organizer can't read the list of running programs and installed apps again during a scan, the log now says so. It keeps protecting the ones it found when the scan started.
 
 It sorts zipped books with your other books: a zip such as `Story.fb2.zip`, or a zip with only book files in it. It also notices when a zip holds just one book that you also have unzipped: the two show as duplicates, marked **ZIPPED**. As with other duplicates, the copy in the better place is suggested to keep; when both are equally good, the zip is kept, because it takes less space. If you have zipped books, include a folder with some of them in your scan.
 

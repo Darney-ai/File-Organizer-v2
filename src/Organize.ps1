@@ -571,7 +571,7 @@ function Complete-Scan {
     $job.Phase = 'done'
     $job.CurrentPath = ''
     $script:Scanned = $true
-    $script:ScanFinished = Get-Date -Format 'yyyy-MM-dd HH:mm'
+    $script:ScanFinished = Get-OrganizerStamp
     Save-LastScan $true
     Remove-ScanState
     $kindCounts = @{}
@@ -1212,11 +1212,28 @@ function Get-PlanSignature($Entries) {
 # the scan report, the CSV of every duplicate, the logs, the settings and the saved results go into a folder of
 # their own under Reports\Baselines. Nothing is ever overwritten: a second copy of a scan gets "-2" and so on.
 
+# When a scan finished and when its results were saved are kept as text, "yyyy-MM-dd HH:mm", in the Gregorian calendar
+# whatever this PC's calendar is (the page shows them with English month names). Versions before 2.0-beta.4 wrote this
+# PC's own calendar, so results saved on a PC set to another one (fa-IR writes its own year, month and day) may hold a
+# day no Gregorian date has: such a text is read both ways and the time nearer to now is taken; $null when neither reads.
+function Get-OrganizerStamp { return (Get-Date).ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) }
+function ConvertFrom-OrganizerStamp([string]$Text) {
+    $best = $null
+    $now = Get-Date
+    foreach ($culture in @([Globalization.CultureInfo]::InvariantCulture, [Globalization.CultureInfo]::CurrentCulture)) {
+        $time = [datetime]::MinValue
+        if (-not [datetime]::TryParseExact($Text, 'yyyy-MM-dd HH:mm', $culture, [Globalization.DateTimeStyles]::None, [ref]$time)) { continue }
+        if ($null -eq $best -or [Math]::Abs(($time - $now).TotalDays) -lt [Math]::Abs(($best - $now).TotalDays)) { $best = $time }
+    }
+    return $best
+}
+
 # The log of the session that ran the scan: the log with the line "Scan finished in" written in the minute the
-# scan finished (or the next one, if the clock turned between the two).
+# scan finished (or the next one, if the clock turned between the two). Log lines are written in this PC's calendar.
 function Find-ScanLog {
     if (-not $script:ScanFinished) { return $null }
-    $finished = [datetime]::ParseExact($script:ScanFinished, 'yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+    $finished = ConvertFrom-OrganizerStamp $script:ScanFinished
+    if ($null -eq $finished) { return $null }
     $pattern = '^(' + [regex]::Escape($finished.ToString('yyyy-MM-dd HH:mm')) + '|' + [regex]::Escape($finished.AddMinutes(1).ToString('yyyy-MM-dd HH:mm')) + '):\d\d  Scan finished in '
     $logs = @(Get-ChildItem -LiteralPath $script:ReportFolder -Filter 'FileOrganizer-*.log' -File -ErrorAction SilentlyContinue |
         Where-Object { $_.LastWriteTime -ge $finished } | Sort-Object Name -Descending)
@@ -1228,9 +1245,10 @@ function Save-ScanCopy {
     if (Test-ScanRunning) { throw 'A scan is running. Save a copy once it has finished.' }
     if (-not $script:Scanned -or -not $script:ScanReportPath -or -not (Test-Path -LiteralPath $script:ScanReportPath)) { throw 'No scan report yet. It is created when a scan finishes.' }
     $state = Get-OrganizerState
-    $finished = [datetime]::ParseExact($script:ScanFinished, 'yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+    $finished = ConvertFrom-OrganizerStamp $script:ScanFinished
+    if ($null -eq $finished) { $finished = Get-Date }
     $parent = Join-Path $script:ReportFolder 'Baselines'
-    $name = 'Scan-' + $finished.ToString('yyyyMMdd-HHmm')
+    $name = 'Scan-' + $finished.ToString('yyyyMMdd-HHmm', [Globalization.CultureInfo]::InvariantCulture)
     $target = Join-Path $parent $name
     for ($copyNumber = 2; Test-Path -LiteralPath $target; $copyNumber++) { $target = Join-Path $parent "$name-$copyNumber" }
     [void](New-Item -ItemType Directory -Path $target -Force)
