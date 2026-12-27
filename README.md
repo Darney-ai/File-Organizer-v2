@@ -50,7 +50,7 @@ For the test, scanning is enough. You don't need to move or remove anything.
 5. A terminal window opens and shows the organizer's output. **Keep it open while you test.**
 6. The organizer's page opens in your browser. If it doesn't, copy the address after `Organizer page:` from the terminal window into your browser.
 
-**Keep the extracted folder intact:** don't move single files out of it. The files you don't use are for developers.
+**Keep the extracted folder intact:** don't move single files out of it. It holds only the organizer and this guide.
 
 ### What Windows may show
 
@@ -178,4 +178,4 @@ When you send the archive, a few words help:
 
 ---
 
-For developers: how the code is organised, how to run the tests, and how to work on it are in [DEVELOPING.md](DEVELOPING.md).
+For developers: how the code is organised, how to run the tests, and how to work on it are in [DEVELOPING.md](https://github.com/Darney-ai/File-Organizer-v2/blob/main/DEVELOPING.md). That page and the tests are on GitHub only, not in the ZIP archive.

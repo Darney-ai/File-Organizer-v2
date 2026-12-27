@@ -3,4 +3,12 @@
 *.html text eol=lf
 *.json text eol=lf
 *.md text eol=lf
+*.js text eol=lf
 *.bat -text
+
+# Left out of Download ZIP, so friends get the program and the guide only.
+/tests export-ignore
+/Organize-Files.Tests.ps1 export-ignore
+/DEVELOPING.md export-ignore
+/.gitattributes export-ignore
+/.gitignore export-ignore
