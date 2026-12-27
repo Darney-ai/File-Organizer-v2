@@ -338,6 +338,8 @@ function Invoke-EnumerateStep {
         if (-not $top.UnsafeReason) { $top.UnsafeReason = "A subfolder could not be read: $($frame.Path)" }
         $job.UnreadableFolders += 1
         Add-SkippedEntry ([IO.Path]::GetFileName($frame.Path)) $frame.Path "Folder could not be read, so it was not compared: $($_.Exception.Message)"
+        # A line of its own, like steps 2 and 3 write for a file; the path in quotes, so the testing zip codes it whole.
+        Write-Log "Could not read the folder '$($frame.Path)': $($_.Exception.Message)"
         return
     }
     $job.DirsScanned += 1

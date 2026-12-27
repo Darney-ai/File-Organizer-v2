@@ -439,9 +439,10 @@ $script:LogPath = Join-Path $script:ReportFolder ("FileOrganizer-$($script:Sessi
 # A line that says something went wrong (a warning, a stop for a broken file, a failure, something that could not be
 # done) makes this run's log worth sending with the testing data (Test-TestingWorth). The lines of the effective
 # settings are indented and hold the tester's own words, so they never count. Nor does a count in a step's summary,
-# whatever the number ("0 could not be read", "12 could not be read"): in steps 2 and 3 (Scan.ps1) each such file has
-# a line of its own as well ("Could not read '<path>'", "Could not hash '<path>'"), and that one counts. The zipped
-# books' count (Organize.ps1) has no such lines, but it is written only during a scan, which is worth sending anyway.
+# whatever the number ("0 could not be read", "12 could not be read"): in steps 2 and 3 (Scan.ps1) and in the check of
+# zipped books (Organize.ps1) each such file has a line of its own as well ("Could not read '<path>'", "Could not hash
+# '<path>'"), and that one counts. A zipped book's copy that is only online is counted there without a line: it is left
+# unread on purpose.
 $script:LogProblem = $false
 $script:ProblemLineRegex = New-Object regex '^(?!\s)(?:WARNING\b|STOPPED:|The organizer stopped\b|Interrupted move found\b|.*(?<!\d\s)\b(?:failed|could not|cannot|were not read)\b)', 'IgnoreCase'
 function Write-Log([string]$Text) {

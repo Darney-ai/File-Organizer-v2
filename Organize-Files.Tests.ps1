@@ -3311,6 +3311,42 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 '\d\d  WARNING: A folder of a running program or installed app could not be added to the protected folders, so the scan stops: ''([A-Z]:\\Users\\USER\\AppData\\Local\\Programs\\N\d+)'': .*stand-in: ''\1'' was refused'
                 '\d\d  The organizer stopped after an error: .*Could not find a part of the path ''[A-Z]:\\N\d+\\N\d+\.txt''\.') | Should Be ''
         }
+        It 'codes a folder the scan could not read in its line of its own, with the same code in the reason after it' {
+            # A folder closed to the user running the tests, inside a folder chosen for the scan: step 1 counts it and lists
+            # it as skipped, as before, and writes a line for it as well.
+            $tdChosen = "$tdDrive\Горище Остапа"
+            $tdClosed = "$tdChosen\Ярина's Game\Комп'ютер Тараса"
+            [void][IO.Directory]::CreateDirectory($tdClosed)
+            New-TreeFile $tdChosen "Ярина's Game\Щоденник Остапа.txt" 5190
+            $tdRule = New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.WindowsIdentity]::GetCurrent().User, [Security.AccessControl.FileSystemRights]::ListDirectory, [Security.AccessControl.AccessControlType]::Deny)
+            $tdAcl = [IO.Directory]::GetAccessControl($tdClosed); $tdAcl.AddAccessRule($tdRule); [IO.Directory]::SetAccessControl($tdClosed, $tdAcl)
+            try {
+                $tdBefore = if (Test-Path -LiteralPath $script:LogPath) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 }
+                Invoke-TestScan @($tdChosen)
+                $tdLines = @([IO.File]::ReadAllText($script:LogPath).Substring($tdBefore) -split "`r?`n" | ForEach-Object { $_ -replace '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  ', '' })
+                # What the scan does is as before: the folder counted once as unreadable, in the summary too, and listed as
+                # skipped with the reason.
+                $script:Job.UnreadableFolders | Should Be 1
+                @($tdLines | Where-Object { $_ -like 'Scan finished in *' -and $_ -like '* 1 folders unreadable,*' }).Count | Should Be 1
+                $tdSkipped = @($script:Skipped | Where-Object { $_.Path -eq $tdClosed })
+                $tdSkipped.Count | Should Be 1
+                $tdSkipped[0].Reason | Should Match ('^Folder could not be read, so it was not compared: .*' + [regex]::Escape("'$tdClosed'"))
+                # One line for it, the path in quotes, with the reason.
+                $tdRead = @($tdLines | Where-Object { $_ -like 'Could not read*' })
+                $tdRead.Count | Should Be 1
+                $tdRead[0] | Should Match ('^' + [regex]::Escape("Could not read the folder '$tdClosed': ") + '.*' + [regex]::Escape("'$tdClosed'"))
+            } finally {
+                $tdAcl = [IO.Directory]::GetAccessControl($tdClosed); [void]$tdAcl.RemoveAccessRule($tdRule); [IO.Directory]::SetAccessControl($tdClosed, $tdAcl)
+                if (Test-ScanRunning) { Stop-ScanJob }
+                Remove-Item -LiteralPath $tdChosen -Recurse -Force
+            }
+            $tdTexts = Read-ZipTexts (New-TestingDataZip $null).Path
+            # No name of these folders and files, no first name in them, no user or computer name: in any entry, in any form.
+            & $tdLeaks $tdTexts ($tdPrivate + @('Горище Остапа', 'Ярина', 'Остапа', 'Тараса')) | Should BeNullOrEmpty
+            (Find-NamesInZip $tdTexts (@($tdSerials) + @($env:USERNAME, $env:COMPUTERNAME)) -AnyCase) -join "`n" | Should BeNullOrEmpty
+            # The line stays readable, and the folder has one code in it: the one in the reason after it.
+            & $tdMissing ($tdTexts.Values -join "`n") @('\d\d  Could not read the folder ''([A-Z]:\\N\d+\\N\d+\\N\d+)'': .*''\1''') | Should Be ''
+        }
     }
 
     # 2.0-beta.5: the first and the scanning screen show "Collect testing data" only when there is something to send besides
@@ -5333,6 +5369,61 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 (Find-NamesInZip $zipTexts @($inner) -AnyCase) -join "`n" | Should BeNullOrEmpty
                 (@(Get-ChildItem -LiteralPath $script:ResultsPath -File | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n") | Should Not Match ([regex]::Escape($inner))
             } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-Fixture22 }
+        }
+        It 'logs each copy it could not read, the path in quotes: the testers'' button comes on, the testing zip codes the path whole; none for one only online' {
+            # Three books, each a zip and a plain copy. A reader holds one plain copy open (no one else may read it); one is
+            # only online (left unread on purpose); one fails with another reason that only ends in the same word (a
+            # stand-in), so it has its line. No other file has their size, so this check is the first to read them.
+            Remove-Fixture22
+            $zSaved = @{ Earlier = $script:TestingEarlier; ThisRun = $script:ScanThisRun; Problem = $script:LogProblem; Log = $script:LogPath }
+            $zLock = $null
+            try {
+                $zLocked = "$moveSrc\U22\Z\Ярина's Game\Комп'ютер Тараса.fb2"
+                New-Plain22 "Z\Ярина's Game\Комп'ютер Тараса.fb2" 'Locked.fb2'; New-Zip22 'Z\b\Locked.zip' @('Locked.fb2')
+                New-Plain22 'Z\c\Cloud.fb2' 'Cloud.fb2'; New-Zip22 'Z\d\Cloud.zip' @('Cloud.fb2')
+                New-Plain22 'Z\e\Odd.fb2' 'Odd.fb2'; New-Zip22 'Z\f\Odd.zip' @('Odd.fb2')
+                [IO.File]::SetAttributes("$moveSrc\U22\Z\c\Cloud.fb2", [IO.FileAttributes]::Offline)
+                $zLock = New-Object IO.FileStream($zLocked, 'Open', 'Read', 'None')
+                $zRealHash = ${function:Get-WholeFileHash}
+                function Get-WholeFileHash([string]$Path) { if ($Path.EndsWith('\Odd.fb2')) { throw 'stand-in: the provider calls this copy online-only' }; & $zRealHash $Path }
+                $zBefore = if (Test-Path -LiteralPath $script:LogPath) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 }
+                $script:LogProblem = $false
+                Invoke-TestScan @("$moveSrc\U22\Z")
+                $zLines = @([IO.File]::ReadAllText($script:LogPath).Substring($zBefore) -split "`r?`n" | ForEach-Object { $_ -replace '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  ', '' })
+                # What the check reads, finds and counts is as before: the three copies counted as not read, so no book found.
+                @(Get-BookGroups).Count | Should Be 0
+                $zSummary = @($zLines | Where-Object { $_ -like 'Zipped books found as copies of one book:*' })
+                $zSummary.Count | Should Be 1
+                $zSummary[0] | Should Match '; 6 files read to check them, 3 could not be read\.$'
+                # One line for the copy held open and one for the other reason, each with the reason; none for the one only online.
+                $zRead = @($zLines | Where-Object { $_ -like 'Could not read*' })
+                $zRead.Count | Should Be 2
+                $zHeld = @($zRead | Where-Object { $_ -match ('^' + [regex]::Escape("Could not read '$zLocked': ") + '.*' + [regex]::Escape("'$zLocked'")) })
+                $zHeld.Count | Should Be 1
+                @($zRead | Where-Object { $_ -ceq "Could not read '$moveSrc\U22\Z\e\Odd.fb2': stand-in: the provider calls this copy online-only" }).Count | Should Be 1
+                @($zLines | Where-Object { $_ -match 'Cloud\.fb2' }).Count | Should Be 0
+                $script:LogProblem | Should Be $true
+                # The button: the summary's count alone does not make the log worth sending; the line of the copy does, by
+                # its "Could not read" itself. Each line on its own, written to a log of its own.
+                $zScan = @{ Scanned = $script:Scanned; Job = $script:Job }
+                try {
+                    $script:LogPath = Join-Path $runRoot ('worth-' + [Guid]::NewGuid().ToString('N').Substring(0, 6) + '.log')
+                    $script:TestingEarlier = $false; $script:ScanThisRun = $false; $script:Scanned = $false; $script:Job = $null
+                    $zWorth = { param([string]$Text) $script:LogProblem = $false; Write-Log $Text; Test-TestingWorth }
+                    & $zWorth $zSummary[0] | Should Be $false
+                    & $zWorth $zHeld[0] | Should Be $true
+                    & $zWorth "Could not read '$zLocked'" | Should Be $true
+                } finally { $script:Scanned = $zScan.Scanned; $script:Job = $zScan.Job; $script:LogPath = $zSaved.Log }
+                # The testing zip: no name of the folder or the copy, no first name in them, no user or computer name, in
+                # any form; the line stays readable, and the copy has one code in it: the one in the reason after it.
+                $zTexts = Read-ZipTexts (New-TestingDataZip $null).Path
+                (Find-NamesInZip $zTexts @("Ярина's Game", "Комп'ютер Тараса", 'Ярина', 'Тараса', $env:USERNAME, $env:COMPUTERNAME) -AnyCase) -join "`n" | Should BeNullOrEmpty
+                ($zTexts.Values -join "`n") | Should Match '\d\d  Could not read ''([A-Z]:\\[^''\r\n]*\\N\d+\\N\d+\.fb2)'': [^\r\n]*''\1'''
+            } finally {
+                if ($zLock) { $zLock.Dispose() }
+                $script:TestingEarlier = $zSaved.Earlier; $script:ScanThisRun = $zSaved.ThisRun; $script:LogProblem = $zSaved.Problem; $script:LogPath = $zSaved.Log
+                if (Test-ScanRunning) { Stop-ScanJob }; Remove-Fixture22
+            }
         }
         It 'finds the copies in slices, so that the page keeps answering, and keeps its place when paused or continued after a stop' {
             Remove-Fixture22

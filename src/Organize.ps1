@@ -518,7 +518,13 @@ function Invoke-ZipLookStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             try {
                 if (-not $item.Zip -and [int][IO.File]::GetAttributes([string]$file.Path) -band (0x1000 -bor 0x40000 -bor 0x400000)) { throw 'online-only' }
                 $pass.Identity[[string]$file.Path] = $(if ($item.Zip) { Get-ZipInnerHash ([string]$file.Path) } else { Get-WholeFileHash ([string]$file.Path) })
-            } catch { $pass.HashFailed += 1 }
+            } catch {
+                $pass.HashFailed += 1
+                # Each file that could not be read has a line of its own, as in steps 2 and 3, the path in quotes so
+                # that the testing zip codes it whole. A file that is only online is left unread on purpose: counted,
+                # with no line, as the scan writes none for what it leaves alone (step 1's links and placeholders).
+                if (@('online-only', 'the zip is online-only') -cnotcontains [string]$_.Exception.Message) { Write-Log "Could not read '$($file.Path)': $($_.Exception.Message)" }
+            }
         }
         # Copies of one book: the same hash, at least one of them a zip (plain copies are step 3's own), and not only
         # byte-identical zips (they are an ordinary group already).
