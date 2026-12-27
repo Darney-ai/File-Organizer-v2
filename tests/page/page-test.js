@@ -1,0 +1,871 @@
+// Runs the page script with a small DOM stand-in and the fixture state, then exercises the duplicates view.
+// Run it with run-page-tests.ps1, which sets PAGE_FILE to the organizer's web\index.html. The page script is taken
+// from that file at run time (between its first <script> and its last </script>), so no copy of it is kept here.
+// The fixture (fixture-state.json) uses made-up names only.
+const fs = require('fs');
+const path = require('path');
+const dir = __dirname;
+if (!process.env.PAGE_FILE) { console.log('FAIL  PAGE_FILE is not set: run run-page-tests.ps1'); process.exit(1); }
+const pageFileText = fs.readFileSync(process.env.PAGE_FILE, 'utf8');
+const scriptStart = pageFileText.indexOf('<script>'), scriptEnd = pageFileText.lastIndexOf('</script>');
+if (scriptStart < 0 || scriptEnd < scriptStart) { console.log('FAIL  no <script> in ' + process.env.PAGE_FILE); process.exit(1); }
+let js = pageFileText.slice(scriptStart + '<script>'.length, scriptEnd);
+const hook = 'globalThis.__t = { treeNode, renderDups, toggleDup, dupChecks, key, exportSelected, updateDupSummary, getState: () => state, setView: v => { view = v; }, setFilters: (r, d) => { dupRelation = r; dupDrive = d; }, setTierUnit: (tier, unit) => { dupTier = tier; dupUnit = unit; },renderHeader, renderSettingsBanner, stampText, api, renderNav, setState: s => { state = s; }, ev: s => eval(s) };\n';
+const end = js.lastIndexOf('})();');
+js = js.slice(0, end) + hook + js.slice(end);
+const state = JSON.parse(fs.readFileSync(path.join(dir, 'fixture-state.json'), 'utf8'));
+
+class El {
+  constructor(tag) { this.tagName = String(tag).toUpperCase(); this.children = []; this.parent = null; this.attrs = {}; this.listeners = {}; this._text = ''; this.className = ''; this.style = {}; this.dataset = {}; this.hidden = false; this.value = ''; this.checked = false; this.disabled = false; this.id = ''; }
+  get childNodes() { return this.children; }
+  get firstChild() { return this.children[0] || null; }
+  get lastChild() { return this.children[this.children.length - 1] || null; }
+  get textContent() { return this._text + this.children.map(c => c.textContent).join(''); }
+  set textContent(v) { this._text = String(v); this.children = []; }
+  get classList() { const el = this; return { toggle(c, on) { const s = new Set(el.className.split(' ').filter(Boolean)); if (on === undefined ? !s.has(c) : on) s.add(c); else s.delete(c); el.className = [...s].join(' '); }, add(c) { this.toggle(c, true); }, remove(c) { this.toggle(c, false); }, contains(c) { return el.className.split(' ').includes(c); } }; }
+  setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'id') this.id = String(v); if (k.startsWith('data-')) this.dataset[k.slice(5)] = String(v); }
+  getAttribute(k) { return this.attrs[k]; }
+  addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
+  dispatch(t, e = {}) { for (const f of this.listeners[t] || []) f(Object.assign({ target: this, preventDefault() {} }, e)); }
+  click() { this.dispatch('click'); }
+  _adopt(n) { if (!(n instanceof El)) { const t = new El('#text'); t._text = String(n); n = t; } if (n.parent) n.parent.children.splice(n.parent.children.indexOf(n), 1); n.parent = this; return n; }
+  append(...ns) { for (const n of ns) this.children.push(this._adopt(n)); }
+  appendChild(n) { this.append(n); return n; }
+  replaceChildren(...ns) { this.children = []; this.append(...ns); }
+  after(...ns) { const p = this.parent; let i = p.children.indexOf(this); for (const n of ns) { const a = p._adopt(n); i = p.children.indexOf(this) + 1 + ns.indexOf(n); p.children.splice(i, 0, a); } }
+  remove() { if (this.parent) { this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; } }
+  replaceWith(...ns) { const p = this.parent; const i = p.children.indexOf(this); this.remove(); const adopted = ns.map(n => p._adopt(n)); p.children.splice(i, 0, ...adopted); }
+  closest(sel) { let e = this; const tag = sel.toUpperCase(); while (e) { if (e.tagName === tag) return e; e = e.parent; } return null; }
+  // Simple selectors ('tag', '.class', 'tag.class'), and several of them for descendants ('.modal-actions button.primary').
+  querySelectorAll(sel) {
+    const out = [];
+    const parts = sel.trim().split(/\s+/).map(p => { const [tag, ...cls] = p.split('.'); return e => (!tag || e.tagName === tag.toUpperCase()) && cls.every(c => e.className.split(' ').includes(c)); });
+    const want = parts[parts.length - 1], above = parts.slice(0, -1);
+    const fits = e => { let i = above.length - 1; for (let a = e.parent; a && i >= 0; a = a.parent) if (above[i](a)) i--; return i < 0; };
+    const walk = e => { for (const c of e.children) { if (want(c) && fits(c)) out.push(c); walk(c); } }; walk(this); return out;
+  }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  scrollIntoView() {} focus() {} select() {}
+}
+const byId = {};
+const document = {
+  createElement: t => new El(t), createTextNode: t => { const e = new El('#text'); e._text = String(t); return e; },
+  getElementById: id => { if (!byId[id]) { byId[id] = new El('div'); byId[id].id = id; } return byId[id]; },
+  body: new El('body'), title: ''
+};
+const sandbox = {
+  // Window listeners are recorded (never run by themselves), so a check can raise a page error.
+  document, window: { addEventListener(type, f) { const l = sandbox.__winListeners = sandbox.__winListeners || {}; (l[type] = l[type] || []).push(f); }, location: { href: '' }, scrollTo() {}, close() { sandbox.__winClosed = (sandbox.__winClosed || 0) + 1; } }, navigator: { sendBeacon() {} },
+  // Timers are recorded (and never run by themselves), so a check can see which are set and run one.
+  __tid: 0, __intervals: new Map(), __timeouts: new Map(),
+  Node: El, setInterval(f, ms) { const id = ++sandbox.__tid; sandbox.__intervals.set(id, { f, ms }); return id; }, clearInterval(id) { sandbox.__intervals.delete(id); },
+  setTimeout(f, ms) { const id = ++sandbox.__tid; sandbox.__timeouts.set(id, { f, ms }); return id; }, clearTimeout(id) { sandbox.__timeouts.delete(id); },
+  confirm: m => { sandbox.__confirmText = m; return sandbox.__confirmAnswer !== false; }, alert() {}, console, Blob: class { constructor(p) { this.parts = p; } },
+  URL: { createObjectURL: b => { sandbox.__blobs = (sandbox.__blobs || 0) + 1; return 'blob:test'; }, revokeObjectURL() {} }, location: { href: '' },
+  fetch: async (url, opts) => {
+    const route = url.replace(/^.*?(\/api\/[\w-]+)$/, '$1');
+    let body = {};
+    if (route === '/api/scan' && sandbox.__fatal) return { ok: false, status: 400, json: async () => ({ Error: 'The organizer stopped before scanning: line 2, position 25: a stray comma', Fatal: true }) };
+    if (route === '/api/state') body = state;
+    else if (route === '/api/export-selection') { const p = JSON.parse(opts.body); body = { Path: 'Reports\\x.csv', Name: 'x.csv', Count: p.groups.length }; sandbox.__exported = p; }
+    else if (route === '/api/save-scan') { sandbox.__saved = (sandbox.__saved || 0) + 1; body = { Path: 'C:\\org\\Reports\\Baselines\\Scan-20261220-2332', Files: 12, Bytes: 15728640 }; }
+    else if (route === '/api/open-folder') { sandbox.__opened = JSON.parse(opts.body).path; body = { ok: true, Path: sandbox.__opened }; }
+    else if (route === '/api/browse') { const p = JSON.parse(opts.body).path; body = { CurrentPath: p || 'C:\\', Parent: null, CanChoose: true, ListingError: null,
+      Drives: [{ Root: 'C:\\', Label: '', Free: 1073741824, CanScan: !!sandbox.__cCanScan, HoldsWindows: true }, { Root: 'D:\\', Label: 'Data', Free: 1073741824, CanScan: true, HoldsWindows: false }],
+      Folders: [{ Name: 'Users', Path: 'C:\\Users' }, { Name: 'Photos', Path: 'C:\\Photos' }] }; }
+    else if (route === '/api/validate') { const p = JSON.parse(opts.body); (sandbox.__validated = sandbox.__validated || []).push(p); body = { Results: p.paths.map(x => ({ Input: x, Path: x, Error: null, HoldsWindows: /^C:\\$/.test(x) })) }; }
+    else if (route === '/api/keep-in-place') { const p = JSON.parse(opts.body); sandbox.__keepBase = p.base; if (sandbox.__keepStale || (sandbox.__serverKeep && JSON.stringify(p.base) !== JSON.stringify(sandbox.__serverKeep))) return { ok: false, status: 400, json: async () => ({ Error: 'The list changed since this page loaded. Reload the page.' }) }; sandbox.__keepPosted = p.folders; body = Object.assign({}, sandbox.__t.getState(), { KeepInPlace: p.folders }); }
+    else if (route === '/api/live-dups') body = sandbox.__live;
+    else if (route === '/api/scan') { sandbox.__scanPayload = JSON.parse(opts.body); body = sandbox.__t.getState(); }
+    else if (route === '/api/list') body = { Dirs: [], Files: Array.from({ length: 1234 }, (_, i) => ({ Name: 'f' + i, Path: 'Z:\\f' + i, Size: 1, Category: 'Other' })) };
+    else if (route === '/api/ping') { if (sandbox.__pingFail) throw new TypeError('Failed to fetch'); sandbox.__pings = (sandbox.__pings || 0) + 1; body = { ok: true, PreventSleep: sandbox.__pingSleep || null, TestingWorth: sandbox.__pingWorth }; }
+    else if (route === '/api/prevent-sleep') { const p = JSON.parse(opts.body); sandbox.__sleepPosted = p; body = { On: !!p.on, Active: !!p.on, Work: 'scan', Paused: false, OnContinue: false, Auto: true, Available: true }; }
+    else if (route === '/api/apply-status') body = sandbox.__applyStatus || null;
+    else if (route === '/api/removal-check') { const p = JSON.parse(opts.body); (sandbox.__removalChecks = sandbox.__removalChecks || []).push(p);
+      body = sandbox.__offerFor ? sandbox.__offerFor(p) : { Available: false, Reasons: ['No verified copy of the testing data was saved.'], Folder: 'C:\\org', Unknown: [], NeedsNoData: true, Real: 'C:\\org' }; }
+    else if (route === '/api/quit') {
+      const p = opts && opts.body ? JSON.parse(opts.body) : {}; sandbox.__quitPayload = p;
+      // The organizer refuses Quit with the removal (409) when it cannot start the remover: it stays open.
+      if (sandbox.__quitError) return { ok: false, status: 409, json: async () => ({ Error: sandbox.__quitError }), text: async () => '' };
+      sandbox.__quit = (sandbox.__quit || 0) + 1; body = { ok: true, Removing: !!p.remove };
+    }
+    return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
+  }
+};
+sandbox.globalThis = sandbox;
+const vm = require('vm');
+vm.createContext(sandbox);
+vm.runInContext(js, sandbox);
+const t = sandbox.__t;
+const ok = (name, cond, detail) => console.log((cond ? 'PASS  ' : 'FAIL  ') + name + (detail ? '  ' + detail : ''));
+setTimeout(async () => {
+  try {
+    t.setView('dups');
+    t.renderDups();
+    const content = byId.content;
+    const rows = content.querySelectorAll('tr');
+    const groupRows = rows.filter(r => r.className.includes('group-row'));
+    const childRows = rows.filter(r => r.className.includes('child-row'));
+    const tops = state.Duplicates.filter(g => !g.ParentId).length, kids = state.Duplicates.filter(g => g.ParentId).length;
+    ok('duplicates view renders a title row per row, children under their parent', groupRows.length === tops + kids && childRows.length === kids, `title rows=${groupRows.length} (top ${tops} + under ${kids}), child rows=${childRows.length}`);
+    const text = content.textContent;
+    ok('badges, coverage, freed and keeper reason shown', /A INSIDE B/.test(text) && /A in B 100% · B in A 66%/.test(text) && /frees /.test(text) && /keep “/.test(text), '');
+    ok('file rows say "1 of N files in <folder>, folder X% duplicated"', /1 of 5 files in “Folder [AB]”, folder 20% duplicated/.test(text), (text.match(/1 of \d+ files in “[^”]+”, folder \d+% duplicated/) || [''])[0]);
+    ok('pair row title and A/B markers', /share 1 duplicate file/.test(text), '');
+    ok('OVERLAP and TIE rows have the only-in-A / only-in-B expander', /only in A \/ only in B/.test(text), '');
+    // Filters
+    const selects = content.querySelectorAll('select');
+    ok('relation and drive filters present', selects.length >= 3, `${selects.length} selects; relation options: ${selects[1] ? selects[1].children.map(o => o.attrs.value || o.value).join(',') : ''}`);
+    t.setFilters('ALIAS', 'All'); t.renderDups();
+    const aliasTitles = content.querySelectorAll('tr').filter(r => r.className.includes('group-row')).length;
+    ok('relation filter ALIAS shows only the alias row', aliasTitles === 1, `${aliasTitles} row(s)`);
+    t.setFilters('All', 'Y:'); t.renderDups();
+    const yTitles = content.querySelectorAll('tr').filter(r => r.className.includes('group-row')).length;
+    ok('drive filter Y: shows only rows with a copy on Y:', yTitles === 1, `${yTitles} row(s)`);
+    t.setFilters('All', 'All'); t.renderDups();
+    // Tick one copy of a tier A row and one of a tier B row: per-tier summary.
+    const st = t.getState();
+    const a = st.Duplicates.find(g => g.Members.some(m => m.Tier === 'A' && m.Delete));
+    const b = st.Duplicates.find(g => g.Members.some(m => m.Tier === 'B' && m.Delete));
+    content.querySelectorAll('button').find(x => x.textContent === 'Untick all').click();
+    const boxes = content.querySelectorAll('input');
+    const findBox = m => boxes.find(x => x.attrs['aria-label'] === 'Remove ' + m.Name && x.parent && x.parent.parent && x.parent.parent.textContent.includes(m.Location));
+    for (const g of [a, b]) { const m = g.Members.find(x => x.Delete); const cb = findBox(m); cb.checked = true; cb.dispatch('change'); }
+    const ts = byId.tierSummary.textContent;
+    ok('selected bytes per tier', /A \(sure\) [\d.]+ KB/.test(ts) && /B \(tie\) [\d.]+ KB/.test(ts) && /R \(review\) 0 B/.test(ts), ts);
+    // Tier filter: a dropdown under the toolbars; choosing a tier shows only its rows and says what it means.
+    const all = content.querySelectorAll('select');
+    const tierSel = all.find(x => x.attrs['aria-label'] === 'Filter by tier');
+    const unitSel = all.find(x => x.attrs['aria-label'] === 'Filter by games and programs');
+    const labels = tierSel ? tierSel.children.map(o => o.textContent) : [];
+    ok('tier and games filters present, on a row of their own after the other toolbars', !!tierSel && !!unitSel && tierSel.children.map(o => o.attrs.value || o.value).join(',') === 'All,A,B,R' && tierSel.parent.parent === unitSel.parent.parent && all.indexOf(tierSel) > all.findIndex(x => x.attrs['aria-label'] === 'Filter by drive'), labels.join(' | '));
+    ok('tier choices are a word or two, without the letters A, B, R', labels.join('|') === 'All|Sure|Tie|Review' && labels.every(l => l.split(' ').length <= 2 && !/\b[ABR]\b/.test(l)), labels.join(' | '));
+    // Every filter has an eyebrow: its name and a few words on what it does, above it.
+    const brows = all.map(s => { const f = s.parent; const e = f && f.className === 'field' ? f.children.find(c => c.className === 'eyebrow') : null; return e ? e.textContent : '(none)'; });
+    ok('an eyebrow above every dropdown', brows.join(' / ') === 'Category · what kind of files / Match · how the copies match / Drive · rows with a copy on it / Tier · how sure the removal is / Games and programs · rows that have them or not', brows.join(' / '));
+    ok('the toolbars line the eyebrowed dropdowns up with their buttons', all.every(s => /^toolbar fields( bubble)?$/.test(s.parent.parent.className)), '');
+    // Tier column: right after Remove, the word for each copy that can go, a dash for the rest; sortable.
+    const heads = content.querySelectorAll('th').map(x => x.textContent.replace(/[▲▼ ]+$/, ''));
+    ok('Tier is a column of its own, after Remove', heads.slice(0, 3).join(',') === 'Remove,Tier,Name' && heads.length === 7, heads.join(','));
+    const memberRows = content.querySelectorAll('tr').filter(r => !r.className.includes('group-row') && r.children.length === 7 && r.children[0].tagName === 'TD');
+    const tierWords = memberRows.map(r => r.children[1].textContent);
+    const wantWords = st.Duplicates.flatMap(g => g.Members.map(m => m.Locked || ['container', 'pairA', 'pairB'].includes(m.Role) ? '—' : ({ A: 'Sure', B: 'Tie', R: 'Review' })[m.Tier || 'A']));
+    ok('each copy shows its tier as a word, a dash when it cannot be removed', tierWords.length === wantWords.length && [...new Set(tierWords)].sort().join(',') === [...new Set(wantWords)].sort().join(',') && !content.textContent.includes('tier A'), `${tierWords.length} rows: ${[...new Set(tierWords)].join(',')}`);
+    ok('group title rows span all 7 columns', content.querySelectorAll('tr').filter(r => r.className.includes('group-row')).every(r => r.children[0].attrs.colspan === '7'), '');
+    content.querySelectorAll('th').find(x => x.textContent.startsWith('Tier')).click();
+    const firstTiers = content.querySelectorAll('tr').filter(r => r.className.includes('group-row') && !r.className.includes('child-row')).map(r => { let n = r.parent.children.indexOf(r) + 1; const words = []; while (r.parent.children[n] && !r.parent.children[n].className.includes('group-row')) { const c = r.parent.children[n].children[1]; if (c && c.textContent !== '—') words.push(c.textContent); n++; } return words.length ? Math.min(...words.map(w => ({ Sure: 1, Tie: 2, Review: 3 })[w] || 9)) : 9; });
+    ok('sorting by Tier puts Sure first, then Tie, then Review', firstTiers.every((v, i) => i === 0 || firstTiers[i - 1] <= v), firstTiers.join(','));
+    content.querySelectorAll('th').find(x => x.textContent.startsWith('Tier')).click();
+    content.querySelectorAll('th').find(x => x.textContent.startsWith('Size')).click();
+    const helpBox = () => content.querySelectorAll('div').find(x => x.attrs.id === 'tierHelp');
+    const help = () => { const el = helpBox(); const on = el ? el.children.filter(c => c.className === 'on') : []; return on.length === 1 ? on[0].textContent : '(' + on.length + ' explanations shown)'; };
+    const helpKept = () => { const el = helpBox(); return !!el && el.children.length === 4 && el.children.every(c => c.textContent.length > 20); };
+    ok('with all rows: a short hint, every explanation kept in the same box', /^Choose Sure, Tie or Review/.test(help()) && helpKept(), help());
+    const pageText = fs.readFileSync(process.env.PAGE_FILE, 'utf8');
+    ok('explanations share one place, only the chosen one visible (no shift)', /\.tier-help\{display:grid;[^}]*\}\.tier-help>div\{grid-area:1\/1;visibility:hidden\}\.tier-help>div\.on\{visibility:visible\}/.test(pageText), '');
+    const titlesNow = () => content.querySelectorAll('tr').filter(r => r.className.includes('group-row') && !r.className.includes('child-row')).length;
+    const kidsOf = id => st.Duplicates.filter(g => g.ParentId === id);
+    const hasTier = (g, tier) => g.Members.some(m => !m.Locked && !['container', 'pairA', 'pairB'].includes(m.Role) && m.Tier === tier);
+    for (const tier of ['A', 'B', 'R']) {
+      const sel = content.querySelectorAll('select').find(x => x.attrs['aria-label'] === 'Filter by tier');
+      sel.value = tier; sel.dispatch('change');
+      const want = st.Duplicates.filter(g => !g.ParentId && (hasTier(g, tier) || kidsOf(g.Id).some(c => hasTier(c, tier)))).length;
+      const words = { A: /^Sure: an exact duplicate.*Tier A in the CSV/, B: /^Tie: .*either one can stay.*Tier B in the CSV/, R: /^Review: never ticked for you.*Tier R in the CSV/ }[tier];
+      ok(`tier ${tier}: only its rows, and its meaning under the filter`, titlesNow() === want && words.test(help()) && helpKept(), `${titlesNow()} of ${want} rows; ${help().slice(0, 70)}`);
+    }
+    // Games and programs: badge on the row, filter, and the list of what was found.
+    t.setTierUnit('All', 'All');
+    const gameGroup = st.Duplicates.find(g => !g.ParentId && g.Kind === 'folders');
+    gameGroup.Members[0].Unit = 'Game'; gameGroup.Members[0].UnitPath = gameGroup.Members[0].Path;
+    gameGroup.Members[1].Unit = 'Game'; gameGroup.Members[1].UnitPath = gameGroup.Members[1].Path;
+    st.Units = [{ Path: 'Y:\\Games\\Dragon Age Origins', Name: 'Dragon Age Origins', Kind: 'Game', Reason: 'game (has bin_ship\\DAOrigins.exe)', Size: 4096, Files: 3 }]; st.UnitCount = 1;
+    t.setTierUnit('All', 'with'); t.renderDups();
+    ok('games filter: only rows with a game or program, with the whole-game badge', titlesNow() === 1 && /🎮 whole game/.test(content.textContent), `${titlesNow()} row(s)`);
+    t.setTierUnit('All', 'without'); t.renderDups();
+    const allTops = st.Duplicates.filter(g => !g.ParentId).length;
+    ok('games filter: rows without games or programs', titlesNow() === allTops - 1, `${titlesNow()} of ${allTops - 1}`);
+    t.setTierUnit('All', 'All'); t.renderDups();
+    ok('games and programs found are listed under the duplicates', /🎮 Games and programs found \(1\)/.test(content.textContent) && /Y:\\Games\\Dragon Age Origins/.test(content.textContent), '');
+    // Matches between different games: a section of their own under the table, filled when opened.
+    ok('no section while no row is between games', !content.querySelectorAll('details').some(x => x.attrs.id === 'betweenList'), '');
+    const betweenGroup = st.Duplicates.find(g => !g.ParentId && g.Kind === 'contained' && g.Relation !== 'OVERLAP' && g !== a && g !== b && !kidsOf(g.Id).length);
+    betweenGroup.Between = true; st.DupSummary.Between = 1;
+    for (const m of betweenGroup.Members) { m.Locked = true; m.Delete = false; m.Unit = 'Game'; m.UnitPath = 'Y:\\Games\\' + (m.Role === 'container' ? 'Black Mesa' : 'Half-Life'); }
+    t.renderDups();
+    const sectionOf = () => content.querySelectorAll('details').find(x => x.attrs.id === 'betweenList');
+    let sec = sectionOf();
+    const mainTitles = content.querySelectorAll('tr').filter(r => r.className.includes('group-row') && !r.className.includes('child-row') && !(sec && sec.querySelectorAll('tr').includes(r))).length;
+    ok('a row between two games leaves the main list for its own section, closed', !!sec && mainTitles === allTops - 1 && /🔗 Matches between different games, programs and projects \(1\)/.test(sec.textContent) && !sec.querySelectorAll('tr').length && content.children.indexOf(sec) > content.children.findIndex(x => x.className === 'table-wrap'), `${mainTitles} of ${allTops - 1} main rows`);
+    sec.open = true; sec.dispatch('toggle');
+    const secRows = sec.querySelectorAll('tr').filter(r => r.className.includes('group-row'));
+    ok('opened: its row, each copy saying which game it is in, nothing to tick', secRows.length === 1 && /in game “Half-Life”/.test(sec.textContent) && /in game “Black Mesa”/.test(sec.textContent) && !sec.querySelectorAll('input').length, `${secRows.length} row(s)`);
+    t.renderDups(); sec = sectionOf();
+    ok('stays open when the list is drawn again', sec.attrs.open === '' && sec.querySelectorAll('tr').some(r => r.className.includes('group-row')), '');
+    // Header time stamp, settings banner and the stop box (added with the review fixes).
+    const s = t.getState();
+    Object.assign(s, { Scanned: true, ScanFinished: '2026-12-20 23:32', Progress: null });
+    t.renderHeader();
+    ok('header shows when the scan finished', !byId.scanStamp.hidden && byId.scanStamp.textContent === 'Scan finished on December 20, 2026 at 23:32', byId.scanStamp.textContent);
+    ok('tab title carries the short time', document.title === 'Local File Organizer · Dec 20, 23:32', document.title);
+    Object.assign(s, { Scanned: false, ScanFinished: null }); t.renderHeader();
+    ok('no time stamp before a scan', byId.scanStamp.hidden && document.title === 'Local File Organizer', document.title);
+    Object.assign(s, { Scanned: true, ScanFinished: '2026-12-20 23:32' });
+    Object.assign(s, { SettingsWarning: [{ Name: 'MaxDifferingFileShown', Closest: 'MaxDifferingFilesShown' }], SettingsAcknowledged: false });
+    t.renderSettingsBanner();
+    const banner = byId.settingsBanner;
+    ok('unknown settings banner with an Acknowledge button', !banner.hidden && /Did you mean 'MaxDifferingFilesShown'\?/.test(banner.textContent) && banner.querySelectorAll('button').some(b => b.textContent === 'Acknowledge'), banner.textContent.slice(0, 120));
+    s.SettingsAcknowledged = true; t.renderSettingsBanner();
+    ok('after acknowledging: a short note, no button', !banner.hidden && !banner.querySelectorAll('button').length && /acknowledged/.test(banner.textContent), banner.textContent);
+    sandbox.__fatal = true;
+    let thrown = '';
+    try { await t.api('/api/scan', 'POST', { paths: [] }); } catch (e) { thrown = e.message; }
+    ok('a broken settings file shows the stop box', thrown.includes('stray comma') && !byId.fatalBox.hidden && /has stopped/.test(byId.fatalBox.textContent), byId.fatalBox.textContent.slice(0, 140));
+    ok('the stop box names the file to start the organizer with', /start the organizer again \(Start File Organizer\.bat\)\.$/.test(byId.fatalBox.textContent), byId.fatalBox.textContent.slice(-80));
+    sandbox.__fatal = false;
+    // Export: saved by the organizer in Reports only; the page makes no download, says where the file is and offers Open folder.
+    sandbox.__blobs = 0; sandbox.__opened = undefined; const bodyBefore = document.body.children.length;
+    await t.exportSelected();
+    const exportBtns = byId.notice.querySelectorAll('button');
+    ok('export makes no browser download', sandbox.__blobs === 0 && document.body.children.length === bodyBefore, 'blobs ' + sandbox.__blobs);
+    ok('export says where the CSV is, with an Open folder button', !byId.notice.hidden && byId.notice.textContent.startsWith('Exported 2 rows to Reports\\x.csv') && exportBtns.length === 1 && exportBtns[0].textContent === '📂 Open folder', byId.notice.textContent);
+    if (exportBtns[0]) await Promise.all((exportBtns[0].listeners.click || []).map(f => f({ target: exportBtns[0] })));
+    ok('its Open folder opens the Reports folder', sandbox.__opened === '', JSON.stringify(sandbox.__opened));
+    t.ev("notify('plain', 'info')");
+    ok('a notice without a button stays as it was', byId.notice.textContent === 'plain' && !byId.notice.querySelectorAll('button').length, byId.notice.textContent);
+    // Save scan and Open folder: a row of their own under Scan report and Rescan, which stay as they were.
+    Object.assign(s, { ScanReportPath: 'C:\\org\\Reports\\Scan-Report-20261220-2332.html', ReportFolder: 'C:\\org\\Reports', SavedScanPath: null });
+    t.renderNav();
+    const nav = byId.nav, rowsOf = () => nav.children.filter(c => /nav-actions/.test(c.className));
+    const btnText = r => r.querySelectorAll('button').map(b => b.textContent).join(' | ');
+    ok('Save scan and Open folder sit under Scan report and Rescan', rowsOf().length >= 2 && btnText(rowsOf()[0]) === '📄 Scan report | ↻ Rescan' && rowsOf()[0].className === 'nav-actions' && btnText(rowsOf()[1]) === '💾 Save scan | 📂 Open folder' && nav.children.indexOf(rowsOf()[1]) === nav.children.indexOf(rowsOf()[0]) + 1, rowsOf().map(btnText).join(' / '));
+    const note = () => nav.children.find(c => c.attrs.id === 'savedScanNote');
+    ok('before saving: where the report is, in plain text', !!note() && note().textContent === 'Report: C:\\org\\Reports\\Scan-Report-20261220-2332.html', note() && note().textContent);
+    s.ScanReportPath = null; t.renderNav();
+    const offBefore = rowsOf()[1].querySelectorAll('button')[0].disabled === true;
+    s.ScanReportPath = 'C:\\org\\Reports\\Scan-Report-20261220-2332.html'; t.renderNav();
+    ok('Save scan is off until a scan report exists', offBefore && rowsOf()[1].querySelectorAll('button')[0].disabled === false, '');
+    const saveBtn = rowsOf()[1].querySelectorAll('button')[0];
+    await Promise.all((saveBtn.listeners.click || []).map(f => f({ target: saveBtn, currentTarget: saveBtn })));
+    ok('Save scan asks the organizer, then says where the copy is', sandbox.__saved === 1 && note().textContent === 'Saved in C:\\org\\Reports\\Baselines\\Scan-20261220-2332' && /Saved 12 files \(15\.0 MB\) in C:\\org/.test(byId.notice.textContent), note().textContent + ' · ' + byId.notice.textContent);
+    const openBtn = rowsOf()[1].querySelectorAll('button')[1];
+    await Promise.all((openBtn.listeners.click || []).map(f => f({ target: openBtn })));
+    ok('Open folder opens the saved copy', sandbox.__opened === 'C:\\org\\Reports\\Baselines\\Scan-20261220-2332', String(sandbox.__opened));
+    ok('export selected sends the ticked rows', sandbox.__exported && sandbox.__exported.groups.length === 2, JSON.stringify(sandbox.__exported).slice(0, 160));
+    {
+    // ---------- Paging (step 3): pages of top-level rows, ticks kept over every page, other long lists paged too ----------
+    ok('paging: no page controls while everything fits on one page', (t.setView('dups'), t.renderDups(), !content.querySelectorAll('.pager').length), '');
+    const big = JSON.parse(fs.readFileSync(path.join(dir, 'fixture-state.json'), 'utf8'));
+    {
+      const base = big.Duplicates.slice(), out = [];
+      for (let k = 0; k < 13; k++) for (const g of base) {
+        const c = JSON.parse(JSON.stringify(g));
+        c.Id = g.Id + '-p' + k; if (g.ParentId) c.ParentId = g.ParentId + '-p' + k;
+        c.Size = Number(g.Size || 0) * (k + 1) + k;
+        for (const m of c.Members) { m.Path = m.Path + '~' + k; m.Size = Number(m.Size || 0) * (k + 1); }
+        // Clones 10 to 12 sit between different games: their own section, nothing to tick.
+        if (k >= 10) { c.Between = true; for (const m of c.Members) { m.Locked = true; m.Delete = false; m.Unit = 'Game'; m.UnitPath = 'Y:\\Games\\G' + k + (m.Role || ''); } }
+        out.push(c);
+      }
+      big.Duplicates = out; big.ScanId = 'paging-check'; big.Scanned = true; big.Progress = null; big.Apply = null;
+      big.DupSummary = Object.assign({}, big.DupSummary, { Between: 30 });
+      big.EmptyFolders = Array.from({ length: 450 }, (_, i) => ({ Path: 'Y:\\empty\\e' + i }));
+      big.DotItems = Array.from({ length: 120 }, (_, i) => ({ Name: '.d' + i, Path: 'Y:\\x\\.d' + i, Location: 'Y:\\x', IsFolder: i < 40, Size: i }));
+      big.DotSummary = { Total: 120, Folders: 40, Files: 80, Shown: 120 };
+      big.Items = big.Items.concat(Array.from({ length: 80 }, (_, i) => ({ Id: 'it' + i, Name: 'item' + i, Path: 'Y:\\o\\item' + i, Location: 'Y:\\o', IsDirectory: false, Size: i, FileCount: 1, Modified: '2026-12-01',
+        Category: 'Other', AutoCategory: 'Other', Overridden: false, Score: 1, Sure: true, Reasons: [], Choices: [], UserSkipped: false, Status: 'sorted', Reason: '', Target: null })));
+    }
+    sandbox.__big = big;
+    // Start from no sort, no filter and the section closed (the tests above leave them set).
+    t.ev('dupSort.key = null; dupSort.desc = false; dupFilter = "All"; dupRelation = "All"; dupDrive = "All"; dupTier = "All"; dupUnit = "All"; betweenOpen = false');
+    t.ev('state = globalThis.__big; view = null; render()');
+    const pagers = () => content.querySelectorAll('.pager').filter(p => !content.querySelectorAll('details').some(d => d.querySelectorAll('.pager').includes(p)));
+    const pagerText = () => (pagers()[0] || { textContent: '' }).textContent;
+    const btnIn = (bar, text) => bar.querySelectorAll('button').find(b => b.textContent === text);
+    const mainTitles = () => content.querySelectorAll('tr').filter(r => r.className.includes('group-row') && !r.className.includes('child-row') && !content.querySelectorAll('details').some(d => d.querySelectorAll('tr').includes(r)));
+    const allTitles = () => content.querySelectorAll('tr').filter(r => r.className.includes('group-row') && !content.querySelectorAll('details').some(d => d.querySelectorAll('tr').includes(r)));
+    const pageIds = () => t.ev('[...(dupPageIds || [])]');
+    const mainTops = big.Duplicates.filter(g => !g.ParentId && !g.Between);
+    const kidsOfBig = id => big.Duplicates.filter(g => g.ParentId === id);
+    ok('paging: 50 top-level rows a page, controls above and under the table', mainTitles().length === 50 && pagers().length === 2 && /1–50 of 100 rows/.test(pagerText()) &&
+      content.children.indexOf(pagers()[0]) > content.children.findIndex(x => x.attrs && x.attrs.id === 'tierHelp') && content.children.indexOf(pagers()[0]) < content.children.findIndex(x => x.className === 'table-wrap') &&
+      content.children.indexOf(pagers()[1]) === content.children.findIndex(x => x.className === 'table-wrap') + 1, `${mainTitles().length} rows; ${pagerText().slice(0, 80)}`);
+    const firstPage = mainTops.slice(0, 50);
+    const wantRows = firstPage.reduce((a, g) => a + 1 + Math.min(20, kidsOfBig(g.Id).length), 0);
+    ok('paging: rows under a pair stay on the page of their parent', allTitles().length === wantRows && pageIds().filter(id => big.Duplicates.find(g => g.Id === id).ParentId).every(id => firstPage.some(g => g.Id === big.Duplicates.find(x => x.Id === id).ParentId)), `${allTitles().length} of ${wantRows} title rows`);
+    ok('paging: rows per page offered as 25, 50, 100, 200 (50 chosen)', ['25', '50', '100', '200'].every(n => btnIn(pagers()[0], n)) && btnIn(pagers()[0], '50').attrs['aria-pressed'] === 'true', '');
+    ok('paging: the note says the buttons and totals cover every page', /count only the ticked copies in the rows the filters show/.test(byId.dupPageNote.textContent) && /Tick all and Untick all act on the same rows/.test(byId.dupPageNote.textContent), byId.dupPageNote.textContent.slice(0, 90));
+    // Ticks over pages.
+    content.querySelectorAll('button').find(x => x.textContent === 'Untick all').click();
+    const tickFirst = () => { const cb = content.querySelectorAll('input').find(x => x.attrs.type === 'checkbox' && !x.checked && x.attrs['aria-label'] && x.attrs['aria-label'].startsWith('Remove ')); cb.checked = true; cb.dispatch('change'); return cb.attrs['aria-label']; };
+    const tickedNow = () => t.ev('selectedDups().reduce((a, s) => a + s.members.length, 0)');
+    tickFirst();
+    btnIn(pagers()[0], 'Next ›').click();
+    const onTwo = /51–100 of 100 rows/.test(pagerText()) && mainTitles().length === 50 && btnIn(pagers()[0], 'Next ›').disabled;
+    tickFirst();
+    ok('paging: Next shows rows 51–100; ticks from page 1 are kept', onTwo && tickedNow() === 2 && /^2 selected/.test(byId.dupSummary.textContent) && /2 ticked, 1 of them on this page/.test(byId.dupPageNote.textContent), byId.dupSummary.textContent + ' · ' + byId.dupPageNote.textContent.slice(-40));
+    btnIn(pagers()[1], '1').click();
+    const backOne = /1–50 of 100 rows/.test(pagerText()) && content.querySelectorAll('input').filter(x => x.checked && x.attrs['aria-label'] && x.attrs['aria-label'].startsWith('Remove ')).length === 1;
+    sandbox.__exported = null; await t.exportSelected();
+    ok('paging: back on page 1 its tick is shown; Export sends the ticks of both pages', backOne && sandbox.__exported && sandbox.__exported.groups.length === 2, '');
+    btnIn(pagers()[0], 'Next ›').click();
+    content.querySelectorAll('button').find(x => x.textContent === 'Untick all').click();
+    const afterUntick = tickedNow();
+    content.querySelectorAll('button').find(x => x.textContent === 'Tick all').click();
+    const suggested = big.Duplicates.reduce((a, g) => a + g.Members.filter(m => m.Delete && !m.Locked).length, 0);
+    ok('paging: Untick all and Tick suggested act on every page and keep the page shown', afterUntick === 0 && tickedNow() === suggested && /51–100 of 100 rows/.test(pagerText()), `after untick ${afterUntick}; ticked ${tickedNow()} of ${suggested} suggested`);
+    // Filters and sorting apply to every row first, then the page is cut; a filter goes back to page 1.
+    const tierBox = () => content.querySelectorAll('select').find(x => x.attrs['aria-label'] === 'Filter by tier');
+    tierBox().value = 'A'; tierBox().dispatch('change');
+    const wantA = mainTops.filter(g => g.Members.some(m => !m.Locked && !['container', 'pairA', 'pairB'].includes(m.Role) && (m.Tier || 'A') === 'A') || kidsOfBig(g.Id).some(c => c.Members.some(m => !m.Locked && !['container', 'pairA', 'pairB'].includes(m.Role) && (m.Tier || 'A') === 'A'))).length;
+    ok('paging: a filter change goes back to page 1, counted over all rows', t.ev('listPages.get("dups")') === 0 && (wantA > 25 ? new RegExp('1–' + Math.min(50, wantA) + ' of ' + wantA + ' rows').test(pagerText()) : !pagers().length) && mainTitles().length === Math.min(50, wantA), `${mainTitles().length} rows of ${wantA}; ${pagerText().slice(0, 60)}`);
+    tierBox().value = 'All'; tierBox().dispatch('change');
+    btnIn(pagers()[0], 'Next ›').click();
+    content.querySelectorAll('th').find(x => x.textContent.startsWith('Size')).click();
+    const onIds = pageIds(), on = mainTops.filter(g => onIds.includes(g.Id)), off = mainTops.filter(g => !onIds.includes(g.Id));
+    ok('paging: sorting orders all rows, then page 1 holds the 50 biggest', t.ev('listPages.get("dups")') === 0 && on.length === 50 && Math.min(...on.map(g => g.Size)) >= Math.max(...off.map(g => g.Size)), `smallest on page 1: ${Math.min(...on.map(g => g.Size))}, biggest after: ${Math.max(...off.map(g => g.Size))}`);
+    btnIn(pagers()[0], 'Next ›').click();
+    btnIn(pagers()[0], '25').click();
+    const at25 = pagerText();
+    btnIn(pagers()[0], '50').click();
+    ok('paging: rows per page keeps the first row shown (51–75 at 25, back to 51–100 at 50)', /51–75 of 100 rows/.test(at25) && /51–100 of 100 rows/.test(pagerText()), at25.slice(0, 60));
+    // Matches between games: its own pages, with the rows-per-page choice above.
+    btnIn(pagers()[0], '25').click();
+    const sec = () => content.querySelectorAll('details').find(x => x.attrs.id === 'betweenList');
+    sec().open = true; sec().dispatch('toggle');
+    const secTitles = () => sec().querySelectorAll('tr').filter(r => r.className.includes('group-row') && !r.className.includes('child-row')).length;
+    const secPager = () => sec().querySelectorAll('.pager')[0];
+    const first25 = secTitles();
+    btnIn(secPager(), 'Next ›').click();
+    ok('paging: matches between games come in pages too (25 + 5 rows)', first25 === 25 && secTitles() === 5 && /26–30 of 30 rows/.test(secPager().textContent) && sec().querySelectorAll('.pager').length === 2, `${first25} then ${secTitles()}`);
+    btnIn(pagers()[0], '50').click();
+    // Empty folders: 200 at a time; a page change redraws only the list.
+    const empty = () => content.querySelectorAll('details').find(x => /Empty folders \(450\)/.test(x.textContent));
+    const emptyList = () => empty().querySelectorAll('.modal-list')[0];
+    const firstEmpty = emptyList().children.length, tableBefore = content.querySelectorAll('.table-wrap')[0];
+    btnIn(empty().querySelectorAll('.pager')[0], 'Next ›').click();
+    ok('paging: empty folders 200 at a time; Next redraws only that list', firstEmpty === 200 && emptyList().children.length === 200 && /201–400 of 450 empty folders/.test(empty().querySelectorAll('.pager')[0].textContent) && emptyList().children[0].textContent === 'Y:\\empty\\e200' && content.querySelectorAll('.table-wrap')[0] === tableBefore, `${firstEmpty} entries first`);
+    // Names starting with a dot and a category view: pages of rows with the same controls.
+    t.ev('view = "dots"; renderNav(); renderView()');
+    const bodyRows = () => content.querySelectorAll('tbody')[0].children.length;
+    const dots1 = bodyRows(); btnIn(pagers()[1], '3').click();
+    ok('paging: names starting with a dot, 50 rows a page (third page 20)', dots1 === 50 && bodyRows() === 20 && /101–120 of 120 names/.test(pagerText()), `${dots1} then ${bodyRows()}`);
+    t.ev('view = "cat:Other"; renderNav(); renderView()');
+    const otherCount = big.Items.filter(i => i.Category === 'Other').length;
+    ok('paging: a category view shows 50 items a page', bodyRows() === 50 && new RegExp('1–50 of ' + otherCount + ' items').test(pagerText()), `${bodyRows()} rows of ${otherCount}`);
+    t.ev('view = "dups"; renderNav(); renderView()');
+    ok('paging: each list keeps its own page when coming back', /51–100 of 100 rows/.test(pagerText()) && t.ev('listPages.get("dots")') === 2, pagerText().slice(0, 40));
+    // A new scan starts every list on page 1 again.
+    big.ScanId = 'paging-check-2'; t.ev('render()');
+    ok('paging: a new scan starts every list again from page 1', t.ev('[...listPages.values()].every(p => p === 0)'), '');
+    }
+    {
+    // ---------- Step 11: folders not to move ----------
+    const settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
+    const s11 = t.getState();
+    Object.assign(s11, { KeepInPlace: [], KeepInPlaceError: null, KeepInPlacePath: 'C:\\org\\Data\\keep-in-place.json', DuplicatesOnly: false, Desktop: 'C:\\' });
+    const boxOf = (host, i) => host.children[i].children[0];
+    // Keep mode: C:\ can be ticked even where scan mode cannot, and becomes a "💽 C:\" chip; scan folders are not touched.
+    sandbox.__cCanScan = false;
+    t.ev('scanPaths = ["D:\\\\Games"]');
+    t.ev('openBrowser({ kind: "keep" }, "C:\\\\")'); await settle();
+    ok('keep mode: the browser says what it is for, multi-select', byId.browserTitle.textContent === 'Choose folders not to move' && !byId.addSelected.hidden && !byId.selPanel.hidden, byId.browserTitle.textContent);
+    const cKeep = boxOf(byId.driveList, 0);
+    ok('keep mode: the C:\\ box can be ticked even when scan mode cannot (CanScan false)', cKeep.attrs.type === 'checkbox' && cKeep.disabled === false, 'disabled=' + cKeep.disabled);
+    const usersBox = boxOf(byId.folderList, 0);
+    usersBox.checked = true; usersBox.dispatch('change');
+    ok('keep mode: a folder under C:\\ can be ticked', usersBox.disabled === false && t.ev('browserSel.has("c:\\\\users")'), '');
+    usersBox.checked = false; usersBox.dispatch('change');
+    cKeep.checked = true; cKeep.dispatch('change');
+    await t.ev('addSelected()'); await settle();
+    const lastValidate = (sandbox.__validated || []).slice(-1)[0] || {};
+    ok('keep mode: OK checks the ticked drive as a folder not to move and saves the list', lastValidate.purpose === 'keep' && JSON.stringify(sandbox.__keepPosted) === JSON.stringify(['C:\\']) && byId.folderModal.hidden === true, JSON.stringify(lastValidate) + ' ' + JSON.stringify(sandbox.__keepPosted));
+    t.ev('renderSetup()');
+    const chips = byId.keepSetup.querySelectorAll('.chip').map(c => c.children[0].textContent);
+    ok('setup: the block under the scan list shows a "💽 C:\\" chip, a ✕ Clear button and the Choose button', chips.join('|') === '💽 C:\\' && /Folders not to move · still searched for duplicates/.test(byId.keepSetup.textContent) && byId.keepSetup.querySelectorAll('button').some(b => b.textContent === '✕ Clear' && !b.disabled) && byId.keepSetup.querySelectorAll('button').some(b => b.textContent === '📁 Choose folders not to move…'), chips.join('|'));
+    ok('keep mode: picking C:\\ never adds it to the folders to scan', t.ev('JSON.stringify(scanPaths)') === JSON.stringify(['D:\\Games']), t.ev('JSON.stringify(scanPaths)'));
+    // Scan mode stays as it was: C:\ only when CanScan.
+    t.ev('openBrowser({ kind: "scan" }, "C:\\\\")'); await settle();
+    const cScan = boxOf(byId.driveList, 0), dScan = boxOf(byId.driveList, 1);
+    ok('scan mode: the C:\\ box is disabled when CanScan is false; other drives can be ticked; the list is the scan list', cScan.disabled === true && dScan.disabled === false && byId.browserTitle.textContent === 'Choose folders or drives to scan' && t.ev('browserSel.has("d:\\\\games") && !browserSel.has("c:\\\\")'), 'C disabled=' + cScan.disabled);
+    sandbox.__cCanScan = true; t.ev('loadBrowser("C:\\\\")'); await settle();
+    ok('scan mode: the C:\\ box can be ticked when CanScan is true', boxOf(byId.driveList, 0).disabled === false, '');
+    byId.folderModal.hidden = true;
+    // The × of a chip takes that folder out of the list.
+    t.ev('renderSetup()');
+    const x = byId.keepSetup.querySelectorAll('button').find(b => b.attrs['aria-label'] === 'Take out C:\\');
+    await Promise.all((x.listeners.click || []).map(f => f({ target: x }))); await settle();
+    ok('setup: × takes a folder off the list', JSON.stringify(sandbox.__keepPosted) === '[]', JSON.stringify(sandbox.__keepPosted));
+    // A broken list file: a red box with its line and position, and Start scan is off.
+    Object.assign(t.getState(), { KeepInPlace: ['C:\\'], KeepInPlaceError: 'The list of folders not to move (C:\\org\\Data\\keep-in-place.json) is not valid JSON at line 2, position 21: a stray comma before \']\'' });
+    t.ev('renderKeepBox(); scanPaths = ["D:\\\\Games"]; renderSetup()');
+    ok('a broken list file: red box with line and position, no scan starts from the page', !byId.keepBox.hidden && /<div id="keepBox" class="notice error" hidden><\/div>/.test(pageText) && /line 2, position 21/.test(byId.keepBox.textContent) && byId.startScan.disabled === true, byId.keepBox.textContent.slice(0, 90));
+    Object.assign(t.getState(), { KeepInPlaceError: null }); t.ev('renderKeepBox()');
+    ok('the red box goes when the file is fixed', byId.keepBox.hidden === true, '');
+    // "Only look for duplicates in this scan": sent with the scan, then not remembered.
+    byId.dupOnly.checked = true; byId.dupOnly.dispatch('change');
+    await t.ev('startScan(["D:\\\\Games"])'); await settle();
+    ok('the duplicates-only box goes with the scan and is not remembered', sandbox.__scanPayload && sandbox.__scanPayload.duplicatesOnly === true && t.ev('dupOnly') === false, JSON.stringify(sandbox.__scanPayload));
+    // The category view, Not touched and the nav count.
+    const s2 = t.getState();
+    s2.KeepInPlace = ['C:\\Photos'];
+    s2.Items = s2.Items.concat([{ Id: 'k1', Name: 'Photos', Path: 'C:\\Photos', Location: 'C:\\', IsDirectory: true, Size: 10, FileCount: 2, Modified: '2026-12-01', Category: 'Pictures', AutoCategory: 'Pictures', Overridden: false, Score: 80, Sure: true, Reasons: [], Choices: [], UserSkipped: false, Status: 'stay', Reason: 'You chose not to move C:\\Photos', Target: null },
+      { Id: 'k2', Name: 'Outer', Path: 'C:\\Outer', Location: 'C:\\', IsDirectory: true, Size: 10, FileCount: 2, Modified: '2026-12-01', Category: 'Pictures', AutoCategory: 'Pictures', Overridden: false, Score: 80, Sure: true, Reasons: [], Choices: [], UserSkipped: false, Status: 'stay', Reason: 'Holds C:\\Outer\\Inner, which you chose not to move', Target: null }]);
+    t.ev('view = "cat:Pictures"; listPages.clear(); renderNav(); renderView()');
+    const catRows = byId.content.querySelectorAll('tr').filter(r => r.children.length === 7 && r.children[0].tagName === 'TD');
+    const photosRow = catRows.find(r => r.textContent.includes('📁 Photos')), outerRow = catRows.find(r => r.textContent.includes('📁 Outer'));
+    ok('category view: "📌 Stays: you chose not to move it", box off, with the reason', !!photosRow && photosRow.children[6].textContent.startsWith('📌 Stays: you chose not to move it') && photosRow.children[0].children[0].disabled === true && photosRow.children[0].children[0].checked === false && /Holds C:\\Outer\\Inner, which you chose not to move/.test(outerRow.children[6].textContent), photosRow && photosRow.children[6].textContent);
+    const navNot = byId.nav.querySelectorAll('button').find(b => b.textContent.includes('Not touched'));
+    const wantNot = s2.Skipped.length + s2.Items.filter(i => i.Status === 'blocked' || i.Status === 'stay').length;
+    ok('nav: Not touched counts the items that stay', navNot && navNot.textContent.includes(String(wantNot)), navNot && navNot.textContent);
+    t.ev('view = "skipped"; listPages.clear(); renderView()');
+    ok('Not touched lists them with 📌 and the reason', /📌 You chose not to move C:\\Photos/.test(byId.content.textContent) && /📌 Holds C:\\Outer\\Inner/.test(byId.content.textContent), '');
+    // Duplicates: the badge on a copy in a folder kept in place that is not the keeper, and the line under the intro.
+    const dg = s2.Duplicates.find(g => !g.Between && g.Kind === 'files' && g.Members.length >= 2);
+    const km = dg.Members.find(m => !m.Keep && !m.Locked) || dg.Members[1];
+    km.KeptIn = 'C:\\Photos'; km.Tier = 'R'; km.Delete = false;
+    t.ev('dupFilter = "All"; dupRelation = "All"; dupDrive = "All"; dupTier = "All"; dupUnit = "All"; view = "dups"; listPages.clear(); dupSort.key = null; renderView()');
+    const badgeRow = byId.content.querySelectorAll('tr').find(r => r.textContent.includes('📌 in a folder you keep in place'));
+    ok('duplicates: a copy in a kept folder has the 📌 badge and tier Review', !!badgeRow && badgeRow.children[1].textContent === 'Review', badgeRow ? badgeRow.children[1].textContent : 'no badge');
+    const noteD = byId.content.querySelectorAll('p').find(p => p.attrs.id === 'jobsNoteDups');
+    ok('duplicates: one line under the intro says the jobs are separate and which folders are kept', !!noteD && /separate jobs/.test(noteD.textContent) && /Kept in place: C:\\Photos\./.test(noteD.textContent) && noteD.parent.className === 'view-head', noteD && noteD.textContent);
+    // Tick all / Untick all act on the rows the filters show (design change of the tick step).
+    {
+      const saveDups = s2.Duplicates;
+      const base = JSON.parse(JSON.stringify(dg));
+      const mk = (id, cat, tier, tie, rel, drive, extra) => {
+        const g = JSON.parse(JSON.stringify(base)); g.Id = id; g.ParentId = ''; g.Between = false; g.Category = cat; g.Tie = tie; g.Relation = rel; g.Badges = []; g.Kind = 'files'; g.Size = 1000;
+        g.Members = [0, 1].map(i => Object.assign({}, g.Members[i], { Path: drive + '\\' + id + '\\f' + i + '.dat', Name: 'f' + i + '.dat', Size: 1000, Keep: i === 0, Delete: i === 1, Locked: false, Tier: tier, Role: 'file', Note: '', KeptIn: '', Unit: '', LockReason: '' }));
+        if (extra) extra(g); return g;
+      };
+      const gs = [
+        mk('tA1', 'Pictures', 'A', false, 'IDENTICAL', 'D:'), mk('tA2', 'Music', 'A', false, 'IDENTICAL', 'D:'), mk('tA3', 'Music', 'A', false, 'IDENTICAL', 'E:'),
+        mk('tB1', 'Pictures', 'B', true, 'IDENTICAL', 'D:'), mk('tR1', 'Books', 'R', false, 'SAME_CONTENT', 'D:'),
+        mk('tG1', 'Other', 'A', false, 'IDENTICAL', 'D:', g => { g.Members[1].Unit = 'Game'; }),
+        mk('tL1', 'Pictures', 'A', false, 'IDENTICAL', 'D:', g => { g.Members[1].Locked = true; g.Members[1].LockReason = 'a protected place'; }),
+        mk('tX1', 'Pictures', 'A', false, 'IDENTICAL', 'D:', g => { g.Members[0].Delete = true; }),
+      ];
+      const pair = mk('tP', 'Pictures', 'A', false, 'SAME_FILES', 'D:', g => { g.Kind = 'pair'; g.Members.forEach((m, i) => { m.Role = i ? 'pairB' : 'pairA'; m.Delete = false; m.Keep = false; m.Tier = ''; }); });
+      const kid = mk('tP1', 'Pictures', 'A', false, 'IDENTICAL', 'D:', g => { g.ParentId = 'tP'; });
+      const kid2 = mk('tP2', 'Pictures', 'B', true, 'IDENTICAL', 'D:', g => { g.ParentId = 'tP'; });
+      const ov = mk('tO1', 'Pictures', 'R', false, 'OVERLAP', 'D:', g => { g.Members[1].Delete = false; });
+      s2.Duplicates = [...gs, ov, pair, kid, kid2];
+      const ev = x => t.ev(x);
+      const ticked = id => ev(`(() => { const g = state.Duplicates.find(x => x.Id === '${id}'); return g.Members.filter(m => dupChecks.get(key(g, m))).map(m => m.Name).join('+'); })()`);
+      const allTicked = () => ev(`state.Duplicates.filter(g => g.Members.some(m => dupChecks.get(key(g, m)))).map(g => g.Id).sort().join(',')`);
+      const press = name => { t.renderDups(); content.querySelectorAll('button').filter(x => x.textContent === name).slice(-1)[0].click(); };
+      const reset = () => { ev('dupFilter = "All"; dupRelation = "All"; dupDrive = "All"; dupTier = "All"; dupUnit = "All"; dupChecks.clear(); view = "dups"; listPages.clear(); dupSort.key = null; renderView()'); };
+      const total = () => ev('selectedDups().reduce((a, s) => a + s.members.length, 0)');
+      const note = () => ev('(() => { const n = $("dupHiddenNote"); return n ? (n.hidden ? "" : n.textContent) : "no note"; })()');
+      reset();
+      // The buttons sit under the last filter, before the table, with a label.
+      const kids = content.children.map(c => c.textContent || '');
+      const iLabel = content.children.findIndex(c => c.querySelectorAll && c.querySelectorAll('button').some(b => b.textContent === 'Tick all')), iGames = kids.findIndex(x => /Games and programs/.test(x)), iTable = content.children.findIndex(c => c.querySelectorAll && c.querySelectorAll('table').length);
+      ok('tick buttons: under the Tier / Games row and before the table, with no field label', iLabel > iGames && iGames >= 0 && iLabel < iTable && !/Selection|rows the filters show/.test(content.children[iLabel].textContent.replace(/\d[\d,]* selected.*$/, '')), `${iGames} ${iLabel} ${iTable}`);
+      ok('tick buttons: no "Tick suggested" any more', !content.querySelectorAll('button').some(b => b.textContent === 'Tick suggested'), '');
+      // One flow under the filters: Tick all, Untick all, the total, Export, the red button; the filter rows keep only filters.
+      const rowOf = txt => content.children.find(c => c.querySelectorAll && c.querySelectorAll('button').some(b => b.textContent.startsWith(txt)));
+      const selRow = rowOf('Tick all');
+      const btnTexts = selRow ? selRow.querySelectorAll('button').map(b => b.textContent) : [];
+      ok('layout: the Selection row holds Tick all, Untick all, the total, Export and the red button, in that order', !!selRow && btnTexts[0] === 'Tick all' && btnTexts[1] === 'Untick all' && /Export selected/.test(btnTexts[2]) && /Recycle Bin/.test(btnTexts[3]) && !!selRow.querySelectorAll('span').find(x => x.attrs.id === 'dupSummary'), btnTexts.join(' | '));
+      const bubblesEl = content.children.find(c => c.className === 'filter-bubbles');
+      const bubbleList = bubblesEl ? bubblesEl.children : [];
+      const labelsOf = b => b.querySelectorAll('span').filter(x => x.className === 'eyebrow').map(x => x.textContent.split(' · ')[0]).join('+');
+      ok('bubbles: the three filter groups sit side by side in one wrapping container, each its own bubble with its labels inside', !!bubblesEl && bubbleList.length === 3 && bubbleList.every(b => /\bbubble\b/.test(b.className)) && labelsOf(bubbleList[0]) === 'Category' && labelsOf(bubbleList[1]) === 'Match+Drive' && labelsOf(bubbleList[2]) === 'Tier+Games and programs', bubbleList.map(labelsOf).join(' | '));
+      ok('bubbles: the bubbles hold only filters (no total, no Export, no red button, no Tick buttons)', bubbleList.every(b => !b.querySelectorAll('button').length && !b.querySelectorAll('span').some(x => x.attrs.id === 'dupSummary')), '');
+      const pageSrc = fs.readFileSync(process.env.PAGE_FILE, 'utf8');
+      ok('bubbles: styled as light bordered cards in the page colors, wrapping on a narrow window', /\.filter-bubbles\{display:flex;flex-wrap:wrap;gap:10px/.test(pageSrc) && /\.filter-bubbles>\.bubble\{background:var\(--panel\);border:1px solid var\(--line\);border-radius:10px/.test(pageSrc), '');
+      ok('bubbles: the tier help and the Tick row stay under the bubbles, before the table', content.children.indexOf(bubblesEl) < content.children.findIndex(c => c.attrs && c.attrs.id === 'tierHelp') && content.children.findIndex(c => c.attrs && c.attrs.id === 'tierHelp') < content.children.indexOf(selRow) && content.children.indexOf(selRow) < content.children.findIndex(c => c.querySelectorAll && c.querySelectorAll('table').length), '');
+      ok('clear buttons: both the scan list and the keep list say just "✕ Clear"', /id="clearScan"[^>]*>✕ Clear<\/button>/.test(pageSrc) && /text: '✕ Clear', disabled: !list\.length/.test(pageSrc) && !/✕ Clear list/.test(pageSrc), '');
+      ok('layout: the per-tier sums and the hidden line come right under the Selection row, before the table', content.children.indexOf(selRow) < content.children.findIndex(c => c.attrs && c.attrs.id === 'tierSummary') && content.children.findIndex(c => c.attrs && c.attrs.id === 'dupHiddenNote') < content.children.findIndex(c => c.querySelectorAll && c.querySelectorAll('table').length), '');
+      // 1. Everything on All: Untick all, then Tier Sure, then Tick all: only the Sure copies.
+      press('Tick all'); const everything = allTicked();
+      press('Untick all'); const afterUntick1 = total();
+      ev('dupTier = "A"'); press('Tick all');
+      ok('tick all: Tier "Sure" ticks only the Sure copies (not Tie, not Review; not the keeper, a locked or the last copy)', allTicked() === 'tA1,tA2,tA3,tG1,tP1,tX1' && ticked('tX1').split('+').length === 1 && ticked('tL1') === '' && afterUntick1 === 0, allTicked() + ' / ' + ticked('tX1'));
+      ok('tick all: the selected total is the Sure copies only', total() === 6 && /6 selected/.test(ev('$("dupSummary").textContent')), ev('$("dupSummary").textContent'));
+      ok('tick all: with no filter, everything suggested is ticked, still leaving a copy in every group', everything.split(',').includes('tB1') && everything.split(',').includes('tR1') && ticked('tX1').split('+').length === 1 && ticked('tL1') === '', everything);
+      // 2. Category Music: only Music is added.
+      reset(); ev('dupTier = "A"'); press('Tick all'); const sure = allTicked();
+      ev('dupTier = "All"; dupFilter = "Music"'); press('Untick all'); const afterMusicUntick = allTicked();
+      press('Tick all');
+      ok('tick all: category Music unticks and ticks only Music rows; the others stay as they were', afterMusicUntick === sure.split(',').filter(x => x !== 'tA2' && x !== 'tA3').join(',') && allTicked() === sure, `${afterMusicUntick} | ${allTicked()}`);
+      reset(); ev('dupFilter = "Music"'); press('Tick all');
+      ok('tick all: category Music alone ticks the two Music rows', allTicked() === 'tA2,tA3', allTicked());
+      // 3. Match, drive, games.
+      reset(); ev('dupRelation = "TIE"'); press('Tick all'); const tie = allTicked();
+      reset(); ev('dupDrive = "E:"'); press('Tick all'); const drive = allTicked();
+      reset(); ev('dupUnit = "with"'); press('Tick all'); const unit = allTicked();
+      ok('tick all: the Match, Drive and Games filters each limit it to their rows', tie === 'tB1,tP2' && drive === 'tA3' && unit === 'tG1', `${tie} | ${drive} | ${unit}`);
+      // 4. Rows under a pair follow the table: the Tier B filter shows only the Tie row under the pair.
+      reset(); ev('dupTier = "B"'); press('Tick all');
+      ok('tick all: rows under a pair follow the table (Tier Tie ticks the Tie row under the pair, not the Sure one)', allTicked() === 'tB1,tP2' && ticked('tP1') === '', allTicked());
+      // 5. Tier Tie, then Untick all: the Sure ticks stay.
+      reset(); ev('dupTier = "A"'); press('Tick all'); const sureSet = allTicked();
+      ev('dupTier = "B"'); press('Tick all');
+      ok('hidden ticks: the Sure copies stay ticked when Tier Tie ticks its own, and the line says how many are hidden', allTicked().split(',').length === sureSet.split(',').length + 2 && total() === 2 && /^6 more ticked copies are in rows the filters hide\. They are not counted and won't be removed while hidden\.$/.test(note()), `${total()} ${note()}`);
+      press('Untick all');
+      ok('untick all: with Tier Tie it unticks only the Tie rows; the Sure ticks stay, remembered but not counted', allTicked() === sureSet && total() === 0 && /^6 more ticked copies/.test(note()) && /Nothing selected/.test(ev('$("dupSummary").textContent')) && ev('$("recycleBtn").disabled') === true, `${allTicked()} | ${total()} | ${note()}`);
+      press('Tick all'); sandbox.__exported = null; await t.exportSelected();
+      ok('export: only the ticked copies of the rows the filters show (2 of the 8 ticked rows)', sandbox.__exported && sandbox.__exported.groups.length === 2 && sandbox.__exported.groups.map(g => g.id).sort().join(',') === 'tB1,tP2', sandbox.__exported ? sandbox.__exported.groups.map(g => g.id).join(',') : 'none');
+      // What the user saw: Match OVERLAP + Tier Sure, with no ticked row shown.
+      reset(); press('Tick all'); const fullTotal = total(); const fullText = ev('$("dupSummary").textContent'); const fullTiers = ev('$("tierSummary").textContent');
+      ev('dupTier = "A"; renderView()'); const sureOnly = total();
+      ok('totals follow the filters without pressing anything: Tier Sure counts the Sure copies only', sureOnly === 6 && fullTotal > sureOnly && /^6 selected/.test(ev('$("dupSummary").textContent')) && /more ticked copies are in rows the filters hide/.test(note()) && /A \(sure\)/.test(ev('$("tierSummary").textContent')) && /B \(tie\) 0 B/.test(ev('$("tierSummary").textContent')), `${fullTotal} -> ${sureOnly}: ${ev('$("dupSummary").textContent')}`);
+      ev('dupRelation = "OVERLAP"; dupTier = "A"; renderView()');
+      ok('Match OVERLAP + Tier Sure with no ticked row shown: Nothing selected, red button disabled, the hidden line has the full count', ev('$("dupSummary").textContent') === 'Nothing selected' && ev('$("recycleBtn").disabled') === true && ev('$("tierSummary").textContent') === '' && new RegExp('^' + fullTotal + ' more ticked copies are in rows the filters hide').test(note()), ev('$("dupSummary").textContent') + ' | ' + note());
+      ev('dupRelation = "All"; dupTier = "All"; renderView()');
+      ok('back to All: the full total again, no hidden line', total() === fullTotal && ev('$("dupSummary").textContent') === fullText && ev('$("tierSummary").textContent') === fullTiers && note() === '', ev('$("dupSummary").textContent'));
+      ev('dupTier = "B"; renderView()'); ev('confirmRecycle()');
+      const modalB = byId.modalBox.textContent; const listed = (modalB.match(/f\d\.dat/g) || []).length;
+      ok('the confirm list holds only the ticked copies of the shown rows (Tier Tie: 2), and its title says 2', listed === 2 && /move 2 items to the Recycle Bin/.test(modalB), `${listed} ${modalB.slice(0, 60)}`);
+      sandbox.__exported = null; await t.exportSelected();
+      ok('the CSV request holds only the shown ticked copies (Tier Tie: 2 rows)', sandbox.__exported && sandbox.__exported.groups.length === 2, sandbox.__exported ? String(sandbox.__exported.groups.length) : 'none');
+      ev('dupTier = "All"; renderView()');
+      ev('dupTier = "All"'); press('Untick all');
+      ok('untick all: with every filter on All it unticks everything, and the hidden line goes', total() === 0 && allTicked() === '' && note() === '', note());
+      // 6. A ticked keeper: Tick all never ticks the last copy.
+      reset(); ev('(() => { const g = state.Duplicates.find(x => x.Id === "tA1"); dupChecks.set(key(g, g.Members[0]), true); })()'); press('Tick all');
+      ok('tick all: when the keeper was ticked by hand, the other copy stays unticked', ticked('tA1') === 'f0.dat', ticked('tA1'));
+      // Same book (step 22b): the sentence under the row, in the tip, and in the final summary of the removal.
+      reset(); const sb = s2.Duplicates.find(x => x.Id === 'tA1'); sb.Relation = 'SAME_BOOK'; sb.Badges = ['SAME BOOK', 'ZIPPED']; sb.Members[0].Path = 'D:\\tA1\\Book.zip'; sb.Members[0].Name = 'Book.zip'; sb.Members[1].Path = 'D:\\tA1\\Book.fb2'; sb.Members[1].Name = 'Book.fb2';
+      ev('dupRelation = "SAME BOOK"'); t.renderDups(); press('Tick all');
+      const sbRow = content.querySelectorAll('tr').filter(r => r.className.includes('group-row') && r.textContent.includes('SAME BOOK')).slice(-1)[0];
+      ok('same book: the row says that removing the unzipped copy leaves the book only as a zip', !!sbRow && sbRow.textContent.includes('Removing the unzipped copy leaves the book only as a zip.'), '');
+      ok('same book: the plain copy is ticked as Sure, the zip stays', ticked('tA1') === 'Book.fb2', ticked('tA1'));
+      ev('confirmRecycle()');
+      const modalText = byId.modalBox ? byId.modalBox.textContent : 'no modalBox';
+      ok('same book: the final summary says the book stays only as a zip', /Book\.fb2[^\n]*\(the book stays only as a zip\)/.test(modalText), modalText.slice(-200));
+      // Two zips and no unzipped copy: nothing is left only as a zip by a removal, so no sentence.
+      sb.Members[1].Path = 'D:\\\\tA1\\\\Book2.zip'; sb.Members[1].Name = 'Book2.zip';
+      ev('dupRelation = "SAME BOOK"; listPages.clear(); renderView()');
+      const twoZip = content.querySelectorAll('tr').filter(r => r.className.includes('group-row') && r.textContent.includes('SAME BOOK'));
+      const lastZip = twoZip[twoZip.length - 1];
+      const tipOf = lastZip.querySelectorAll('span').filter(x => x.textContent === 'SAME BOOK').map(x => x.attrs.title || '')[0] || '';
+      ok('same book: a group of two zips has no sentence under it and none in the tip', !!lastZip && !lastZip.textContent.includes('leaves the book only as a zip') && !tipOf.includes('leaves the book only as a zip') && tipOf.includes('checked byte for byte'), tipOf.slice(0, 80));
+      ev('dupTier = "All"'); reset(); press('Tick all'); ev('confirmRecycle()');
+      ok('same book: two zips in the final summary: no note', !/the book stays only as a zip/.test(byId.modalBox.textContent), '');
+      s2.Duplicates = saveDups; reset();
+    }
+    // Duplicates table columns, read from the page's own source: vertical lines, and each header over its values.
+    {
+      const src = pageFileText;
+      ok('columns: thin vertical borders in the page line colour on the shared table style', /th\+th,td\+td\{border-left:1px solid var\(--line\)\}/.test(src), '');
+      ok('columns: Tier header and cells are both centred', /td\.tier-cell,th\.tier-cell\{text-align:center\}/.test(src), '');
+      ok('columns: Size header and cells are both right-aligned (th.num and td.num share .num)', /\.num\{text-align:right/.test(src) && /sortHeader\('Size', 'size', dupSort, refilter, 'num'\)/.test(src) && /h\('td', \{ class: 'num', text: bytes\(m\.Size\)/.test(src), '');
+      ok('columns: Name header is indented to the file icon, like the names', /th\.name-head\{padding-left:31px\}/.test(src) && /sortHeader\('Name', 'name', dupSort, refilter, 'name-head'\)/.test(src), '');
+      // That group rows stay one cell over all the columns is checked above ("group title rows span all 7 columns").
+    }
+    // Review & move: the line under the intro, and the block under everything else.
+    s2.Roots = [{ Path: 'C:\\', Role: 'container', AutoRole: 'container', Overridden: false, Reason: 'a whole drive', CanSwitch: false, Fixed: 'always sorted item by item', Items: 3, GroupBlocked: null, ProfileSet: null }];
+    s2.MoveNote = 'A move was cut off.'; s2.Finished = false; s2.Apply = null; s2.DuplicatesOnly = true;
+    t.ev('view = "organize"; renderView()');
+    const kids = byId.content.children;
+    const iKeep = kids.findIndex(c => c.attrs.id === 'keepOrganize'), iRoles = kids.findIndex(c => c.attrs.id === 'rootRoles'), iNote = kids.findIndex(c => c.attrs.id === 'moveNote');
+    ok('review & move: the block sits under the chosen folders, the cut-off move note stays last', iKeep > iRoles && iRoles >= 0 && iNote === kids.length - 1 && iKeep === iNote - 1 && /📁 Choose folders not to move…/.test(kids[iKeep].textContent) && /✕ Clear/.test(kids[iKeep].textContent), iRoles + ' < ' + iKeep + ' < ' + iNote);
+    const noteO = byId.content.querySelectorAll('p').find(p => p.attrs.id === 'jobsNoteOrganize');
+    ok('review & move: one line under the intro, with a scan for duplicates only said too', !!noteO && /separate jobs/.test(noteO.textContent) && /Kept in place: C:\\Photos\./.test(noteO.textContent) && /for duplicates only/.test(noteO.textContent), noteO && noteO.textContent);
+    ok('no per-item "Never move this folder" button anywhere', !/Never move this folder/.test(js), '');
+    // Fix round: a save carries the list the page loaded; a stale page is refused and nothing changes on it.
+    Object.assign(t.getState(), { KeepInPlace: ['C:\\Photos'], KeepInPlaceError: null });
+    sandbox.__keepPosted = undefined;
+    await t.ev('saveKeep(["C:\\\\Photos", "D:\\\\Games"], state.KeepInPlace)'); await settle();
+    ok('a save sends the list the page loaded with it ("base")', JSON.stringify(sandbox.__keepBase) === JSON.stringify(['C:\\Photos']) && JSON.stringify(sandbox.__keepPosted) === JSON.stringify(['C:\\Photos', 'D:\\Games']), JSON.stringify(sandbox.__keepBase));
+    Object.assign(t.getState(), { KeepInPlace: ['C:\\Photos'] });
+    sandbox.__keepStale = true; sandbox.__keepPosted = undefined; byId.notice.hidden = true;
+    t.ev('openBrowser({ kind: "keep" }, "C:\\\\")'); await settle();
+    const dKeep = boxOf(byId.driveList, 1); dKeep.checked = true; dKeep.dispatch('change');
+    await t.ev('addSelected()'); await settle();
+    ok('a page that loaded an older list is refused: the error shows, its list and the dialog stay', sandbox.__keepPosted === undefined && byId.notice.hidden === false && /The list changed since this page loaded\. Reload the page\./.test(byId.notice.textContent) && JSON.stringify(t.getState().KeepInPlace) === JSON.stringify(['C:\\Photos']) && byId.folderModal.hidden === false, byId.notice.textContent);
+    sandbox.__keepStale = false; byId.folderModal.hidden = true;
+    // The dialog keeps the list it opened with: changed elsewhere while it is open, OK is refused, nothing is dropped.
+    Object.assign(t.getState(), { KeepInPlace: ['C:\\Photos'], KeepInPlaceError: null, Apply: null });
+    sandbox.__keepPosted = undefined; byId.notice.hidden = true;
+    t.ev('openBrowser({ kind: "keep" }, "C:\\\\")'); await settle();
+    sandbox.__serverKeep = ['C:\\Photos', 'E:\\Other tab'];
+    t.setState(Object.assign({}, t.getState(), { KeepInPlace: ['C:\\Photos', 'E:\\Other tab'] }));
+    const dKeep2 = boxOf(byId.driveList, 1); dKeep2.checked = true; dKeep2.dispatch('change');
+    await t.ev('addSelected()'); await settle();
+    ok('the dialog sends the list it opened with: changed elsewhere meanwhile, OK is refused and the other change is kept', JSON.stringify(sandbox.__keepBase) === JSON.stringify(['C:\\Photos']) && sandbox.__keepPosted === undefined && /The list changed since this page loaded/.test(byId.notice.textContent) && byId.folderModal.hidden === false, JSON.stringify(sandbox.__keepBase));
+    sandbox.__serverKeep = undefined; byId.folderModal.hidden = true;
+    // While moving (running or paused) the list cannot change: every button off, one line, on setup and on Review & move.
+    const keepOff = host => { const bs = host.querySelectorAll('button'); return bs.length >= 3 && bs.every(b => b.disabled === true); };
+    const sM = t.getState(); sM.KeepInPlace = ['C:\\Photos']; sM.KeepInPlaceError = null;
+    for (const phase of ['moving', 'paused']) {
+      sM.Apply = { Phase: phase, Done: 0, Total: 2, Current: 'D:\\x', Moved: 0, Copied: 0, LeftAlone: 0, Pause: phase === 'paused' ? { ByUser: true, Name: 'x', Path: 'D:\\x' } : null, Copy: null, ReportPath: null, CsvPath: null };
+      t.ev('renderSetup()');
+      const setupOff = keepOff(byId.keepSetup) && /Finish or stop the move to change this list/.test(byId.keepSetup.textContent);
+      t.ev('view = "organize"; renderView()');
+      const kOrg = byId.content.querySelectorAll('div').find(d => d.attrs.id === 'keepOrganize');
+      ok('while ' + phase + ': the list cannot change (setup and Review & move: ×, ✕ Clear and Choose off, with the line)', setupOff && !!kOrg && keepOff(kOrg) && /Finish or stop the move to change this list/.test(kOrg.textContent), 'setup ' + setupOff + ', organize ' + !!kOrg);
+    }
+    sM.Apply = null; t.ev('renderSetup()');
+    ok('after the move the list can change again', !/Finish or stop the move/.test(byId.keepSetup.textContent) && byId.keepSetup.querySelectorAll('button').every(b => !b.disabled), '');
+    // "Continue unfinished scan" is off while the list file is broken.
+    const sU = t.getState(); const savedU = sU.Unfinished;
+    sU.Unfinished = { Started: '2026-12-20 10:00', Roots: ['D:\\Games'], SavedFiles: 10, SavedAt: '2026-12-20 10:05', StepOneDone: false, OlderVersion: false };
+    sU.KeepInPlaceError = 'The list of folders not to move is not valid JSON at line 1, position 2: x';
+    t.ev('renderSetup()');
+    const contBtn = () => byId.resumeBox.querySelectorAll('button').find(b => b.textContent === '▶ Continue unfinished scan');
+    const offWhenBroken = contBtn() && contBtn().disabled === true;
+    sU.KeepInPlaceError = null; t.ev('renderSetup()');
+    ok('"Continue unfinished scan" is off while the list file is broken, on again once fixed', offWhenBroken && contBtn().disabled === false, 'broken: ' + offWhenBroken);
+    sU.Unfinished = savedU;
+    // Live duplicates while step 4 runs: a copy in a kept folder is never ticked for you, and has the badge.
+    sandbox.__live = { Total: 1, ExtraBytes: 8192, RemovedCount: 0, RemovedBytes: 0, Groups: [{ Id: 'H1', Category: 'Pictures', Size: 4096, Members: [
+      { Path: 'C:\\Photos\\a.jpg', Name: 'a.jpg', Location: 'C:\\Photos', Size: 4096, Modified: '2026-01-01 10:00', Keep: true, LockReason: null, KeptIn: 'C:\\Photos', Note: null },
+      { Path: 'C:\\Photos\\b\\a.jpg', Name: 'a.jpg', Location: 'C:\\Photos\\b', Size: 4096, Modified: '2026-01-01 10:00', Keep: false, LockReason: null, KeptIn: 'C:\\Photos', Note: null },
+      { Path: 'D:\\Loose\\a.jpg', Name: 'a.jpg', Location: 'D:\\Loose', Size: 4096, Modified: '2026-02-01 10:00', Keep: false, LockReason: null, KeptIn: '', Note: null }] }] };
+    byId.liveCat = byId.liveCat || document.getElementById('liveCat'); Object.defineProperty(byId.liveCat, 'options', { get() { return this.children; }, configurable: true });
+    t.ev('live.checks.clear()');
+    await t.ev('loadLive(true)'); await settle();
+    const liveTicks = t.ev('JSON.stringify(live.groups[0].Members.map(m => live.checks.get(liveKey(live.groups[0], m))))');
+    const liveRows = byId.liveBody.querySelectorAll('tr').filter(r => !r.className.includes('group-row'));
+    const badges = liveRows.map(r => r.textContent.includes('📌 in a folder you keep in place'));
+    ok('live duplicates: a copy in a kept folder is never ticked for you; the other copy is', liveTicks === '[false,false,true]', liveTicks);
+    ok('live duplicates: copies in a kept folder have the 📌 badge, the other not', JSON.stringify(badges) === '[true,true,false]' && liveRows[1].children[0].children[0].checked === false && liveRows[2].children[0].children[0].checked === true, JSON.stringify(badges));
+    s2.MoveNote = null; s2.DuplicatesOnly = false;
+    }
+    const box = t.treeNode('Z:\\big');
+    await new Promise(r => setTimeout(r, 0)); await null; await null; await null;
+    setImmediate(() => {
+      const count = () => box.children.filter(c => c.className === 'tree-item').length;
+      const more = () => box.children.find(c => c.tagName === 'BUTTON');
+      const first = count(); more().dispatch('click', { target: more() });
+      const second = count(); more().dispatch('click', { target: more() });
+      const third = count();
+      ok('folder listing: every entry, 500 at a time', first === 500 && second === 1000 && third === 1234 && !more(), `${first} -> ${second} -> ${third}`);
+      testersBar().then(syncedRows).then(sleepAndQuit).catch(e => console.log('FAIL  exception: ' + e.stack));
+    });
+  } catch (e) { console.log('FAIL  exception: ' + e.stack); }
+}, 50);
+
+// ---------- The testers' bar (2.0-beta.5): on the first and the scanning screen only when there is something to send ----------
+async function testersBar() {
+  const st = t.getState(), bar = document.getElementById('testingBar'), nav = document.getElementById('nav');
+  const ids = ['setup', 'scanning', 'results', 'newScanBtn', 'testingBar'];
+  const keep = { worth: st.TestingWorth, zip: st.TestingZip, hidden: ids.map(id => document.getElementById(id).hidden) };
+  const what = 'Packs the logs of this and earlier runs, the settings and any scan results into one zip for you to send. Folder and file names become codes; nothing is sent by itself.';
+  const tip = 'For testers: packs the logs, the settings, the scan report and results, and facts about this computer into one zip to send us. The names of your folders and files are replaced by codes.';
+  const button = el => el.querySelectorAll('button').find(b => /Collect testing data/.test(b.textContent));
+  const lines = el => el.querySelectorAll('.testing-what').map(x => x.textContent);
+  st.TestingZip = null;
+  // A very first start: nothing to send, so neither screen has the bar: no button, no "For testers:".
+  st.TestingWorth = false; t.ev("showScreen('setup')");
+  ok('first screen, nothing to send yet: no testers bar at all', bar.hidden === true && bar.children.length === 0 && !/For testers/.test(bar.textContent), bar.textContent);
+  t.ev("showScreen('scanning')");
+  ok('scanning screen, nothing to send: no bar either', bar.hidden === true && bar.children.length === 0, '');
+  // Something to send: the bar with its words, the button as before, and one line under the buttons.
+  st.TestingWorth = true; t.ev("showScreen('setup')");
+  const b1 = button(bar);
+  ok('something to send: "For testers:", the button and the line under it', bar.hidden === false && /^For testers:/.test(bar.textContent) && !!b1 && !b1.disabled && JSON.stringify(lines(bar)) === JSON.stringify([what]), JSON.stringify(lines(bar)));
+  ok('the button keeps its tooltip', !!b1 && b1.attrs.title === tip, b1 ? b1.attrs.title : '');
+  const order = bar.children.map(c => c.className || c.tagName);
+  ok('the line comes right under the buttons, as a muted small note', order.indexOf('nav-note testing-what') === order.indexOf('testing-actions') + 1, order.join(' | '));
+  t.ev("showScreen('scanning')");
+  ok('scanning screen with something to send: the bar too', bar.hidden === false && !!button(bar), '');
+  // Results: no bar; the button stays in the list under Save scan, with the line, whatever there is to send.
+  st.TestingWorth = false; t.ev("showScreen('results'); renderNav()");
+  const navOrder = nav.children.map(c => c.className);
+  const testingRow = nav.children.findIndex(c => !!button(c));
+  ok('results: no bar; the button and the line in the list, as before plus the line', bar.hidden === true && !!button(nav) && JSON.stringify(lines(nav)) === JSON.stringify([what]) && navOrder.indexOf('nav-note testing-what') === testingRow + 1,
+    `bar hidden ${bar.hidden}, button ${!!button(nav)}, lines ${lines(nav).length}, row ${testingRow}, line at ${navOrder.indexOf('nav-note testing-what')}; ` + navOrder.slice(-3).join(' | '));
+  // After collecting: the line, then where the zip is.
+  st.TestingZip = { Path: 'C:\\org\\Reports\\Testing data\\Testing-data-20261226-120000.zip', Folder: 'C:\\org\\Reports\\Testing data', KeyPath: 'C:\\org\\Reports\\Testing data\\Testing-data-20261226-120000 - KEY, keep it, do not send.txt', Bytes: 2048 };
+  st.TestingWorth = true; t.ev("showScreen('setup')");
+  const notes = bar.children.filter(c => /nav-note/.test(c.className)).map(c => c.className);
+  ok('after collecting: the line, then where the zip is', JSON.stringify(notes) === JSON.stringify(['nav-note testing-what', 'nav-note testing-note']), JSON.stringify(notes));
+  st.TestingZip = null;
+  // Kept current: a ping that says there is something to send now (a warning was logged) shows the bar.
+  st.TestingWorth = false; t.ev("showScreen('setup')");
+  const ping = [...sandbox.__intervals.values()].find(x => x.ms === 10000);
+  sandbox.__pingWorth = true; await ping.f();
+  ok('a ping that says there is something to send shows the bar', bar.hidden === false && !!button(bar) && st.TestingWorth === true, '');
+  sandbox.__pingWorth = undefined; await ping.f();
+  ok('a ping without the flag changes nothing', bar.hidden === false && st.TestingWorth === true, '');
+  // An error of the page itself: the bar shows, after the error; the error goes with the testing data as before.
+  st.TestingWorth = false; t.ev("showScreen('setup')");
+  const hiddenBefore = bar.hidden;
+  const before = new Set(sandbox.__timeouts.keys());
+  for (const f of ((sandbox.__winListeners || {}).error || [])) f({ message: 'stand-in: x is undefined', lineno: 12 });
+  const later = [...sandbox.__timeouts.entries()].filter(([id, x]) => !before.has(id) && x.ms === 0);
+  ok('a page error does not show the bar inside the error, only after it', hiddenBefore === true && bar.hidden === true && later.length === 1, String(later.length));
+  for (const [id, x] of later) { sandbox.__timeouts.delete(id); x.f(); }
+  ok('then the bar shows', bar.hidden === false && !!button(bar), '');
+  ok('the page error still goes with the testing data', /stand-in: x is undefined \(line 12\)$/.test(t.ev('browserFacts().PageErrors[0]')), t.ev('browserFacts().PageErrors[0]'));
+  t.ev('pageErrors.length = 0');
+  st.TestingWorth = keep.worth; st.TestingZip = keep.zip;
+  ids.forEach((id, i) => { document.getElementById(id).hidden = keep.hidden[i]; });
+  if (keep.hidden[4]) bar.replaceChildren();
+}
+
+// ---------- Notices with a button, Prevent sleep, Quit and a closed console window (last: Quit ends the page) ----------
+async function sleepAndQuit() {
+  const settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
+  const pageText = fs.readFileSync(process.env.PAGE_FILE, 'utf8');
+  const notice = byId.notice, hideTimers = () => [...sandbox.__timeouts.values()].filter(x => x.ms === 7000);
+  // Notices: one with a button stays until the next notice or a click; one without goes after 7 s, as before.
+  t.ev("notify('Exported 2 rows to C:\\\\a\\\\long\\\\path.csv', 'info', { text: '📂 Open folder', onclick: () => {} })");
+  ok('a notice with a button does not hide by itself', !notice.hidden && hideTimers().length === 0 && notice.querySelectorAll('button').length === 1, String(hideTimers().length));
+  notice.click();
+  ok('clicking it (or its button) hides it', notice.hidden === true, '');
+  t.ev("notify('plain')");
+  const plainTimers = hideTimers();
+  ok('a notice without a button still hides after 7 s', !notice.hidden && plainTimers.length === 1 && !notice.querySelectorAll('button').length, String(plainTimers.length));
+  notice.click();
+  ok('clicking a notice without a button leaves it, as before', notice.hidden === false, '');
+  plainTimers[0].f();
+  ok('its timer hides it', notice.hidden === true, '');
+  // The switch: in the top bar before Quit, a switch for screen readers too.
+  ok('Prevent sleep sits in the top bar before Quit, as a switch', /<span id="sleepNote" hidden>keeping the PC awake<\/span><button id="sleepBtn" type="button" class="switch" role="switch" aria-checked="false" disabled><span class="knob" aria-hidden="true"><\/span>Prevent sleep<\/button><button id="quitBtn"/.test(pageText), '');
+  const sb = document.getElementById('sleepBtn'), note = document.getElementById('sleepNote');
+  const S = o => Object.assign({ On: false, Active: false, Work: '', Paused: false, OnContinue: false, Auto: true, Available: true }, o);
+  t.ev('renderSleep(' + JSON.stringify(S({})) + ')');
+  ok('nothing running: off, cannot be clicked, says it turns on by itself', sb.getAttribute('aria-checked') === 'false' && sb.disabled === true && note.hidden === true
+    && sb.title.startsWith('Stops the PC from going to sleep by itself while the organizer works. You can still put it to sleep from Start.\n') && /turns on by itself when a scan, a move or a removal starts/.test(sb.title), sb.title);
+  t.ev('renderSleep(' + JSON.stringify(S({ Auto: false })) + ')');
+  ok('with KeepAwakeWhileScanning false it says each run starts off', /starts off for each scan, move or removal \(KeepAwakeWhileScanning is false/.test(sb.title), sb.title);
+  t.ev('renderSleep(' + JSON.stringify(S({ On: true, Active: true, Work: 'scan' })) + ')');
+  ok('a scan running: on, can be clicked, "keeping the PC awake" shows', sb.getAttribute('aria-checked') === 'true' && sb.disabled === false && note.hidden === false && /On: the PC stays awake until this scan ends or pauses/.test(sb.title), sb.title);
+  sandbox.__sleepPosted = null; sb.click(); await settle();
+  ok('a click turns it off: the organizer is asked, and the switch and the note follow its answer', sandbox.__sleepPosted && sandbox.__sleepPosted.on === false && sb.getAttribute('aria-checked') === 'false' && note.hidden === true, JSON.stringify(sandbox.__sleepPosted));
+  t.ev('renderSleep(' + JSON.stringify(S({ Work: 'move', Paused: true, OnContinue: true })) + ')');
+  ok('a move paused: off, cannot be clicked, says it comes on again', sb.getAttribute('aria-checked') === 'false' && sb.disabled === true && /The move is paused, so the PC may go to sleep\. It comes on again when you continue\./.test(sb.title), sb.title);
+  t.ev('renderSleep(' + JSON.stringify(S({ Work: 'removal', Paused: false, Available: false })) + ')');
+  ok('not available on this PC: cannot be clicked, says why', sb.disabled === true && /Not available/.test(sb.title), sb.title);
+  // The status the page polls carries the switch.
+  sandbox.__applyStatus = { Phase: 'moving', Done: 0, Total: 3, PreventSleep: S({ On: true, Active: true, Work: 'move' }) };
+  await t.ev('pollApply()');
+  ok('the status of a move the page polls updates the switch', sb.getAttribute('aria-checked') === 'true' && note.hidden === false, '');
+  sandbox.__applyStatus = null;
+  // The dialog shown while duplicates are removed covers the top bar: it has its own switch.
+  // Read before its first await: the stand-in organizer answers the removal with nothing, so the dialog closes again.
+  const removing = t.ev('doRecycle([])');
+  const modalSwitch = byId.modalBox.querySelectorAll('button').find(b => b.attrs.id === 'sleepBtnModal');
+  await removing; await settle();
+  ok('the removing dialog has its own Prevent sleep switch', !!modalSwitch && modalSwitch.attrs.role === 'switch' && /Prevent sleep/.test(modalSwitch.textContent), byId.modalBox.textContent.slice(0, 120));
+  if (modalSwitch) { byId.sleepBtnModal = modalSwitch; t.ev('renderSleep(' + JSON.stringify(S({ On: true, Active: true, Work: 'removal' })) + ')'); }
+  ok('both switches show the same', modalSwitch && modalSwitch.getAttribute('aria-checked') === 'true' && modalSwitch.disabled === false && sb.getAttribute('aria-checked') === 'true', '');
+  // Pings: the answer updates the switch; one without an answer changes nothing; two in a row show "no longer running".
+  const ping = [...sandbox.__intervals.values()].find(x => x.ms === 10000);
+  ok('the page pings every 10 s', !!ping, '');
+  sandbox.__pingSleep = S({}); await ping.f();
+  ok('a ping answer updates the switch', sb.getAttribute('aria-checked') === 'false' && note.hidden === true, '');
+  // Quit (2.0-beta.7): a dialog of the page, no browser confirm. Its question says what happens to the work under way;
+  // the box "Also remove the organizer from this PC" is off, and unavailable until /api/removal-check says it may be offered.
+  const box = byId.modalBox;
+  const inDialog = id => box.querySelectorAll('input').find(x => x.attrs.id === id);
+  const dialogButton = label => box.querySelectorAll('button').find(b => b.textContent === label);
+  const primary = () => box.querySelector('.modal-actions button.primary');
+  const shown = el => !!el && (el.hidden === undefined ? !('hidden' in el.attrs) : !el.hidden);
+  const muted = () => box.children.filter(c => c.className === 'muted small').map(c => c.textContent).filter(Boolean);
+  const what = () => box.children.find(c => c.className === 'amber-box small');
+  const folder = 'C:\\Test\\File-Organizer-v2-main\\File-Organizer-v2-main';
+  const offer = o => Object.assign({ Available: false, Reasons: [], Folder: folder, Unknown: [], NeedsNoData: false, Real: folder }, o);
+  sandbox.__offerFor = p => p.noData ? offer({ Available: true, Unknown: ['notes.txt'] }) : offer({ Reasons: ['No verified copy of the testing data was saved.'], NeedsNoData: true });
+  sandbox.__confirmText = undefined;
+  const quitTexts = {};
+  for (const w of ['scan', 'move', 'removal', '']) {
+    t.ev('renderSleep(' + JSON.stringify(S({ Work: w, On: !!w, Active: !!w })) + ')'); byId.quitBtn.click(); await settle();
+    quitTexts[w || 'none'] = (box.querySelectorAll('p')[0] || { textContent: '' }).textContent;
+    if (w === '') ok('Quit opens the page\'s own dialog "Quit", with Cancel and Quit (no browser confirm)', byId.modal.hidden === false && box.querySelectorAll('h2')[0].textContent === 'Quit' && !!dialogButton('Cancel') && !!primary() && sandbox.__confirmText === undefined, '');
+    dialogButton('Cancel').click(); await settle();
+  }
+  ok('Quit during a scan says it stops and is saved for Continue', /^Close the organizer\? The scan stops here\. What it has checked is saved, and “▶ Continue unfinished scan” goes on from there next time\.$/.test(quitTexts.scan), quitTexts.scan);
+  ok('Quit during a move says what stays where', /^Close the organizer\? Moving stops: the item under way stays where it was/.test(quitTexts.move) && /its original is not touched/.test(quitTexts.move), quitTexts.move);
+  ok('Quit during a removal says nothing more goes', /^Close the organizer\? Removing duplicates stops: nothing more goes to the Recycle Bin/.test(quitTexts.removal), quitTexts.removal);
+  ok('Quit with nothing running asks as before', quitTexts.none === 'Close the organizer? Nothing else will be changed.', quitTexts.none);
+  ok('Quit not confirmed: nothing is closed', !sandbox.__quit && byId.modal.hidden === true && document.body.textContent !== 'The organizer is closed. You can close this tab.', '');
+  // The box and the tick "I don't need the testing data": the page asks the organizer when the dialog opens and when the tick changes.
+  sandbox.__removalChecks = [];
+  byId.quitBtn.click(); await settle();
+  const removeBox = inDialog('removeBox'), noDataBox = inDialog('noDataBox');
+  const noDataRow = noDataBox && noDataBox.parent;
+  ok('Quit dialog: /api/removal-check is asked once when it opens, without "I don\'t need the testing data"', sandbox.__removalChecks.length === 1 && sandbox.__removalChecks[0].noData === false, JSON.stringify(sandbox.__removalChecks));
+  ok('Quit dialog: the box "Also remove the organizer from this PC" is there, off and unavailable while the organizer says no', !!removeBox && removeBox.disabled === true && !removeBox.checked && /Also remove the organizer from this PC$/.test(removeBox.parent.textContent), '');
+  ok('Quit dialog: it says why removing is not offered', muted().includes('Removing the organizer is not offered now: No verified copy of the testing data was saved.'), JSON.stringify(muted()));
+  ok('Quit dialog: the tick "I don\'t need the testing data" shows when the testing data is what is missing', shown(noDataRow) && /I don’t need the testing data$/.test(noDataRow.textContent) && !noDataBox.checked, noDataRow ? noDataRow.textContent : 'none');
+  ok('Quit dialog: the button says Quit, and nothing says what would be deleted', primary().textContent === 'Quit' && !shown(what()), primary().textContent);
+  noDataBox.checked = true; noDataBox.dispatch('change'); await settle();
+  ok('ticking "I don\'t need the testing data" asks again, with noData', sandbox.__removalChecks.length === 2 && sandbox.__removalChecks[1].noData === true, JSON.stringify(sandbox.__removalChecks));
+  ok('then the box can be ticked, and the reason is gone', removeBox.disabled === false && !muted().some(x => /not offered now/.test(x)) && shown(noDataRow), JSON.stringify(muted()));
+  ok('items that are not the organizer\'s own are named: they stay, and so does the folder', muted().includes('These items are not the organizer’s own and stay, so the folder stays too: notes.txt'), JSON.stringify(muted()));
+  removeBox.checked = true; removeBox.dispatch('change'); await settle();
+  ok('box ticked: the dialog says the folder goes for good, not to the Recycle Bin, and what stays', shown(what()) && what().textContent === 'Permanently deletes this folder from this PC: ' + folder + ' (not to the Recycle Bin, so it cannot be undone). Only the organizer’s own files are deleted; anything of yours in it stays. You said you do not need the testing data. The ZIP you downloaded is not touched.', what() ? what().textContent : 'none');
+  ok('box ticked: the button says "Quit and remove"', primary().textContent === 'Quit and remove', primary().textContent);
+  noDataBox.checked = false; noDataBox.dispatch('change'); await settle();
+  ok('when the organizer says no again, the box is unticked and unavailable, and the button says Quit', sandbox.__removalChecks.length === 3 && removeBox.disabled === true && removeBox.checked === false && !shown(what()) && primary().textContent === 'Quit', primary().textContent);
+  sandbox.__offerFor = () => offer({ Folder: 'C:\\Test\\OneDrive\\File-Organizer-v2-main', Reasons: ['This folder is in OneDrive. The organizer does not remove folders that OneDrive keeps; delete it by hand.'] });
+  noDataBox.dispatch('change'); await settle();
+  ok('a folder in OneDrive: not offered, with the reason, and no "I don\'t need the testing data" tick', removeBox.disabled === true && muted().includes('Removing the organizer is not offered now: This folder is in OneDrive. The organizer does not remove folders that OneDrive keeps; delete it by hand.') && !shown(noDataRow), JSON.stringify(muted()));
+  // Quit and remove, refused by the organizer (it could not start the remover): the page stays open and says why.
+  sandbox.__offerFor = () => offer({ Available: true });
+  noDataBox.checked = true; noDataBox.dispatch('change'); await settle();
+  removeBox.checked = true; removeBox.dispatch('change'); await settle();
+  sandbox.__quitError = 'The organizer was not removed and is still open: the remover could not be started (stand-in)';
+  primary().click(); await settle();
+  ok('Quit and remove refused: the page stays open and says why', t.ev('closed') === false && !sandbox.__quit && document.body.textContent !== 'The organizer is closed. You can close this tab.' && byId.notice.textContent === sandbox.__quitError && sandbox.__quitPayload.remove === true && sandbox.__quitPayload.noData === true, byId.notice.textContent);
+  sandbox.__quitError = null;
+  // Quit confirmed, the box off: the organizer is told, every timer stops, the page is replaced by a message, and closing the tab is tried.
+  const pingF = ping.f;
+  t.ev("notify('pending')"); t.ev('ensurePolling(); ensureApplyPolling()');
+  byId.quitBtn.click(); await settle();
+  primary().click(); await settle();
+  ok('Quit with the box off: the organizer is told to quit, not to remove', !!sandbox.__quitPayload && sandbox.__quitPayload.remove === false, JSON.stringify(sandbox.__quitPayload));
+  const live = [...sandbox.__intervals.values()].map(x => x.ms);
+  ok('after Quit: the page says it is closed and nothing on it can be clicked', sandbox.__quit === 1 && document.body.textContent === 'The organizer is closed. You can close this tab.' && document.body.querySelectorAll('button').length === 0, document.body.textContent);
+  ok('after Quit: every timer is stopped (poll, move status, ping, notice)', !live.includes(500) && !live.includes(700) && !live.includes(10000) && hideTimers().length === 0, JSON.stringify(live));
+  ok('after Quit: closing the tab is tried', sandbox.__winClosed === 1, '');
+  ok('after Quit: the page asks the organizer nothing more', (await t.api('/api/state').then(() => 'asked', e => e.message)) === 'The organizer is closed.', '');
+  // A closed console window (the same page, opened again for this check): two pings in a row without an answer.
+  t.ev('closed = false; pingFailures = 0');
+  byId.fatalBox.hidden = true;
+  sandbox.__pingFail = true; await pingF();
+  sandbox.__pingFail = false; sandbox.__pingSleep = S({}); await pingF();
+  sandbox.__pingFail = true; await pingF();
+  ok('one ping without an answer, or two apart, changes nothing', document.body.textContent === 'The organizer is closed. You can close this tab.', document.body.textContent);
+  await pingF();
+  ok('two pings in a row without an answer: "no longer running", nothing to click', /^The organizer is no longer running \(its window was closed, or it stopped by itself after a while with no sign of this page\)\. You can close this tab\. To go on, start it again with Start File Organizer\.$/.test(document.body.textContent)
+    && document.body.querySelectorAll('button').length === 0 && t.ev('closed') === true, document.body.textContent);
+  // With the settings error box shown, its text stays under the message.
+  t.ev('closed = false; pingFailures = 0'); byId.fatalBox.hidden = false; byId.fatalBox.textContent = '⛔ line 2, position 25: a stray comma';
+  await pingF(); await pingF();
+  ok('a settings error stays readable under "no longer running"', /no longer running/.test(document.body.textContent) && /a stray comma$/.test(document.body.textContent), document.body.textContent.slice(-60));
+  // Quit and remove, accepted (the same page, opened again for this check): the organizer is told to remove, and the page says so.
+  t.ev('closed = false; pingFailures = 0'); byId.fatalBox.hidden = true;
+  sandbox.__offerFor = () => offer({ Available: true });
+  byId.quitBtn.click(); await settle();
+  const lastBox = inDialog('removeBox'); lastBox.checked = true; lastBox.dispatch('change'); await settle();
+  const whatText = what() ? what().textContent : '';
+  primary().click(); await settle();
+  ok('box ticked without "I don\'t need the testing data": the dialog says the copy of the testing data stays', /The verified copy of the testing data stays where it was saved\. The ZIP you downloaded is not touched\.$/.test(whatText), whatText.slice(-120));
+  ok('Quit and remove: the organizer is told to remove, and the page says it is being removed', sandbox.__quitPayload.remove === true && sandbox.__quitPayload.noData === false && document.body.textContent === 'The organizer is closed and is being removed from this PC. You can close this tab.' && t.ev('closed') === true, document.body.textContent);
+}
+
+// ---------- Rows whose copies are all in cloud sync roots (2.0-beta.7): a line under the total, and one under the row ----------
+async function syncedRows() {
+  const st = t.getState(), nav = byId.nav, content = byId.content;
+  const keep = { summary: st.DupSummary, view: t.ev('view') };
+  const dupsItem = () => nav.children.find(c => /Duplicates/.test(c.textContent) && /to free|none found/.test(c.textContent));
+  const line = () => nav.children.find(c => c.attrs.id === 'syncedNote');
+  const gib = 3 * 1073741824;
+  st.DupSummary = Object.assign({}, keep.summary, { SyncedRows: 2, SyncedBytes: gib });
+  t.ev('view = "dups"; renderNav()');
+  const want = '☁ Not counted above: ' + t.ev('bytes(' + gib + ')') + ' in 2 rows whose copies are all in cloud sync roots. Delete those extra copies in the provider.';
+  ok('synced rows: a line right under the Duplicates total, with their space and how many rows', !!line() && nav.children.indexOf(line()) === nav.children.indexOf(dupsItem()) + 1 && line().textContent === want && line().className === 'nav-note', line() ? line().textContent : 'no line');
+  ok('synced rows: "up to … to free" stays the space the organizer can free', !!dupsItem() && dupsItem().textContent.includes('up to ' + t.ev('bytes(' + Number(st.DupSummary.WastedBytes) + ')') + ' to free'), dupsItem() ? dupsItem().textContent : 'none');
+  st.DupSummary = Object.assign({}, keep.summary, { SyncedRows: 1, SyncedBytes: 4096 }); t.ev('renderNav()');
+  ok('synced rows: one row is "1 row"', !!line() && / in 1 row whose copies /.test(line().textContent), line() ? line().textContent : 'no line');
+  st.DupSummary = Object.assign({}, keep.summary, { SyncedRows: 0, SyncedBytes: 0 }); t.ev('renderNav()');
+  const noneZero = !line();
+  st.DupSummary = Object.assign({}, keep.summary); delete st.DupSummary.SyncedRows; delete st.DupSummary.SyncedBytes; t.ev('renderNav()');
+  ok('synced rows: no line when there are none, or in results saved before', noneZero && !line(), '');
+  // The line under a row whose copies are all synced.
+  const g = st.Duplicates.find(x => !x.ParentId && x.Kind === 'folders' && !x.Between);
+  const sync = 'Every copy is in the OneDrive sync root, so the organizer removes none of them: delete the extra copies in OneDrive itself, and OneDrive syncs the deletion to your other devices.';
+  g.SyncNote = sync;
+  t.setFilters('All', 'All'); t.setTierUnit('All', 'All'); t.ev('listPages.clear(); renderView()');
+  const rows = content.querySelectorAll('tr').filter(r => r.className.includes('group-row') && r.textContent.includes('☁ '));
+  ok('synced row: the line under its title says where to delete the extra copies, and only that row has one', rows.length === 1 && rows[0].textContent.includes('☁ ' + sync), String(rows.length));
+  delete g.SyncNote;
+  st.DupSummary = keep.summary; t.ev('view = ' + JSON.stringify(keep.view) + '; listPages.clear(); renderNav(); renderView()');
+}

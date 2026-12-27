@@ -6,6 +6,7 @@ What the organizer does, and how testers download, run and test it, is in [READM
 
 - **Windows PowerShell 5.1** (the `powershell.exe` that comes with Windows). Not PowerShell 7.
 - **Pester 3.4** for the tests.
+- **Node.js** for the page tests in `tests\page`.
 - **A git that handles SHA-256 repositories.** This repository uses SHA-256 object IDs. Git 2.46 for Windows clones and works with it; older git versions and GitHub Desktop may fail. Testers don't need git: they use **Code → Download ZIP**.
 
 ## Files
@@ -17,15 +18,16 @@ What the organizer does, and how testers download, run and test it, is in [READM
 | `csharp\*.cs` | Three pieces of C# that PowerShell compiles when it needs them (`Add-Type -LiteralPath`): the strict JSON reader, the real-path lookup and the name coder of the testing zip. |
 | `web\index.html` | The page the server serves (HTML, CSS and JavaScript in one file). `src\Server.ps1` reads it into the text that is served. |
 | `Start File Organizer.bat` | Starts the `Organize-Files.ps1` next to it with `powershell.exe -NoProfile -ExecutionPolicy Bypass`: the path goes in the variable `ORGANIZER_SCRIPT` and runs through `-Command` with `` ` ``, `[` and `]` escaped, so a folder name with `[ ]` works. It passes on the script's exit code and keeps the window open if the script ends with an error. It is plain ASCII with CRLF line ends. |
-| `Organize-Files.Tests.ps1` | The tests (one file). |
+| `Organize-Files.Tests.ps1` | The Pester tests (one file). |
+| `tests\page\` | The page tests: `run-page-tests.ps1` runs `page-test.js` under Node.js against `web\index.html`, with a stand-in for the browser and made-up data (`fixture-state.json`). |
 | `README.md` | The testers' guide. It is the repository's front page, so write it for people who are not programmers. |
 | `DEVELOPING.md` | This page. |
-| `.gitattributes` | Keeps LF line ends in the organizer's files when git checks them out (the `.bat` is left as it is). |
+| `.gitattributes` | Keeps LF line ends in the organizer's files when git checks them out (the `.bat` is left as it is), and leaves the developer files out of **Download ZIP** (`export-ignore`). |
 | `.gitignore` | Keeps run-time data, the settings file and testers' zips out of git. |
 | `Organize-Files.settings.json` | Not in the repository. The organizer writes it next to `Organize-Files.ps1` with the built-in defaults when it is missing. It holds the rules (names, patterns, limits), and is read strictly: a mistake stops the organizer with a message. The defaults are in `Organize-Files.ps1`. |
 | `Data\`, `Reports\` | Made at run time: saved results and caches; logs, reports, exported lists and testing data. Not tracked by git. |
 
-**The organizer's folder must stay together.** `Organize-Files.ps1` stops with "Organizer file missing" when one of its files in `src`, `csharp` or `web` is not next to it. Testers get the whole repository with **Code → Download ZIP** and start `Start File Organizer.bat`. The tests and these two pages come along in that zip, and the organizer doesn't use them.
+**The organizer's folder must stay together.** `Organize-Files.ps1` stops with "Organizer file missing" when one of its files in `src`, `csharp` or `web` is not next to it. Testers get the whole repository with **Code → Download ZIP** and start `Start File Organizer.bat`. That zip holds only the organizer and `README.md`: `.gitattributes` leaves out the tests, `DEVELOPING.md`, `.gitattributes` and `.gitignore`. To work on the code, clone the repository.
 
 ## Running it
 
@@ -37,6 +39,7 @@ What the organizer does, and how testers download, run and test it, is in [READM
 ## Tests
 
 - Run `Invoke-Pester .\Organize-Files.Tests.ps1` from this folder, with Pester 3.4.
+- Run the page tests with `powershell -NoProfile -ExecutionPolicy Bypass -File tests\page\run-page-tests.ps1`. They parse every `.ps1` (no code runs) and check its byte order mark, then run the page's script under Node.js with a stand-in for the browser and made-up data. They start no server and use no drive letters, so they can run beside the Pester suite.
 - The tests copy the whole organizer (the script and `src`, `csharp`, `web`) into a new folder `%TEMP%\organize-files-tests-<time>-<id>`, and reach it through temporary `subst` drives.
   - Several tests move and park files, but only files they create themselves in that folder.
   - Most tests that remove something stand in for Windows' Recycle Bin call (they replace `Move-ToRecycleBin` or `Get-RecycleBinEligibility`). The step-22b test "removes the copy ticked, checks the file inside the zip first…" does not, for now: in every full run it sends small files it made itself to the real Recycle Bin, where you can delete them.
@@ -51,7 +54,7 @@ What the organizer does, and how testers download, run and test it, is in [READM
 - Every `.ps1` file is UTF-8 with a byte order mark and uses LF line ends.
 - The `.cs` files, `web\index.html` and the `.md` files are UTF-8 without a mark, also with LF.
 - `Start File Organizer.bat` uses CRLF.
-- `.gitattributes` asks git for LF in `*.ps1`, `*.cs`, `*.html`, `*.json` and `*.md`, and leaves `*.bat` as it is.
+- `.gitattributes` asks git for LF in `*.ps1`, `*.cs`, `*.html`, `*.json`, `*.md` and `*.js`, and leaves `*.bat` as it is.
 
 ## Testing data from testers
 
