@@ -6,7 +6,7 @@ What the organizer does, and how testers download, run and test it, is in [READM
 
 - **Windows PowerShell 5.1** (the `powershell.exe` that comes with Windows). Not PowerShell 7.
 - **Pester 3.4** for the tests.
-- **Node.js** for the page tests in `tests\page`.
+- **Node.js** for the page tests in `tests\page`. They are checked with Node.js 24.14.
 - **A git that handles SHA-256 repositories.** This repository uses SHA-256 object IDs. Git 2.46 for Windows clones and works with it; older git versions and GitHub Desktop may fail. Testers don't need git: they use **Code → Download ZIP**.
 
 ## Files
@@ -39,7 +39,7 @@ What the organizer does, and how testers download, run and test it, is in [READM
 ## Tests
 
 - Run `Invoke-Pester .\Organize-Files.Tests.ps1` from this folder, with Pester 3.4.
-- Run the page tests with `powershell -NoProfile -ExecutionPolicy Bypass -File tests\page\run-page-tests.ps1`. They parse every `.ps1` (no code runs) and check its byte order mark, then run the page's script under Node.js with a stand-in for the browser and made-up data. They start no server and use no drive letters, so they can run beside the Pester suite.
+- Run the page tests with `powershell -NoProfile -ExecutionPolicy Bypass -File tests\page\run-page-tests.ps1`, in Windows PowerShell 5.1 like everything else here: the runner reads byte order marks with `Get-Content -Encoding Byte`, which PowerShell 7 does not have. They parse every `.ps1` (no code runs) and check its byte order mark, then run the page's script under Node.js with a stand-in for the browser and made-up data. They start no server and use no drive letters, so they can run beside the Pester suite.
 - The tests copy the whole organizer (the script and `src`, `csharp`, `web`) into a new folder `%TEMP%\organize-files-tests-<time>-<id>`, and reach it through temporary `subst` drives.
   - Several tests move and park files, but only files they create themselves in that folder.
   - Most tests that remove something stand in for Windows' Recycle Bin call (they replace `Move-ToRecycleBin` or `Get-RecycleBinEligibility`). The step-22b test "removes the copy ticked, checks the file inside the zip first…" does not, for now: in every full run it sends small files it made itself to the real Recycle Bin, where you can delete them.
@@ -91,7 +91,7 @@ The Quit dialog has a box, off by default: **Also remove the organizer from this
 
 ## Working on it
 
-- **Versions:** this split version is 2.0, and test releases are numbered 2.0-beta.1, 2.0-beta.2 and on. The testers' guide names the current one at its top.
+- **Versions:** this split version is 2.0, and test releases are numbered 2.0-beta.1, 2.0-beta.2 and on. The testers' guide names the current one at its top. From 2.0-beta.8 on, each test release is merged by a pull request of its own and gets an annotated tag `v2.0-beta.N` on that merge.
 - **Leave nothing outside the organizer's folder, except two known things.** Apart from what the friend confirms it to do with their own files (moves, the Recycle Bin, `_to_delete`), it writes only into its own folder (`Data`, `Reports` and the settings file). The two exceptions: the verified copy of the testing data in the Windows Downloads folder (`File Organizer testing data`, which the testers' guide tells friends to delete themselves), and, after Quit with the removal box ticked, the remover's folder `%TEMP%\FileOrganizer-removal-<random>`, which deletes itself. Nothing in AppData, no browser download, no shortcuts, and nothing on the Desktop unless Windows' Downloads folder is there. Deleting the folder and the copy of the testing data must remove everything it made. Keep it that way for anything new it writes.
 - **Put it in the log.** Write what the organizer does, and why it stops, to its log file, not only to the console window: testers send the log, not the console. A stop reason goes through `Write-StopReason`.
 - **Dates in files are Gregorian.** Write a time that is read back later with `Get-OrganizerStamp`, whatever the PC's calendar, and read it with `ConvertFrom-OrganizerStamp`. On a PC set to the Persian calendar, a date written in the PC's own calendar doesn't read back.
