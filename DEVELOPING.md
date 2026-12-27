@@ -59,6 +59,20 @@ Testers send a zip made with **🧪 Collect testing data**. Their folder and fil
 - Put zips you receive into the folder `Tester zips`, which git ignores.
 - Never commit a tester's zip, and never ask for the key.
 
+What the zip holds: the logs of the ten newest sessions, the current one among them, plus the log of the session that ran the loaded scan if that one is older; the scan report and the CSV list of duplicates, if a scan finished; the lists of what was removed, moved or exported recently; the settings file; the saved results of the last scan; the state of a scan that did not finish; the list of "Folders not to move"; a note of a move to another drive that was cut off, if there was one; and facts about the computer (Windows, PowerShell and .NET versions, language and time zone, processors and memory, whether the organizer ran as administrator, the drives involved, and the browser and window size).
+
+How names are coded (`src\TesterZip.ps1`, `csharp\OrganizerNameCoder.cs`):
+
+- Every folder name and file name becomes a code such as `N12`. The same name gets the same code in every file of the zip, so rows still line up. A file keeps its extension (`N12.jpg`).
+- The Windows user name becomes `USER`, the computer name `COMPUTER`. Drive labels are hidden, and drive serial numbers become `VOL1`, `VOL2`…
+- Words the tester added to the settings or to the list of "Folders not to move" get codes too, each one whole (a pattern of theirs as well, even where it holds one of the organizer's own patterns), and no folder or file name shows one of them. A word from one of the organizer's own lists that the tester typed into another setting ("Summer" among the names never to remove) counts as theirs there.
+- The settings lines of the older logs in the zip are read too, however their time is written. What they show of the tester's (also words taken out of the settings since, and names of settings the organizer did not know) is coded in every file of the zip. The note "personal papers? ('…' in the path)" shows a code for the text it found.
+- A name that runs into one of the tester's words with no break ("Holiday2024") is coded whole, so it gets a code of its own, not the word's. A word of theirs that is part of one of the organizer's own words (`Ann` in "Scanned") stays readable there.
+- Readable, because it says nothing about the tester: the organizer's own file names, whole (`Organize-Files.ps1`, `Scan.ps1`, `index.html`, `OrganizerJson.cs`…) and with their place in its folder when they stand whole (`src\Scan.ps1`, `web\index.html`, `csharp\OrganizerPhysical.cs`); ordinary Windows folder names (Users, Desktop, Program Files…); generic names (New folder, Downloads, Backup…); names of library, game and program folders (Pictures, Games, steamapps, bin…); and names a camera makes up (IMG_1234, and a camera's folder such as 100APPLE; a longer name such as 100APPLE_Trip is coded). Drive letters, sizes, dates, counts and the organizer's own messages stay as they are, except where a message runs into one of the tester's names with no break: that stretch is coded together with the name.
+- A single word from the organizer's file names (`Scan`, `Settings`, `web`, `csharp`) is not kept readable: a tester's folder with such a name is coded like any other.
+- Left out: the hash cache (the list of every file the organizer has read) and the file lists of an unfinished scan, because they name every file; older logs and reports; and the copies made with **💾 Save scan**.
+- The zip's own `README.txt` lists every file and what it holds, names what was left out, and says when the organizer was last changed and which of its files changed last. If the real-path lookup could not load, it adds "Real-path lookup is not available: …" with the reason, and the names in that reason are coded too.
+
 ## Working on it
 
 - **Versions:** this split version is 2.0, and test releases are numbered 2.0-beta.1, 2.0-beta.2 and on. The testers' guide names the current one at its top.
