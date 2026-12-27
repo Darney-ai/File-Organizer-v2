@@ -2,6 +2,8 @@
 
 The File Organizer finds duplicate files and folders on a Windows PC and sorts what it finds into categories (Movies, Music, Pictures, Documents, Books, Games, Applications, Other). It runs on your own computer and shows its page in your browser.
 
+The organizer runs only on Windows, not on a Mac or Linux.
+
 You got this link from a friend who is building it. Thank you for testing it. You don't need to be a programmer, and you don't need to change anything on your computer.
 
 **The short version**
@@ -14,9 +16,10 @@ You got this link from a friend who is building it. Thank you for testing it. Yo
 
 A scan only reads your files, and that's all the test needs.
 
-**This is test version 2.0-beta.5.** New in this version:
+**This is test version 2.0-beta.6.** New in this version:
 
-- The **🧪 Collect testing data** button on the first screen and while scanning now appears only once there is something to send: you see it from your first scan on, and at every later start. One line under it says what it packs: "Packs the logs of this and earlier runs, the settings and any scan results into one zip for you to send. Folder and file names become codes; nothing is sent by itself."
+- When a scan can't read a file or a folder, the log now has a line for each one that says which and why. The log goes into the testing data, so the friend who sent you this link can see what was skipped and why.
+- This guide now says at the top that the organizer runs only on Windows.
 
 It sorts zipped books with your other books: a zip such as `Story.fb2.zip`, or a zip with only book files in it. It also notices when a zip holds just one book that you also have unzipped: the two show as duplicates, marked **ZIPPED**. As with other duplicates, the copy in the better place is suggested to keep; when both are equally good, the zip is kept, because it takes less space. If you have zipped books, include a folder with some of them in your scan.
 
