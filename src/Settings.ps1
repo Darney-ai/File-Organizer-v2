@@ -32,7 +32,9 @@ function Get-ClosestSettingName([string]$Name, [string[]]$ValidNames) {
 # A strict JSON reader. Windows PowerShell's own reader lets a stray comma before '}', single quotes, names
 # without quotes and a repeated name through, and often cannot say where a mistake is.
 if (-not ('OrganizerJson' -as [type])) {
-    Add-Type -Path (Join-Path $script:AppRoot 'csharp\OrganizerJson.cs')
+    # -LiteralPath: with -Path, [ ] in the organizer's folder name are a pattern ("Organizer [2]" would load the C#
+    # of a folder "Organizer 2" next to it).
+    Add-Type -LiteralPath (Join-Path $script:AppRoot 'csharp\OrganizerJson.cs')
 }
 
 # What a setting may hold, besides the type of its default (list of texts, true/false, text, whole number).

@@ -895,7 +895,7 @@ function renderDups() {
     host.append(h('div', { class: 'toolbar fields' }, field('Tier', 'how sure the removal is', tierSel), field('Games and programs', 'rows that have them or not', unitSel)), h('div', { id: 'tierHelp', class: 'muted small tier-help', 'aria-live': 'polite' },
       ...TIERS.map(t => h('div', { class: t.v === dupTier ? 'on' : null, 'data-tier': t.v, text: TIER_HELP[t.v] }))));
     // Under the last filter: the two buttons act on the rows all the filters show together, on every page.
-    host.append(h('div', { class: 'toolbar fields' }, h('div', { class: 'field' }, h('span', { class: 'eyebrow' }, 'Selection', h('span', { class: 'why', text: ' · rows the filters show' })),
+    host.append(h('div', { class: 'toolbar fields' }, h('div', { class: 'field' },
       h('span', { style: 'display:inline-flex;gap:8px' },
         h('button', { type: 'button', id: 'tickAllBtn', text: 'Tick all', title: 'Ticks the suggested copies in every row the filters show, on every page (with a Tier chosen: only copies of that tier)', onclick: tickAll }),
         h('button', { type: 'button', id: 'untickAllBtn', text: 'Untick all', title: 'Unticks every copy in the rows the filters show, on every page (with every filter on All: everything)', onclick: untickAll }))),

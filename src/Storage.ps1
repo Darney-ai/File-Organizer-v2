@@ -261,7 +261,7 @@ function Get-VolumeId([string]$Path) {
 # Why it could not be loaded is kept for the start-up warning (Test-PhysicalLookup).
 $script:PhysicalLoadError = $null
 try {
-    Add-Type -Path (Join-Path $script:AppRoot 'csharp\OrganizerPhysical.cs')
+    Add-Type -LiteralPath (Join-Path $script:AppRoot 'csharp\OrganizerPhysical.cs')
 } catch { $script:PhysicalLoadError = $_.Exception.Message }
 
 function Get-PhysicalId([string]$Path) {

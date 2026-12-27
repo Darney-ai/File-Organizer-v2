@@ -18,7 +18,7 @@ $script:TestingZip = $null
 # The coder is compiled the first time testing data is collected, so starting the organizer takes no longer.
 function Initialize-NameCoder {
     if ('OrganizerNameCoder' -as [type]) { return }
-    Add-Type -Path (Join-Path $script:AppRoot 'csharp\OrganizerNameCoder.cs')
+    Add-Type -LiteralPath (Join-Path $script:AppRoot 'csharp\OrganizerNameCoder.cs')
 }
 
 # The words of the organizer's own default settings file: names of settings, default values and notes.
@@ -541,8 +541,10 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
     $since = $Now.AddDays(-1)
     foreach ($log in $sources) {
         if ($log.Entry -match '^logs/FileOrganizer-(\d{8}-\d{6})\.log$') {
-            $started = [datetime]::ParseExact($Matches[1], 'yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture)
-            if ($started -lt $since) { $since = $started }
+            # A log named in another calendar (fa-IR writes its own year, month and day) may hold a day no Gregorian
+            # date has: the log still goes in, it only does not say how far back what was done is taken.
+            $started = [datetime]::MinValue
+            if ([datetime]::TryParseExact($Matches[1], 'yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$started) -and $started -lt $since) { $since = $started }
         }
     }
     foreach ($file in @(Get-ChildItem -LiteralPath $script:ReportFolder -File -ErrorAction SilentlyContinue | Where-Object {
