@@ -768,7 +768,7 @@ function Save-ScanResults {
         # Version 2 (steps 10 and 13): MoveSize counts dot folders, and what belongs to Windows is left out wherever it is.
         # InstallRoots: the Windows installations this scan met.
         $meta = [pscustomobject]@{
-            Version = $script:SavedFormatVersion; Saved = (Get-Date -Format 'yyyy-MM-dd HH:mm'); Finished = $script:ScanFinished; ScanRoots = @($script:ScanRoots); ScanStarted = $script:ScanStarted; ScanReportPath = $script:ScanReportPath
+            Version = $script:SavedFormatVersion; Saved = (Get-OrganizerStamp); Finished = $script:ScanFinished; ScanRoots = @($script:ScanRoots); ScanStarted = $script:ScanStarted; ScanReportPath = $script:ScanReportPath
             InstallRoots = @($script:InstallRoots.ToArray())
             Tops = @($tops); EmptyFolders = @($script:EmptyFolders); Skipped = @($script:Skipped.ToArray()); Units = @($script:AppUnits)
             Groups = $groups.ToArray(); Roots = $script:RootRoles.ToArray()

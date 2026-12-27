@@ -224,14 +224,8 @@ try {
     while (-not $script:StopServer) {
         # After every request and every slice of work: Prevent sleep follows the run that is going on (or none).
         Sync-PreventSleep
-        if ($null -ne $script:ClosingAt -and ((Get-Date) - $script:ClosingAt).TotalSeconds -gt 15 -and -not (Test-ApplyRunning)) {
-            Write-Host 'No browser request followed page close; stopping the local server.'
-            break
-        }
-        if (((Get-Date) - $script:LastHeartbeat).TotalSeconds -gt 300 -and -not (Test-ApplyRunning)) {
-            Write-Host 'No browser heartbeat for five minutes; stopping the local server.'
-            break
-        }
+        # The page closed, or no sign of it for five minutes: the reason goes to the console and the log.
+        if (Test-SelfStop) { break }
         if (-not $script:Listener.Pending()) {
             # Background work runs between requests in short slices so the page stays responsive.
             $worked = $false
@@ -274,6 +268,10 @@ try {
             $script:LastHeartbeat = Get-Date
         }
     }
+} catch {
+    # An error that ends the server: its text goes to the log too, then on as before (the console shows it, exit code 1).
+    Write-StopReason "The organizer stopped after an error: $($_.Exception.Message)" -LogOnly
+    throw
 } finally {
     if ($client) { $client.Close() }
     if ($script:Listener) { $script:Listener.Stop(); $script:Listener = $null }

@@ -992,6 +992,32 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             $response.Status | Should Be 200
             ($response.Body | ConvertFrom-Json).Path | Should Be ($first.Path + '-3')
         }
+        It 'saves a copy on a PC set to the Persian calendar, also of results saved there before on a day no Gregorian date has' {
+            $faCulture = [Threading.Thread]::CurrentThread.CurrentCulture
+            $faMeta = Join-Path $script:ResultsPath 'meta.json'
+            try {
+                [Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::GetCultureInfo('fa-IR')
+                # A scan on this PC: when it finished and when its results were saved are in the Gregorian calendar, as the
+                # page shows them; its log, whose lines are in this PC's calendar, is still found for the copy.
+                $faBefore = (Get-Date).ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+                Invoke-TestScan @($fixtureDrive)
+                $faAfter = (Get-Date).ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+                @($faBefore, $faAfter) -contains $script:ScanFinished | Should Be $true
+                [IO.File]::ReadAllText($faMeta) | Should Match ('"Saved"\s*:\s*"(' + [regex]::Escape($faBefore) + '|' + [regex]::Escape($faAfter) + ')"')
+                [IO.Path]::GetFileName((Find-ScanLog)) | Should Be ([IO.Path]::GetFileName($script:LogPath))
+                # Results saved before 2.0-beta.4 on this PC: the scan finished on 31 Ordibehesht 1405, a text no Gregorian
+                # date reads ("February 31"). They load as they are, and a copy of them is saved under the Gregorian date.
+                $faBytes = [IO.File]::ReadAllBytes($faMeta)
+                $faBom = $faBytes.Length -ge 3 -and $faBytes[0] -eq 0xEF -and $faBytes[1] -eq 0xBB -and $faBytes[2] -eq 0xBF
+                $faText = [IO.File]::ReadAllText($faMeta) -replace '"Finished"\s*:\s*"[^"]*"', '"Finished":"1405-02-31 12:00"'
+                [IO.File]::WriteAllText($faMeta, $faText, (New-Object System.Text.UTF8Encoding($faBom)))
+                Import-ScanResults
+                "$($script:Scanned) $($script:ScanFinished)" | Should Be 'True 1405-02-31 12:00'
+                $faCopy = Save-ScanCopy
+                (Split-Path $faCopy.Path -Leaf) | Should Match '^Scan-20260521-1200(-\d+)?$'
+                [IO.File]::ReadAllText((Join-Path $faCopy.Path 'README.txt')) | Should Match ([regex]::Escape('Scan finished: 1405-02-31 12:00'))
+            } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $faCulture }
+        }
         It 'opens only the Reports folder and the folders inside it' {
             (Get-ErrorText { Open-ReportFolder 'C:\Windows' }) | Should Match 'Only the Reports folder'
             (Get-ErrorText { Open-ReportFolder (Join-Path $script:ReportFolder '..\..') }) | Should Match 'Only the Reports folder'
@@ -3229,6 +3255,62 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             $script:KeepInPlaceError | Should BeNullOrEmpty
             @($script:KeepInPlace).Count | Should Be 0
         }
+        It 'codes the paths and names in why the server stopped, a protected folder it could not add and an error that ended it' {
+            # The log lines of 2.0-beta.4, written by the organizer's own code: the stops by itself and the console line
+            # (no path in them), the protected folders that could not be read again or added (a folder of a running program
+            # or installed app the scan never met: on the fixture drive and in the tester's profile, with an apostrophe),
+            # and an error that ended the server with a path in its text, as the catch in Organize-Files.ps1 writes it.
+            $tdProgram = "$tdDrive\Програми Остапа\Ігри Ярини\Ярина's Game"
+            $tdProfileApp = Join-Path $env:USERPROFILE "AppData\Local\Programs\Комп'ютер Тараса"
+            $tdGone = "$tdDrive\Таємниця Остапа\Лист Олені.txt"
+            $tdSaved = @{ Closing = $script:ClosingAt; Beat = $script:LastHeartbeat; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob; Reason = $script:StopReason; Quit = $script:QuitPressed; Job = $script:Job; Set = $script:LockRootSet }
+            try {
+                $script:Job = $null; $script:ApplyJob = $null; $script:DedupeJob = $null; $script:QuitPressed = $false
+                $script:ClosingAt = (Get-Date).AddSeconds(-16); $script:LastHeartbeat = Get-Date
+                Test-SelfStop | Should Be $true
+                $script:ClosingAt = $null; $script:LastHeartbeat = (Get-Date).AddMinutes(-6)
+                Test-SelfStop | Should Be $true
+                $script:StopReason = $null
+                Stop-OrganizerWork
+                $script:Job = @{ Phase = 'folders'; Paused = $false; GuardRoots = @() }
+                function Get-ProtectedRoots { throw "Access to the path '$tdDrive\Скриня Остапа\Секрет.lnk' is denied." }
+                Update-GuardRoots
+                function Get-ProtectedRoots { return ,(New-Object 'System.Collections.Generic.List[string]') }
+                $script:LockRootSet = New-Object psobject
+                $script:LockRootSet | Add-Member -MemberType ScriptMethod -Name Add -Value { param($Path) throw "stand-in: '$Path' was refused" }
+                foreach ($tdRoot in @($tdProgram, $tdProfileApp)) {
+                    function Get-GuardRoots($Roots) { return ,[System.Collections.Generic.List[string]]@($tdRoot) }
+                    { Update-GuardRoots } | Should Throw 'was refused'
+                }
+                $tdError = $null
+                try { [void][IO.File]::ReadAllText($tdGone) } catch { $tdError = $_ }
+                $tdError | Should Not BeNullOrEmpty
+                Write-StopReason "The organizer stopped after an error: $($tdError.Exception.Message)" -LogOnly
+            } finally {
+                $script:ClosingAt = $tdSaved.Closing; $script:LastHeartbeat = $tdSaved.Beat; $script:ApplyJob = $tdSaved.Apply; $script:DedupeJob = $tdSaved.Dedupe
+                $script:StopReason = $tdSaved.Reason; $script:QuitPressed = $tdSaved.Quit; $script:Job = $tdSaved.Job; $script:LockRootSet = $tdSaved.Set
+                Sync-PreventSleep
+            }
+            $tdLog = [IO.File]::ReadAllText($script:LogPath)
+            foreach ($tdPath in @($tdProgram, $tdProfileApp, $tdGone)) { $tdLog | Should Match ([regex]::Escape($tdPath)) }
+
+            $tdZip = New-TestingDataZip $null
+            $tdTexts = Read-ZipTexts $tdZip.Path
+            # No name of these folders and files, no first name in them, no user or computer name: in any entry, in any form.
+            $tdNames = $tdPrivate + @('Програми Остапа', 'Скриня Остапа', 'Секрет', 'Таємниця Остапа', 'Ярина', 'Ярини', 'Остапа', 'Тараса', 'Олені')
+            & $tdLeaks $tdTexts $tdNames | Should BeNullOrEmpty
+            (Find-NamesInZip $tdTexts (@($tdSerials) + @($env:USERNAME, $env:COMPUTERNAME)) -AnyCase) -join "`n" | Should BeNullOrEmpty
+            # What the organizer says around them stays readable, and a folder has one code in a line: the code of the folder
+            # the line names is the one in the error after it (not the folder's name run together with the words after it).
+            & $tdMissing ($tdTexts.Values -join "`n") @(
+                '\d\d  No browser request followed page close; stopping the local server\.'
+                '\d\d  No browser heartbeat for five minutes; stopping the local server\.'
+                '\d\d  The server was stopped from its console window \(Ctrl\+C or Ctrl\+Break, or the window was closed\)\.'
+                '\d\d  WARNING: Running programs and installed apps could not be read again when comparing began, so the list from the start of the scan stays in use: Access to the path ''[A-Z]:\\N\d+\\N\d+\.lnk'' is denied\.'
+                '\d\d  WARNING: A folder of a running program or installed app could not be added to the protected folders, so the scan stops: ''([A-Z]:\\N\d+\\N\d+\\N\d+)'': .*stand-in: ''\1'' was refused'
+                '\d\d  WARNING: A folder of a running program or installed app could not be added to the protected folders, so the scan stops: ''([A-Z]:\\Users\\USER\\AppData\\Local\\Programs\\N\d+)'': .*stand-in: ''\1'' was refused'
+                '\d\d  The organizer stopped after an error: .*Could not find a part of the path ''[A-Z]:\\N\d+\\N\d+\.txt''\.') | Should Be ''
+        }
     }
 
     Describe 'Removing: only what the Recycle Bin can take, every group checked first, the kept copy checked before each removal (step 15)' {
@@ -5423,6 +5505,103 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 $script:Job = $psSaved.Job; $script:ApplyJob = $psSaved.Apply; $script:DedupeJob = $psSaved.Dedupe; $script:PowerReady = $psSaved.Ready; $Settings.KeepAwakeWhileScanning = $psSaved.Auto
                 Sync-PreventSleep
             }
+        }
+    }
+    Describe 'Why the server stops, in the log; protected folders that cannot be read again' {
+        # The log of this session from an offset on; it is made by the first line written, so it may not be there yet.
+        $whyLogSince = { param([int]$From) [IO.File]::ReadAllText($script:LogPath).Substring($From) }
+        $whyLogLength = { if (Test-Path -LiteralPath $script:LogPath) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 } }
+        It 'writes why it stops by itself to the log as well as the console, and where it was stopped from otherwise' {
+            $whySaved = @{ Closing = $script:ClosingAt; Beat = $script:LastHeartbeat; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob; Reason = $script:StopReason; Quit = $script:QuitPressed }
+            try {
+                $script:ApplyJob = $null; $script:DedupeJob = $null; $script:QuitPressed = $false
+                $script:ClosingAt = $null; $script:LastHeartbeat = Get-Date
+                Test-SelfStop | Should Be $false
+                # The page closed, and no request in 15 seconds.
+                $script:ClosingAt = (Get-Date).AddSeconds(-16)
+                $from = & $whyLogLength
+                Test-SelfStop | Should Be $true
+                & $whyLogSince $from | Should Match 'No browser request followed page close; stopping the local server\.'
+                # Never while moving (or a move is paused).
+                $script:ApplyJob = @{ Phase = 'paused' }
+                Test-SelfStop | Should Be $false
+                # No sign of the page for five minutes; then the stop routine writes nothing about the console window.
+                $script:ApplyJob = $null; $script:ClosingAt = $null; $script:LastHeartbeat = (Get-Date).AddMinutes(-6)
+                $from = & $whyLogLength
+                Test-SelfStop | Should Be $true
+                Stop-OrganizerWork
+                $log = & $whyLogSince $from
+                $log.IndexOf('No browser heartbeat for five minutes; stopping the local server.') | Should Not Be -1
+                $log.IndexOf('No browser heartbeat for five minutes') | Should BeLessThan $log.IndexOf('Server stopped.')
+                $log | Should Not Match 'console window'
+                # No reason recorded (Ctrl+C, or the console window closing): the log says so before "Server stopped.".
+                $script:StopReason = $null
+                $from = & $whyLogLength
+                Stop-OrganizerWork
+                $log = & $whyLogSince $from
+                $log | Should Match 'The server was stopped from its console window \(Ctrl\+C or Ctrl\+Break, or the window was closed\)\.'
+                $log.IndexOf('console window') | Should BeLessThan $log.IndexOf('Server stopped.')
+                # Quit writes its own line: no console line then.
+                $script:StopReason = $null; $script:QuitPressed = $true
+                $from = & $whyLogLength
+                Stop-OrganizerWork
+                & $whyLogSince $from | Should Not Match 'console window'
+            } finally {
+                $script:ClosingAt = $whySaved.Closing; $script:LastHeartbeat = $whySaved.Beat; $script:ApplyJob = $whySaved.Apply; $script:DedupeJob = $whySaved.Dedupe
+                $script:StopReason = $whySaved.Reason; $script:QuitPressed = $whySaved.Quit
+                Sync-PreventSleep
+            }
+        }
+        It 'stops about 15 seconds after the page closed, with the reason in its log (a copy of the organizer in its own process)' {
+            $whyRoot = Join-Path $runRoot ('case-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+            New-Item -ItemType Directory -Path $whyRoot | Out-Null
+            Copy-OrganizerTree $whyRoot
+            $whyOut = Join-Path $whyRoot 'stdout.txt'; $whyErr = Join-Path $whyRoot 'stderr.txt'
+            $whyArgs = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -NoBrowser' -f (Join-Path $whyRoot 'Organize-Files.ps1')
+            $whyProcess = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $whyArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput $whyOut -RedirectStandardError $whyErr
+            try {
+                $whyUrl = $null
+                for ($i = 0; $i -lt 240 -and -not $whyUrl; $i++) {
+                    Start-Sleep -Milliseconds 250
+                    if (Test-Path -LiteralPath $whyOut) { $whyLine = @(Get-Content -LiteralPath $whyOut | Where-Object { $_ -like 'Organizer page:*' })[0]; if ($whyLine) { $whyUrl = ($whyLine -replace '^Organizer page:\s*', '').Trim().TrimEnd('/') } }
+                }
+                $whyUrl | Should Match '^http://127\.0\.0\.1:\d+/[0-9a-f]{32}$'
+                # As the page does when its tab closes; then nothing more comes.
+                [void](Invoke-WebRequest -Uri "$whyUrl/close" -Method Post -Body '' -UseBasicParsing -TimeoutSec 10)
+                $whyProcess.WaitForExit(60000) | Should Be $true
+                $whyLog = @(Get-ChildItem -LiteralPath (Join-Path $whyRoot 'Reports') -Filter 'FileOrganizer-*.log' | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
+                $whyAt = $whyLog.IndexOf('No browser request followed page close; stopping the local server.')
+                $whyAt | Should Not Be -1
+                $whyAt | Should BeLessThan $whyLog.IndexOf('Server stopped.')
+                $whyLog | Should Not Match 'console window'
+                [IO.File]::ReadAllText($whyOut) | Should Match 'No browser request followed page close; stopping the local server\.'
+            } finally { if (-not $whyProcess.HasExited) { $whyProcess.Kill() } }
+        }
+        It 'logs why the protected folders could not be worked out again when comparing began, and keeps the list from the start of the scan' {
+            $whySaved = @{ Job = $script:Job; Set = $script:LockRootSet }
+            try {
+                $script:Job = @{ Phase = 'folders'; Paused = $false; GuardRoots = @('X:\Started\App') }
+                $script:LockRootSet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+                [void]$script:LockRootSet.Add('X:\Started\App')
+                # Windows does not answer (a stand-in that throws).
+                function Get-ProtectedRoots { throw 'stand-in: Access denied reading the running programs' }
+                $from = & $whyLogLength
+                Update-GuardRoots
+                & $whyLogSince $from | Should Match 'WARNING: Running programs and installed apps could not be read again when comparing began, so the list from the start of the scan stays in use: stand-in: Access denied reading the running programs'
+                (@($script:Job.GuardRoots) -join ',') | Should Be 'X:\Started\App'
+                $script:LockRootSet.Contains('X:\Started\App') | Should Be $true
+                # One folder that cannot be added: the log names it, and the scan stops as it always did (the error goes
+                # on to Invoke-ScanSlice, which ends the scan with "Scan failed"), so nothing is compared with it unguarded.
+                function Get-ProtectedRoots { return ,(New-Object 'System.Collections.Generic.List[string]') }
+                function Get-GuardRoots($Roots) { return ,[System.Collections.Generic.List[string]]@('X:\Good\App', 'X:\Bad\App', 'X:\Later\App') }
+                $whyAdded = New-Object 'System.Collections.Generic.List[string]'
+                $script:LockRootSet = New-Object psobject
+                $script:LockRootSet | Add-Member -MemberType ScriptMethod -Name Add -Value { param($Path) if ($Path -eq 'X:\Bad\App') { throw 'stand-in: the set refused it' }; [void]$whyAdded.Add($Path); return $true }
+                $from = & $whyLogLength
+                { Update-GuardRoots } | Should Throw 'stand-in: the set refused it'
+                & $whyLogSince $from | Should Match 'WARNING: A folder of a running program or installed app could not be added to the protected folders, so the scan stops: ''X:\\Bad\\App'': .*stand-in: the set refused it'
+                ($whyAdded -join ',') | Should Be 'X:\Good\App'
+            } finally { $script:Job = $whySaved.Job; $script:LockRootSet = $whySaved.Set }
         }
     }
     Describe 'Settings file read again when a scan starts' {
