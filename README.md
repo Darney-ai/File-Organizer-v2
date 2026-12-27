@@ -8,13 +8,18 @@ You got this link from a friend who is building it. Thank you for testing it. Yo
 
 1. Download it: **Code** → **Download ZIP** on this page (not GitHub Desktop, not git).
 2. Unpack it: right-click the zip → **Extract All…** → **Extract**.
-3. Start it: double-click **Run-File-Organizer** in the unpacked folder.
+3. Start it: double-click **Start File Organizer** in the unpacked folder.
 4. Scan one small folder: **📁 Choose folders or drives…** → **Start scan**.
 5. Press **🧪 Collect testing data**, then send the zip it makes to the friend who sent you this link, privately (in a message or an email). Keep the key file; never send it.
 
 A scan only reads your files, and that's all the test needs.
 
-**This is test version 2.0-beta.2.** New in this version: it starts from any folder, also one with square brackets `[ ]` in its name, and **🧪 Collect testing data** also works on a PC set to the Persian calendar.
+**This is test version 2.0-beta.3.** New in this version:
+
+- Everything the organizer writes stays in its own folder. **⬇ Export selected to CSV** on the Duplicates page saves the list into the folder `Reports`, with an **📂 Open folder** button, instead of downloading it.
+- A **Prevent sleep** switch at the top right keeps the PC awake while a scan, a move or a removal runs, and turns off when the work ends.
+- After **Quit**, or when the black window is closed, the page says the organizer is closed.
+- On the page: **✕ Clear** on both lists, the Duplicates filters in three boxes side by side, and thin lines between the table's columns, with each heading over its values.
 
 It sorts zipped books with your other books: a zip such as `Story.fb2.zip`, or a zip with only book files in it. It also notices when a zip holds just one book that you also have unzipped: the two show as duplicates, marked **ZIPPED**. As with other duplicates, the copy in the better place is suggested to keep; when both are equally good, the zip is kept, because it takes less space. If you have zipped books, include a folder with some of them in your scan.
 
@@ -44,12 +49,12 @@ It sorts zipped books with your other books: a zip such as `Story.fb2.zip`, or a
 2. Open your **Downloads** folder. Right-click `File-Organizer-v2-main.zip`, choose **Extract All…**, and press **Extract**.
    - **Unpack it into Downloads or Documents,** not into Program Files or another system folder. The organizer keeps its settings, logs and notes in its own folder, so it needs to write there.
    - **Don't start it from inside the zip.** Windows would take out only one file, and the organizer needs all of them.
-3. Open the new folder `File-Organizer-v2-main`. Inside it there is usually another folder with the same name; open that one too. Keep going until you see **Run-File-Organizer** (its type is "Windows Batch File").
-4. Double-click **Run-File-Organizer**.
+3. Open the new folder `File-Organizer-v2-main`. Inside it there is usually another folder with the same name; open that one too. Keep going until you see **Start File Organizer** (its type is "Windows Batch File").
+4. Double-click **Start File Organizer**. (Not `Organize-Files.ps1`: that one opens as text instead of starting.)
 5. A black window opens with a lot of text. You don't need to read it. **Keep this window open while you test.**
 6. Your browser opens the organizer's page. If it doesn't, find the line that starts with `Organizer page:` in the black window, and copy the address on that line into your browser.
 
-**Keep everything in the unpacked folder together.** Don't move single files out of it. The organizer also keeps its own notes and logs in that folder. The other files you see there are for developers; leave them where they are.
+**Keep everything in the unpacked folder together.** Don't move single files out of it. Everything the organizer writes, such as its notes, logs and reports, stays in that folder. The other files you see there are for developers; leave them where they are.
 
 ### What Windows may show
 
@@ -58,15 +63,16 @@ The files come from the internet, so Windows may ask before it runs them. What y
 - **"Windows protected your PC"**: press **More info**, then **Run anyway**.
 - **"Open File - Security Warning"** with "The publisher could not be verified": press **Run**.
 - **Windows blocks it and offers no way to run it.** Close the message and delete the unpacked folder. Then right-click the downloaded zip, choose **Properties**, tick **Unblock** at the bottom, and press **OK**. Unpack it again with **Extract All…** and start it from the new folder. If it is still blocked, tell your friend.
+- **Windows asks again at every start.** Right-click **Start File Organizer**, choose **Properties**, tick **Unblock** at the bottom, and press **OK**. This changes only that file.
 - **Never turn off a Windows protection to make it run.**
-- **You don't need to change any PowerShell setting.** Run-File-Organizer gives PowerShell permission for this one run only. Nothing on your computer changes permanently.
+- **You don't need to change any PowerShell setting.** Start File Organizer gives PowerShell permission for this one run only. Nothing on your computer changes permanently.
 
 ## 4. Test it
 
 1. On the first screen, press **📁 Choose folders or drives…**. Click through the folders and tick the one you want to scan. Then press **OK**.
    - **Start small:** one folder with a few hundred to a few thousand files, such as a folder of photos. A whole drive can take a long time.
    - If you choose a drive that holds Windows, a line under the list says what is left out of the scan. This is expected.
-2. Press **Start scan**. The page shows four steps, with the time each one took. You can press **⏸ Pause** or **Stop scan** at any time. Stopping changes nothing on your disk.
+2. Press **Start scan**. The page shows four steps, with the time each one took. You can press **⏸ Pause** or **Stop scan** at any time. Stopping changes nothing on your disk. While the scan runs, **Prevent sleep** at the top right keeps your PC from going to sleep by itself. It turns off when the scan ends, and you can turn it off yourself.
 3. When the scan is finished, click around the results:
    - **Duplicates**: groups of identical files, with one copy suggested to keep. A zipped book and its unzipped copy are marked **ZIPPED**.
    - **Categories**: what was found, sorted into Movies, Music, Pictures and so on. Zipped books count as Books.
@@ -110,6 +116,7 @@ If you like, add a few words when you send the zip: what you scanned (for exampl
 ## 6. Stop it
 
 - Press **Quit** at the top right of the page, and confirm. The page says "The organizer is closed. You can close this tab.", and the black window closes.
+- If you close the black window instead, the organizer stops at once. Within about 20 seconds the page says "The organizer is no longer running".
 - Closing the browser tab also works. The organizer stops by itself about 15 seconds later, or after 5 minutes if the browser closed without telling it.
 - While it is moving or removing files, it doesn't stop by itself. It waits until that is finished, or until you press **Quit**.
 - If you close it during a scan, the scan's progress is saved. Next time, press **▶ Continue unfinished scan**.
@@ -117,8 +124,8 @@ If you like, add a few words when you send the zip: what you scanned (for exampl
 ## 7. If something goes wrong
 
 - **The page doesn't open.** Copy the address after `Organizer page:` from the black window into your browser.
-- **The page stops answering.** The organizer has stopped. Start it again with **Run-File-Organizer**, and use the page it opens. Each start gets a new address, so an old tab doesn't work.
-- **Windows Defender or another antivirus blocks or removes Run-File-Organizer.** Don't turn the protection off. Tell the friend who sent you this link.
+- **The page says the organizer is closed or no longer running, or it stops answering.** The organizer has stopped. Start it again with **Start File Organizer**, and use the page it opens. Each start gets a new address, so an old tab doesn't work.
+- **Windows Defender or another antivirus blocks or removes Start File Organizer.** Don't turn the protection off. Tell the friend who sent you this link.
 - **The black window shows "Organizer file missing" in red.** Some files were not unpacked. Unpack the zip again with **Extract All…**, and start it from the unpacked folder.
 - **A warning says "Real-path lookup is not available".** While this warning shows, the organizer moves and removes nothing. Scanning and collecting the testing data still work. Restart it once. If the warning stays, collect the testing data and send it to your friend.
 - **A red box about the settings.** The settings file has a mistake. Close the organizer. Delete the file `Organize-Files.settings.json` from the organizer's folder, and start the organizer again. It writes a fresh settings file.
@@ -127,7 +134,8 @@ If you like, add a few words when you send the zip: what you scanned (for exampl
 ## 8. A new test version, and removing it
 
 - **When there is a new test version,** first collect and send the testing data from the old one. Then download the new version and unpack it into a new folder, as in section 3.
-- **To remove the organizer,** press **Quit**, then delete its folder. There is nothing to uninstall. If you still need the zip or the key, first copy them out of the folder `Reports\Testing data`.
+- **To remove the organizer,** press **Quit**, then delete its folder and the zip you downloaded (`File-Organizer-v2-main.zip`, usually in your Downloads folder). There is nothing to uninstall. If you still need the testing data zip or the key, first copy them out of the folder `Reports\Testing data`.
+- **Deleting the folder removes everything the organizer made.** Windows itself keeps small traces of any program that ran: your browser's history of the page's address and of the download, PowerShell's own log and start-up cache, and Windows' own record of programs that ran. None of them holds the names of your files.
 - **If you moved or removed anything,** those items are in the Windows Recycle Bin. A folder named `_to_delete` may also be on a drive. Delete these yourself when you no longer need them.
 
 ---

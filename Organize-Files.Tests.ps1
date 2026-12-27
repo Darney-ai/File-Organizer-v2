@@ -294,6 +294,10 @@ $bootCopyDrive = "$($bootCopyLetter):"
 # step 20 tests give their own lists, and one reads the real list (read-only).
 $realPartitionTypeReader = $script:PartitionTypeReader
 $script:PartitionTypeReader = { @() }
+# Prevent sleep: the tests stand in for Windows' call too, so no test changes this PC's power state. Each call is
+# recorded instead (ES_CONTINUOUS | ES_SYSTEM_REQUIRED to keep the PC awake, ES_CONTINUOUS alone to let go).
+$script:PowerCalls = New-Object 'System.Collections.Generic.List[uint32]'
+$script:ExecutionStateCall = { param([uint32]$Flags) [void]$script:PowerCalls.Add($Flags) }
 
 function Invoke-TestScan([string[]]$Paths) {
     Start-ScanJob $Paths $false
@@ -2450,14 +2454,14 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             foreach ($clause in $switches[0].Clauses) { [void]$routes.Add([string]$clause.Item1.Value) }
             # Every POST route, so that a new one is noticed here and classified.
             (@($routes) -join ', ') | Should Be ('/api/apply, /api/apply-pause, /api/apply-resume, /api/apply-stop, /api/browse, /api/dedupe, /api/export-selection, /api/keep-in-place, ' +
-                '/api/list, /api/live-dups, /api/live-remove, /api/open-folder, /api/quit, /api/remove-empty, /api/review, /api/save-scan, /api/scan, /api/scan-cancel, ' +
+                '/api/list, /api/live-dups, /api/live-remove, /api/open-folder, /api/prevent-sleep, /api/quit, /api/remove-empty, /api/review, /api/save-scan, /api/scan, /api/scan-cancel, ' +
                 '/api/scan-pause, /api/settings-ack, /api/testing-data, /api/update, /api/validate')
             $readOnly = New-Object 'System.Collections.Generic.SortedSet[string]' ([StringComparer]::Ordinal)
             foreach ($route in $script:ReadOnlyRoutes) { [void]$readOnly.Add($route) }
             (@($readOnly) -join ', ') | Should Be ('/api/browse, /api/export-selection, /api/keep-in-place, /api/list, /api/live-dups, /api/open-folder, /api/quit, /api/review, ' +
                 '/api/save-scan, /api/settings-ack, /api/testing-data, /api/update, /api/validate')
             $readOnly.IsSubsetOf($routes) | Should Be $true
-            (@($routes | Where-Object { -not $readOnly.Contains($_) }) -join ', ') | Should Be '/api/apply, /api/apply-pause, /api/apply-resume, /api/apply-stop, /api/dedupe, /api/live-remove, /api/remove-empty, /api/scan, /api/scan-cancel, /api/scan-pause'
+            (@($routes | Where-Object { -not $readOnly.Contains($_) }) -join ', ') | Should Be '/api/apply, /api/apply-pause, /api/apply-resume, /api/apply-stop, /api/dedupe, /api/live-remove, /api/prevent-sleep, /api/remove-empty, /api/scan, /api/scan-cancel, /api/scan-pause'
             # A route the organizer does not know yet counts as a change; a read-only one does not.
             $version = $script:ResultsVersion
             (Get-ApiResponse '/api/not-yet-classified' 'POST' '').Status | Should Be 404
@@ -2669,6 +2673,8 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             $tdInfo.State.MoveNote | Should Match 'cut off while copying.*: [A-Z]:\\N\d+\\N\d+\.txt \| [A-Z]:\\N\d+\\\.organizer-moving-20261222-010000-N\d+\.txt$'
             @($tdInfo.State.KeepInPlace | Where-Object { $_ -match '^[A-Z]:\\N\d+(\\N\d+)?$' }).Count | Should Be 2
             $tdInfo.State.Moving.Phase | Should Be 'done'
+            # Prevent sleep: off, with nothing running (the move is done).
+            "$($tdInfo.State.PreventSleep.On) $($tdInfo.State.PreventSleep.Active) '$($tdInfo.State.PreventSleep.Work)'" | Should Be "False False ''"
             $tdInfo.Browser.PageErrors[0] | Should Match '^TypeError while showing [A-Z]:\\N\d+\\N\d+\.txt$'
             $tdReadme = $tdTexts['README.txt']
             $tdReadme | Should Match 'Folders not to move: 2\r?\n'
@@ -4098,7 +4104,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             }
             foreach ($brPart in @(Get-ChildItem -LiteralPath (Join-Path $brDecoy 'src') -Filter *.ps1)) { [IO.File]::AppendAllText($brPart.FullName, "`n`$script:WrongParts += @('$($brPart.BaseName)')`n") }
             foreach ($brCs in @(Get-ChildItem -LiteralPath (Join-Path $brDecoy 'csharp') -Filter *.cs)) { [IO.File]::AppendAllText($brCs.FullName, "`npublic static class WrongCopy$($brCs.BaseName) { public static int Mark = 1; }`n") }
-            # The probe loads a copy the way Run-File-Organizer.bat starts it.
+            # The probe loads a copy the way Start File Organizer.bat starts it.
             $brProbe = Join-Path $brRoot 'probe.ps1'
             [IO.File]::WriteAllText($brProbe, @'
 $script:WrongParts = @()
@@ -4117,7 +4123,7 @@ Initialize-NameCoder
                 $brText | Should Match '(?m)^wrong=\r?$'
                 $brText | Should Match '(?m)^loaded=3;\r?$'
             }
-            # Run-File-Organizer.bat starts the Organize-Files.ps1 next to it: here stand-ins that write down where they ran.
+            # Start File Organizer.bat starts the Organize-Files.ps1 next to it: here stand-ins that write down where they ran.
             $brStdin = Join-Path $brRoot 'stdin.txt'; [IO.File]::WriteAllText($brStdin, '')
             $brStub = "[IO.File]::WriteAllText((Join-Path `$PSScriptRoot 'ran.txt'), `$PSCommandPath, (New-Object System.Text.UTF8Encoding(`$false)))`n"
             $brStarts = @('Start [2]', 'Start [x', 'Start `[3]', "Start O'Neil$([char]0x2019)s & 100% (1)")
@@ -4125,17 +4131,17 @@ Initialize-NameCoder
                 $brFolder = Join-Path $brRoot $brName
                 [void][IO.Directory]::CreateDirectory($brFolder)
                 [IO.File]::WriteAllText((Join-Path $brFolder 'Organize-Files.ps1'), $brStub, (New-Object System.Text.UTF8Encoding($true)))
-                [IO.File]::Copy((Join-Path $projectRoot 'Run-File-Organizer.bat'), (Join-Path $brFolder 'Run-File-Organizer.bat'))
+                [IO.File]::Copy((Join-Path $projectRoot 'Start File Organizer.bat'), (Join-Path $brFolder 'Start File Organizer.bat'))
             }
             foreach ($brName in $brStarts) {
                 $brFolder = Join-Path $brRoot $brName
-                Start-Process -FilePath $env:ComSpec -ArgumentList ('/c ""' + (Join-Path $brFolder 'Run-File-Organizer.bat') + '""') -Wait -NoNewWindow -RedirectStandardInput $brStdin -RedirectStandardOutput (Join-Path $brRoot 'bat-out.txt') -RedirectStandardError (Join-Path $brRoot 'bat-err.txt')
+                Start-Process -FilePath $env:ComSpec -ArgumentList ('/c ""' + (Join-Path $brFolder 'Start File Organizer.bat') + '""') -Wait -NoNewWindow -RedirectStandardInput $brStdin -RedirectStandardOutput (Join-Path $brRoot 'bat-out.txt') -RedirectStandardError (Join-Path $brRoot 'bat-err.txt')
                 [IO.File]::ReadAllText((Join-Path $brFolder 'ran.txt')) | Should Be (Join-Path $brFolder 'Organize-Files.ps1')
             }
             [IO.File]::Exists((Join-Path $brRoot 'Start 2\ran.txt')) | Should Be $false
             # Its command ends as powershell -File did, which keeps the window open on an error: the script's own exit
             # code, 1 when the script cannot run (a mistake in it) or stops on an error, and 0 when it ends.
-            $brLine = @([IO.File]::ReadAllLines((Join-Path $projectRoot 'Run-File-Organizer.bat')) | Where-Object { $_ -like 'powershell.exe *' })
+            $brLine = @([IO.File]::ReadAllLines((Join-Path $projectRoot 'Start File Organizer.bat')) | Where-Object { $_ -like 'powershell.exe *' })
             $brLine.Count | Should Be 1
             $brCases = [ordered]@{ 'ends.ps1' = @("'ended'", 0); 'exits.ps1' = @('exit 3', 3); 'broken.ps1' = @("'broken' + (", 1); 'throws.ps1' = @("`$ErrorActionPreference = 'Stop'; throw 'stopped'", 1) }
             foreach ($brCase in $brCases.Keys) {
@@ -4146,6 +4152,34 @@ Initialize-NameCoder
                 finally { Remove-Item -LiteralPath Env:\ORGANIZER_SCRIPT }
                 $brProcess.ExitCode | Should Be $brCases[$brCase][1]
             }
+            # cmd.exe reads the .bat as it is: CRLF line ends and ASCII only (git leaves it as it is, see .gitattributes).
+            $brBytes = [IO.File]::ReadAllBytes((Join-Path $projectRoot 'Start File Organizer.bat'))
+            @($brBytes | Where-Object { $_ -gt 127 }).Count | Should Be 0
+            ([Text.Encoding]::ASCII.GetString($brBytes) -replace "`r`n", '') -match "[`r`n]" | Should Be $false
+        }
+        It 'keeps everything it makes in its own folder, and does not start without one' {
+            # Deleting the organizer's folder removes all it made: every place it writes to is inside that folder.
+            $ownFolder = $copyRoot + '\'
+            foreach ($ownPath in @($script:ReportFolder, $script:HashCachePath, $script:LogPath, $script:SettingsPath, $script:MoveJournalPath, $script:KeepInPlacePath,
+                    $script:LastScanPath, $script:ScanStatePath, $script:ResultsPath)) { "$ownPath $($ownPath.StartsWith($ownFolder, [StringComparison]::OrdinalIgnoreCase))" | Should Be "$ownPath True" }
+            $script:ReportFolder | Should Be (Join-Path $copyRoot 'Reports')
+            Split-Path $script:HashCachePath | Should Be (Join-Path $copyRoot 'Data')
+            $script:OrganizerFiles -contains (Normalize-Path (Join-Path $copyRoot 'Start File Organizer.bat')) | Should Be $true
+            # Run as text (pasted, or a selection run in an editor) it has no folder: it says how to start it and makes nothing.
+            $ntRoot = Join-Path $runRoot ('as-text-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+            $ntCopy = Join-Path $ntRoot 'organizer'; $ntWork = Join-Path $ntRoot 'work'
+            [void][IO.Directory]::CreateDirectory($ntCopy); [void][IO.Directory]::CreateDirectory($ntWork); Copy-OrganizerTree $ntCopy
+            $env:ORGANIZER_TEXT_CASE = Join-Path $ntCopy 'Organize-Files.ps1'
+            try {
+                $ntProcess = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WorkingDirectory $ntWork -Wait -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $ntRoot 'out.txt') -RedirectStandardError (Join-Path $ntRoot 'err.txt') `
+                    -ArgumentList '-NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($env:ORGANIZER_TEXT_CASE))) -TestMode"'
+            }
+            finally { Remove-Item -LiteralPath Env:\ORGANIZER_TEXT_CASE }
+            $ntText = [IO.File]::ReadAllText((Join-Path $ntRoot 'out.txt')) + "`n" + [IO.File]::ReadAllText((Join-Path $ntRoot 'err.txt'))
+            $ntProcess.ExitCode | Should Be 1
+            $ntText | Should Match 'must be started from its folder: double-click "Start File Organizer\.bat" there'
+            @(Get-ChildItem -LiteralPath $ntRoot -Recurse -Force | Where-Object { $_.Name -in @('Reports', 'Data', 'Organize-Files.settings.json') }).Count | Should Be 0
+            @(Get-ChildItem -LiteralPath $ntWork -Force).Count | Should Be 0
         }
     }
     Describe 'Nothing inside a game or program is moved or removed on its own (step 21)' {
@@ -5160,6 +5194,235 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 $after[0].Hash | Should Be $before
                 @($after[0].Members).Count | Should Be 2
             } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-Fixture22 }
+        }
+    }
+    Describe 'Prevent sleep while a scan, a move or a removal runs; what Quit stops' {
+        $psOn = [uint32]2147483649; $psOff = [uint32]2147483648
+        $psCalls = { (@($script:PowerCalls | ForEach-Object { if ($_ -eq $psOn) { 'on' } elseif ($_ -eq $psOff) { 'off' } else { "0x{0:X}" -f $_ } }) -join ',') }
+        $psShow = { $s = Get-PreventSleepState; "$($s.Work) on=$($s.On) active=$($s.Active) paused=$($s.Paused) next=$($s.OnContinue)" }
+        It 'keeps the PC awake only while work runs: on at its start, off at a pause, back at Continue unless turned off, off at its end' {
+            $psSaved = @{ Job = $script:Job; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob; Ready = $script:PowerReady; Auto = $Settings.KeepAwakeWhileScanning }
+            try {
+                $script:PowerReady = $true; $Settings.KeepAwakeWhileScanning = $true
+                $script:Job = $null; $script:ApplyJob = $null; $script:DedupeJob = $null
+                Sync-PreventSleep; $script:PowerCalls.Clear()
+                & $psShow | Should Be ' on=False active=False paused=False next=False'
+                (Get-ErrorText { Set-PreventSleep $true }) | Should Be 'Prevent sleep works while a scan, a move or a removal runs.'
+                # A scan: on by itself; a pause lets go and shows off; Continue gives it back.
+                $script:Job = @{ Phase = 'hash'; Paused = $false }
+                & $psShow | Should Be 'scan on=True active=True paused=False next=False'
+                $script:Job.Paused = $true
+                & $psShow | Should Be 'scan on=False active=False paused=True next=True'
+                (Get-ErrorText { Set-PreventSleep $true }) | Should Be 'The scan is paused, so the PC may sleep. Continue it first.'
+                $script:Job.Paused = $false
+                & $psShow | Should Be 'scan on=True active=True paused=False next=False'
+                # Turned off by the user: it lets go at once, and stays off through a pause and Continue in this run.
+                "$((Set-PreventSleep $false).Active)" | Should Be 'False'
+                [IO.File]::ReadAllText($script:LogPath) | Should Match 'Prevent sleep turned off by you: the PC may go to sleep by itself during this scan\.'
+                $script:Job.Paused = $true; & $psShow | Should Be 'scan on=False active=False paused=True next=False'
+                $script:Job.Paused = $false; & $psShow | Should Be 'scan on=False active=False paused=False next=False'
+                "$((Set-PreventSleep $true).Active)" | Should Be 'True'
+                # The end of the scan: off. A scan continued later (at the next start) is a new run, on by itself again.
+                $script:Job.Phase = 'done'; & $psShow | Should Be ' on=False active=False paused=False next=False'
+                $script:Job = @{ Phase = 'restore'; Paused = $false }; & $psShow | Should Be 'scan on=True active=True paused=False next=False'
+                [void](Set-PreventSleep $false)
+                $script:Job = $null; & $psShow | Should Be ' on=False active=False paused=False next=False'
+                # A move: a "drive too full" pause lets go, Retry takes it back, the end lets go.
+                $script:ApplyJob = @{ Phase = 'moving' }; & $psShow | Should Be 'move on=True active=True paused=False next=False'
+                $script:ApplyJob.Phase = 'paused'; & $psShow | Should Be 'move on=False active=False paused=True next=True'
+                $script:ApplyJob.Phase = 'moving'; & $psShow | Should Be 'move on=True active=True paused=False next=False'
+                $script:ApplyJob.Phase = 'done'; & $psShow | Should Be ' on=False active=False paused=False next=False'
+                # A removal: on until it is done.
+                $script:DedupeJob = @{ Phase = 'running' }; & $psShow | Should Be 'removal on=True active=True paused=False next=False'
+                $script:DedupeJob.Phase = 'done'; & $psShow | Should Be ' on=False active=False paused=False next=False'
+                # KeepAwakeWhileScanning false: each run starts off, and it can still be turned on while it runs.
+                $Settings.KeepAwakeWhileScanning = $false
+                $script:Job = @{ Phase = 'enumerate'; Paused = $false }; & $psShow | Should Be 'scan on=False active=False paused=False next=False'
+                "$((Set-PreventSleep $true).Active)" | Should Be 'True'
+                $script:Job = $null; & $psShow | Should Be ' on=False active=False paused=False next=False'
+                # Windows was asked once for each change, and for nothing else.
+                & $psCalls | Should Be 'on,off,on,off,on,off,on,off,on,off,on,off,on,off,on,off'
+                # The page reads it from the state, the status it polls, and the ping; the click goes to its own route.
+                $script:ApplyJob = $null; $script:DedupeJob = $null
+                (Get-StateJson | ConvertFrom-Json).PreventSleep.Auto | Should Be $false
+                ((Get-ApiResponse '/api/ping' 'GET' '').Body | ConvertFrom-Json).PreventSleep.Work | Should Be ''
+                $script:ApplyJob = @{ Phase = 'moving'; Index = 0; Entries = @(); Copy = $null }
+                ((Get-ApiResponse '/api/apply-status' 'GET' '').Body | ConvertFrom-Json).PreventSleep.Work | Should Be 'move'
+                ((Get-ApiResponse '/api/prevent-sleep' 'POST' '{"on":true}').Body | ConvertFrom-Json).Active | Should Be $true
+                $script:ApplyJob = $null
+                ((Get-ApiResponse '/api/progress' 'GET' '').Body | ConvertFrom-Json).PreventSleep.On | Should Be $false
+                (Get-ErrorText { Get-ApiResponse '/api/prevent-sleep' 'POST' '{"on":true}' }) | Should Be 'Prevent sleep works while a scan, a move or a removal runs.'
+            } finally {
+                $script:Job = $psSaved.Job; $script:ApplyJob = $psSaved.Apply; $script:DedupeJob = $psSaved.Dedupe; $script:PowerReady = $psSaved.Ready; $Settings.KeepAwakeWhileScanning = $psSaved.Auto
+                Sync-PreventSleep
+            }
+        }
+        It 'follows a real scan: on when it starts, off when paused or stopped, on for a scan continued later, off when it finishes' {
+            try {
+                $script:PowerCalls.Clear()
+                Start-ScanJob @("$gamesDrive\Continue") $false
+                & $psShow | Should Be 'scan on=True active=True paused=False next=False'
+                Set-ScanPaused $true; & $psShow | Should Be 'scan on=False active=False paused=True next=True'
+                Set-ScanPaused $false; & $psShow | Should Be 'scan on=True active=True paused=False next=False'
+                Stop-ScanJob; & $psShow | Should Be ' on=False active=False paused=False next=False'
+                Start-ScanJob @("$gamesDrive\Continue") $true
+                & $psShow | Should Be 'scan on=True active=True paused=False next=False'
+                $slices = 0
+                while ((Test-ScanRunning) -and $slices -lt 5000) { [void](Invoke-ScanSlice 250); $slices++ }
+                $script:Job.Phase | Should Be 'done'
+                & $psShow | Should Be ' on=False active=False paused=False next=False'
+                & $psCalls | Should Be 'on,off,on,off,on,off'
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; Sync-PreventSleep }
+        }
+        It 'stops a removal at Quit: nothing more is removed, the rest is reported as left alone, and the PC may sleep again' {
+            Remove-Fixture22
+            try {
+                New-Plain22 'Q\One.txt' 'One'; New-Plain22 'Q\One copy.txt' 'One'; New-Plain22 'Q\Two.txt' 'Two'; New-Plain22 'Q\Two copy.txt' 'Two'
+                Invoke-TestScan @("$moveSrc\U22\Q")
+                $groups = @($script:DupGroups | Where-Object { $_.Kind -eq 'files' -and -not $_.ParentId })
+                $groups.Count | Should Be 2
+                $gone = @($groups | ForEach-Object { @($_.Members | Where-Object { -not $_.Keep })[0].Path })
+                [void](Invoke-Dedupe ([pscustomobject]@{ groups = @($groups | ForEach-Object { $g = $_; [pscustomobject]@{ id = $g.Id; delete = @($g.Members | Where-Object { -not $_.Keep } | ForEach-Object Path) } }) }))
+                $script:PowerCalls.Clear()
+                & $psShow | Should Be 'removal on=True active=True paused=False next=False'
+                $script:QuitPressed = $true
+                Stop-OrganizerWork
+                $script:DedupeJob.Phase | Should Be 'done'
+                "$($script:DedupeJob.Result.Recycled) $($script:DedupeJob.Result.Parked) $($script:DedupeJob.Result.LeftAlone) $($script:DedupeJob.Result.Halted)" | Should Be '0 0 2 stopped by Quit'
+                foreach ($path in $gone) { Test-Path -LiteralPath $path | Should Be $true }
+                @($script:DedupeJob.Result.Lines | Where-Object { $_ -like 'Left alone (not removed: stopped by Quit)*' }).Count | Should Be 2
+                Test-Path -LiteralPath $script:DedupeJob.Result.CsvPath | Should Be $true
+                $log = [IO.File]::ReadAllText($script:LogPath)
+                $log | Should Match 'Removing duplicates stopped by Quit: 0 of 2 done\.'
+                $log | Should Match 'Removing duplicates finished: 0 moved to the Recycle Bin, 0 moved to _to_delete, 2 left alone'
+                $log | Should Match 'Server stopped\.'
+                & $psCalls | Should Be 'on,off'
+                & $psShow | Should Be ' on=False active=False paused=False next=False'
+            } finally { $script:QuitPressed = $false; Remove-Fixture22 }
+        }
+        # Folder B (a copy of A) and the file B\x.txt from its own row are removed; the file comes after the folder. A scan
+        # folds the files of a copied folder into the folder's row, but the removal takes a file inside a folder it
+        # removes as well (it goes with the folder): a row for the file alone stands in for that here.
+        # Test-KeptStill stands in after each removal: it waits longer than the slice, so the slice ends right after
+        # the folder, and gives the answer the test sets.
+        $psFolderAndChild = {
+            Remove-Fixture22
+            foreach ($place in 'A', 'B') { New-Plain22 "P\$place\x.txt" 'X'; New-Plain22 "P\$place\y.txt" 'Y' }
+            $null = Invoke-TestScan @("$moveSrc\U22\P")
+            $folderGroup = @($script:DupGroups | Where-Object { $_.Kind -eq 'folders' })[0]
+            $drop = @($folderGroup.Members | Where-Object { -not $_.Keep })[0].Path
+            $stay = @($folderGroup.Members | Where-Object { $_.Keep })[0].Path
+            $fileMember = { param($Path, $Keep) [pscustomobject]@{ Path = $Path; Name = 'x.txt'; Role = 'copy'; Keep = $Keep; Delete = -not $Keep; Tier = 'A'; Size = (Get-Item -LiteralPath $Path).Length; Locked = $false; LockReason = $null } }
+            $fileGroup = [pscustomobject]@{ Id = 'gx'; Kind = 'files'; Relation = 'IDENTICAL'; Alias = $null; ParentId = ''; Pct = 100; KeepReason = 'stand-in row'; Category = 'Documents'
+                Members = @((& $fileMember "$stay\x.txt" $true), (& $fileMember "$drop\x.txt" $false)) }
+            $script:DupGroups = @($script:DupGroups) + $fileGroup
+            [void](Invoke-Dedupe ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $folderGroup.Id; delete = @($drop) }, [pscustomobject]@{ id = $fileGroup.Id; delete = @("$drop\x.txt") }) }))
+            $n = 0
+            while ($script:DedupeJob.Index -lt 1 -and $n -lt 500) { [void](Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) 200); $n++ }
+            "$($script:DedupeJob.Phase) $($script:DedupeJob.Index) of $($script:DedupeJob.Work.Count), $($script:DedupeJob.Recycled + $script:DedupeJob.Parked) gone" | Should Be 'running 1 of 2, 1 gone'
+            Test-Path -LiteralPath $drop | Should Be $false
+            [void]$psStamps.Add($script:DedupeJob.Stamp)
+            return [pscustomobject]@{ Drop = $drop; Child = "$drop\x.txt"; Key = "$($fileGroup.Id)|$drop\x.txt" }
+        }
+        $psChildRow = { param($Case) @(Import-Csv -LiteralPath $script:DedupeJob.Result.CsvPath | Where-Object { $_.Path -eq $Case.Child })[0].Result }
+        It 'reports an item inside a folder the removal took as removed with it, also when the removal stopped after the folder' {
+            $psStamps = New-Object 'System.Collections.Generic.List[string]'
+            function Test-KeptStill($Plan) { Start-Sleep -Milliseconds 300; return $keptStill }
+            try {
+                # Quit right after the folder went.
+                $keptStill = $true
+                $case = @(& $psFolderAndChild)[-1]
+                $script:QuitPressed = $true
+                Stop-OrganizerWork
+                "$($script:DedupeJob.Result.LeftAlone) $($script:DedupeJob.Result.Halted)" | Should Be '0 stopped by Quit'
+                $script:DedupeJob.Results[$case.Key] | Should Be "Removed together with '$($case.Drop)'"
+                @($script:DedupeJob.Result.Lines | Where-Object { $_ -eq "Removed together with folder '$($case.Drop)': $($case.Child)" }).Count | Should Be 1
+                & $psChildRow $case | Should Be "Removed together with '$($case.Drop)'"
+                # The kept copy found changed after the folder went: the removal stops by itself, and Quit after that
+                # keeps its reason; the item inside the folder is still reported as gone with it.
+                $script:QuitPressed = $false
+                $keptStill = $false
+                $case = @(& $psFolderAndChild)[-1]
+                $script:DedupeJob.Halted | Should Match '^the kept copy .+ could not be found unchanged after removing '
+                $script:QuitPressed = $true
+                $logBefore = [IO.File]::ReadAllText($script:LogPath).Length
+                Stop-OrganizerWork
+                $script:DedupeJob.Result.Halted | Should Match '^the kept copy .+ could not be found unchanged after removing '
+                @($script:DedupeJob.Result.Lines | Where-Object { $_ -like 'STOPPED:*' }).Count | Should Be 1
+                [IO.File]::ReadAllText($script:LogPath).Substring($logBefore) | Should Match 'Removing duplicates stopped by Quit: 1 of 2 done\.'
+                $script:DedupeJob.Results[$case.Key] | Should Be "Removed together with '$($case.Drop)'"
+                & $psChildRow $case | Should Be "Removed together with '$($case.Drop)'"
+                $script:DedupeJob.Result.LeftAlone | Should Be 0
+            } finally {
+                $script:QuitPressed = $false; Remove-Fixture22
+                foreach ($stamp in $psStamps) { Remove-Item -LiteralPath "$moveSrc\_to_delete\$stamp\U22" -Recurse -Force -ErrorAction SilentlyContinue }
+            }
+        }
+        It 'still stops the removal, lets the PC sleep and logs "Server stopped." when a part of the stop fails' {
+            $psSaved = $null
+            Remove-Fixture22
+            try {
+                New-Plain22 'C\One.txt' 'One'; New-Plain22 'C\One copy.txt' 'One'
+                Invoke-TestScan @("$moveSrc\U22\C")
+                $psSaved = @{ Job = $script:Job; Apply = $script:ApplyJob }
+                $group = @($script:DupGroups | Where-Object { $_.Kind -eq 'files' -and -not $_.ParentId })[0]
+                [void](Invoke-Dedupe ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $group.Id; delete = @(@($group.Members | Where-Object { -not $_.Keep })[0].Path) }) }))
+                # A scan's file and a move's copy that cannot be closed (stand-ins that throw).
+                function Close-HashStream { throw 'stand-in: the file could not be closed' }
+                function Close-CopyPart { throw 'stand-in: the copy could not be closed' }
+                $script:Job = @{ Phase = 'done'; Paused = $false; Current = 1 }
+                $script:ApplyJob = @{ Phase = 'done'; Copy = @{ Source = 'X:\stand-in' } }
+                Sync-PreventSleep; $script:PowerCalls.Clear()
+                & $psShow | Should Be 'removal on=True active=True paused=False next=False'
+                $script:QuitPressed = $true
+                $logBefore = [IO.File]::ReadAllText($script:LogPath).Length
+                Stop-OrganizerWork
+                $log = [IO.File]::ReadAllText($script:LogPath).Substring($logBefore)
+                $order = @('While the server stopped, closing the file being checked failed: stand-in: the file could not be closed',
+                    'While the server stopped, closing the move to another drive failed: stand-in: the copy could not be closed',
+                    'Removing duplicates stopped by Quit: 0 of 1 done.', 'Server stopped.') | ForEach-Object { $log.IndexOf($_) }
+                ($order -join ',') | Should Not Match '-1'
+                (($order | Sort-Object) -join ',') | Should Be ($order -join ',')
+                $log | Should Not Match 'Server stopped during a move'
+                "$($script:DedupeJob.Phase) $($script:DedupeJob.Result.Halted)" | Should Be 'done stopped by Quit'
+                & $psCalls | Should Be 'off'
+                & $psShow | Should Be ' on=False active=False paused=False next=False'
+            } finally {
+                if ($psSaved) { $script:Job = $psSaved.Job; $script:ApplyJob = $psSaved.Apply }
+                $script:QuitPressed = $false; Remove-Fixture22; Sync-PreventSleep
+            }
+        }
+        It 'keeps the PC awake for a removal from "Duplicates found so far" while the scan is paused, as the switch would be' {
+            $psSaved = @{ Job = $script:Job; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob; Ready = $script:PowerReady; Auto = $Settings.KeepAwakeWhileScanning }
+            # The removal itself stands in: it says what Windows was asked before it ended.
+            function Remove-LiveDuplicates($Payload) { return [pscustomobject]@{ Ids = (@($Payload.groups | ForEach-Object { $_.id }) -join ','); During = (& $psCalls) } }
+            $liveRemove = { $answer = (Get-ApiResponse '/api/live-remove' 'POST' '{"groups":[{"id":"g1","delete":["Z:\\a"]}]}').Body | ConvertFrom-Json; "$($answer.Ids) [$($answer.During)]" }
+            try {
+                $script:PowerReady = $true; $Settings.KeepAwakeWhileScanning = $true
+                $script:ApplyJob = $null; $script:DedupeJob = $null
+                $script:Job = @{ Phase = 'folders'; Paused = $true }
+                Sync-PreventSleep; $script:PowerCalls.Clear()
+                & $psShow | Should Be 'scan on=False active=False paused=True next=True'
+                # Paused: on for the removal, off again after it.
+                & $liveRemove | Should Be 'g1 [on]'
+                & $psCalls | Should Be 'on,off'
+                & $psShow | Should Be 'scan on=False active=False paused=True next=True'
+                # Running with the switch on: the scan already keeps the PC awake, nothing more is asked.
+                $script:Job.Paused = $false
+                & $psShow | Should Be 'scan on=True active=True paused=False next=False'
+                $script:PowerCalls.Clear()
+                & $liveRemove | Should Be 'g1 []'
+                # Turned off by the user in this scan: a removal while paused leaves it off too.
+                [void](Set-PreventSleep $false)
+                $script:Job.Paused = $true
+                & $psShow | Should Be 'scan on=False active=False paused=True next=False'
+                $script:PowerCalls.Clear()
+                & $liveRemove | Should Be 'g1 []'
+                & $psCalls | Should Be ''
+            } finally {
+                $script:Job = $psSaved.Job; $script:ApplyJob = $psSaved.Apply; $script:DedupeJob = $psSaved.Dedupe; $script:PowerReady = $psSaved.Ready; $Settings.KeepAwakeWhileScanning = $psSaved.Auto
+                Sync-PreventSleep
+            }
         }
     }
     Describe 'Settings file read again when a scan starts' {

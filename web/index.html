@@ -11,9 +11,13 @@ body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI",sy
 header{display:flex;align-items:center;gap:16px;background:#14324f;color:#fff;padding:10px 20px;position:sticky;top:0;z-index:5}
 header h1{font-size:17px;margin:0;font-weight:600}header .tag{color:#b9cde0;font-size:12.5px}header .spacer{flex:1}
 header #scanStamp{color:#dbe7f3;font-size:13px}
-.field{display:inline-flex;flex-direction:column;gap:2px}.eyebrow{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);white-space:nowrap}.eyebrow .why{font-weight:400;letter-spacing:0;text-transform:none}.toolbar.fields,.row.fields{align-items:flex-end}td.tier-cell,th.tier-cell{white-space:nowrap;width:1%}.tier-help{display:grid;margin:2px 0 10px;max-width:900px}.tier-help>div{grid-area:1/1;visibility:hidden}.tier-help>div.on{visibility:visible}
+.field{display:inline-flex;flex-direction:column;gap:2px}.eyebrow{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);white-space:nowrap}.eyebrow .why{font-weight:400;letter-spacing:0;text-transform:none}.toolbar.fields,.row.fields{align-items:flex-end}td.tier-cell,th.tier-cell{white-space:nowrap;width:1%}.filter-bubbles{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 8px}.filter-bubbles>.bubble{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}.tier-help{display:grid;margin:2px 0 10px;max-width:900px}.tier-help>div{grid-area:1/1;visibility:hidden}.tier-help>div.on{visibility:visible}
 .notice.fatal{white-space:pre-wrap;font-weight:600;border:1px solid var(--red)}
 header button{background:transparent;color:#fff;border-color:#47698a}header button:hover{background:#1d4369}
+.switch{display:inline-flex;align-items:center;gap:8px}.switch .knob{position:relative;flex:none;width:30px;height:16px;border-radius:9px;background:#8a9bad}
+.switch .knob::after{content:'';position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;transition:left .15s}
+.switch[aria-checked="true"] .knob{background:#2e9e5b}.switch[aria-checked="true"] .knob::after{left:16px}.switch:disabled{opacity:.55;cursor:default}
+header #sleepNote{color:#bfe8cf;font-size:12.5px}
 button{font:inherit;font-weight:600;border:1px solid #b8c4cf;background:#fff;border-radius:6px;padding:6px 12px;cursor:pointer;color:var(--ink)}
 button:hover{background:#f0f4f8}button:disabled{opacity:.45;cursor:not-allowed}
 button.primary{background:var(--blue);border-color:var(--blue);color:#fff}button.primary:hover{background:#0f4f97}
@@ -42,7 +46,7 @@ th.sortable{cursor:pointer;user-select:none;white-space:nowrap}th.sortable:hover
 .progress-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px}.progress-head h2{margin:0}
 .current{font:12px Consolas,monospace;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:12px}
 .steps{display:flex;gap:6px;margin:8px 0 4px;flex-wrap:wrap}.step{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--soft);color:var(--muted)}.step.on{background:var(--blue-soft);color:#0f4f97;font-weight:600}.step.done{color:var(--green)}
-table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:middle}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:middle}th+th,td+td{border-left:1px solid var(--line)}
 th{background:var(--soft);font-size:12.5px;color:var(--muted);font-weight:600;position:sticky;top:0;z-index:1}
 .num{text-align:right;white-space:nowrap}.total-row td{font-weight:700;border-top:2px solid #b8c4cf;border-bottom:0}.nowrap{white-space:nowrap}.hot{color:var(--red);font-weight:700}
 .layout{display:grid;grid-template-columns:230px minmax(0,1fr);gap:16px;align-items:start}
@@ -63,7 +67,7 @@ nav{background:var(--panel);border:1px solid var(--line);border-radius:10px;padd
 .group-row td{background:#f3f6fa;font-weight:600;font-size:12.5px;color:#34495e;border-top:2px solid var(--line)}
 .group-row .pct{color:var(--amber)}.group-row .full{color:var(--green)}
 tr.marked td{background:var(--red-soft)}tr.marked td.name-cell .nm{text-decoration:line-through;text-decoration-color:#d58b84}
-.check-cell{width:58px;text-align:center}.name-cell{min-width:200px;overflow-wrap:anywhere}
+.check-cell{width:58px;text-align:center}td.tier-cell,th.tier-cell{text-align:center}th.name-head{padding-left:31px}.name-cell{min-width:200px;overflow-wrap:anywhere}
 .badge{display:inline-block;font-size:11px;font-weight:700;border-radius:99px;padding:1px 7px;margin-left:6px;vertical-align:1px}
 .badge.keep{background:var(--green-soft);color:var(--green)}.badge.lock{background:var(--soft);color:var(--muted)}
 .badge.warn{background:var(--amber-soft);color:var(--amber)}.badge.bad{background:var(--red-soft);color:var(--red)}
@@ -103,7 +107,7 @@ details.empty-folders{margin-top:14px;border:1px solid var(--line);border-radius
 </style>
 </head>
 <body>
-<header><h1>📂 Local File Organizer</h1><span id="scanStamp" class="tag" hidden></span><span class="spacer"></span><button id="newScanBtn" type="button" hidden>New scan</button><button id="quitBtn" type="button">Quit</button></header>
+<header><h1>📂 Local File Organizer</h1><span id="scanStamp" class="tag" hidden></span><span class="spacer"></span><button id="newScanBtn" type="button" hidden>New scan</button><span id="sleepNote" hidden>keeping the PC awake</span><button id="sleepBtn" type="button" class="switch" role="switch" aria-checked="false" disabled><span class="knob" aria-hidden="true"></span>Prevent sleep</button><button id="quitBtn" type="button">Quit</button></header>
 <div id="notice" class="notice" hidden></div>
 <div id="fatalBox" class="notice error fatal" hidden></div>
 <div id="settingsBanner" class="notice warn" hidden></div>
@@ -118,7 +122,7 @@ details.empty-folders{margin-top:14px;border:1px solid var(--line);border-radius
     <details style="margin:10px 0"><summary>Effective settings</summary><pre id="effectiveSettings" class="small" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></details>
     <div id="resumeBox" class="amber-box" hidden></div>
     <div id="scanList" class="chips"></div>
-    <div class="big-actions"><button id="clearScan" type="button" style="margin-right:auto">✕ Clear list</button><button id="browseScan" type="button">📁 Choose folders or drives…</button><button id="startScan" class="primary" type="button">Start scan</button></div>
+    <div class="big-actions"><button id="clearScan" type="button" style="margin-right:auto">✕ Clear</button><button id="browseScan" type="button">📁 Choose folders or drives…</button><button id="startScan" class="primary" type="button">Start scan</button></div>
     <label id="dupOnlyRow" class="row small" style="justify-content:flex-end;margin-top:10px;font-weight:600"><input id="dupOnly" type="checkbox"> Only look for duplicates in this scan: nothing from it is moved</label>
     <div id="keepSetup" class="keep-block"></div>
   </div>
@@ -178,7 +182,7 @@ let state = null, scanPaths = null, view = null, lastScanId = null, setupMode = 
 // resultsNoteShown: the note about saved results from an older version is shown once; moveNoteShown: so is the note
 // about a move to another drive that was cut off (it also stays at the end of Review & move).
 const windowsRoots = new Set(), bootRoots = new Set(), bootParts = new Set(); let resultsNoteShown = false, moveNoteShown = false;
-let dupFilter = 'All', pollTimer = null, applyTimer = null, closed = false, noticeTimer = null;
+let dupFilter = 'All', pollTimer = null, applyTimer = null, closed = false, noticeTimer = null, pingTimer = null, pingFailures = 0, lastSleep = null;
 let browserTarget = null, browserState = null;
 // Step 11: "Only look for duplicates in this scan" is for the next scan from this page only, never remembered.
 let dupOnly = false;
@@ -211,6 +215,8 @@ function plural(n, word) { return num(n) + ' ' + word + (Number(n) === 1 ? '' : 
 function extraCopies(n) { return num(n) + (Number(n) === 1 ? ' extra copy' : ' extra copies'); }
 function leaf(p) { const parts = String(p).replace(/\\+$/, '').split('\\'); return parts[parts.length - 1] || p; }
 async function api(route, method = 'GET', payload = null) {
+  // After Quit, or once the organizer is gone, the page asks nothing more (a removal still waiting for its status stops too).
+  if (closed && route !== '/api/quit') throw new Error('The organizer is closed.');
   const opts = { method, headers: {} };
   if (payload !== null) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(payload); }
   const response = await fetch(base + route, opts);
@@ -222,14 +228,19 @@ async function api(route, method = 'GET', payload = null) {
   }
   return data;
 }
-function notify(text, kind = 'info') {
+// A notice with a button stays until the next notice, or until its button or the notice itself is clicked; any other
+// notice but an error goes after 7 seconds.
+function notify(text, kind = 'info', action = null) {
+  if (closed) return;
   const el = $('notice'); el.textContent = text; el.className = 'notice ' + (kind === 'info' ? '' : kind); el.hidden = false;
-  clearTimeout(noticeTimer); if (kind !== 'error') noticeTimer = setTimeout(() => { el.hidden = true; }, 7000);
+  if (action) el.append(' ', h('button', { type: 'button', text: action.text, onclick: action.onclick }));
+  el.dataset.sticky = action ? '1' : '';
+  clearTimeout(noticeTimer); if (kind !== 'error' && !action) noticeTimer = setTimeout(() => { el.hidden = true; }, 7000);
 }
 function clearNotice() { $('notice').hidden = true; }
 function showFatal(text) {
   const box = $('fatalBox');
-  box.textContent = '⛔ ' + text + '\n\nThe organizer has stopped. Fix the settings file, then start the organizer again (Run-File-Organizer.bat).';
+  box.textContent = '⛔ ' + text + '\n\nThe organizer has stopped. Fix the settings file, then start the organizer again (Start File Organizer.bat).';
   box.hidden = false; window.scrollTo(0, 0);
 }
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -249,6 +260,37 @@ function renderHeader() {
   el.hidden = !t;
   el.textContent = t ? 'Scan finished on ' + stampText(t, false) : '';
   document.title = 'Local File Organizer' + (t ? ' · ' + stampText(t, true) : (running ? ' · scanning…' : ''));
+  renderSleep(state.PreventSleep);
+}
+// "Prevent sleep": on by itself when a scan, a move or a removal starts (KeepAwakeWhileScanning gives where it starts),
+// off when it pauses or ends. The organizer keeps the state; the page shows it from every status it gets.
+const SLEEP_TIP = 'Stops the PC from going to sleep by itself while the organizer works. You can still put it to sleep from Start.';
+function sleepHint(s) {
+  if (!s.Available) return 'Not available: Windows did not let the organizer ask for this on this PC.';
+  if (!s.Work) return s.Auto ? 'It turns on by itself when a scan, a move or a removal starts, and off when it ends.'
+    : 'It starts off for each scan, move or removal (KeepAwakeWhileScanning is false in the settings file); turn it on while one runs.';
+  if (s.Paused) return 'The ' + s.Work + ' is paused, so the PC may go to sleep. ' + (s.OnContinue ? 'It comes on again when you continue.' : 'It stays off when you continue.');
+  return s.On ? 'On: the PC stays awake until this ' + s.Work + ' ends or pauses.' : 'Off: the PC may go to sleep by itself during this ' + s.Work + '.';
+}
+// The switch in the top bar, and its copy in the dialog shown while duplicates are removed (which covers the top bar).
+function renderSleep(s) {
+  if (!s || closed) return;
+  lastSleep = s;
+  const can = !!(s.Available && s.Work && !s.Paused);
+  for (const b of [$('sleepBtn'), $('sleepBtnModal')]) {
+    if (!b) continue;
+    b.setAttribute('aria-checked', s.On ? 'true' : 'false'); b.disabled = !can; b.title = SLEEP_TIP + '\n' + sleepHint(s);
+  }
+  for (const n of [$('sleepNote'), $('sleepNoteModal')]) if (n) n.hidden = !s.Active;
+}
+async function toggleSleep() {
+  if (!lastSleep) return;
+  try { renderSleep(await api('/api/prevent-sleep', 'POST', { on: !lastSleep.On })); }
+  catch (e) { notify(e.message, 'error'); }
+}
+function sleepSwitch() {
+  return h('p', { class: 'small' }, h('button', { type: 'button', id: 'sleepBtnModal', class: 'switch', role: 'switch', 'aria-checked': 'false', onclick: toggleSleep },
+    h('span', { class: 'knob', 'aria-hidden': 'true' }), 'Prevent sleep'), ' ', h('span', { id: 'sleepNoteModal', class: 'muted', text: 'keeping the PC awake', hidden: true }));
 }
 // Unknown names in the settings file: shown on every screen until acknowledged; no scan starts before that.
 function needsSettingsAck() { return (state.SettingsWarning || []).length > 0 && !state.SettingsAcknowledged; }
@@ -401,6 +443,7 @@ function ensurePolling() { if (!pollTimer) pollTimer = setInterval(poll, 500); }
 async function poll() {
   let p;
   try { p = await api('/api/progress'); } catch (_) { return; }
+  if (p) renderSleep(p.PreventSleep);
   if (p && RUNNING.includes(p.Phase)) { renderProgress(p); return; }
   clearInterval(pollTimer); pollTimer = null;
   try { state = await api('/api/state'); } catch (e) { notify(e.message, 'error'); return; }
@@ -846,10 +889,9 @@ function memberRow(g, m, child) {
 async function exportSelected() {
   const sel = selectedDups(); if (!sel.length) { notify('Tick the copies to export first.', 'warn'); return; }
   try {
+    // The organizer saves the file in its Reports folder only, so nothing is left outside its folder (no download).
     const r = await api('/api/export-selection', 'POST', { groups: sel.map(s => ({ id: s.group.Id, delete: s.members.map(m => m.Path) })) });
-    const a = h('a', { href: URL.createObjectURL(new Blob(['\ufeff' + r.Csv], { type: 'text/csv;charset=utf-8' })), download: r.Name });
-    document.body.append(a); a.click(); a.remove();
-    notify('Exported ' + plural(r.Count, 'row') + '. Also saved as ' + r.Path);
+    notify('Exported ' + plural(r.Count, 'row') + ' to ' + r.Path, 'info', { text: '📂 Open folder', onclick: () => openReportFolder('') });
   } catch (e) { notify(e.message, 'error'); }
 }
 function renderDups() {
@@ -861,7 +903,7 @@ function renderDups() {
   const mainDups = state.Duplicates.filter(g => !g.Between);
   // A filter or a new sort order starts again from the first page.
   const refilter = () => { listPages.set('dups', 0); listPages.set('between', 0); renderDups(); };
-  const dupHead = () => h('thead', null, h('tr', null, h('th', { class: 'check-cell', text: 'Remove' }), sortHeader('Tier', 'tier', dupSort, refilter, 'tier-cell'), sortHeader('Name', 'name', dupSort, refilter), sortHeader('Location', 'location', dupSort, refilter), sortHeader('Category', 'category', dupSort, refilter), sortHeader('Size', 'size', dupSort, refilter, 'num'), sortHeader('Modified', 'modified', dupSort, refilter)));
+  const dupHead = () => h('thead', null, h('tr', null, h('th', { class: 'check-cell', text: 'Remove' }), sortHeader('Tier', 'tier', dupSort, refilter, 'tier-cell'), sortHeader('Name', 'name', dupSort, refilter, 'name-head'), sortHeader('Location', 'location', dupSort, refilter), sortHeader('Category', 'category', dupSort, refilter), sortHeader('Size', 'size', dupSort, refilter, 'num'), sortHeader('Modified', 'modified', dupSort, refilter)));
   dupPageIds = null;
   if (!mainDups.length) host.append(h('div', { class: 'empty', text: 'No duplicates found. 🎉' }));
   else {
@@ -869,7 +911,10 @@ function renderDups() {
     const filter = h('select', { 'aria-label': 'Filter by category', onchange: e => { dupFilter = e.target.value; refilter(); } },
       h('option', { value: 'All', text: 'All categories' }), ...present.map(c => h('option', { value: c, text: ICON[c] + ' ' + c })));
     filter.value = dupFilter;
-    host.append(h('div', { class: 'toolbar fields' }, field('Category', 'what kind of files', filter)));
+    // The three filter groups are bubbles side by side (they wrap on a narrow window), each with its own labels.
+    const bubbles = h('div', { class: 'filter-bubbles' });
+    host.append(bubbles);
+    bubbles.append(h('div', { class: 'toolbar fields bubble' }, field('Category', 'what kind of files', filter)));
     const ds = state.DupSummary || {};
     if (ds.Groups > ds.Shown) host.append(h('div', { class: 'amber-box', style: 'margin:8px 0', text: 'Showing the ' + num(ds.Shown) + ' biggest of ' + num(ds.Groups) + ' duplicate groups (up to ' + num(ds.PerCategoryLimit) + ' per category, biggest savings first). After you remove these, scan again to see the next ones; the scan report CSV lists all of them.' }));
     // Relation and drive filters, export and the selected bytes per tier (under the toolbar above).
@@ -882,7 +927,7 @@ function renderDups() {
     const driveSel = h('select', { 'aria-label': 'Filter by drive', onchange: e => { dupDrive = e.target.value; refilter(); } },
       h('option', { value: 'All', text: 'All drives' }), ...drives.map(d => h('option', { value: d, text: d })));
     relSel.value = dupRelation; driveSel.value = dupDrive;
-    host.append(h('div', { class: 'toolbar fields' }, field('Match', 'how the copies match', relSel), field('Drive', 'rows with a copy on it', driveSel)));
+    bubbles.append(h('div', { class: 'toolbar fields bubble' }, field('Match', 'how the copies match', relSel), field('Drive', 'rows with a copy on it', driveSel)));
     // Tier and game/program filters, with what the chosen tier means (under the toolbars above).
     if (!TIER_HELP[dupTier]) dupTier = 'All';
     const tierSel = h('select', { id: 'dupTierSel', 'aria-label': 'Filter by tier', onchange: e => { dupTier = e.target.value; refilter(); } },
@@ -892,7 +937,8 @@ function renderDups() {
     tierSel.value = dupTier; unitSel.value = dupUnit;
     // Every explanation sits in the same place and only the chosen one is visible, so the box is always as
     // tall as the longest one and nothing under it moves when the choice changes.
-    host.append(h('div', { class: 'toolbar fields' }, field('Tier', 'how sure the removal is', tierSel), field('Games and programs', 'rows that have them or not', unitSel)), h('div', { id: 'tierHelp', class: 'muted small tier-help', 'aria-live': 'polite' },
+    bubbles.append(h('div', { class: 'toolbar fields bubble' }, field('Tier', 'how sure the removal is', tierSel), field('Games and programs', 'rows that have them or not', unitSel)));
+    host.append(h('div', { id: 'tierHelp', class: 'muted small tier-help', 'aria-live': 'polite' },
       ...TIERS.map(t => h('div', { class: t.v === dupTier ? 'on' : null, 'data-tier': t.v, text: TIER_HELP[t.v] }))));
     // Under the last filter: the two buttons act on the rows all the filters show together, on every page.
     host.append(h('div', { class: 'toolbar fields' }, h('div', { class: 'field' },
@@ -988,7 +1034,8 @@ function confirmRecycle() {
 async function doRecycle(sel) {
   const payload = { groups: sel.map(s => ({ id: s.group.Id, delete: s.members.map(m => m.Path) })) };
   const progress = h('p', { class: 'muted small path' });
-  openModal('Removing duplicates…', [h('p', { text: 'Each item and the copy that stays are hashed again and checked to be separate items on disk, then the item goes to the Recycle Bin. Large folders can take a while.' }), h('div', { class: 'bar indeterminate' }, h('div')), progress], []);
+  openModal('Removing duplicates…', [h('p', { text: 'Each item and the copy that stays are hashed again and checked to be separate items on disk, then the item goes to the Recycle Bin. Large folders can take a while.' }), h('div', { class: 'bar indeterminate' }, h('div')), progress, sleepSwitch()], []);
+  renderSleep(lastSleep);
   try {
     // The server removes step by step; the page asks how far it is.
     let st = await api('/api/dedupe', 'POST', payload);
@@ -996,6 +1043,7 @@ async function doRecycle(sel) {
       progress.textContent = 'Done ' + num(st.Done) + ' of ' + num(st.Total) + ' · ' + plural(st.Hashed, 'file') + ' hashed again' + (st.Current ? ' · ' + st.Current : '');
       await new Promise(res => setTimeout(res, 500));
       st = await api('/api/dedupe-status');
+      if (st) renderSleep(st.PreventSleep);
     }
     const r = st && st.Result;
     if (!r) throw new Error('Removing stopped without a result. See the log file.');
@@ -1172,6 +1220,7 @@ function renderDots() {
 function ensureApplyPolling() { if (!applyTimer) applyTimer = setInterval(pollApply, 700); }
 async function pollApply() {
   let a; try { a = await api('/api/apply-status'); } catch (_) { return; }
+  if (a) renderSleep(a.PreventSleep);
   if (a && ['moving','paused'].includes(a.Phase)) { state.Apply = a; if (view === 'organize') renderOrganize(); return; }
   clearInterval(applyTimer); applyTimer = null;
   try { state = await api('/api/state'); } catch (_) {}
@@ -1301,7 +1350,7 @@ function openModal(title, body, buttons) {
     buttons.length ? h('div', { class: 'modal-actions' }, ...buttons.map(b => h('button', { type: 'button', class: b.cls || '', text: b.label, onclick: async () => { closeModal(); if (b.action) await b.action(); } }))) : null);
   $('modal').hidden = false;
 }
-function closeModal() { $('modal').hidden = true; }
+function closeModal() { const m = $('modal'); if (m) m.hidden = true; }
 function openBrowser(target, start) {
   browserTarget = target; browserSel.clear();
   const keep = target.kind === 'keep', multi = target.kind === 'scan' || keep;
@@ -1520,7 +1569,35 @@ $('pauseScan').addEventListener('click', async () => {
 });
 $('cancelScan').addEventListener('click', async () => { try { state = await api('/api/scan-cancel', 'POST', {}); } catch (_) {} clearInterval(pollTimer); pollTimer = null; setupMode = true; render(); notify('Scan stopped. Nothing was changed.', 'warn'); });
 $('newScanBtn').addEventListener('click', () => { setupMode = true; render(); });
-$('quitBtn').addEventListener('click', async () => { if (!confirm('Close the organizer? Nothing else will be changed.')) return; closed = true; try { await api('/api/quit', 'POST', {}); } catch (_) {} document.body.replaceChildren(h('div', { class: 'empty', text: 'The organizer is closed. You can close this tab.' })); });
+$('sleepBtn').addEventListener('click', toggleSleep);
+$('notice').addEventListener('click', () => { if ($('notice').dataset.sticky) clearNotice(); });
+// Quit says what happens to the work under way (the organizer stops it as Stop-OrganizerWork says).
+const QUIT_TEXT = {
+  scan: 'Close the organizer? The scan stops here. What it has checked is saved, and “▶ Continue unfinished scan” goes on from there next time.',
+  move: 'Close the organizer? Moving stops: the item under way stays where it was, and so does the rest; what has moved stays moved. If that item was being copied to another drive, its original is not touched, and the next start says where the part copied so far is.',
+  removal: 'Close the organizer? Removing duplicates stops: nothing more goes to the Recycle Bin, and the rest stays where it is. The log and the report list what was done.'
+};
+// After Quit, or once the organizer is gone: every timer stops and the page is replaced by a message, so nothing on it
+// can be clicked any more.
+function closePage(text, extra = null) {
+  closed = true;
+  clearInterval(pollTimer); pollTimer = null; clearInterval(applyTimer); applyTimer = null; clearInterval(pingTimer); pingTimer = null; clearTimeout(noticeTimer);
+  document.body.replaceChildren(...[h('div', { class: 'empty', text }), extra].filter(Boolean));
+}
+$('quitBtn').addEventListener('click', async () => {
+  if (!confirm(QUIT_TEXT[lastSleep && lastSleep.Work] || 'Close the organizer? Nothing else will be changed.')) return;
+  closed = true;
+  try { await api('/api/quit', 'POST', {}); } catch (_) {}
+  closePage('The organizer is closed. You can close this tab.');
+  // Browsers close only a tab that a script opened; this one was opened by the organizer, so the message mostly stays.
+  try { window.close(); } catch (_) {}
+});
+// The console window closed (or the organizer stopped by itself while this page was asleep): the page says so.
+function showGone() {
+  const fatal = $('fatalBox') && !$('fatalBox').hidden ? $('fatalBox').textContent : '';
+  closePage('The organizer is no longer running (its window was closed, or it stopped by itself after a while with no sign of this page). You can close this tab. To go on, start it again with Start File Organizer.',
+    fatal ? h('div', { class: 'notice error fatal', text: fatal }) : null);
+}
 $('closeBrowser').addEventListener('click', () => { $('folderModal').hidden = true; });
 $('browseUp').addEventListener('click', () => { if (browserState && browserState.Parent) loadBrowser(browserState.Parent); });
 $('chooseCurrent').addEventListener('click', chooseCurrent);
@@ -1529,7 +1606,18 @@ $('clearSelected').addEventListener('click', () => { browserSel.clear(); renderB
 $('clearScan').addEventListener('click', () => { scanPaths = []; renderSetup(); });
 $('folderModal').addEventListener('click', e => { if (e.target.id === 'folderModal') $('folderModal').hidden = true; });
 window.addEventListener('pagehide', () => { if (closed) return; try { navigator.sendBeacon(base + '/close', new Blob([''], { type: 'text/plain' })); } catch (_) {} });
-setInterval(() => { if (!closed) fetch(base + '/api/ping', { cache: 'no-store' }).catch(() => {}); }, 10000);
+// Every 10 seconds the page tells the organizer it is still open. Two pings in a row with no answer (about 20 seconds)
+// mean the organizer is gone. A ping waiting for a busy organizer is no failure: it gets its answer later.
+pingTimer = setInterval(async () => {
+  if (closed) return;
+  try {
+    const r = await fetch(base + '/api/ping', { cache: 'no-store' });
+    if (!r.ok) throw new Error('ping ' + r.status);
+    pingFailures = 0;
+    let d = null; try { d = await r.json(); } catch (_) {}
+    if (d) renderSleep(d.PreventSleep);
+  } catch (_) { if (!closed && ++pingFailures >= 2) showGone(); }
+}, 10000);
 api('/api/state').then(s => { state = s; render(); }).catch(e => notify(e.message, 'error'));
 })();
 </script>

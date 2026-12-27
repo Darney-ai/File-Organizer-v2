@@ -1105,9 +1105,76 @@ try {
 } catch {}
 
 # ES_CONTINUOUS | ES_SYSTEM_REQUIRED keeps the PC awake (the screen may still turn off); ES_CONTINUOUS alone clears it.
+# It holds for the thread that asked (the server's one thread) and ends with the process, so a closed console window
+# lets the PC sleep again too. Windows' call goes through ExecutionStateCall, which the tests stand in for.
+$script:ExecutionStateCall = { param([uint32]$Flags) [void][Organizer.Power]::SetThreadExecutionState($Flags) }
 function Set-KeepAwake([bool]$On) {
-    if (-not $script:PowerReady -or -not $Settings.KeepAwakeWhileScanning) { return }
+    if (-not $script:PowerReady) { return }
     $flags = if ($On) { [uint32]2147483649 } else { [uint32]2147483648 }
-    try { [void][Organizer.Power]::SetThreadExecutionState($flags) } catch {}
+    try { & $script:ExecutionStateCall $flags } catch {}
+}
+
+# "Prevent sleep", the switch in the top bar: the PC is kept awake only while a scan, a move or a removal runs. Each
+# run starts with the switch as KeepAwakeWhileScanning says (on by default), and the user may turn it off or on while
+# the run goes on. A pause turns it off; Continue (or Retry after "drive too full") gives it back the position it had
+# before the pause. When the run ends, stops or fails, it goes back to off. Nothing is kept between runs or starts, and
+# a scan continued at the next start is a new run. The server loop calls Sync-PreventSleep between requests and slices
+# of work, so every way a run can start, pause or end is seen there.
+$script:PreventSleep = @{ Run = $null; On = $false; Resume = $false; Running = $false; Active = $false; Work = ''; Paused = $false }
+function Sync-PreventSleep {
+    $ps = $script:PreventSleep
+    $run = $null; $work = ''; $running = $false
+    if (Test-ScanRunning) { $run = $script:Job; $work = 'scan'; $running = -not $script:Job.Paused }
+    elseif ($script:ApplyJob -and $script:ApplyJob.Phase -in @('moving', 'paused')) { $run = $script:ApplyJob; $work = 'move'; $running = $script:ApplyJob.Phase -eq 'moving' }
+    elseif (Test-DedupeRunning) { $run = $script:DedupeJob; $work = 'removal'; $running = $true }
+    if (-not [object]::ReferenceEquals($run, $ps.Run)) {
+        $ps.Run = $run
+        $ps.Resume = [bool]($run -and $Settings.KeepAwakeWhileScanning)
+        $ps.On = [bool]($ps.Resume -and $running)
+    } elseif ($running -ne $ps.Running) {
+        if ($running) { $ps.On = $ps.Resume } else { $ps.Resume = $ps.On; $ps.On = $false }
+    }
+    $ps.Running = $running; $ps.Work = $work; $ps.Paused = [bool]($run -and -not $running)
+    $want = [bool]($ps.On -and $running -and $script:PowerReady)
+    if ($want -ne $ps.Active) { Set-KeepAwake $want; $ps.Active = $want }
+}
+
+# The switch, as /api/state, the status the page polls and run-info.json show it. OnContinue: what Continue gives back.
+function Get-PreventSleepState {
+    Sync-PreventSleep
+    $ps = $script:PreventSleep
+    return [pscustomobject]@{ On = [bool]$ps.On; Active = [bool]$ps.Active; Work = $ps.Work; Paused = [bool]$ps.Paused; OnContinue = [bool]($ps.Paused -and $ps.Resume)
+        Auto = [bool]$Settings.KeepAwakeWhileScanning; Available = [bool]$script:PowerReady }
+}
+
+# The user's click: only while a scan, a move or a removal runs (not while it is paused); turning it off lets go at once.
+function Set-PreventSleep([bool]$On) {
+    Sync-PreventSleep
+    $ps = $script:PreventSleep
+    if (-not $script:PowerReady) { throw 'Windows did not let the organizer keep the PC awake on this computer.' }
+    if (-not $ps.Running) { throw $(if ($ps.Paused) { "The $($ps.Work) is paused, so the PC may sleep. Continue it first." } else { 'Prevent sleep works while a scan, a move or a removal runs.' }) }
+    if ($On -ne $ps.On) {
+        $ps.On = $On
+        Write-Log $(if ($On) { "Prevent sleep turned on by you: the PC stays awake while this $($ps.Work) runs." } else { "Prevent sleep turned off by you: the PC may go to sleep by itself during this $($ps.Work)." })
+    }
+    return Get-PreventSleepState
+}
+
+# When the server stops: the PC may sleep again (and would anyway once the process has ended).
+function Stop-PreventSleep {
+    $ps = $script:PreventSleep
+    $ps.On = $false; $ps.Resume = $false; $ps.Active = $false
+    Set-KeepAwake $false
+}
+
+# A removal from "Duplicates found so far" runs inside one request, so the server loop never sees it as a run. While the
+# scan runs, the scan's switch covers it. While the scan is paused, the removal is the work that runs: the PC is kept
+# awake for that request as the switch would be if the scan ran (so not when the user turned it off in this scan).
+function Invoke-KeepingAwake([scriptblock]$Work) {
+    Sync-PreventSleep
+    $ps = $script:PreventSleep
+    $hold = [bool]($ps.Paused -and $ps.Resume -and -not $ps.Active -and $script:PowerReady)
+    if ($hold) { Set-KeepAwake $true }
+    try { return (& $Work) } finally { if ($hold) { Set-KeepAwake $false } }
 }
 

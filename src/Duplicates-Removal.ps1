@@ -70,7 +70,7 @@ function Invoke-Dedupe($Payload) {
     return Get-DedupeStatus
 }
 
-# The ticked copies as a CSV (in Reports, and returned for the page to download). Nothing is changed.
+# The ticked copies as a CSV, saved in Reports only (the page says where; it downloads nothing). Nothing is changed.
 function Export-Selection($Payload) {
     $groupById = @{}
     foreach ($group in $script:DupGroups) { $groupById[$group.Id] = $group }
@@ -98,7 +98,7 @@ function Export-Selection($Payload) {
     $path = Join-Path $script:ReportFolder $name
     $rows | ForEach-Object { $_ } | Export-Csv -LiteralPath $path -NoTypeInformation -Encoding UTF8
     Write-Log "Selected duplicates exported (nothing changed): $path"
-    return [pscustomobject]@{ Path = $path; Name = $name; Count = $rows.Count; Csv = [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8) }
+    return [pscustomobject]@{ Path = $path; Name = $name; Count = $rows.Count }
 }
 
 function Get-DedupeStatus {
@@ -228,15 +228,17 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
         $isFolder = $group.Kind -ne 'files'
         $key = $group.Id + '|' + $path
         try {
+            # An item inside a folder this removal already took went with it, also when the removal has stopped since
+            # (Quit, or the kept copy changed): the report and the CSV say where it is.
+            $parentFolder = if ($job.Item) { $null } else { @($job.SelectedFolders | Where-Object { -not $_.Equals($path, [StringComparison]::OrdinalIgnoreCase) -and (Test-Under $path $_) -and $job.Removed.Contains($_) }) | Select-Object -First 1 }
+            if ($parentFolder) {
+                $job.Results[$key] = "Removed together with '$parentFolder'"; $job.Undo[$key] = 'comes back with the folder: ' + $job.UndoByPath[$parentFolder]
+                Add-Report "Removed together with folder '$parentFolder': $path"
+                $job.Index++; continue
+            }
             if ($job.Halted) { throw "not removed: $($job.Halted)" }
             if (-not $job.Item) {
                 # Checks that need no hashing, then the list of files to hash again.
-                $parentFolder = @($job.SelectedFolders | Where-Object { -not $_.Equals($path, [StringComparison]::OrdinalIgnoreCase) -and (Test-Under $path $_) -and $job.Removed.Contains($_) }) | Select-Object -First 1
-                if ($parentFolder) {
-                    $job.Results[$key] = "Removed together with '$parentFolder'"; $job.Undo[$key] = 'comes back with the folder: ' + $job.UndoByPath[$parentFolder]
-                    Add-Report "Removed together with folder '$parentFolder': $path"
-                    $job.Index++; continue
-                }
                 if (-not (Test-Path -LiteralPath $path)) { throw 'no longer exists' }
                 if (-not $job.Kept.ContainsKey($group.Id)) { $job.Kept[$group.Id] = Get-KeptCopyPlan $group $job.SelectedPaths $job.SelectedFolders }
                 $plan = $job.Kept[$group.Id]
@@ -326,6 +328,21 @@ function Complete-DedupeJob {
     if ($emptyAfter.Count) { Write-Log "Folders left empty by this removal: $($emptyAfter -join '; ')" }
     $job.Result = [pscustomobject]@{ Recycled = $job.Recycled; Parked = $job.Parked; LeftAlone = $job.LeftAlone; Halted = $job.Halted; Lines = @($script:OpLog.ToArray()); ReportPath = $reportPath; CsvPath = $csvPath; EmptyAfter = $emptyAfter }
     $job.Phase = 'done'
+}
+
+# The server stops while removing duplicates (Quit): nothing more is removed. An item goes only after its last check,
+# so the one under way stays too. The rest is left alone and written to the report, the decisions CSV and the log, as
+# when removing stops by itself (Halted). A removal that had already stopped by itself keeps that reason.
+function Stop-DedupeJob([string]$Why) {
+    $job = $script:DedupeJob
+    if (-not $job -or $job.Phase -ne 'running') { return }
+    Write-Log "Removing duplicates stopped by $($Why): $($job.Index) of $($job.Work.Count) done."
+    if (-not $job.Halted) {
+        $job.Halted = "stopped by $Why"
+        Add-Report "STOPPED: $($job.Halted)"
+    }
+    $job.Item = $null
+    [void](Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) ([int]::MaxValue))
 }
 
 # ---------------------------------------------------------------- folders left empty after removing duplicates
