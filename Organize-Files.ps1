@@ -1,5 +1,12 @@
 ﻿param([switch]$NoBrowser, [switch]$TestMode)
 
+# A copy that was marked for removal (Quit with "Also remove the organizer from this PC") never starts again, even when the
+# removal could not finish: the remover writes this file first, before it removes anything.
+if ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'THIS COPY WAS MARKED FOR REMOVAL.txt') -PathType Leaf)) {
+    Write-Host 'This copy of the File Organizer was marked for removal and does not start. Delete this folder. To use the organizer again, download it again.' -ForegroundColor Red
+    exit 1
+}
+
 # Local File Organizer and Duplicate Finder (Windows PowerShell 5.1, localhost only)
 #
 # Dry run first: scanning only reads. Nothing is moved or removed until you confirm on the page.
@@ -175,7 +182,7 @@ $script:AppRoot = $PSScriptRoot
 # Everything the organizer makes goes into its own folder. Run as text (pasted, or a selection run in an editor), it
 # has no file and so no folder: it stops here, before anything is read or made.
 if ([string]::IsNullOrWhiteSpace($script:AppRoot)) { throw 'The organizer must be started from its folder: double-click "Start File Organizer.bat" there. It does not run as pasted or selected text, because it keeps everything it makes in its own folder.' }
-$script:SourceParts = @('Settings', 'Protection', 'Storage', 'Scan', 'Duplicates', 'Organize', 'TesterZip', 'Moving', 'Duplicates-Removal', 'Server') | ForEach-Object { Join-Path $script:AppRoot "src\$_.ps1" }
+$script:SourceParts = @('Settings', 'Protection', 'Storage', 'Scan', 'Duplicates', 'Organize', 'TesterZip', 'Moving', 'Duplicates-Removal', 'Remover', 'Removal', 'Server') | ForEach-Object { Join-Path $script:AppRoot "src\$_.ps1" }
 $script:PartFiles = @($script:SourceParts) + @('OrganizerJson', 'OrganizerPhysical', 'OrganizerNameCoder' | ForEach-Object { Join-Path $script:AppRoot "csharp\$_.cs" }) + @(Join-Path $script:AppRoot 'web\index.html')
 # `exit` inside a part ends only that part, so a part that must stop the organizer sets ExitNow (a settings file that is broken).
 $script:ExitNow = 0

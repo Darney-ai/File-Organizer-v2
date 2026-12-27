@@ -140,7 +140,14 @@ function Read-Fully([IO.Stream]$Stream, [byte[]]$Buffer, [int]$Count) {
     return $total
 }
 
+# The one way a file is opened to be read: steps 2 and 3, the zips, and the check again before a removal. A file that is
+# online-only is never opened, as that would download it: its attributes are read right before the open, so a file the
+# provider made online-only after step 1 (a kept copy too) is left alone. The caller gets 'online-only' and leaves the
+# file unread on purpose.
 function Open-ReadStream([string]$Path) {
+    $attributes = Get-PathAttributes $Path
+    if ($null -ne $attributes -and ($attributes -band $script:OnlineBits)) { throw 'online-only' }
+    if ($null -ne $script:OpenedFiles) { [void]$script:OpenedFiles.Add($Path) }
     return New-Object System.IO.FileStream($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite, 65536)
 }
 
@@ -171,8 +178,12 @@ function Get-FolderSize([string]$Path) {
     $pending = New-Object 'System.Collections.Generic.Stack[string]'
     $pending.Push($Path)
     while ($pending.Count -gt 0) {
-        foreach ($child in ([IO.DirectoryInfo]$pending.Pop()).GetFileSystemInfos()) {
-            if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Contains a link or junction: $($child.FullName)" }
+        $folder = $pending.Pop()
+        $children = ([IO.DirectoryInfo]$folder).GetFileSystemInfos()
+        $kinds = Get-ListingKinds $folder $children
+        foreach ($child in $children) {
+            # A link, a synced item or an online-only one: the move check stops (moving would follow, upload or download it).
+            if ($kinds.Count -and $kinds.ContainsKey($child.Name)) { throw (Get-KindStop $kinds[$child.Name] $child.FullName) }
             if ($child -is [IO.DirectoryInfo]) { $pending.Push($child.FullName) } else { $total += [long]$child.Length }
         }
     }
@@ -182,13 +193,29 @@ function Get-FolderSize([string]$Path) {
 # Every file in a folder (junk ignored) as "relative path" -> "size|modified ticks".
 # Names starting with a dot are never scanned: in a folder to be removed they stop the removal; in the
 # copy that stays ($IgnoreDotNames) they are left out, as in the scan.
+# A link stops both. A synced item or an online-only one stops a folder to be removed; in the copy that stays (which may
+# be in a sync root), a synced item is read as the scan read it and an online-only one is left out, as the scan left it out:
+# a kept file made online-only since the scan then makes the snapshot differ, and nothing is removed.
+# The folder itself is read first: one made online-only since the scan is not listed (listing it would ask the provider
+# for it), a link is not followed, and a synced folder is never one to be removed. Either way nothing is removed.
 function Get-LiveSnapshot([string]$Path, [bool]$IgnoreDotNames = $false) {
+    $own = Get-PathKind $Path
+    if ($own -eq 'online') { throw "Online-only now (not stored on this PC), so it is not opened: $Path" }
+    if ($own -eq 'link') { throw "Is a link or junction (not followed): $Path" }
+    if ($own -eq 'cloud' -and -not $IgnoreDotNames) { throw "Kept in sync by a cloud provider: $Path" }
     $snapshot = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
     $pending = New-Object 'System.Collections.Generic.Stack[string]'
     $pending.Push($Path)
     while ($pending.Count -gt 0) {
-        foreach ($child in ([IO.DirectoryInfo]$pending.Pop()).GetFileSystemInfos()) {
-            if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Contains a link or junction: $($child.FullName)" }
+        $folder = $pending.Pop()
+        $children = ([IO.DirectoryInfo]$folder).GetFileSystemInfos()
+        $kinds = Get-ListingKinds $folder $children
+        foreach ($child in $children) {
+            if ($kinds.Count -and $kinds.ContainsKey($child.Name)) {
+                $kind = $kinds[$child.Name]
+                if (-not $IgnoreDotNames -or $kind -eq 'link') { throw (Get-KindStop $kind $child.FullName) }
+                if ($kind -eq 'online') { continue }
+            }
             if (Test-DotName $child.Name) {
                 if ($IgnoreDotNames) { continue }
                 throw "Holds a name starting with a dot, which is never scanned: $($child.FullName)"
@@ -226,6 +253,9 @@ function Get-SnapshotHash([string]$Value) {
 }
 
 function Test-FileInUse([string]$Path) {
+    # An online-only file is not opened, not even to see whether it is in use.
+    $attributes = Get-PathAttributes $Path
+    if ($null -ne $attributes -and ($attributes -band $script:OnlineBits)) { throw "'$Path' is online-only (not stored on this PC), so it is not opened" }
     try {
         $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
         $stream.Dispose()
@@ -307,6 +337,303 @@ function Assert-PhysicalLookup {
     if ($script:PhysicalLookupError) { throw "Real-path lookup is not available ($($script:PhysicalLookupError)), so nothing is moved. Restart the organizer; if this message stays, see the log file." }
 }
 
+# ---------------------------------------------------------------- cloud files (OneDrive and other sync providers)
+# OneDrive, Dropbox, iCloud Drive, Box, Nextcloud and the other providers of the Windows Cloud Files API keep a folder,
+# their sync root, in sync with the cloud. Every item in one carries a cloud reparse tag. The organizer reads and compares
+# the files kept on this PC, never moves or removes a synced item (the provider would sync that to the cloud and to the
+# user's other devices), and never opens an online-only file (Files On-Demand): opening it downloads it.
+# An online-only item has one of these attributes: FILE_ATTRIBUTE_OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS.
+$script:OnlineBits = 0x1000 -bor 0x40000 -bor 0x400000
+# The attributes that make an item more than a plain file or folder: the online bits and FILE_ATTRIBUTE_REPARSE_POINT.
+$script:KindBits = $script:OnlineBits -bor 0x400
+# IO_REPARSE_TAG_CLOUD and its 15 numbered variants (0x9000101A ... 0x9000F01A): tag -band 0xFFFF0FFF = 0x9000001A. From
+# strings: as plain literals these are negative Int32 numbers in PowerShell, and the mask would not compare.
+$script:CloudTagMask = [uint32]'0xFFFF0FFF'
+$script:CloudTag = [uint32]'0x9000001A'
+# A tag that could not be read: such an item counts as a link, as every reparse point did before.
+$script:NoTag = [uint32]'0xFFFFFFFF'
+# Seams for the tests, $null here: AttributeReader gets (path, attributes as read) and returns the attributes to use;
+# ReparseTagReader gets a folder and returns its name -> tag map; SingleTagReader gets a path and returns its tag.
+$script:AttributeReader = $null
+$script:ReparseTagReader = $null
+$script:SingleTagReader = $null
+# The tests list here the files Open-ReadStream opens, to show that an online-only one never is; $null otherwise.
+$script:OpenedFiles = $null
+
+# What an item is: 'online' (online-only: never opened, so never downloaded), 'cloud' (in a sync root and kept on this PC:
+# read and compared, never moved or removed), 'link' (a junction, symbolic link, mount point or any other reparse point,
+# or one whose tag could not be read: never followed, as before) or '' (a plain file or folder).
+function Get-ItemKind([int]$Attributes, [uint32]$Tag) {
+    if ($Attributes -band $script:OnlineBits) { return 'online' }
+    if (-not ($Attributes -band 0x400)) { return '' }
+    if (($Tag -band $script:CloudTagMask) -eq $script:CloudTag) { return 'cloud' }
+    return 'link'
+}
+
+# The attributes of a listing entry, through the test seam.
+function Get-EntryAttributes($Entry) {
+    $attributes = [int]$Entry.Attributes
+    if ($script:AttributeReader) { $attributes = [int](& $script:AttributeReader ([string]$Entry.FullName) $attributes) }
+    return $attributes
+}
+
+# The attributes of a path, read now (no file is opened for this), or $null when they cannot be read.
+function Get-PathAttributes([string]$Path) {
+    try { $attributes = [int][IO.File]::GetAttributes($Path) } catch { return $null }
+    if ($script:AttributeReader) { $attributes = [int](& $script:AttributeReader $Path $attributes) }
+    return $attributes
+}
+
+# The reparse tags of a folder's entries (OrganizerPhysical.ReparseTags), or $null. Without the real-path lookup there are
+# none, so every reparse point stays a link, as the start-up warning says.
+function Get-ReparseTags([string]$Folder) {
+    if ($script:ReparseTagReader) { $tags = & $script:ReparseTagReader $Folder }
+    elseif ($script:PhysicalLookupError) { return $null }
+    else { $tags = $null; try { $tags = [OrganizerPhysical]::ReparseTags($Folder) } catch {} }
+    if ($null -eq $tags) { return $null }
+    return ,$tags
+}
+
+function Get-ReparseTag([string]$Path) {
+    if ($script:SingleTagReader) { return [uint32](& $script:SingleTagReader $Path) }
+    if ($script:PhysicalLookupError) { return $script:NoTag }
+    try { return [uint32][OrganizerPhysical]::ReparseTag($Path) } catch { return $script:NoTag }
+}
+
+# The kind of every entry of one listing that is not a plain file or folder, by name; the tags are read once, and only
+# when an entry has a reparse point. A name that is not in it is a plain entry.
+function Get-ListingKinds([string]$Folder, $Children) {
+    $kinds = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
+    $tags = $null; $tagsRead = $false
+    foreach ($child in $Children) {
+        $attributes = Get-EntryAttributes $child
+        if (-not ($attributes -band $script:KindBits)) { continue }
+        $tag = $script:NoTag
+        if (-not ($attributes -band $script:OnlineBits)) {
+            if (-not $tagsRead) { $tags = Get-ReparseTags $Folder; $tagsRead = $true }
+            $found = [uint32]0
+            if ($null -ne $tags -and $tags.TryGetValue([string]$child.Name, [ref]$found)) { $tag = $found }
+        }
+        $kinds[[string]$child.Name] = Get-ItemKind $attributes $tag
+    }
+    return ,$kinds
+}
+
+# The kind of one path, read now: for the checks right before something is moved or removed.
+function Get-PathKind([string]$Path) {
+    $attributes = Get-PathAttributes $Path
+    if ($null -eq $attributes) { return '' }
+    $tag = [uint32]0
+    if (($attributes -band 0x400) -and -not ($attributes -band $script:OnlineBits)) { $tag = Get-ReparseTag $Path }
+    return Get-ItemKind $attributes $tag
+}
+
+# Why a move, a size check or a folder about to be removed stops at an entry that is not a plain file or folder.
+function Get-KindStop([string]$Kind, [string]$Path) {
+    switch ($Kind) {
+        'online' { return "Holds an online-only item (not stored on this PC, so not downloaded): $Path" }
+        'cloud' { return "Holds an item a cloud provider keeps in sync: $Path" }
+    }
+    return "Contains a link or junction: $Path"
+}
+
+# The sync roots: every folder registered with Windows as a cloud provider's sync root (SyncRootManager, each user's
+# root) and the OneDrive folders the environment names, as Path and Provider. The provider is the registry key's name up to
+# its first '!' (OneDrive, Dropbox, iCloudDrive...). The rest of that name holds the user's SID and account ID: it is never
+# kept, logged or saved, and neither is the SID that names each root. Throws when the registry cannot be read.
+$script:SyncRoots = @()
+$script:ScanSyncRoots = New-Object 'System.Collections.Generic.List[object]'
+$script:SyncAncestorCache = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
+# The tests stand in for the registry here: a script block that returns what Read-SyncRootKeys returns.
+$script:SyncRootRegistry = $null
+
+# Every sync root key of SyncRootManager: its name (Key) and the paths of its UserSyncRoots (Paths). Read only here, and
+# never kept: Read-SyncRoots keeps the provider's name and the paths.
+function Read-SyncRootKeys {
+    $keys = New-Object 'System.Collections.Generic.List[object]'
+    $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+    try {
+        $manager = $machine.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager')
+        if (-not $manager) { return @() }
+        try {
+            foreach ($keyName in $manager.GetSubKeyNames()) {
+                $userRoots = $manager.OpenSubKey($keyName + '\UserSyncRoots')
+                if (-not $userRoots) { continue }
+                try { [void]$keys.Add([pscustomobject]@{ Key = $keyName; Paths = @($userRoots.GetValueNames() | ForEach-Object { [string]$userRoots.GetValue($_) }) }) }
+                finally { $userRoots.Dispose() }
+            }
+        } finally { $manager.Dispose() }
+    } finally { $machine.Dispose() }
+    return @($keys.ToArray())
+}
+
+# The provider's name from a key's name, up to its first '!' (OneDrive, Dropbox, iCloudDrive...), or '' when that part does
+# not look like one (it is never the SID or the account ID, which come after it).
+function Get-SyncProviderName([string]$KeyName) {
+    $prefix = $KeyName.Split('!')[0]
+    if ($prefix -cmatch '^[A-Za-z][A-Za-z0-9 ._-]{0,39}$' -and $prefix -notmatch '^S-1-') { return $prefix }
+    return ''
+}
+
+function Read-SyncRoots {
+    $found = New-Object 'System.Collections.Generic.List[object]'
+    $keys = if ($script:SyncRootRegistry) { @(& $script:SyncRootRegistry) } else { @(Read-SyncRootKeys) }
+    foreach ($key in $keys) {
+        $provider = Get-SyncProviderName ([string]$key.Key)
+        foreach ($path in @($key.Paths)) { if ($path) { [void]$found.Add([pscustomobject]@{ Path = [string]$path; Provider = $provider }) } }
+    }
+    foreach ($name in 'OneDrive', 'OneDriveConsumer', 'OneDriveCommercial') {
+        $path = [Environment]::GetEnvironmentVariable($name)
+        if ($path) { [void]$found.Add([pscustomobject]@{ Path = $path; Provider = 'OneDrive' }) }
+    }
+    return @($found.ToArray())
+}
+
+# Reads the sync roots again, with those this scan found by their cloud tags (Add-ScanSyncRoot). When a scan starts
+# ($Strict off), a registry that cannot be read leaves a WARNING and the cloud tags still lock what is synced; before
+# anything is moved or removed ($Strict on), it refuses. Only the type of the error is said: its text could hold the key.
+function Update-SyncRoots([bool]$Strict, [string]$When = 'when the scan started') {
+    $read = @()
+    try { $read = @(Read-SyncRoots) }
+    catch {
+        $what = "The cloud sync folders registered with Windows (OneDrive and other providers) could not be read ($($_.Exception.GetType().Name))"
+        if ($Strict) {
+            Write-Log "WARNING: $what, so nothing is moved or removed."
+            throw "$what, so nothing is moved or removed. Try again; if this message stays, see the log file."
+        }
+        Write-Log "WARNING: $what $When. Synced items are still recognised by their cloud tags."
+    }
+    $roots = New-Object 'System.Collections.Generic.List[object]'
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($root in @($read) + @($script:ScanSyncRoots.ToArray())) {
+        if (-not $root -or [string]::IsNullOrWhiteSpace([string]$root.Path)) { continue }
+        try { $path = Normalize-Path ([string]$root.Path) } catch { continue }
+        if ($seen.Add($path)) { [void]$roots.Add([pscustomobject]@{ Path = $path; Provider = [string]$root.Provider }) }
+    }
+    $script:SyncRoots = @($roots.ToArray())
+    $script:SyncAncestorCache.Clear()
+}
+
+# Sync roots as saved with step 1's progress and with the results: the path and the provider's name, nothing else.
+# $Roots is walked with foreach, never wrapped in @(): PowerShell 5.1 fails on @() of a List[object] ("Argument types do not match").
+function Get-SavedSyncRoots($Roots) {
+    $saved = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($root in $Roots) { if ($root -and $root.Path) { [void]$saved.Add([pscustomobject]@{ Path = [string]$root.Path; Provider = [string]$root.Provider }) } }
+    return @($saved.ToArray())
+}
+
+function Restore-SyncRoots($Saved) {
+    foreach ($root in $Saved) {
+        if (-not $root -or -not $root.Path) { continue }
+        [void]$script:ScanSyncRoots.Add([pscustomobject]@{ Path = [string]$root.Path; Provider = [string]$root.Provider })
+    }
+}
+
+# A folder or file the scan found with a cloud tag that no known sync root holds: it is locked as one.
+function Add-ScanSyncRoot([string]$Path) {
+    if (Get-SyncRootOf $Path) { return }
+    $root = [pscustomobject]@{ Path = $Path; Provider = '' }
+    [void]$script:ScanSyncRoots.Add($root)
+    $script:SyncRoots = @($script:SyncRoots) + @($root)
+    Write-Log "Found an item a cloud provider keeps in sync outside the sync folders Windows lists: '$Path'. It is compared, never moved or removed."
+}
+
+# The sync root that holds $Path (normalized), or $null.
+function Get-SyncRootOf([string]$Path) {
+    foreach ($root in $script:SyncRoots) { if (Test-Under $Path $root.Path) { return $root } }
+    return $null
+}
+
+function Format-SyncReason($Root, [string]$Relation) {
+    $provider = [string]$Root.Provider
+    $place = if ($provider) { "the $provider sync root" } else { 'a cloud sync root' }
+    $who = if ($provider) { $provider } else { 'the cloud provider' }
+    return "$Relation $place '$($Root.Path)': never moved or removed, because $who would sync the change to the cloud and to your other devices"
+}
+
+# Why an item must never be moved or removed because a cloud provider keeps it in sync, or $null: it is in a sync root,
+# or (a folder) holds one. With $Fresh, read again on the disk too: the item, then every folder above it (a folder once
+# per refresh of the roots), so a synced or online-only item counts even where no sync root is known.
+function Get-SyncReason([string]$Path, [bool]$IsDirectory, [bool]$Fresh = $false) {
+    $normalized = Normalize-Path $Path
+    $root = Get-SyncRootOf $normalized
+    if ($root) { return Format-SyncReason $root 'in' }
+    if ($IsDirectory) { foreach ($root in $script:SyncRoots) { if (Test-Under $root.Path $normalized) { return Format-SyncReason $root 'holds' } } }
+    if (-not $Fresh) { return $null }
+    $kind = Get-PathKind $normalized
+    if ($kind -eq 'online') { return 'online-only (not stored on this PC): never opened, moved or removed, so nothing is downloaded' }
+    if ($kind -eq 'cloud') { return 'kept in sync by a cloud provider: never moved or removed, because the provider would sync the change to the cloud and to your other devices' }
+    $current = [IO.Path]::GetDirectoryName($normalized)
+    while ($current) {
+        $above = $null
+        if (-not $script:SyncAncestorCache.TryGetValue($current, [ref]$above)) { $above = Get-PathKind $current; $script:SyncAncestorCache[$current] = $above }
+        if ($above -eq 'cloud' -or $above -eq 'online') { return "inside '$current', which a cloud provider keeps in sync: never moved or removed, because the provider would sync the change to the cloud and to your other devices" }
+        $current = [IO.Path]::GetDirectoryName($current)
+    }
+    return $null
+}
+
+# Under a copy whose kept copy is in a sync root, or is a folder that holds one: why it is not ticked for you.
+function Get-SyncedKeeperNote([string]$Provider, [bool]$Holds = $false) {
+    $known = $Provider -and $Provider -ne 'a cloud provider'
+    $place = if ($known) { "the $Provider sync root" } else { 'a cloud sync root' }
+    $who = if ($known) { $Provider } else { 'the cloud provider' }
+    if ($Holds) { return "the kept copy holds $place, so this copy is not ticked for you: $who can make what is in it online-only on this PC, and deleting it on another device deletes it here too. Tick it by hand to remove this copy" }
+    return "the kept copy is in $place, so this copy is not ticked for you: $who can make the kept copy online-only on this PC, and deleting it on another device deletes it here too. Tick it by hand to remove this copy"
+}
+
+# Every copy of a row is in a cloud provider's sync root (OneDrive and the like), and there are two or more: the row is
+# listed though none can be removed here. Walked with foreach, never @(): $Members can be a List[object].
+function Test-AllInSyncRoots($Members) {
+    $count = 0
+    foreach ($member in $Members) { if (-not (Get-SyncRootOf ([string]$member.Path))) { return $false }; $count++ }
+    return $count -ge 2
+}
+
+# A row whose copies are all in cloud sync roots: listed, with a line under it (Get-SyncedGroupNote), and its space
+# counted apart from the space to free (Get-DupTotalsByCategory), as the organizer removes none of its copies. Not a pair
+# row or an overlap (folders that only share some files): they stand for the rows under them, which count on their own.
+# Not a row whose copies are one item on disk (ALIAS), which says that instead.
+function Test-SyncedRow($Group) {
+    if (-not @($script:SyncRoots).Count -or $Group.Kind -eq 'pair' -or $Group.Relation -eq 'OVERLAP' -or $Group.Alias) { return $false }
+    # Most rows have no copy in a sync root: a string compare of the first copy first, as the full check of every row of
+    # a big scan took seconds. Walked with foreach, never @(): the copies can be a List[object].
+    $first = ''
+    foreach ($member in $Group.Members) { $first = [string]$member.Path; break }
+    foreach ($root in $script:SyncRoots) { if ($first.StartsWith([string]$root.Path, [StringComparison]::OrdinalIgnoreCase)) { return (Test-AllInSyncRoots $Group.Members) } }
+    return $false
+}
+
+# The line under such a row: the organizer removes none of its copies, so it says where the extra copies are deleted.
+# '' for any other row.
+function Get-SyncedGroupNote($Group) {
+    if (-not (Test-SyncedRow $Group)) { return '' }
+    $names = New-Object 'System.Collections.Generic.List[string]'
+    $roots = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $unknown = $false
+    foreach ($member in $Group.Members) {
+        $root = Get-SyncRootOf ([string]$member.Path)
+        [void]$roots.Add([string]$root.Path)
+        if (-not $root.Provider) { $unknown = $true } elseif (-not $names.Contains([string]$root.Provider)) { [void]$names.Add([string]$root.Provider) }
+    }
+    if ($names.Count -eq 1 -and -not $unknown) {
+        $provider = $names[0]
+        $place = if ($roots.Count -eq 1) { "the $provider sync root" } else { "$provider sync roots" }
+        return "Every copy is in $place, so the organizer removes none of them: delete the extra copies in $provider itself, and $provider syncs the deletion to your other devices."
+    }
+    $which = if ($names.Count) { ' (' + ((@($names.ToArray()) | Sort-Object) -join ', ') + ')' } else { '' }
+    return "Every copy is in a cloud sync root$which, so the organizer removes none of them: delete each extra copy in the provider that keeps it in sync, and the provider syncs the deletion to your other devices."
+}
+
+# The provider of the sync root an item is in or holds, or '': whether the copies of a group are synced.
+function Get-SyncProvider([string]$Path, [bool]$IsDirectory) {
+    $root = Get-SyncRootOf $Path
+    if (-not $root -and $IsDirectory) { foreach ($candidate in $script:SyncRoots) { if (Test-Under $candidate.Path $Path) { $root = $candidate; break } } }
+    if (-not $root) { return '' }
+    if ($root.Provider) { return [string]$root.Provider }
+    return 'a cloud provider'
+}
+
 # ALIAS: two paths that are the same item on disk (reached through a junction, a link, a subst drive or a
 # mount point), or one that sits inside the other once links are resolved. Removing one would remove the
 # other, so such a row is blocked. $null when every path is a separate item.
@@ -329,6 +656,9 @@ function Get-AliasReason([string[]]$Paths) {
 # True when the item can be opened for reading right now (a folder: listed; a file: opened).
 function Test-Readable([string]$Path, [bool]$IsFolder) {
     try {
+        # An online-only kept copy is not opened (that would download it): it does not count as readable.
+        $attributes = Get-PathAttributes $Path
+        if ($null -ne $attributes -and ($attributes -band $script:OnlineBits)) { return $false }
         if ($IsFolder) { $enumerator = [IO.Directory]::EnumerateFileSystemEntries($Path).GetEnumerator(); [void]$enumerator.MoveNext(); return $true }
         $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
         $stream.Dispose()
@@ -443,6 +773,12 @@ function Resolve-SafeDestination([string]$Path, $Roots) {
     }
     $root = Get-ProtectingRoot $resolved $Roots
     if ($root) { throw "Destination is inside a running program or installed app folder ($root)." }
+    # Files moved into a sync root would be uploaded to the cloud and synced to your other devices.
+    if (Get-SyncReason $resolved $false $true) {
+        $syncRoot = Get-SyncRootOf $resolved
+        $who = if ($syncRoot -and $syncRoot.Provider) { [string]$syncRoot.Provider } else { 'a cloud provider' }
+        throw "A folder that $who keeps in sync cannot be used as a destination (the files moved into it would be uploaded to the cloud and synced to your other devices): $resolved"
+    }
     return $resolved
 }
 
@@ -464,10 +800,18 @@ function Get-BrowseState([string]$Path) {
     if (Get-SystemPathReason $current $true) { throw 'Protected Windows folders cannot be browsed.' }
     $folders = New-Object 'System.Collections.Generic.List[object]'
     $listingError = $null
-    $context = Get-SkipContext $current
+    # An online-only folder (a typed path, or a Desktop the provider made online-only) is not listed, nor looked into
+    # for a Windows installation: that would ask the provider to download it. The drives are still offered.
+    $online = (Get-PathKind $current) -eq 'online'
+    $context = if ($online) { $null } else { Get-SkipContext $current }
     try {
-        foreach ($entry in ([IO.DirectoryInfo]$current).GetDirectories()) {
-            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        if ($online) { throw 'This folder is online-only (not stored on this PC), so it is not opened: opening it would download it.' }
+        $entries = ([IO.DirectoryInfo]$current).GetDirectories()
+        # A folder a cloud provider keeps in sync can be chosen (its files on this PC are compared); a link or an
+        # online-only folder is not offered.
+        $kinds = Get-ListingKinds $current $entries
+        foreach ($entry in $entries) {
+            if ($kinds.Count -and $kinds.ContainsKey($entry.Name) -and $kinds[$entry.Name] -ne 'cloud') { continue }
             if (($entry.Attributes -band [IO.FileAttributes]::System) -and ($entry.Attributes -band [IO.FileAttributes]::Hidden)) { continue }
             # What a scan leaves out is not offered (the same rule as the scan, Get-ScanSkip).
             if (Get-ScanSkip $current $entry.Name $true $context) { continue }
@@ -504,11 +848,15 @@ function Get-FolderListing([string]$Path) {
     foreach ($scanRoot in $script:ScanRoots) { if (Test-Under $folder $scanRoot) { $inside = $true; break } }
     if (-not $inside) { throw 'Only folders inside the scanned folders can be opened here.' }
     if (Get-SystemPathReason $folder $true) { throw 'Protected Windows folders cannot be opened.' }
+    if ((Get-PathKind $folder) -eq 'online') { throw 'Online-only folders (not stored on this PC) cannot be opened here: opening one would download it.' }
     $dirs = New-Object 'System.Collections.Generic.List[object]'
     $files = New-Object 'System.Collections.Generic.List[object]'
-    # Every entry is listed (no limit); the page shows them 500 at a time.
-    foreach ($child in ([IO.DirectoryInfo]$folder).EnumerateFileSystemInfos()) {
-        if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+    # Every entry is listed (no limit); the page shows them 500 at a time. Synced items are listed; a link or an
+    # online-only item is not, as the scan leaves them out.
+    $children = ([IO.DirectoryInfo]$folder).GetFileSystemInfos()
+    $kinds = Get-ListingKinds $folder $children
+    foreach ($child in $children) {
+        if ($kinds.Count -and $kinds.ContainsKey($child.Name) -and $kinds[$child.Name] -ne 'cloud') { continue }
         if ($child -is [IO.DirectoryInfo]) {
             $dirRecord = $script:Dirs[$child.FullName]
             [void]$dirs.Add([pscustomobject]@{
@@ -654,7 +1002,7 @@ function Save-ScanState([bool]$Complete) {
         } finally { $writer.Dispose() }
         $writer = New-Object System.IO.StreamWriter((Join-Path $temporary 'dirs.tsv'), $false, $encoding)
         try {
-            foreach ($record in $script:Dirs.Values) { $writer.WriteLine($record.Path + "`t" + $record.Parent + "`t" + $record.Name + "`t" + $record.Depth + "`t" + $record.TopId + "`t" + $record.Dots + "`t" + $record.Links) }
+            foreach ($record in $script:Dirs.Values) { $writer.WriteLine($record.Path + "`t" + $record.Parent + "`t" + $record.Name + "`t" + $record.Depth + "`t" + $record.TopId + "`t" + $record.Dots + "`t" + $record.Links + "`t" + $record.Online) }
         } finally { $writer.Dispose() }
         Save-DotItems (Join-Path $temporary 'dots.tsv')
         $tops = foreach ($top in $script:Tops) {
@@ -671,6 +1019,8 @@ function Save-ScanState([bool]$Complete) {
             RootIndex = $job.RootIndex; NextTop = $job.NextTop; DirsScanned = $job.DirsScanned; FilesFound = $job.FilesFound; Elapsed = [int](Get-ScanElapsed)
             Stack = @($job.Stack | ForEach-Object { [pscustomobject]@{ Path = $_.Path; TopId = $_.Top.Id } })
             Tops = @($tops); Skipped = @($script:Skipped.ToArray())
+            # Synced items found by their cloud tags outside the sync roots Windows lists, and the online-only files and folders left out.
+            SyncRoots = @(Get-SavedSyncRoots $script:ScanSyncRoots.ToArray()); OnlineOnly = [int]$job.OnlineOnly; OnlineFolders = [int]$job.OnlineFolders
         }
         [IO.File]::WriteAllText((Join-Path $temporary 'meta.json'), (ConvertTo-Json -InputObject $meta -Depth 6 -Compress), $encoding)
         $summary = [pscustomobject]@{ Version = $script:SavedFormatVersion; FilesFound = $job.FilesFound; Complete = $Complete; SavedAt = (Get-Date -Format 'yyyy-MM-dd HH:mm') }
@@ -741,7 +1091,7 @@ function Save-ScanResults {
                 foreach ($member in $group.Members) {
                     $writers.members.WriteLine((Join-Tsv @($group.Id, $member.Path, $member.Name, $member.Location, $member.Category, $member.Size, $member.FileCount, $member.Modified, [int][bool]$member.Delete, [int][bool]$member.Locked, $member.Role, $member.Score, $member.Ticks,
                         $member.LockReason, [int][bool]$member.Keep, [int][bool]$member.Tie, $member.Note, [int][bool]$member.NamesDiffer, $member.FolderPct, $member.Volume,
-                        $member.Tier, $member.FolderFiles, [int][bool]$member.Protected, $member.Unit, $member.UnitPath, $member.KeptIn)))
+                        $member.Tier, $member.FolderFiles, [int][bool]$member.Protected, $member.Unit, $member.UnitPath, $member.KeptIn, $member.Synced)))
                     if ($member.Snapshot) { foreach ($entry in $member.Snapshot.GetEnumerator()) { $writers.snapshots.WriteLine($group.Id + "`t" + $member.Path + "`t" + $entry.Key + "`t" + $entry.Value) } }
                 }
                 if ($group.Matches) { foreach ($match in $group.Matches) { $writers.matches.WriteLine($group.Id + "`t" + $match.Path + "`t" + $match.Size + "`t" + $match.Ticks + "`t" + $match.Hash) } }
@@ -774,6 +1124,8 @@ function Save-ScanResults {
             Groups = $groups.ToArray(); Roots = $script:RootRoles.ToArray()
             # Step 11: the folders not to move when the scan started (its keeper choice used them), and a scan for duplicates only.
             KeepInPlace = @($script:ScanKeepFolders); DuplicatesOnly = [bool]$script:ScanDuplicatesOnly
+            # The sync roots this scan used: their paths and providers only (never the registry key, the SID or the account ID).
+            SyncRoots = @(Get-SavedSyncRoots $script:SyncRoots)
         }
         [IO.File]::WriteAllText((Join-Path $temporary 'meta.json'), (ConvertTo-Json -InputObject $meta -Depth 8 -Compress), $encoding)
         if (Test-Path -LiteralPath $script:ResultsPath) { Remove-Item -LiteralPath $script:ResultsPath -Recurse -Force }
@@ -843,6 +1195,8 @@ function Import-ScanResults {
                 Unit = $(if ($p.Length -ge 25) { $p[23] } else { '' }); UnitPath = $(if ($p.Length -ge 25) { $p[24] } else { '' })
                 # The folder not to move it is in (step 11; results saved before have none).
                 KeptIn = $(if ($p.Length -ge 26) { $p[25] } else { '' })
+                # The cloud provider whose sync root it is in or holds (results saved before have none).
+                Synced = $(if ($p.Length -ge 27) { $p[26] } else { '' })
             }
             [void]$group.Members.Add($member)
             $memberByKey[$p[0] + '|' + $p[1]] = $member
@@ -972,6 +1326,11 @@ function Import-ScanResults {
             }
         }
         Read-RootRoles
+        # The sync roots that scan used, with those Windows lists now (results saved before have none: the checks before
+        # moving and removing read them again anyway).
+        $script:ScanSyncRoots = New-Object 'System.Collections.Generic.List[object]'
+        if ($meta.PSObject.Properties['SyncRoots']) { Restore-SyncRoots $meta.SyncRoots }
+        Update-SyncRoots $false 'when the saved results were loaded'
         $script:ProtectedRoots = Get-ProtectedRoots
         foreach ($lockRoot in (Get-GuardRoots $script:ProtectedRoots)) { if ($lockRoot) { [void]$script:LockRootSet.Add(([string]$lockRoot).TrimEnd('\')) } }
         $script:UserFolders = Get-BroadFolders
@@ -1030,6 +1389,7 @@ function Start-ScanStateRestore {
         $record.Name = $parts[2]; $record.Depth = [int]$parts[3]; $record.TopId = $parts[4]
         if ($parts.Length -gt 5 -and $parts[5]) { $record.Dots = $parts[5] }
         if ($parts.Length -gt 6 -and $parts[6]) { $record.Links = $parts[6] }
+        if ($parts.Length -gt 7 -and $parts[7]) { $record.Online = $parts[7] }
         $record.Volume = Get-VolumeId $record.Path
         $script:Dirs[$record.Path] = $record
     }
@@ -1048,6 +1408,9 @@ function Start-ScanStateRestore {
     }
     foreach ($installRoot in @($meta.InstallRoots)) { if ($installRoot -and -not $script:InstallRoots.Contains([string]$installRoot)) { [void]$script:InstallRoots.Add([string]$installRoot) } }
     foreach ($skippedItem in @($meta.Skipped)) { Add-SkippedEntry $skippedItem.Name $skippedItem.Path $skippedItem.Reason }
+    if ($meta.PSObject.Properties['SyncRoots']) { Restore-SyncRoots $meta.SyncRoots }
+    if ($meta.PSObject.Properties['OnlineOnly']) { $job.OnlineOnly = [int]$meta.OnlineOnly }
+    if ($meta.PSObject.Properties['OnlineFolders']) { $job.OnlineFolders = [int]$meta.OnlineFolders }
     $job.RootIndex = [int]$meta.RootIndex
     $job.NextTop = [int]$meta.NextTop
     $job.DirsScanned = [int]$meta.DirsScanned

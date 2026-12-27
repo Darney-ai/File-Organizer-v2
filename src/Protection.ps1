@@ -250,7 +250,8 @@ function Test-BootPartitionRoot([string]$Folder) {
     $partition = $false
     if ((Get-InstallKind $Folder) -eq 'Boot') {
         $partition = [IO.Path]::GetPathRoot($Folder).Equals($Folder, [StringComparison]::OrdinalIgnoreCase)
-        if (-not $partition) { try { $partition = [bool]([IO.File]::GetAttributes($Folder) -band [IO.FileAttributes]::ReparsePoint) } catch {} }
+        # A link or a mount point counts; a folder a cloud provider keeps in sync does not.
+        if (-not $partition) { $partition = (Get-PathKind $Folder) -eq 'link' }
     }
     $script:BootPartitionCache[$Folder] = $partition
     return $partition
@@ -305,7 +306,10 @@ function Test-InstallRootListing([string]$Folder, $Children) {
     foreach ($child in $Children) {
         $name = $child.Name
         if ($child -is [IO.DirectoryInfo]) {
-            if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            # A link or an online-only folder is not looked into; a folder a cloud provider keeps in sync is (the copy of a
+            # PC kept in OneDrive). Only the entries with a telling name cost a read.
+            if ($name -ne 'Windows' -and $name -ne 'Boot' -and $name -ne 'EFI' -and $name -ne 'Recovery') { continue }
+            if (((Get-EntryAttributes $child) -band $script:KindBits) -and (Get-PathKind $child.FullName) -ne 'cloud') { continue }
             if ($name -eq 'Windows') { if (Test-RealWindowsFolder $child.FullName) { return $true } }
             elseif ($name -eq 'Boot' -or $name -eq 'EFI' -or $name -eq 'Recovery') { if (Test-BootRoot $Folder) { return $true } }
         } elseif ($name -eq 'bootmgr' -or $name.StartsWith($script:InstallPrefix, [StringComparison]::OrdinalIgnoreCase)) {
@@ -412,8 +416,11 @@ function Measure-SkippedFolder([string]$Path) {
     $pending.Push($Path)
     try {
         while ($pending.Count -gt 0) {
-            foreach ($child in ([IO.DirectoryInfo]$pending.Pop()).GetFileSystemInfos()) {
-                if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { return [pscustomobject]@{ Bytes = $total; Problem = "Contains a link or junction: $($child.FullName)" } }
+            $folder = $pending.Pop()
+            $children = ([IO.DirectoryInfo]$folder).GetFileSystemInfos()
+            $kinds = Get-ListingKinds $folder $children
+            foreach ($child in $children) {
+                if ($kinds.Count -and $kinds.ContainsKey($child.Name)) { return [pscustomobject]@{ Bytes = $total; Problem = (Get-KindStop $kinds[$child.Name] $child.FullName) } }
                 if ($child -is [IO.DirectoryInfo]) { $pending.Push($child.FullName) } else { $total += [long]$child.Length }
             }
         }
@@ -609,8 +616,9 @@ function Get-GuardHolder([string]$Path) {
 
 # Why an item must not be moved (or, with $ForRemoval, removed), or $null. Moves go by what a scan leaves out
 # (Get-ScanSkip); removal is stricter: a protected name anywhere in the path, even on a folder that only has it.
-# Nothing on a boot or recovery partition is moved or removed, though the scan reads it (Get-BootPartitionOf).
-function Get-ProtectionReason([string]$Path, [bool]$IsDirectory, $Roots, [bool]$ForRemoval = $false) {
+# Nothing on a boot or recovery partition is moved or removed, though the scan reads it (Get-BootPartitionOf). Nor is
+# what a cloud provider keeps in sync; the scan reads that too, so it asks without $WithSync.
+function Get-ProtectionReason([string]$Path, [bool]$IsDirectory, $Roots, [bool]$ForRemoval = $false, [bool]$WithSync = $true) {
     $normalized = Normalize-Path $Path
     if ($ForRemoval -and (Test-ProtectedName $normalized)) { return 'Protected Windows folder' }
     $system = Get-SystemPathReason $normalized $IsDirectory
@@ -621,6 +629,11 @@ function Get-ProtectionReason([string]$Path, [bool]$IsDirectory, $Roots, [bool]$
         if (Test-Under $normalized $root) { return "Belongs to a running program or installed app ($root)" }
         if ($IsDirectory -and (Test-Under $root $normalized)) { return "Contains a running program or installed app ($root)" }
     }
+    # A cloud provider keeps it in sync (OneDrive and the like), or it holds a sync root, or it is online-only: read on the
+    # disk now, with every folder above it, so it counts even where the sync roots Windows lists do not say so.
+    if (-not $WithSync) { return $null }
+    $synced = Get-SyncReason $normalized $IsDirectory $true
+    if ($synced) { return $synced.Substring(0, 1).ToUpperInvariant() + $synced.Substring(1) }
     return $null
 }
 

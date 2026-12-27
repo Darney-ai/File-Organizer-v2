@@ -141,6 +141,12 @@ function Update-TopUnits {
             if ($dataFolder) { $top.UnsafeReason = "Game data in $($dataFolder): saves, settings and add-ins that games look for in this place, so it stays where it is" }
         }
     }
+    # In a cloud provider's sync root, or holding one (OneDrive and the like): compared, never moved, whatever else is
+    # true of it, so the review gives this reason first. Moving it checks again on the disk (Get-ProtectionReason).
+    foreach ($top in $script:Tops) {
+        $synced = Get-SyncReason ([string]$top.Path) ([bool]$top.IsDirectory)
+        if ($synced) { $top.UnsafeReason = $synced.Substring(0, 1).ToUpperInvariant() + $synced.Substring(1) }
+    }
     foreach ($unit in $script:AppUnits) {
         $record = $script:Dirs[$unit.Path]
         if (-not $record) { continue }
@@ -247,6 +253,9 @@ function New-GroupTop([string]$Id, [string]$Kind, [string]$Path, [string]$Name, 
 function Get-GroupFolderBlock([string]$Path, $LocalRoots) {
     $reason = Get-ProtectionReason $Path $true $LocalRoots
     if ($reason) { return $reason }
+    # An online-only folder is never listed below: listing it would ask the provider for it. (Get-ProtectionReason
+    # says so first; this holds even without it.)
+    if ((Get-PathKind $Path) -eq 'online') { return "Online-only (not stored on this PC), so it is not opened: $Path" }
     # A user profile of any Windows installation (J:\Users\<name>) holds its registry files: never moved whole.
     $reason = Get-ProfileFolderReason $Path
     if ($reason) { return $reason }
@@ -259,8 +268,10 @@ function Get-GroupFolderBlock([string]$Path, $LocalRoots) {
     # blocks the group, what it scans does not.
     $context = Get-SkipContext $Path
     try {
-        foreach ($entry in ([IO.DirectoryInfo]$Path).GetFileSystemInfos()) {
-            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { return "Contains a link or junction: $($entry.FullName)" }
+        $entries = ([IO.DirectoryInfo]$Path).GetFileSystemInfos()
+        $kinds = Get-ListingKinds $Path $entries
+        foreach ($entry in $entries) {
+            if ($kinds.Count -and $kinds.ContainsKey($entry.Name)) { return (Get-KindStop $kinds[$entry.Name] $entry.FullName) }
             if ($entry -isnot [IO.DirectoryInfo]) { continue }
             if (Get-ScanSkip $context.Folder $entry.Name $true $context) { return "Contains a protected Windows folder: $($entry.FullName)" }
             if (Test-SystemDotFolder $entry.FullName $entry.Name) { return "Holds a dot folder that was not scanned: $($entry.FullName)" }
@@ -432,7 +443,8 @@ function Test-ZipPassLocked($Pass, [string]$Dir, [string]$Path) {
     $locked = $false
     if (-not $Pass.LockedDirs.TryGetValue($Dir, [ref]$locked)) {
         # Nothing inside a game, a program or a project is opened: its internals (node_modules, .git, Assets...) too.
-        $locked = [bool](Get-LockReason $Path $false) -or [bool](Get-SegmentReview $Path $false)
+        # A zip a cloud provider keeps in sync and on this PC is looked into: it is read, never moved or removed.
+        $locked = [bool](Get-LockReason $Path $false $false) -or [bool](Get-SegmentReview $Path $false)
         $Pass.LockedDirs[$Dir] = $locked
     }
     return $locked
@@ -583,7 +595,7 @@ function Complete-Scan {
     $kindCounts = @{}
     foreach ($group in $script:DupGroups) { $label = "$($group.Kind) $($group.Relation)".ToLowerInvariant(); $kindCounts[$label] = [int]$kindCounts[$label] + 1 }
     $byKind = $kindCounts.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Value) $($_.Key)" }
-    Write-Log ("Scan finished in {0:N0} s: {1} files, {2} cache hits, {3} files and {4} folders unreadable, {5} names starting with a dot skipped; duplicate groups: {6}; empty folders: {7}." -f $job.Watch.Elapsed.TotalSeconds, $job.FilesFound, $job.CacheHits, $job.HashFailed, $job.UnreadableFolders, $script:DotItems.Count, ($(if ($byKind) { $byKind -join ', ' } else { 'none' })), $script:EmptyFolders.Count)
+    Write-Log ("Scan finished in {0:N0} s: {1} files, {2} cache hits, {3} files and {4} folders unreadable, {5} names starting with a dot skipped, {8} online-only files and {9} online-only folders left out (not downloaded); duplicate groups: {6}; empty folders: {7}." -f $job.Watch.Elapsed.TotalSeconds, $job.FilesFound, $job.CacheHits, $job.HashFailed, $job.UnreadableFolders, $script:DotItems.Count, ($(if ($byKind) { $byKind -join ', ' } else { 'none' })), $script:EmptyFolders.Count, [int]$job.OnlineOnly, [int]$job.OnlineFolders)
     try {
         $script:ScanReportPath = Save-ScanReport
         Write-Log "Scan report saved: $($script:ScanReportPath)"
@@ -623,12 +635,19 @@ function Get-ExtraCopies($Group) {
 # list, the extra copies in them and the space those take. A row under a pair or an overlap counts with that
 # row's category, where the list, its category filter, the report and its CSV show it. Rows between different
 # games, programs and projects ($BetweenIds: ids of top-level rows) are left out with the rows under them, so
-# the bytes add up to the page's "up to ... to free" (DupSummary.WastedBytes).
+# the bytes add up to the page's "up to ... to free" (DupSummary.WastedBytes). A row whose copies are all in cloud
+# sync roots (Test-SyncedRow) counts as a row with its copies, but the organizer removes none of them: its space is
+# counted apart (SyncedBytes), and the page and the report show it under the total. SyncedRows counts the rows of the
+# list as Rows does: a pair or an overlap once, through the rows under it.
 function Get-DupTotalsByCategory($BetweenIds, $Groups = $script:DupGroups) {
     $totals = @{}
-    foreach ($category in $script:Categories) { $totals[$category] = @{ Rows = 0; Copies = 0; Bytes = [double]0 } }
+    foreach ($category in $script:Categories) { $totals[$category] = @{ Rows = 0; Copies = 0; Bytes = [double]0; SyncedRows = 0; SyncedBytes = [double]0 } }
     $categoryOf = @{}
     foreach ($group in $Groups) { if (-not $group.ParentId) { $categoryOf[[string]$group.Id] = [string]$group.Category } }
+    # Asked of a row only when its first copy starts with a sync root's path (a string compare here): the full check of
+    # every row of a big scan took seconds.
+    $rootPaths = @(foreach ($root in $script:SyncRoots) { [string]$root.Path })
+    $syncedTops = New-Object 'System.Collections.Generic.HashSet[string]'
     foreach ($group in $Groups) {
         $topId = if ($group.ParentId) { [string]$group.ParentId } else { [string]$group.Id }
         if ($BetweenIds.Contains($topId)) { continue }
@@ -636,7 +655,14 @@ function Get-DupTotalsByCategory($BetweenIds, $Groups = $script:DupGroups) {
         $entry = $totals[$category]; if ($null -eq $entry) { $entry = $totals['Other'] }
         if (-not $group.ParentId) { $entry.Rows++ }
         $entry.Copies += Get-ExtraCopies $group
-        $entry.Bytes += Get-ExtraBytes $group
+        $synced = $false
+        if ($rootPaths.Count) {
+            $first = ''
+            foreach ($member in $group.Members) { $first = [string]$member.Path; break }
+            foreach ($rootPath in $rootPaths) { if ($first.StartsWith($rootPath, [StringComparison]::OrdinalIgnoreCase)) { $synced = Test-SyncedRow $group; break } }
+        }
+        if ($synced) { if ($syncedTops.Add($topId)) { $entry.SyncedRows++ }; $entry.SyncedBytes += Get-ExtraBytes $group }
+        else { $entry.Bytes += Get-ExtraBytes $group }
     }
     return $totals
 }
@@ -703,7 +729,7 @@ function Save-ScanReport {
     $job = $script:Job
     $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
     $sb = New-Object Text.StringBuilder
-    $null = $sb.Append('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Scan report</title><style>body{font:14px/1.45 "Segoe UI",Arial,sans-serif;color:#18222d;background:#eef2f5;margin:0;padding:24px}main{max-width:1200px;margin:0 auto;background:#fff;border:1px solid #dfe5eb;border-radius:10px;padding:24px}h1{margin:0 0 4px;font-size:22px}h2{font-size:18px;margin:28px 0 8px;border-bottom:2px solid #dfe5eb;padding-bottom:4px}.muted{color:#5d6b79}table{border-collapse:collapse;width:100%;margin:8px 0}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #dfe5eb;vertical-align:top}th{background:#f5f7f9;font-size:12.5px;color:#5d6b79}.num{text-align:right;white-space:nowrap}tfoot td{font-weight:700;border-top:2px solid #b8c4cf}.path{font:12.5px Consolas,monospace;overflow-wrap:anywhere}.hot{color:#b42318;font-weight:700}details{border:1px solid #dfe5eb;border-radius:8px;padding:6px 12px;margin:8px 0}summary{cursor:pointer;font-weight:600}.group{margin:6px 0 10px;padding:6px 10px;background:#f5f7f9;border-radius:6px}.group b{font-size:12.5px}.keep{color:#1b7a45;font-size:11.5px;font-weight:700}.lock{color:#b54708;font-size:11.5px;font-weight:600}.badge{display:inline-block;font-size:11px;font-weight:700;border-radius:99px;padding:0 7px;background:#e7f0fb;color:#1662b8}.group.child{margin:6px 0 6px 24px;background:#fff;border:1px dashed #dfe5eb}</style></head><body><main>')
+    $null = $sb.Append('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="organizer-report-format" content="2"><title>Scan report</title><style>body{font:14px/1.45 "Segoe UI",Arial,sans-serif;color:#18222d;background:#eef2f5;margin:0;padding:24px}main{max-width:1200px;margin:0 auto;background:#fff;border:1px solid #dfe5eb;border-radius:10px;padding:24px}h1{margin:0 0 4px;font-size:22px}h2{font-size:18px;margin:28px 0 8px;border-bottom:2px solid #dfe5eb;padding-bottom:4px}.muted{color:#5d6b79}table{border-collapse:collapse;width:100%;margin:8px 0}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #dfe5eb;vertical-align:top}th{background:#f5f7f9;font-size:12.5px;color:#5d6b79}.num{text-align:right;white-space:nowrap}tfoot td{font-weight:700;border-top:2px solid #b8c4cf}.path{font:12.5px Consolas,monospace;overflow-wrap:anywhere}.hot{color:#b42318;font-weight:700}details{border:1px solid #dfe5eb;border-radius:8px;padding:6px 12px;margin:8px 0}summary{cursor:pointer;font-weight:600}.group{margin:6px 0 10px;padding:6px 10px;background:#f5f7f9;border-radius:6px}.group b{font-size:12.5px}.keep{color:#1b7a45;font-size:11.5px;font-weight:700}.lock{color:#b54708;font-size:11.5px;font-weight:600}.badge{display:inline-block;font-size:11px;font-weight:700;border-radius:99px;padding:0 7px;background:#e7f0fb;color:#1662b8}.group.child{margin:6px 0 6px 24px;background:#fff;border:1px dashed #dfe5eb}</style></head><body><main>')
     $null = $sb.Append("<h1>Scan report</h1><p class='muted'>Created $(Get-Date -Format 'yyyy-MM-dd HH:mm') &middot; Scanned: $(Get-HtmlText ($script:ScanRoots -join ', ')) &middot; $(Format-Count $job.FilesFound) files in $(Format-Count $job.DirsScanned) folders &middot; $(Format-Bytes $job.BytesFound) &middot; scan time $([int]((Get-ScanElapsed) / 60)) min &middot; $(Format-Count $job.CacheHits) files reused from earlier checks &middot; $(Format-Count $job.HashFailed) files and $(Format-Count $job.UnreadableFolders) folders unreadable &middot; $(Format-Count $script:DotItems.Count) names starting with a dot skipped</p>")
 
     $stepSeconds = Get-StepSeconds
@@ -726,12 +752,18 @@ function Save-ScanReport {
         $null = $sb.Append("<tr><td>$category</td><td class='num'>$(Format-Count $job.CatFiles[$category])</td><td class='num'>$(Format-Bytes $job.CatBytes[$category])</td><td class='num'>$(Format-Count $itemCount)</td><td class='num'>$(Format-Count $dups.Rows)</td><td class='num$(if ($dups.Copies) { ' hot' })'>$(Format-Count $dups.Copies)</td><td class='num$(if ($dups.Bytes) { ' hot' })'>$(Format-Bytes $dups.Bytes)</td></tr>")
     }
     $null = $sb.Append("</tbody><tfoot><tr><td>Total</td><td class='num'>$(Format-Count $totals.Files)</td><td class='num'>$(Format-Bytes $totals.Bytes)</td><td class='num'>$(Format-Count $totals.Items)</td><td class='num'>$(Format-Count $totals.Rows)</td><td class='num'>$(Format-Count $totals.Copies)</td><td class='num'>$(Format-Bytes $totals.Free)</td></tr></tfoot></table>")
+    # Rows whose copies are all in cloud sync roots: their space is not in the total above; it is shown here.
+    $synced = @{ Rows = 0; Bytes = [double]0 }
+    foreach ($entry in $dupByCategory.Values) { $synced.Rows += $entry.SyncedRows; $synced.Bytes += $entry.SyncedBytes }
+    if ($synced.Rows) {
+        $null = $sb.Append("<p class='muted'>&#9729; Not in the space to free: $(Format-Bytes $synced.Bytes) in $(Format-Count $synced.Rows) $(if ($synced.Rows -eq 1) { 'row' } else { 'rows' }) whose copies are all in cloud sync roots (OneDrive and the like). The organizer removes none of those copies: delete the extra ones in the provider, which syncs the deletion to your other devices.</p>")
+    }
     $null = $sb.Append('<ul class="muted" style="margin:4px 0;padding-left:20px">' +
         '<li><b>Files found</b>, <b>Size of files</b>: every file in the scanned folders, counted one by one by its own type, so a game&rsquo;s .dll and .pak files count as Other.</li>' +
         '<li><b>Items to sort (top level)</b>: the items right inside the scanned folders, each judged as a whole: a game folder is one Games item. These are what Review &amp; move sorts.</li>' +
         '<li><b>Rows in the duplicates list</b>: the rows of the main duplicates list, on the page and below. Duplicate files listed under a pair of folders count with that pair. Matches between different games, programs and projects are not counted; they have a section of their own.</li>' +
         '<li><b>Extra copies</b>: the copies beyond the one that stays, in those rows. A duplicate folder counts as one copy, however many files it holds; a pair of folders that only partly match counts through the duplicate files listed under it. The Categories list on the page shows the same number.</li>' +
-        '<li><b>Space to free (up to)</b>: the space those extra copies take; for a folder inside another, only the part also found elsewhere. The total is the page&rsquo;s &ldquo;up to &hellip; to free&rdquo;. Locked copies are counted too, so removing what can be removed may free less.</li>' +
+        '<li><b>Space to free (up to)</b>: the space those extra copies take; for a folder inside another, only the part also found elsewhere. The total is the page&rsquo;s &ldquo;up to &hellip; to free&rdquo;. Locked copies are counted too, so removing what can be removed may free less. Rows whose copies are all in cloud sync roots are not: their space is shown under this table.</li>' +
         '<li>While a scan runs, the progress card on the page counts duplicate files one by one, before folders are compared, so its numbers are bigger.</li></ul>')
 
     # Where each category was found
@@ -743,7 +775,8 @@ function Save-ScanReport {
         $null = $sb.Append("<details><summary>$category &mdash; $(Format-Count $inCategory.Count) items &middot; $(@($byDrive | ForEach-Object { Get-HtmlText $_ }) -join ' &middot; ')</summary><table><thead><tr><th>Name</th><th>Location</th><th class='num'>Files</th><th class='num'>Size</th><th>Note</th></tr></thead><tbody>")
         foreach ($top in $inCategory) {
             $note = if ($top.UnsafeReason) { $top.UnsafeReason } elseif (-not $top.Class.Sure) { "unclear type (score $($top.Class.Score))" } else { '' }
-            $null = $sb.Append("<tr><td>$(if ($top.IsDirectory) { '&#128193; ' })$(Get-HtmlText $top.Name)</td><td class='path'>$(Get-HtmlText ([IO.Path]::GetDirectoryName($top.Path)))</td><td class='num'>$(Format-Count $top.FileCount)</td><td class='num'>$(Format-Bytes $top.MoveSize)</td><td class='muted'>$(Get-HtmlText $note)</td></tr>")
+            # The full path in the title of the name: the testing data learns the name from it (a name here stands without its folder).
+            $null = $sb.Append("<tr><td title='$(Get-HtmlText $top.Path)'>$(if ($top.IsDirectory) { '&#128193; ' })$(Get-HtmlText $top.Name)</td><td class='path'>$(Get-HtmlText ([IO.Path]::GetDirectoryName($top.Path)))</td><td class='num'>$(Format-Count $top.FileCount)</td><td class='num'>$(Format-Bytes $top.MoveSize)</td><td class='muted'>$(Get-HtmlText $note)</td></tr>")
         }
         $null = $sb.Append('</tbody></table></details>')
     }
@@ -802,6 +835,8 @@ function Save-ScanReport {
         if ($Group.Freed) { $extra += "frees $(Format-Bytes $Group.Freed)" }
         if ($Group.KeepReason) { $extra += "keep: $(Get-HtmlText $Group.KeepReason)" }
         if ($Group.Alias) { $extra += "<span class=hot>$(Get-HtmlText $Group.Alias)</span>" }
+        $syncNote = Get-SyncedGroupNote $Group
+        if ($syncNote) { $extra += Get-HtmlText $syncNote }
         $null = $sb.Append("<div class='group$(if ($Child) { ' child' })'>$badges <b>$title</b>$(if ($extra.Count) { "<div class=muted>$($extra -join ' &middot; ')</div>" })")
         foreach ($member in $Group.Members) {
             $keeper = if ($Group.Kind -eq 'contained') { $member.Role -eq 'container' } else { [bool]$member.Keep }
@@ -838,8 +873,10 @@ function Save-ScanReport {
         if (-not $groups.Count) { continue }
         # The same space to free as in the summary above: the rows here and the rows under them.
         [double]$extraTotal = $dupByCategory[$category].Bytes
+        # The rows here whose copies are all in cloud sync roots: their space apart, as in the summary.
+        $syncedHere = if ($dupByCategory[$category].SyncedRows) { " &middot; $(Format-Bytes $dupByCategory[$category].SyncedBytes) more in rows whose copies are all in cloud sync roots" } else { '' }
         $note = if ($groups.Count -gt $limit) { " &middot; the $(Format-Count $limit) biggest are listed here, all of them in the CSV" } else { '' }
-        $null = $sb.Append("<details><summary>$category &mdash; $(Format-Count $groups.Count) $(if ($groups.Count -eq 1) { 'row' } else { 'rows' }) &middot; $(Format-Bytes $extraTotal) in extra copies$note</summary>")
+        $null = $sb.Append("<details><summary>$category &mdash; $(Format-Count $groups.Count) $(if ($groups.Count -eq 1) { 'row' } else { 'rows' }) &middot; $(Format-Bytes $extraTotal) in extra copies$syncedHere$note</summary>")
         $shown = 0
         foreach ($group in $groups) {
             & $writeTree $group $category ($shown -lt $limit)
@@ -1292,6 +1329,7 @@ function Save-ScanCopy {
         'On the page when this copy was saved:'
         "  main list: $(Format-Count $summary.Groups) rows, up to $(Format-Bytes $summary.WastedBytes) to free"
         "  matches between different games, programs and projects: $(Format-Count $summary.Between) rows"
+        $(if ($summary.SyncedRows) { "  rows whose copies are all in cloud sync roots: $(Format-Count $summary.SyncedRows), with $(Format-Bytes $summary.SyncedBytes) not counted as space to free" })
         "  games and programs found: $(Format-Count $units.Count) ($(Format-Count @($units | Where-Object { $_.Kind -eq 'Game' }).Count) games, $(Format-Count @($units | Where-Object { $_.Kind -ne 'Game' }).Count) others)"
         "  copies removed since the scan are no longer in results\ (the report and the CSV still list them)"
         ''
@@ -1308,12 +1346,14 @@ function Save-ScanCopy {
     return [pscustomobject]@{ Path = $target; Files = $saved.Count; Bytes = [long](($saved | Measure-Object Length -Sum).Sum) }
 }
 
-# Opens a folder in File Explorer: only the Reports folder or a folder inside it.
+# Opens a folder in File Explorer: only the Reports folder or a folder inside it, and the one folder the verified copy
+# of the testing data was saved in.
 function Open-ReportFolder([string]$Path) {
     $root = [IO.Path]::GetFullPath($script:ReportFolder).TrimEnd('\')
     $folder = if ([string]::IsNullOrWhiteSpace($Path)) { $root } else { [IO.Path]::GetFullPath($Path).TrimEnd('\') }
-    if (-not ([string]::Equals($folder, $root, [StringComparison]::OrdinalIgnoreCase) -or $folder.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase))) {
-        throw "Only the Reports folder ($root) and the folders inside it can be opened from the page."
+    $copyFolder = if ($script:TestingCopy -and $script:TestingCopy.Verified -and $script:TestingCopy.Folder) { [IO.Path]::GetFullPath([string]$script:TestingCopy.Folder).TrimEnd('\') } else { $null }
+    if (-not ([string]::Equals($folder, $root, [StringComparison]::OrdinalIgnoreCase) -or $folder.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase) -or ($copyFolder -and [string]::Equals($folder, $copyFolder, [StringComparison]::OrdinalIgnoreCase)))) {
+        throw "Only the Reports folder ($root), the folders inside it and the folder of the copy of the testing data can be opened from the page."
     }
     if (-not (Test-Path -LiteralPath $folder -PathType Container)) { throw "The folder is no longer there: $folder" }
     Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $folder + '"')
