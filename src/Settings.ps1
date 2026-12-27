@@ -314,6 +314,30 @@ function Write-SettingsWarning {
     }
 }
 
+# Whether the organizer can write into its own folder (it keeps its settings, logs and results there): $null when it can,
+# else the reason Windows gives. A file made and removed at once (DeleteOnClose), so nothing stays. Asked before the settings
+# are read, because the first write of a start (the default settings file, the Reports folder) is where a folder under
+# Program Files fails, and its message would otherwise blame the settings file.
+function Test-AppFolderWritable([string]$Folder) {
+    $probe = Join-Path $Folder ('Organize-Files.write-test-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp')
+    try {
+        $stream = New-Object IO.FileStream($probe, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose)
+        $stream.Dispose()
+        return $null
+    } catch {
+        $problem = $_.Exception.GetBaseException()
+        # The message of an access denied names the probe file, which says nothing to a friend.
+        if ($problem -is [UnauthorizedAccessException] -or $problem -is [Security.SecurityException]) { return 'Windows denies your account access to it' }
+        return $problem.Message
+    }
+}
+
+function Get-AppFolderErrorText([string]$Folder, [string]$Reason) {
+    return "Organize-Files did not start: the organizer's own folder '$Folder' cannot be written to ($Reason)`n" +
+        "The organizer keeps its settings, logs and results in its own folder, so it cannot run from a folder that your account cannot write to, such as Program Files.`n" +
+        'Extract the ZIP archive to a folder you can write to, such as Downloads or Documents, and start it from there.'
+}
+
 function Get-SettingsErrorText($Errors, [string]$Lead) {
     return "$Lead'$($script:SettingsPath)' must be fixed first:`n" + ((@($Errors) | ForEach-Object { "  - $_" }) -join "`n")
 }
@@ -450,6 +474,15 @@ $script:SettingsAcknowledged = $true
 $script:SettingsStamp = 'missing'
 $script:SettingsFatal = $null
 $script:SettingsSummary = New-Object 'System.Collections.Generic.List[string]'
+$folderProblem = Test-AppFolderWritable $script:AppRoot
+if ($folderProblem) {
+    $folderError = Get-AppFolderErrorText $script:AppRoot $folderProblem
+    Write-Host $folderError -ForegroundColor Red
+    $folderLog = Write-SettingsErrorLog $folderError
+    if ($folderLog) { Write-Host "This is also written to $folderLog" }
+    $script:ExitNow = 1
+    return
+}
 $loadedSettings = Read-OrganizerSettings $script:SettingsPath
 if ($loadedSettings.Errors.Count) {
     $settingsError = Get-SettingsErrorText $loadedSettings.Errors 'Organize-Files did not start: '
