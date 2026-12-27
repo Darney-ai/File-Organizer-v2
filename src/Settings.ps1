@@ -539,6 +539,8 @@ class DirRec {
     [bool]$HasDots
     # A link, junction or mount point found directly inside (not followed), or empty.
     [string]$Links
+    # An online-only file or folder found directly inside (not downloaded, so not compared), or empty.
+    [string]$Online
     # Step 4 only: 1 = suggested for removal by a match, 2 = keeps the files of a folder suggested for removal,
     # 3 = the copy kept in a group of matching folders, 4 = reported as an overlap.
     [int]$Mark

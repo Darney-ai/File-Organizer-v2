@@ -289,15 +289,44 @@ $bootCopyLetter = Get-FreeDriveLetter
 $bootCopyDrive = "$($bootCopyLetter):"
 [void](& subst.exe $bootCopyDrive $bootCopyRoot)
 
+# OneDrive and the other cloud providers: a sync root of its own on a drive letter, named as a work OneDrive is. The tests
+# stand in for what Windows says about its items (Describe 'OneDrive and other cloud providers'): every item in it carries
+# the cloud tag, and a name with "(online)" is online-only. The real junction in it stays a link; what it points to is
+# outside every chosen folder, with a twin in "Мої документи" that would make a group if the junction were followed.
+# Notes and a photo only in the sync root keep its folders from being found whole inside "Мої документи".
+$cloudRoot = Join-Path $runRoot 'cloud'
+$cloudSyncName = 'OneDrive - Компанія Остапа'
+New-TreeFile $cloudRoot "$cloudSyncName\Документи\Звіт Остапа.pdf" 6001; New-TreeFile $cloudRoot "$cloudSyncName\Документи\Кошторис (online).xlsx" 6002
+New-TreeFile $cloudRoot "$cloudSyncName\Архів (online)\старе.txt" 6003; New-TreeFile $cloudRoot "$cloudSyncName\Документи\Нотатки.txt" 6006
+New-TreeFile $cloudRoot "$cloudSyncName\Фото\море.jpg" 6004
+New-TreeFile $cloudRoot 'Мої документи\Звіт Остапа.pdf' 6001; New-TreeFile $cloudRoot 'Мої документи\Кошторис.xlsx' 6002; New-TreeFile $cloudRoot 'Мої документи\за посиланням.txt' 6005
+$cloudTarget = Join-Path $runRoot 'cloud-target'
+New-TreeFile $cloudTarget 'за посиланням.txt' 6005
+[void](New-Item -ItemType Junction -Path (Join-Path $cloudRoot "$cloudSyncName\Посилання") -Target $cloudTarget)
+# Its drive letter is taken only while that Describe runs: the other drives of the fixture hold every letter from M to Z
+# but one, which the tests that take a letter of their own need.
+$script:CloudTestDrive = $null
+
 . (Join-Path $copyRoot 'Organize-Files.ps1') -TestMode
 # Step 20: the tests stand in for Windows' list of partitions, so that no test depends on this PC's partitions. The
 # step 20 tests give their own lists, and one reads the real list (read-only).
 $realPartitionTypeReader = $script:PartitionTypeReader
 $script:PartitionTypeReader = { @() }
+# The copy of the testing zip in the Downloads folder: no test asks this PC where that is. The tests of the copy give their own
+# folder. A test that starts a separate organizer process (Invoke-SettingsCase) must stand in for Get-DownloadsFolder itself.
+function Get-DownloadsFolder { return $null }
 # Prevent sleep: the tests stand in for Windows' call too, so no test changes this PC's power state. Each call is
 # recorded instead (ES_CONTINUOUS | ES_SYSTEM_REQUIRED to keep the PC awake, ES_CONTINUOUS alone to let go).
 $script:PowerCalls = New-Object 'System.Collections.Generic.List[uint32]'
 $script:ExecutionStateCall = { param([uint32]$Flags) [void]$script:PowerCalls.Add($Flags) }
+# The cloud sync roots: the tests stand in for the registry, so no test reads this PC's (they name the user's SID and
+# account ID), and the OneDrive folders the environment names are left out while the tests run.
+$script:SyncRootRegistry = { @() }
+$savedOneDriveVariables = @{}
+foreach ($oneDriveVariable in 'OneDrive', 'OneDriveConsumer', 'OneDriveCommercial') {
+    $savedOneDriveVariables[$oneDriveVariable] = [Environment]::GetEnvironmentVariable($oneDriveVariable)
+    [Environment]::SetEnvironmentVariable($oneDriveVariable, $null)
+}
 
 function Invoke-TestScan([string[]]$Paths) {
     Start-ScanJob $Paths $false
@@ -2480,11 +2509,11 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             foreach ($clause in $switches[0].Clauses) { [void]$routes.Add([string]$clause.Item1.Value) }
             # Every POST route, so that a new one is noticed here and classified.
             (@($routes) -join ', ') | Should Be ('/api/apply, /api/apply-pause, /api/apply-resume, /api/apply-stop, /api/browse, /api/dedupe, /api/export-selection, /api/keep-in-place, ' +
-                '/api/list, /api/live-dups, /api/live-remove, /api/open-folder, /api/prevent-sleep, /api/quit, /api/remove-empty, /api/review, /api/save-scan, /api/scan, /api/scan-cancel, ' +
+                '/api/list, /api/live-dups, /api/live-remove, /api/open-folder, /api/prevent-sleep, /api/quit, /api/removal-check, /api/remove-empty, /api/review, /api/save-scan, /api/scan, /api/scan-cancel, ' +
                 '/api/scan-pause, /api/settings-ack, /api/testing-data, /api/update, /api/validate')
             $readOnly = New-Object 'System.Collections.Generic.SortedSet[string]' ([StringComparer]::Ordinal)
             foreach ($route in $script:ReadOnlyRoutes) { [void]$readOnly.Add($route) }
-            (@($readOnly) -join ', ') | Should Be ('/api/browse, /api/export-selection, /api/keep-in-place, /api/list, /api/live-dups, /api/open-folder, /api/quit, /api/review, ' +
+            (@($readOnly) -join ', ') | Should Be ('/api/browse, /api/export-selection, /api/keep-in-place, /api/list, /api/live-dups, /api/open-folder, /api/quit, /api/removal-check, /api/review, ' +
                 '/api/save-scan, /api/settings-ack, /api/testing-data, /api/update, /api/validate')
             $readOnly.IsSubsetOf($routes) | Should Be $true
             (@($routes | Where-Object { -not $readOnly.Contains($_) }) -join ', ') | Should Be '/api/apply, /api/apply-pause, /api/apply-resume, /api/apply-stop, /api/dedupe, /api/live-remove, /api/prevent-sleep, /api/remove-empty, /api/scan, /api/scan-cancel, /api/scan-pause'
@@ -2686,7 +2715,8 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 'Interrupted move found \(started 2026-12-22T01:00:00\)\. A move to another drive was cut off while copying\..*: [A-Z]:\\N\d+\\N\d+\.txt \| [A-Z]:\\N\d+\\\.organizer-moving-20261222-010000-N\d+\.txt'
                 '\t[A-Z]: VOL\d+\t'
                 '"[A-Z]: VOL\d+"'
-                '(?m)\t[A-Z]:\\N\d+\r?$') | Should Be ''
+                # The folder a copy is kept in, the next-to-last column of members.tsv (the last, the cloud provider, is empty here).
+                '(?m)\t[A-Z]:\\N\d+\t\r?$') | Should Be ''
             # The saved results: the Windows installation met, the folders not to move, the groups and why they cannot move.
             $tdMeta = $tdTexts['data/results/meta.json'] | ConvertFrom-Json
             (@($tdMeta.InstallRoots) -join '|') | Should Match '^[A-Z]:\\N\d+$'
@@ -3294,6 +3324,10 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             $tdLog = [IO.File]::ReadAllText($script:LogPath)
             foreach ($tdPath in @($tdProgram, $tdProfileApp, $tdGone)) { $tdLog | Should Match ([regex]::Escape($tdPath)) }
 
+            # The scan reports of the earlier tests of this run (the Reports folder is shared) name folders of the game
+            # fixtures, among them "part": a name learned from them is coded in these lines too, which would hide a
+            # coder that codes ordinary words. Only this test's own lines are checked, so those reports go first.
+            foreach ($tdOldReport in @(Get-ChildItem -LiteralPath $script:ReportFolder -File -Filter 'Scan-Report-*' -ErrorAction SilentlyContinue)) { [IO.File]::Delete($tdOldReport.FullName) }
             $tdZip = New-TestingDataZip $null
             $tdTexts = Read-ZipTexts $tdZip.Path
             # No name of these folders and files, no first name in them, no user or computer name: in any entry, in any form.
@@ -5390,11 +5424,14 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 $script:LogProblem = $false
                 Invoke-TestScan @("$moveSrc\U22\Z")
                 $zLines = @([IO.File]::ReadAllText($script:LogPath).Substring($zBefore) -split "`r?`n" | ForEach-Object { $_ -replace '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  ', '' })
-                # What the check reads, finds and counts is as before: the three copies counted as not read, so no book found.
+                # No book found: the two copies that could not be read are counted. The copy only online is not one of the
+                # files the check reads: step 1 leaves it out and lists its folder under "Not touched".
                 @(Get-BookGroups).Count | Should Be 0
                 $zSummary = @($zLines | Where-Object { $_ -like 'Zipped books found as copies of one book:*' })
                 $zSummary.Count | Should Be 1
-                $zSummary[0] | Should Match '; 6 files read to check them, 3 could not be read\.$'
+                $zSummary[0] | Should Match '; 4 files read to check them, 2 could not be read\.$'
+                @($script:Skipped | Where-Object { $_.Path -eq "$moveSrc\U22\Z\c" } | ForEach-Object { $_.Reason }) -join '|' | Should Be (Get-OnlineFilesReason 1)
+                @($script:Files | Where-Object { $_.Path -like '*\Cloud.fb2' }).Count | Should Be 0
                 # One line for the copy held open and one for the other reason, each with the reason; none for the one only online.
                 $zRead = @($zLines | Where-Object { $_ -like 'Could not read*' })
                 $zRead.Count | Should Be 2
@@ -5801,6 +5838,934 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             } finally { $script:Job = $whySaved.Job; $script:LockRootSet = $whySaved.Set }
         }
     }
+    # OneDrive and the other cloud providers (Windows' Cloud Files). What Windows says about the items of the fixture's sync
+    # roots is stood in for: their attributes, their reparse tags and the registry's list of sync roots. The files, the
+    # junction and the Offline attribute of the first test are real. Nothing of this PC's own sync roots is read.
+    Describe 'OneDrive and other cloud providers: synced copies are compared, never moved or removed; online-only items are never opened' {
+        $cloudDrive = "$(Get-FreeDriveLetter):"
+        [void](& subst.exe $cloudDrive $cloudRoot)
+        $script:CloudTestDrive = $cloudDrive
+        $syncRoot = "$cloudDrive\$cloudSyncName"
+        $outside = "$cloudDrive\Мої документи"
+        $dropboxRoot = "$cloudDrive\Пари\В\Dropbox"
+        $inCloud = "$syncRoot\Документи\Звіт Остапа.pdf"
+        $outCopy = "$outside\Звіт Остапа.pdf"
+        $onlineFile = "$syncRoot\Документи\Кошторис (online).xlsx"
+        $onlineFolder = "$syncRoot\Архів (online)"
+        $fakeSid = 'S-1-5-21-1111111111-2222222222-3333333333-1001'
+        $oneDriveReason = "in the OneDrive sync root '$syncRoot': never moved or removed, because OneDrive would sync the change to the cloud and to your other devices"
+        $cloudTagged = 'kept in sync by a cloud provider: never moved or removed, because the provider would sync the change to the cloud and to your other devices'
+        $onlineReason = 'online-only (not stored on this PC): never opened, moved or removed, so nothing is downloaded'
+        $unreadable = 'The cloud sync folders registered with Windows (OneDrive and other providers) could not be read (SecurityException), so nothing is moved or removed. Try again; if this message stays, see the log file.'
+        $upper = { param([string]$Text) $Text.Substring(0, 1).ToUpperInvariant() + $Text.Substring(1) }
+        $logText = { if (Test-Path -LiteralPath $script:LogPath) { [IO.File]::ReadAllText($script:LogPath) } else { '' } }
+        # Paths a provider began to keep in sync, or made online-only, after the scan.
+        $cloudExtra = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        $cloudOnline = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        # Paths that became a reparse point whose tag cannot be read: a link, to the organizer.
+        $linkNow = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        # When Open-ReadStream reads $flip.When, $flip.Then runs once: a change on the disk in the middle of a removal.
+        $flip = @{ When = $null; Then = $null }
+        $isCloud = { param([string]$Path)
+            $p = $Path.TrimEnd('\')
+            foreach ($root in $syncRoot, $dropboxRoot) { if ($p.Equals($root, [StringComparison]::OrdinalIgnoreCase) -or $p.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true } }
+            return $cloudExtra.Contains($p)
+        }
+        $isOnline = { param([string]$Path)
+            $p = $Path.TrimEnd('\')
+            return ($p.StartsWith($syncRoot + '\', [StringComparison]::OrdinalIgnoreCase) -and $p.Substring($syncRoot.Length).Contains('(online)')) -or $cloudOnline.Contains($p)
+        }
+        $attributeReader = { param([string]$Path, [int]$Attributes)
+            if ($flip.When -and $Path.Equals($flip.When, [StringComparison]::OrdinalIgnoreCase) -and @(Get-PSCallStack | Where-Object { $_.Command -eq 'Open-ReadStream' }).Count) { $then = $flip.Then; $flip.When = $null; & $then }
+            # A real junction stays what it is.
+            if ($Attributes -band 0x400) { return $Attributes }
+            if ($linkNow.Contains($Path.TrimEnd('\'))) { return $Attributes -bor 0x400 }
+            # Online-only as OneDrive leaves them: a file 0x401620 (RECALL_ON_DATA_ACCESS, OFFLINE), a folder RECALL_ON_OPEN.
+            if (& $isOnline $Path) { return $(if ($Attributes -band 0x10) { 0x40410 } else { 0x401620 }) }
+            if (& $isCloud $Path) { return $Attributes -bor 0x400 }
+            return $Attributes
+        }
+        $tagReader = { param([string]$Folder)
+            $tags = [OrganizerPhysical]::ReparseTags($Folder)
+            if ($null -eq $tags) { return $null }
+            foreach ($entry in ([IO.DirectoryInfo]$Folder).GetFileSystemInfos()) {
+                if ($tags.ContainsKey($entry.Name) -or -not (& $isCloud $entry.FullName)) { continue }
+                # IO_REPARSE_TAG_CLOUD for a folder, one of its numbered variants (IO_REPARSE_TAG_CLOUD_7) for a file.
+                $tags[$entry.Name] = $(if ($entry -is [IO.DirectoryInfo]) { [uint32]'0x9000001A' } else { [uint32]'0x9000701A' })
+            }
+            return , $tags
+        }
+        $singleReader = { param([string]$Path)
+            if ($linkNow.Contains($Path.TrimEnd('\'))) { return $script:NoTag }
+            $tag = [OrganizerPhysical]::ReparseTag($Path)
+            if ($tag -eq 0 -and (& $isCloud $Path)) { return [uint32]'0x9000001A' }
+            return $tag
+        }
+        # The registry's sync roots: each key names the provider, the user's SID and the account ID.
+        $registry = { @([pscustomobject]@{ Key = "OneDrive!$fakeSid!Business1"; Paths = @($syncRoot) }, [pscustomobject]@{ Key = "Dropbox!$fakeSid!7d1e0c0ffee42"; Paths = @($dropboxRoot) }) }
+        $useCloud = {
+            $script:AttributeReader = $attributeReader; $script:ReparseTagReader = $tagReader; $script:SingleTagReader = $singleReader
+            $script:SyncRootRegistry = $registry; $script:OpenedFiles = New-Object 'System.Collections.Generic.List[string]'
+            $cloudExtra.Clear(); $cloudOnline.Clear(); $linkNow.Clear(); $flip.When = $null
+        }
+        $dropCloud = {
+            $script:AttributeReader = $null; $script:ReparseTagReader = $null; $script:SingleTagReader = $null
+            $script:SyncRootRegistry = { @() }; $script:OpenedFiles = $null
+            $cloudExtra.Clear(); $cloudOnline.Clear(); $linkNow.Clear(); $flip.When = $null
+            $script:ScanSyncRoots.Clear(); Update-SyncRoots $false
+        }
+        # The Recycle Bin stood in for, on every way to it: what goes is moved to .bin at the top of its drive and listed in
+        # $binned. The real Recycle Bin is never used.
+        $useBin = {
+            function Get-RecycleBinEligibility([string]$Path, [long]$Size) { return [pscustomobject]@{ Eligible = $true; Reason = $null } }
+            function Send-ToBinOrParked([string]$Path, [bool]$IsFolder, [long]$Size, [string]$Stamp) {
+                Move-ToRecycleBin $Path $IsFolder
+                return [pscustomobject]@{ How = 'bin'; Target = $null; Reason = $null; Undo = "restore '$([IO.Path]::GetFileName($Path))' from the Recycle Bin (it goes back to $Path)" }
+            }
+            function Move-ToRecycleBin([string]$Path, [bool]$IsFolder) {
+                [void]$binned.Add($Path)
+                $bin = [IO.Path]::GetPathRoot($Path) + '.bin'
+                [void][IO.Directory]::CreateDirectory($bin)
+                $target = "$bin\" + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '-' + [IO.Path]::GetFileName($Path)
+                if ($IsFolder) { [IO.Directory]::Move($Path, $target) } else { [IO.File]::Move($Path, $target) }
+            }
+        }
+        $groupOf = { param([string]$Path) @($script:DupGroups | Where-Object { @($_.Members | Where-Object { $_.Path -eq $Path }).Count }) }
+        $memberOf = { param($Group, [string]$Path) @($Group.Members | Where-Object { $_.Path -eq $Path })[0] }
+        $removeNow = { param($Group, [string[]]$Paths)
+            [void](Invoke-Dedupe ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $Group.Id; delete = $Paths }) }))
+            $steps = 0
+            while ($script:DedupeJob.Phase -eq 'running' -and $steps -lt 1000) { [void](Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) 60000); $steps++ }
+            $script:DedupeJob.Results["$($Group.Id)|$($Paths[0])"]
+        }
+        $refusedBy = { param($Group, [string[]]$Paths) Get-ErrorText { [void](Invoke-Dedupe ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $Group.Id; delete = $Paths }) })) } }
+
+        It 'tells an item a cloud provider keeps in sync, an online-only item and a link apart, by their attributes and reparse tag' {
+            $rows = @(
+                @(0x20, '0', ''), @(0x10, '0', ''), @(0x20, '0x9000001A', ''),
+                @(0x410, '0x9000001A', 'cloud'), @(0x420, '0x9000701A', 'cloud'), @(0x431, '0x9000F01A', 'cloud'), @(0x420, '0x9000101A', 'cloud'),
+                @(0x401620, '0x9000701A', 'online'), @(0x1000, '0', 'online'), @(0x40410, '0x9000001A', 'online'), @(0x400020, '0', 'online'),
+                @(0x410, '0xA0000003', 'link'), @(0x420, '0xA000000C', 'link'), @(0x420, '0x8000001B', 'link'), @(0x420, '0x80000017', 'link'),
+                @(0x420, '0x80000013', 'link'), @(0x420, '0xFFFFFFFF', 'link'), @(0x420, '0x9000001B', 'link'), @(0x420, '0x8000001A', 'link'), @(0x420, '0x9001001A', 'link'))
+            $wrong = @(foreach ($row in $rows) {
+                    $kind = Get-ItemKind ([int]$row[0]) ([uint32]$row[1])
+                    if ($kind -ne $row[2]) { "0x{0:X} {1}: '{2}', not '{3}'" -f $row[0], $row[1], $kind, $row[2] }
+                })
+            $wrong -join '; ' | Should Be ''
+            # Real items, without the stand-ins: the fixture's junction is a link, a plain folder lists no tag, and a file
+            # with the Offline attribute is online-only: it is not opened.
+            $tags = [OrganizerPhysical]::ReparseTags($syncRoot)
+            "$($tags.Count) " + ('0x{0:X8}' -f $tags['Посилання']) | Should Be '1 0xA0000003'
+            '0x{0:X8}' -f [OrganizerPhysical]::ReparseTag("$syncRoot\Посилання") | Should Be '0xA0000003'
+            Get-PathKind "$syncRoot\Посилання" | Should Be 'link'
+            (Get-ReparseTags "$syncRoot\Документи").Count | Should Be 0
+            Get-PathKind $inCloud | Should Be ''
+            $offline = Join-Path $runRoot 'cloud-offline\Зошит.txt'
+            [void][IO.Directory]::CreateDirectory((Split-Path $offline))
+            [IO.File]::WriteAllText($offline, 'kept here, marked Offline')
+            [IO.File]::SetAttributes($offline, [IO.FileAttributes]::Offline)
+            try {
+                $script:OpenedFiles = New-Object 'System.Collections.Generic.List[string]'
+                Get-PathKind $offline | Should Be 'online'
+                (Get-ErrorText { Open-ReadStream $offline }) | Should Be 'online-only'
+                (Get-ErrorText { Test-FileInUse $offline }) | Should Be "'$offline' is online-only (not stored on this PC), so it is not opened"
+                Test-Readable $offline $false | Should Be $false
+                Get-SyncReason $offline $false $true | Should Be $onlineReason
+                $script:OpenedFiles.Count | Should Be 0
+                Test-Readable $inCloud $false | Should Be $true
+            } finally { $script:OpenedFiles = $null; [IO.File]::SetAttributes($offline, [IO.FileAttributes]::Normal) }
+        }
+        It 'reads the sync roots from the registry and the environment, keeps only the provider and the path, and refuses to move or remove anything when they cannot be read' {
+            $cases = [ordered]@{
+                "OneDrive!$fakeSid!Business1" = 'OneDrive'; "Dropbox!$fakeSid!7d1e0c0ffee42" = 'Dropbox'; "iCloudDrive!$fakeSid!x" = 'iCloudDrive'; "Box!$fakeSid!1" = 'Box'
+                "Nextcloud-2!$fakeSid!a" = 'Nextcloud-2'; "$fakeSid!OneDrive" = ''; '{A1B2C3D4-0000-1111-2222-333344445555}!x' = ''; ('P' * 41 + '!x') = ''; '!x' = ''
+            }
+            foreach ($key in @($cases.Keys)) { "$key -> $(Get-SyncProviderName $key)" | Should Be "$key -> $($cases[$key])" }
+            & $useCloud
+            try {
+                [Environment]::SetEnvironmentVariable('OneDriveConsumer', "$cloudDrive\Особистий OneDrive")
+                $roots = @(Read-SyncRoots)
+                (@($roots | ForEach-Object { "$($_.Provider)=$($_.Path)" }) -join '|') | Should Be "OneDrive=$syncRoot|Dropbox=$dropboxRoot|OneDrive=$cloudDrive\Особистий OneDrive"
+                (@($roots | ForEach-Object { $_.PSObject.Properties.Name } | Sort-Object -Unique) -join ',') | Should Be 'Path,Provider'
+            } finally { [Environment]::SetEnvironmentVariable('OneDriveConsumer', $null); & $dropCloud }
+            $logBefore = (& $logText).Length
+            $script:SyncRootRegistry = { throw (New-Object System.Security.SecurityException "Requested registry access is not allowed: OneDrive!$fakeSid!Business1") }
+            try {
+                (Get-ErrorText { Update-SyncRoots $true }) | Should Be $unreadable
+                Update-SyncRoots $false
+                $log = (& $logText).Substring($logBefore)
+                $log.Contains('WARNING: The cloud sync folders registered with Windows (OneDrive and other providers) could not be read (SecurityException) when the scan started. Synced items are still recognised by their cloud tags.') | Should Be $true
+                $log.Contains('WARNING: The cloud sync folders registered with Windows (OneDrive and other providers) could not be read (SecurityException), so nothing is moved or removed.') | Should Be $true
+                "$($log.Contains($fakeSid)) $($log.Contains('Business1'))" | Should Be 'False False'
+            } finally { & $dropCloud }
+        }
+        It 'compares the copies kept on this PC: the one in OneDrive is locked and kept, the one outside is never ticked for you; no online-only item is opened, no junction followed' {
+            & $useCloud
+            try {
+                Invoke-TestScan @($cloudDrive)
+                $group = @(& $groupOf $outCopy)
+                $group.Count | Should Be 1
+                $group = $group[0]
+                $kept = & $memberOf $group $inCloud
+                $other = & $memberOf $group $outCopy
+                "$($kept.Keep) $($kept.Delete) $($kept.Locked) $($kept.Synced)" | Should Be 'True False True OneDrive'
+                $kept.LockReason | Should Be $oneDriveReason
+                "$($other.Keep) $($other.Delete) $($other.Locked) $($other.Tier) [$($other.Synced)]" | Should Be 'False False False R []'
+                $other.Note | Should Be 'the kept copy is in the OneDrive sync root, so this copy is not ticked for you: OneDrive can make the kept copy online-only on this PC, and deleting it on another device deletes it here too. Tick it by hand to remove this copy'
+                @($group.Badges) -contains 'REVIEW' | Should Be $true
+                # The synced copy kept on this PC was read; nothing online-only was opened or listed, and the junction was not followed.
+                $script:OpenedFiles -contains $inCloud | Should Be $true
+                @($script:OpenedFiles | Where-Object { $_ -like '*(online)*' }).Count | Should Be 0
+                @($script:Files | Where-Object { $_.Path -like '*(online)*' -or $_.Path -like '*\Посилання\*' }).Count | Should Be 0
+                $script:Dirs.ContainsKey($onlineFolder) | Should Be $false
+                @($script:DupGroups | Where-Object { @($_.Members | Where-Object { $_.Path -like '*посиланням*' -or $_.Path -like '*Кошторис*' }).Count }).Count | Should Be 0
+                $script:Dirs[$syncRoot].Links | Should Be "$syncRoot\Посилання"
+                $script:Dirs["$syncRoot\Документи"].Online | Should Be $onlineFile
+                Get-SubtreeBlock $script:Dirs["$syncRoot\Документи"] | Should Be "holds an online-only item ($onlineFile) that is not downloaded, so this folder was not fully compared"
+                # Listed under Not touched: the online-only folder once, the online-only files of a folder in one entry.
+                (@($script:Skipped | Where-Object { $_.Path -like "$syncRoot*" } | ForEach-Object { "$($_.Path): $($_.Reason)" } | Sort-Object) -join "`n") |
+                    Should Be (@("$($onlineFolder): $script:OnlineFolderReason", "$syncRoot\Документи: Holds 1 online-only file (not stored on this PC): not downloaded, so not compared") -join "`n")
+                "$($script:Job.OnlineOnly) $($script:Job.OnlineFolders)" | Should Be '1 1'
+                [IO.File]::ReadAllText($script:LogPath).Contains('1 online-only files and 1 online-only folders left out (not downloaded)') | Should Be $true
+                # Never moved: the review says why. A folder that holds a sync root is locked too; the zip pass still looks into a synced zip.
+                @($script:Tops | Where-Object { $_.Path -eq $syncRoot })[0].UnsafeReason | Should Be (& $upper $oneDriveReason)
+                @($script:Tops | Where-Object { $_.Path -eq $outside })[0].UnsafeReason | Should BeNullOrEmpty
+                Get-LockReason "$syncRoot\Документи" $true | Should Be $oneDriveReason
+                Get-LockReason "$cloudDrive\Пари" $true | Should Be "holds the Dropbox sync root '$dropboxRoot': never moved or removed, because Dropbox would sync the change to the cloud and to your other devices"
+                Get-LockReason $outCopy $false | Should BeNullOrEmpty
+                Get-LockReason $inCloud $false $false | Should BeNullOrEmpty
+                $zipPass = @{ LockedDirs = (New-Object 'System.Collections.Generic.Dictionary[string,bool]' ([StringComparer]::OrdinalIgnoreCase)) }
+                Test-ZipPassLocked $zipPass "$syncRoot\Документи" "$syncRoot\Документи\Книга.zip" | Should Be $false
+                # Saved with the results: the provider and the path of each sync root, never the SID or the account ID.
+                $saved = @(Get-ChildItem -LiteralPath $script:ResultsPath -File | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
+                "$($saved.Contains($fakeSid)) $($saved.Contains('Business1')) $($saved.Contains('7d1e0c0ffee42'))" | Should Be 'False False False'
+                $meta = ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $script:ResultsPath 'meta.json')))
+                (@($meta.SyncRoots | ForEach-Object { "$($_.Provider)=$($_.Path)" }) -join '|') | Should Be "OneDrive=$syncRoot|Dropbox=$dropboxRoot"
+                # Loaded again with no sync root listed now: the saved ones still lock what is in them.
+                $script:SyncRootRegistry = { @() }
+                $script:ScanSyncRoots.Clear(); Update-SyncRoots $false
+                Get-SyncRootOf $inCloud | Should BeNullOrEmpty
+                Import-ScanResults
+                (Get-SyncRootOf $inCloud).Provider | Should Be 'OneDrive'
+                $loaded = @(& $groupOf $outCopy)[0]
+                $kept = & $memberOf $loaded $inCloud
+                $other = & $memberOf $loaded $outCopy
+                "$($kept.Keep) $($kept.Locked) $($kept.Synced) | $($kept.LockReason)" | Should Be "True True OneDrive | $oneDriveReason"
+                "$($other.Delete) $($other.Tier) [$($other.Synced)] $($other.Note)" | Should Be "False R [] $(Get-SyncedKeeperNote 'OneDrive')"
+                $log = [IO.File]::ReadAllText($script:LogPath)
+                "$($log.Contains($fakeSid)) $($log.Contains('Business1')) $($log.Contains('7d1e0c0ffee42'))" | Should Be 'False False False'
+            } finally { & $dropCloud }
+        }
+        It 'knows a synced folder by its cloud tag alone when Windows lists no sync root, and says so in the log' {
+            & $useCloud
+            $script:SyncRootRegistry = { @() }
+            try {
+                Invoke-TestScan @($cloudDrive)
+                (@($script:ScanSyncRoots | ForEach-Object { "[$($_.Provider)] $($_.Path)" }) -join '|') | Should Be "[] $syncRoot"
+                $group = @(& $groupOf $outCopy)[0]
+                $kept = & $memberOf $group $inCloud
+                "$($kept.Keep) $($kept.Locked) $($kept.Synced)" | Should Be 'True True a cloud provider'
+                $kept.LockReason | Should Be "in a cloud sync root '$syncRoot': never moved or removed, because the cloud provider would sync the change to the cloud and to your other devices"
+                (& $memberOf $group $outCopy).Note | Should Be 'the kept copy is in a cloud sync root, so this copy is not ticked for you: the cloud provider can make the kept copy online-only on this PC, and deleting it on another device deletes it here too. Tick it by hand to remove this copy'
+                [IO.File]::ReadAllText($script:LogPath).Contains("Found an item a cloud provider keeps in sync outside the sync folders Windows lists: '$syncRoot'. It is compared, never moved or removed.") | Should Be $true
+                # Saved with step 1's progress too, and read back from it, as when a stopped scan is continued.
+                $logBefore = (& $logText).Length
+                Save-ScanState $false
+                $log = (& $logText).Substring($logBefore)
+                "$($log.Contains('Step 1 progress saved: ')) $($log.Contains('could not be saved'))" | Should Be 'True False'
+                $state = ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $script:ScanStatePath 'meta.json')))
+                (@($state.SyncRoots | ForEach-Object { "[$($_.Provider)] $($_.Path)" }) -join '|') | Should Be "[] $syncRoot"
+                "$($state.OnlineOnly) $($state.OnlineFolders)" | Should Be '1 1'
+                $script:ScanSyncRoots.Clear()
+                Restore-SyncRoots $state.SyncRoots
+                (@($script:ScanSyncRoots | ForEach-Object { "[$($_.Provider)] $($_.Path)" }) -join '|') | Should Be "[] $syncRoot"
+            } finally { Remove-ScanState; & $dropCloud }
+        }
+        It 'puts no sync root key, SID or account ID in the testing zip, and codes the names in the sync roots' {
+            & $useCloud
+            try {
+                Invoke-TestScan @($cloudDrive)
+                $zip = New-TestingDataZip ([pscustomobject]@{ UserAgent = 'test'; Window = '1280x720'; PageErrors = @() })
+                $texts = Read-ZipTexts $zip.Path
+                foreach ($entry in 'data/results/meta.json', 'data/results/members.tsv') { @($texts.Keys) -contains $entry | Should Be $true }
+                (Find-NamesInZip $texts @($fakeSid, 'Business1', '7d1e0c0ffee42') -AnyCase) -join "`n" | Should BeNullOrEmpty
+                (Find-NamesInZip $texts @('Компанія Остапа', 'Остапа', 'Кошторис', 'Посилання', 'посиланням', 'старе')) -join "`n" | Should BeNullOrEmpty
+            } finally { & $dropCloud }
+        }
+        It 'never removes a synced or online-only copy: refused before anything starts, and read again before and right after the check (layers a, b and f)' {
+            & $useCloud
+            $binned = New-Object 'System.Collections.Generic.List[string]'
+            . $useBin
+            try {
+                Invoke-TestScan @($cloudDrive)
+                $group = @(& $groupOf $outCopy)[0]
+                $kept = & $memberOf $group $inCloud
+                # a: the lock, as for any locked copy; without it (results saved before this rule), the sync root read now.
+                & $refusedBy $group @($inCloud) | Should Be "'$inCloud' cannot be removed: $oneDriveReason."
+                $kept.Locked = $false; $kept.LockReason = $null
+                & $refusedBy $group @($inCloud) | Should Be "'$inCloud' cannot be removed: $oneDriveReason."
+                # a: in no sync root Windows lists, but synced by its cloud tag or that of a folder above it, or online-only.
+                [void]$cloudExtra.Add($outside)
+                & $refusedBy $group @($outCopy) | Should Be "'$outCopy' cannot be removed: inside '$outside', which a cloud provider keeps in sync: never moved or removed, because the provider would sync the change to the cloud and to your other devices."
+                $cloudExtra.Clear(); [void]$cloudExtra.Add($outCopy)
+                & $refusedBy $group @($outCopy) | Should Be "'$outCopy' cannot be removed: $cloudTagged."
+                $cloudExtra.Clear(); [void]$cloudOnline.Add($outCopy)
+                & $refusedBy $group @($outCopy) | Should Be "'$outCopy' cannot be removed: $onlineReason."
+                $cloudOnline.Clear()
+                $script:SyncRootRegistry = { throw (New-Object System.Security.SecurityException 'denied') }
+                & $refusedBy $group @($outCopy) | Should Be $unreadable
+                $script:SyncRootRegistry = $registry
+                # b: ticked by hand and accepted, then synced before its turn: left alone.
+                $script:OpenedFiles.Clear()
+                [void](Invoke-Dedupe ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $group.Id; delete = @($outCopy) }) }))
+                [void]$cloudExtra.Add($outCopy)
+                $steps = 0
+                while ($script:DedupeJob.Phase -eq 'running' -and $steps -lt 1000) { [void](Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) 60000); $steps++ }
+                $script:DedupeJob.Results["$($group.Id)|$outCopy"] | Should Be ('Left alone: ' + (& $upper $cloudTagged))
+                $script:OpenedFiles.Count | Should Be 0
+                $cloudExtra.Clear()
+                # b: synced while the copies were hashed again (here: when the kept copy is read): left alone right before it would go.
+                $flip.When = $inCloud; $flip.Then = { [void]$cloudExtra.Add($outCopy) }
+                & $removeNow $group @($outCopy) | Should Be ('Left alone: ' + (& $upper $cloudTagged))
+                $flip.When | Should BeNullOrEmpty
+                $cloudExtra.Clear()
+                # f: the kept copy is online-only now: it is not downloaded to be hashed again, and nothing goes.
+                [void]$cloudOnline.Add($inCloud)
+                $script:OpenedFiles.Clear()
+                & $removeNow $group @($outCopy) | Should Be "Left alone: '$inCloud' is online-only now (not stored on this PC), so it is not downloaded to be checked again"
+                "$($script:OpenedFiles -contains $inCloud) $($script:OpenedFiles -contains $outCopy)" | Should Be 'False True'
+                $binned.Count | Should Be 0
+                foreach ($path in $inCloud, $outCopy) { Test-Path -LiteralPath $path | Should Be $true }
+            } finally { & $dropCloud }
+        }
+        It 'keeps a folder that holds a sync root, and leaves alone a folder ticked by hand once it holds a synced or online-only item (layer c)' {
+            & $useCloud
+            $binned = New-Object 'System.Collections.Generic.List[string]'
+            . $useBin
+            $pairs = "$cloudDrive\Пари"
+            try {
+                foreach ($folder in 'А', 'В') { New-TreeFile "$pairs\$folder" 'x.txt' 6301; New-TreeFile "$pairs\$folder" 'y.txt' 6302; New-TreeFile "$pairs\$folder" 'Dropbox\z.txt' 6303 }
+                Invoke-TestScan @($pairs)
+                $group = @($script:DupGroups | Where-Object { $_.Kind -ne 'files' -and @($_.Members | Where-Object { $_.Path -eq "$pairs\А" }).Count })
+                $group.Count | Should Be 1
+                $group = $group[0]
+                $holder = & $memberOf $group "$pairs\В"
+                $plain = & $memberOf $group "$pairs\А"
+                $holds = "holds the Dropbox sync root '$dropboxRoot': never moved or removed, because Dropbox would sync the change to the cloud and to your other devices"
+                "$($holder.Keep) $($holder.Locked) $($holder.Synced) | $($holder.LockReason)" | Should Be "True True Dropbox | $holds"
+                "$($plain.Keep) $($plain.Delete) $($plain.Tier)" | Should Be 'False False R'
+                $plain.Note | Should Be 'the kept copy holds the Dropbox sync root, so this copy is not ticked for you: Dropbox can make what is in it online-only on this PC, and deleting it on another device deletes it here too. Tick it by hand to remove this copy'
+                @($script:Tops | Where-Object { $_.Path -eq "$pairs\В" })[0].UnsafeReason | Should Be (& $upper $holds)
+                # a: refused, also without the lock.
+                $holder.Locked = $false; $holder.LockReason = $null
+                & $refusedBy $group @("$pairs\В") | Should Be "'$pairs\В' cannot be removed: $holds."
+                # b and c: the plain folder, ticked by hand, then holds an online-only file or a synced folder: left alone.
+                [void]$cloudOnline.Add("$pairs\А\y.txt")
+                & $removeNow $group @("$pairs\А") | Should Be "Left alone: Holds an online-only item (not stored on this PC, so not downloaded): $pairs\А\y.txt"
+                $cloudOnline.Clear(); [void]$cloudExtra.Add("$pairs\А\Dropbox")
+                & $removeNow $group @("$pairs\А") | Should Be "Left alone: Holds an item a cloud provider keeps in sync: $pairs\А\Dropbox"
+                $binned.Count | Should Be 0
+                foreach ($path in "$pairs\А\x.txt", "$pairs\А\y.txt", "$pairs\А\Dropbox\z.txt") { Test-Path -LiteralPath $path | Should Be $true }
+            } finally { & $dropCloud }
+        }
+        It 'never moves a synced item or into a sync root, checks again when moving, and leaves alone a folder that holds an online-only item (layer d)' {
+            & $useCloud
+            $binned = New-Object 'System.Collections.Generic.List[string]'
+            . $useBin
+            $destination = "$moveDst\Хмара"
+            [void][IO.Directory]::CreateDirectory("$destination\Глибше")
+            $plan = {
+                $payload = [pscustomobject]@{ categories = @($script:Categories | ForEach-Object { [pscustomobject]@{ name = $_; destination = $destination; skip = $false } }); overrides = @(); skips = @(); roles = @() }
+                Set-OrganizerPlan $payload
+                $asked = @((Get-OrganizerState).Items | Where-Object { $_.Status -eq 'ask' })
+                $payload.overrides = @($asked | ForEach-Object { [pscustomobject]@{ id = $_.Id; category = $_.Category } })
+                Set-OrganizerPlan $payload
+                [void](Get-ReviewSummary)
+            }
+            $applyFor = { param([string]$Path)
+                Start-ApplyJob
+                $steps = 0
+                while ((Test-ApplyRunning) -and $steps -lt 1000) { [void](Invoke-ApplyStep); $steps++ }
+                $row = @($script:ApplyJob.Csv | Where-Object { $_.Item -eq $Path })[0]
+                "$($script:ApplyJob.Phase) $($row.Decision): $($row.Result)"
+            }
+            $refusedAt = { param([string]$Who, [string]$Path) "A folder that $Who keeps in sync cannot be used as a destination (the files moved into it would be uploaded to the cloud and synced to your other devices): $Path" }
+            try {
+                Update-SyncRoots $false
+                # The destination: never in a sync root, by the registry or by the cloud tag of it or a folder above it.
+                (Get-ErrorText { Resolve-SafeDestination "$syncRoot\Документи" @() }) | Should Be (& $refusedAt 'OneDrive' "$syncRoot\Документи")
+                (Get-ErrorText { Resolve-SafeDestination $syncRoot @() }) | Should Be (& $refusedAt 'OneDrive' $syncRoot)
+                Resolve-SafeDestination "$destination\Глибше" @() | Should Be "$destination\Глибше"
+                # A folder above it is read once per refresh of the sync roots (each move, removal or scan starts one).
+                [void]$cloudExtra.Add($destination)
+                Update-SyncRoots $false
+                (Get-ErrorText { Resolve-SafeDestination "$destination\Глибше" @() }) | Should Be (& $refusedAt 'a cloud provider' "$destination\Глибше")
+                $cloudExtra.Clear()
+                # The item: by the registry, and on the disk now.
+                Get-ProtectionReason $inCloud $false @() | Should Be (& $upper $oneDriveReason)
+                Get-ProtectionReason "$cloudDrive\Пари" $true @() | Should Be "Holds the Dropbox sync root '$dropboxRoot': never moved or removed, because Dropbox would sync the change to the cloud and to your other devices"
+                Get-ProtectionReason $outCopy $false @() | Should BeNullOrEmpty
+                [void]$cloudOnline.Add($outCopy)
+                Get-ProtectionReason $outCopy $false @() | Should Be (& $upper $onlineReason)
+                # The last line: listing what moves to another drive, and measuring a folder, stop at it.
+                $stop = "Holds an online-only item (not stored on this PC, so not downloaded): $outCopy"
+                (Get-ErrorText { Get-FolderSize $outside }) | Should Be $stop
+                $listing = New-CopyListing $outside $true
+                (Get-ErrorText { [void](Step-CopyListing $listing $outside ([Diagnostics.Stopwatch]::StartNew()) 60000) }) | Should Be $stop
+                $cloudOnline.Clear()
+                (Get-ErrorText { New-CopyListing $inCloud $false }) | Should Be (& $upper $oneDriveReason)
+                # A file made online-only after it was listed is not opened to be copied.
+                $copy = New-CopyMove $outside $true "$moveDst\Хмара-копія" (Get-FolderSize $outside) 'OD1'
+                $slices = 0
+                while ($copy.Stage -in @('list', 'space') -and -not $copy.Outcome -and $slices -lt 1000) { Invoke-CopyMove $copy ([Diagnostics.Stopwatch]::StartNew()) 0; $slices++ }
+                [void]$cloudOnline.Add($outCopy)
+                while (-not $copy.Outcome -and -not $copy.Wait -and $slices -lt 5000) { Invoke-CopyMove $copy ([Diagnostics.Stopwatch]::StartNew()) 0; $slices++ }
+                "$($copy.Outcome) $($copy.Reason)" | Should Be "failed online-only now (not stored on this PC), so it is not downloaded to be copied: $outCopy"
+                Test-Path -LiteralPath "$moveDst\Хмара-копія" | Should Be $false
+                $cloudOnline.Clear()
+                # The plan: the sync root stays and says why; the folder outside would move, until it is synced after the review.
+                Invoke-TestScan @($cloudDrive)
+                & $plan
+                $entries = @{}
+                foreach ($entry in (Get-Plan)) { $entries[$entry.Top.Path] = $entry }
+                "$($entries[$syncRoot].Status): $($entries[$syncRoot].Reason)" | Should Be ('blocked: ' + (& $upper $oneDriveReason))
+                $entries[$outside].Status | Should Be 'move'
+                [void]$cloudExtra.Add($outside)
+                & $applyFor $outside | Should Be ('done Move: Left alone: ' + (& $upper $cloudTagged))
+                $cloudExtra.Clear()
+                # Or it holds an online-only file now: left alone.
+                Invoke-TestScan @($cloudDrive)
+                & $plan
+                [void]$cloudOnline.Add($outCopy)
+                $script:SyncRootRegistry = { throw (New-Object System.Security.SecurityException 'denied') }
+                (Get-ErrorText { Start-ApplyJob }) | Should Be $unreadable
+                $script:SyncRootRegistry = $registry
+                & $applyFor $outside | Should Be "done Move: Left alone: $stop"
+                foreach ($path in $inCloud, $outCopy) { Test-Path -LiteralPath $path | Should Be $true }
+                @(Get-ChildItem -LiteralPath $destination -Force | Where-Object { $_.Name -ne 'Глибше' }).Count | Should Be 0
+            } finally { $script:ApplyJob = $null; & $dropCloud }
+        }
+        It 'refuses removal during step 4 and empty-folder removal of what a cloud provider keeps in sync, read again right before (layer e)' {
+            & $useCloud
+            $binned = New-Object 'System.Collections.Generic.List[string]'
+            . $useBin
+            $kept = @{ Roots = $script:ScanRoots; Job = $script:Job; Files = $script:Files; Dirs = $script:Dirs }
+            try {
+                Update-SyncRoots $false
+                # The live list of step 4: the two copies of the report.
+                $script:Files = New-Object 'System.Collections.Generic.List[object]'
+                $script:Dirs = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
+                foreach ($path in $inCloud, $outCopy) {
+                    $info = Get-Item -LiteralPath $path
+                    $hash = Get-WholeFileHash $path
+                    [void]$script:Files.Add([pscustomobject]@{ Path = $path; Name = $info.Name; Dir = $info.DirectoryName; Size = $info.Length; Ticks = $info.LastWriteTimeUtc.Ticks; Hash = $hash; Category = 'Documents' })
+                }
+                $count = New-Object 'System.Collections.Generic.Dictionary[string,int]'
+                $count[$hash] = 2
+                $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveByHash = $null; LiveTotals = $null; LiveSorted = $null; RemovedBytes = [long]0; RemovedAt = @{}
+                    Removed = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase))
+                    LiveEmptied = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)) }
+                $script:ScanRoots = @($syncRoot, $outside)
+                $live = @((Get-LiveDuplicates ([pscustomobject]@{ category = 'All'; offset = 0; limit = 100; sort = ''; desc = $false })).Groups)
+                $live.Count | Should Be 1
+                (@($live[0].Members | ForEach-Object { "$($_.Path)|$($_.Keep)|$($_.LockReason)|$($_.Note)" }) -join "`n") | Should Be ("$inCloud|True|$oneDriveReason|`n$outCopy|False||" + (Get-SyncedKeeperNote 'OneDrive'))
+                $payload = { param([string]$Path) [pscustomobject]@{ groups = @([pscustomobject]@{ id = $hash; delete = @($Path) }) } }
+                (Get-ErrorText { Remove-LiveDuplicates (& $payload $inCloud) }) | Should Be "'$inCloud' cannot be removed on its own: $oneDriveReason."
+                [void]$cloudOnline.Add($outCopy)
+                $result = Remove-LiveDuplicates (& $payload $outCopy)
+                (@($result.Lines) -join '|') | Should Be "Left alone ($(& $upper $onlineReason)): $outCopy"
+                $cloudOnline.Clear()
+                $script:SyncRootRegistry = { throw (New-Object System.Security.SecurityException 'denied') }
+                (Get-ErrorText { Remove-LiveDuplicates (& $payload $outCopy) }) | Should Be $unreadable
+                (Get-ErrorText { Remove-EmptyFolders ([pscustomobject]@{ paths = @("$syncRoot\Порожня") }) }) | Should Be $unreadable
+                $script:SyncRootRegistry = $registry
+                # Empty folders: one in the sync root, and one that holds only an online-only file.
+                $script:Job = $null
+                [void][IO.Directory]::CreateDirectory("$syncRoot\Порожня")
+                New-TreeFile $outside 'Порожня\хмарний.txt' 6401
+                [void]$cloudOnline.Add("$outside\Порожня\хмарний.txt")
+                $result = Remove-EmptyFolders ([pscustomobject]@{ paths = @("$syncRoot\Порожня", "$outside\Порожня") })
+                "$($result.Removed) $($result.LeftAlone)" | Should Be '0 2'
+                # Exactly: the sync check of empty folders words it as a reason inside the line ("it is in the ... sync root").
+                (@($result.Lines) -join '|') | Should BeExactly "Empty folder left alone (it is $oneDriveReason): $syncRoot\Порожня|Empty folder left alone (it is not empty any more): $outside\Порожня"
+                $binned.Count | Should Be 0
+                foreach ($path in $outCopy, "$syncRoot\Порожня", "$outside\Порожня\хмарний.txt") { Test-Path -LiteralPath $path | Should Be $true }
+            } finally {
+                $script:ScanRoots = $kept.Roots; $script:Job = $kept.Job; $script:Files = $kept.Files; $script:Dirs = $kept.Dirs
+                foreach ($path in "$syncRoot\Порожня", "$outside\Порожня") { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } }
+                & $dropCloud
+            }
+        }
+        It 'leaves out a file made online-only between step 1 and its read in step 2 or 3, without opening it or calling it unreadable' {
+            & $useCloud
+            $small = "$syncRoot\Гонка\малий.bin"; $big = "$syncRoot\Гонка\великий.bin"
+            try {
+                New-TreeFile $syncRoot 'Гонка\малий.bin' 6501; New-TreeFile "$cloudDrive\Гонка" 'малий.bin' 6501
+                New-TreeFile $syncRoot 'Гонка\великий.bin' 6502 300000; New-TreeFile "$cloudDrive\Гонка" 'великий.bin' 6502 300000
+                $logBefore = (& $logText).Length
+                Start-ScanJob @("$syncRoot\Гонка", "$cloudDrive\Гонка") $false
+                $steps = 0
+                while ($script:Job.Phase -eq 'enumerate' -and $steps -lt 1000) { Invoke-EnumerateStep; $steps++ }
+                [void]$cloudOnline.Add($small)
+                while ($script:Job.Phase -eq 'partial' -and $steps -lt 2000) { Invoke-PartialStep ([Diagnostics.Stopwatch]::StartNew()) 60000; $steps++ }
+                $script:Job.Phase | Should Be 'hash'
+                [void]$cloudOnline.Add($big)
+                $slices = 0
+                while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
+                (@($script:Skipped | Where-Object { $_.Path -in @($small, $big) } | ForEach-Object { "$($_.Path): $($_.Reason)" } | Sort-Object) -join "`n") |
+                    Should Be (@("$($big): $script:OnlineFileReason", "$($small): $script:OnlineFileReason") -join "`n")
+                "$($script:Job.OnlineOnly) $($script:Job.HashFailed)" | Should Be '2 0'
+                $script:OpenedFiles -contains $small | Should Be $false
+                @($script:OpenedFiles | Where-Object { $_ -eq $big }).Count | Should Be 1
+                @(& $groupOf $small).Count + @(& $groupOf $big).Count | Should Be 0
+                (& $logText).Substring($logBefore).Contains('Could not read') | Should Be $false
+            } finally { & $dropCloud }
+        }
+        It 'removes the copy outside OneDrive when it is ticked by hand' {
+            & $useCloud
+            $binned = New-Object 'System.Collections.Generic.List[string]'
+            . $useBin
+            try {
+                Invoke-TestScan @($cloudDrive)
+                $group = @(& $groupOf $outCopy)[0]
+                & $removeNow $group @($outCopy) | Should Be 'Moved to Recycle Bin'
+                (@($binned) -join '|') | Should Be $outCopy
+                "$(Test-Path -LiteralPath $outCopy) $(Test-Path -LiteralPath $inCloud)" | Should Be 'False True'
+            } finally { & $dropCloud }
+        }
+        It 'lists a row whose copies are all in cloud sync roots: every copy locked, and one line that says to delete the extra copies in the provider' {
+            & $useCloud
+            # Two copies in one OneDrive folder; a copy in two OneDrive folders and in Dropbox; two OneDrive folders alike.
+            $new = [ordered]@{
+                "$syncRoot\Документи\Протокол.docx" = 6101; "$syncRoot\Документи\Протокол (копія).docx" = 6101
+                "$syncRoot\Фото\Карта.png" = 6102; "$syncRoot\Документи\Карта.png" = 6102; "$dropboxRoot\Карта.png" = 6102
+                "$syncRoot\Звіти 2024\a.txt" = 6103; "$syncRoot\Звіти 2024\b.txt" = 6104; "$syncRoot\Звіти 2024 (копія)\a.txt" = 6103; "$syncRoot\Звіти 2024 (копія)\b.txt" = 6104
+            }
+            # Folders this test makes, removed after it (the deepest first); folders that were there stay.
+            $madeFolders = @(@("$syncRoot\Звіти 2024", "$syncRoot\Звіти 2024 (копія)", $dropboxRoot, "$cloudDrive\Пари\В", "$cloudDrive\Пари") | Where-Object { -not (Test-Path -LiteralPath $_) })
+            try {
+                foreach ($path in @($new.Keys)) { New-TreeFile ([IO.Path]::GetDirectoryName($path)) ([IO.Path]::GetFileName($path)) $new[$path] }
+                # The two sync roots alone: the folders around the Dropbox root (Пари) are not compared with it.
+                Invoke-TestScan @($syncRoot, $dropboxRoot)
+                $oneDriveLine = 'Every copy is in the OneDrive sync root, so the organizer removes none of them: delete the extra copies in OneDrive itself, and OneDrive syncs the deletion to your other devices.'
+                $mixedLine = 'Every copy is in a cloud sync root (Dropbox, OneDrive), so the organizer removes none of them: delete each extra copy in the provider that keeps it in sync, and the provider syncs the deletion to your other devices.'
+                $dropboxReason = "in the Dropbox sync root '$dropboxRoot': never moved or removed, because Dropbox would sync the change to the cloud and to your other devices"
+                $page = @((Get-ResultsPart -Fresh).Fields.Duplicates)
+                $report = [IO.File]::ReadAllText((Save-ScanReport))
+                $cases = @(
+                    @{ Copy = "$syncRoot\Документи\Протокол.docx"; Kind = 'files'; Count = 2; Line = $oneDriveLine }
+                    @{ Copy = "$syncRoot\Фото\Карта.png"; Kind = 'files'; Count = 3; Line = $mixedLine }
+                    @{ Copy = "$syncRoot\Звіти 2024"; Kind = 'folders'; Count = 2; Line = $oneDriveLine })
+                foreach ($case in $cases) {
+                    $group = @(& $groupOf $case.Copy)
+                    "$($case.Copy): $($group.Count)" | Should Be "$($case.Copy): 1"
+                    $group = $group[0]
+                    "$($group.Kind) $(@($group.Members).Count) $($group.Freed)" | Should Be "$($case.Kind) $($case.Count) 0"
+                    foreach ($member in $group.Members) {
+                        $reason = if ($member.Path.StartsWith($dropboxRoot + '\')) { $dropboxReason } else { $oneDriveReason }
+                        "$($member.Path): $($member.Locked) $($member.Delete) [$($member.Note)] $($member.LockReason)" | Should Be "$($member.Path): True False [] $reason"
+                    }
+                    @($group.Badges) -contains 'REVIEW' | Should Be $true
+                    @($page | Where-Object { $_.Id -eq $group.Id })[0].SyncNote | Should Be $case.Line
+                    $report.Contains($case.Line) | Should Be $true
+                }
+                # The files of the folders alike are not listed on their own: the folder row stands for them.
+                @(& $groupOf "$syncRoot\Звіти 2024\a.txt").Count | Should Be 0
+                # Their space is not in "up to ... to free" (every row here is in a sync root): it is shown apart, on the page,
+                # in the report under its total and in a saved copy's README. 4 KB, 8 KB and the 8 KB folder: 20 KB.
+                $part = Get-ResultsPart
+                $summary = $part.Fields.DupSummary
+                "$($summary.WastedBytes) $($summary.SyncedRows) $($summary.SyncedBytes)" | Should Be '0 3 20480'
+                $report.Contains("<td class='num'>$(Format-Bytes 0)</td></tr></tfoot>") | Should Be $true
+                $report.Contains("&#9729; Not in the space to free: $(Format-Bytes 20480) in 3 rows whose copies are all in cloud sync roots (OneDrive and the like).") | Should Be $true
+                # Each category's heading in the report: its space to free, then the space of those rows apart.
+                $apart = 0
+                foreach ($category in $script:Categories) {
+                    $totals = $part.DupTotals[$category]
+                    if (-not $totals.SyncedRows) { continue }
+                    $apart += $totals.SyncedBytes
+                    $report.Contains("$(Format-Bytes $totals.Bytes) in extra copies &middot; $(Format-Bytes $totals.SyncedBytes) more in rows whose copies are all in cloud sync roots") | Should Be $true
+                }
+                $apart | Should Be 20480
+                [IO.File]::ReadAllText((Join-Path (Save-ScanCopy).Path 'README.txt')).Contains("  rows whose copies are all in cloud sync roots: 3, with $(Format-Bytes 20480) not counted as space to free") | Should Be $true
+                # The stored page part follows the sync roots: with none known, the rows are plain rows again.
+                [object]::ReferenceEquals((Get-ResultsPart), $part) | Should Be $true
+                $savedRoots = $script:SyncRoots
+                try {
+                    $script:SyncRoots = @()
+                    $plain = Get-ResultsPart
+                    [object]::ReferenceEquals($plain, $part) | Should Be $false
+                    "$($plain.Fields.DupSummary.WastedBytes) $($plain.Fields.DupSummary.SyncedRows) $($plain.Fields.DupSummary.SyncedBytes)" | Should Be '20480 0 0'
+                    @($plain.Fields.Duplicates | Where-Object { $_.SyncNote }).Count | Should Be 0
+                } finally { $script:SyncRoots = $savedRoots }
+                # No line for a row with a copy outside every sync root, a pair row, an overlap, a row whose copies are one
+                # item, or one copy. A folder found whole inside another has it.
+                $row = { param([string]$Kind, [string]$Alias, [string[]]$Paths, [string]$Relation = 'IDENTICAL') [pscustomobject]@{ Kind = $Kind; Relation = $Relation; Alias = $Alias; Members = @($Paths | ForEach-Object { [pscustomobject]@{ Path = $_ } }) } }
+                $twoInCloud = @("$syncRoot\Документи\Карта.png", "$syncRoot\Фото\Карта.png")
+                Get-SyncedGroupNote (& $row 'files' '' @($inCloud, $outCopy)) | Should Be ''
+                Get-SyncedGroupNote (& $row 'pair' '' @("$syncRoot\Документи", "$syncRoot\Фото")) | Should Be ''
+                Get-SyncedGroupNote (& $row 'contained' '' @("$syncRoot\Документи", "$syncRoot\Фото") 'OVERLAP') | Should Be ''
+                Get-SyncedGroupNote (& $row 'contained' '' @("$syncRoot\Документи", "$syncRoot\Фото") 'INSIDE') | Should Be $oneDriveLine
+                Get-SyncedGroupNote (& $row 'files' 'the same item on disk' $twoInCloud) | Should Be ''
+                Get-SyncedGroupNote (& $row 'files' '' @($inCloud)) | Should Be ''
+                Get-SyncedGroupNote (& $row 'files' '' $twoInCloud) | Should Be $oneDriveLine
+                # In the totals: the row in the sync root apart, the row with a copy outside counted as space to free.
+                $sized = { param($Row, [string]$Id) $Row | Add-Member -NotePropertyMembers @{ Id = $Id; ParentId = ''; Category = 'Documents'; Size = 100 } -PassThru }
+                $mine = @((& $sized (& $row 'files' '' $twoInCloud) 's1'), (& $sized (& $row 'files' '' @($inCloud, $outCopy)) 'm1'))
+                $documents = (Get-DupTotalsByCategory (New-Object 'System.Collections.Generic.HashSet[string]') $mine)['Documents']
+                "$($documents.Rows) $($documents.Copies) $($documents.Bytes) $($documents.SyncedRows) $($documents.SyncedBytes)" | Should Be '2 2 100 1 100'
+                # Rows under a pair count once, as the pair, like Rows; their space apart.
+                $pairRow = & $sized (& $row 'pair' '' @("$syncRoot\Документи", "$syncRoot\Фото")) 'p1'
+                $under = @((& $sized (& $row 'files' '' $twoInCloud) 'c1'), (& $sized (& $row 'files' '' $twoInCloud) 'c2'))
+                foreach ($child in $under) { $child.ParentId = 'p1' }
+                $documents = (Get-DupTotalsByCategory (New-Object 'System.Collections.Generic.HashSet[string]') (@($pairRow) + $under))['Documents']
+                "$($documents.Rows) $($documents.Copies) $($documents.Bytes) $($documents.SyncedRows) $($documents.SyncedBytes)" | Should Be '1 2 0 1 200'
+                # A folder whose name only starts like the sync root's is not in it.
+                Get-SyncedGroupNote (& $row 'files' '' @("$syncRoot (2)\a.txt", "$syncRoot (2)\b.txt")) | Should Be ''
+                # A provider not known by name, and one provider with two sync roots.
+                $savedRoots = $script:SyncRoots
+                try {
+                    $script:SyncRoots = @([pscustomobject]@{ Path = $syncRoot; Provider = '' })
+                    Get-SyncedGroupNote (& $row 'files' '' $twoInCloud) | Should Be 'Every copy is in a cloud sync root, so the organizer removes none of them: delete each extra copy in the provider that keeps it in sync, and the provider syncs the deletion to your other devices.'
+                    $script:SyncRoots = @([pscustomobject]@{ Path = "$syncRoot\Документи"; Provider = 'OneDrive' }, [pscustomobject]@{ Path = "$syncRoot\Фото"; Provider = 'OneDrive' })
+                    Get-SyncedGroupNote (& $row 'files' '' $twoInCloud) | Should Be 'Every copy is in OneDrive sync roots, so the organizer removes none of them: delete the extra copies in OneDrive itself, and OneDrive syncs the deletion to your other devices.'
+                    $script:SyncRoots = @()
+                    Get-SyncedGroupNote (& $row 'files' '' $twoInCloud) | Should Be ''
+                } finally { $script:SyncRoots = $savedRoots }
+            } finally {
+                foreach ($path in @($new.Keys)) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force } }
+                foreach ($folder in $madeFolders) { if (Test-Path -LiteralPath $folder) { [IO.Directory]::Delete($folder) } }
+                & $dropCloud
+            }
+        }
+        It 'never lists a folder made online-only after the scan found it: the copy that stays, a folder step 1 has still to list, a chosen folder' {
+            & $useCloud
+            $binned = New-Object 'System.Collections.Generic.List[string]'
+            . $useBin
+            $plain = "$cloudDrive\Звичайна"; $synced = "$syncRoot\Нова"
+            $pair = @("$cloudDrive\Пара 1", "$cloudDrive\Пара 2")
+            try {
+                New-TreeFile $plain 'лист.txt' 6401; New-TreeFile $synced 'лист.txt' 6402
+                foreach ($folder in $pair) { New-TreeFile $folder 'x.txt' 6403; New-TreeFile $folder 'y.txt' 6404 }
+                Invoke-TestScan @($cloudDrive)
+                # Read now, before it is listed: an online-only folder is not listed, whether it stays or would be removed.
+                @((Get-LiveSnapshot $plain $true).Keys) -join '|' | Should Be 'лист.txt'
+                [void]$cloudOnline.Add($plain)
+                (Get-ErrorText { Get-LiveSnapshot $plain $true }) | Should Be "Online-only now (not stored on this PC), so it is not opened: $plain"
+                (Get-ErrorText { Get-LiveSnapshot $plain }) | Should Be "Online-only now (not stored on this PC), so it is not opened: $plain"
+                $cloudOnline.Clear()
+                # A synced folder is read as the scan read it when it stays, and is never one to be removed; a junction is not followed.
+                @((Get-LiveSnapshot $synced $true).Keys) -join '|' | Should Be 'лист.txt'
+                (Get-ErrorText { Get-LiveSnapshot $synced }) | Should Be "Kept in sync by a cloud provider: $synced"
+                (Get-ErrorText { Get-LiveSnapshot "$syncRoot\Посилання" $true }) | Should Be "Is a link or junction (not followed): $syncRoot\Посилання"
+                # The copy that stays in a folder row became online-only before the removal: the other copy is left alone.
+                $group = @(& $groupOf $pair[0])[0]
+                $kept = @($group.Members | Where-Object { $_.Keep })[0]
+                $other = @($group.Members | Where-Object { -not $_.Keep })[0]
+                [void]$cloudOnline.Add($kept.Path)
+                & $removeNow $group @($other.Path) | Should Match '^Left alone.*the copy you keep is missing, changed, or also being removed'
+                "$($binned.Count) $(Test-Path -LiteralPath $other.Path)" | Should Be '0 True'
+                $cloudOnline.Clear()
+                # Step 1 goes on (as after "Continue unfinished scan") with a folder made online-only meanwhile: not listed.
+                $job = $script:Job
+                $record = $script:Dirs[$plain]
+                $top = @($script:Tops | Where-Object { $_.Path -eq $plain })[0]
+                $top.UnsafeReason = $null; $record.Online = $null
+                $before = @{ Online = $job.OnlineFolders; Dirs = $job.DirsScanned; Tops = $script:Tops.Count }
+                [void]$cloudOnline.Add($plain)
+                $job.Stack.Push(@{ Path = $plain; Top = $top; Dir = $record; Install = $null })
+                Invoke-EnumerateStep
+                "$($job.OnlineFolders - $before.Online) $($job.DirsScanned - $before.Dirs) $($job.Stack.Count)" | Should Be '1 0 0'
+                "$($record.Online) | $($top.UnsafeReason)" | Should Be "$plain | $(Get-KindStop 'online' $plain)"
+                @($script:Skipped | Where-Object { $_.Path -eq $plain })[0].Reason | Should Be $script:OnlineFolderReason
+                # A chosen folder made online-only: not listed either.
+                Add-TopLevelEntries $plain
+                "$($job.OnlineFolders - $before.Online) $($script:Tops.Count - $before.Tops)" | Should Be '2 0'
+                @($script:Skipped | Where-Object { $_.Path -eq $plain }).Count | Should Be 2
+            } finally {
+                & $dropCloud
+                foreach ($path in "$plain\лист.txt", "$synced\лист.txt", "$($pair[0])\x.txt", "$($pair[0])\y.txt", "$($pair[1])\x.txt", "$($pair[1])\y.txt") { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force } }
+                foreach ($folder in @($plain, $synced) + $pair) { if (Test-Path -LiteralPath $folder) { [IO.Directory]::Delete($folder) } }
+            }
+        }
+        It 'never sends a synced, online-only or sync-root-holding item to the Recycle Bin or _to_delete, whoever asks' {
+            & $useCloud
+            # A Recycle Bin that takes nothing, and no _to_delete folder: an item that got past the check would only come
+            # back as one that could not go, so nothing moves even if the check were missing.
+            function Get-RecycleBinEligibility([string]$Path, [long]$Size) { return [pscustomobject]@{ Eligible = $false; Reason = 'stand-in Recycle Bin' } }
+            $savedToDelete = $Settings.UseToDeleteFolder
+            $Settings.UseToDeleteFolder = $false
+            $send = { param([string]$Path, [bool]$IsFolder) Get-ErrorText { [void](Send-ToBinOrParked $Path $IsFolder 4096 'test') } }
+            $plain = "$outside\на видалення.txt"
+            try {
+                New-TreeFile $outside 'на видалення.txt' 6501
+                Update-SyncRoots $true
+                # By the sync roots Windows lists: an item in one, and a folder that holds one.
+                & $send $inCloud $false | Should BeExactly (& $upper $oneDriveReason)
+                & $send "$cloudDrive\Пари" $true | Should BeExactly "Holds the Dropbox sync root '$dropboxRoot': never moved or removed, because Dropbox would sync the change to the cloud and to your other devices"
+                # By the disk alone, with no sync root known: a synced file, an online-only one, an item inside a synced folder.
+                $script:SyncRoots = @()
+                & $send $inCloud $false | Should BeExactly (& $upper $cloudTagged)
+                & $send $onlineFile $false | Should BeExactly (& $upper $onlineReason)
+                & $send "$syncRoot\Документи\новий.txt" $false | Should BeExactly "Inside '$syncRoot\Документи', which a cloud provider keeps in sync: never moved or removed, because the provider would sync the change to the cloud and to your other devices"
+                # The same last check where empty folders and step 4's copies go (Move-ToRecycleBin). The path is not
+                # there, so nothing could reach the Recycle Bin even without the check.
+                Update-SyncRoots $true
+                Test-Path -LiteralPath "$syncRoot\Документи\немає.txt" | Should Be $false
+                (Get-ErrorText { Move-ToRecycleBin "$syncRoot\Документи\немає.txt" $false }) | Should BeExactly (& $upper $oneDriveReason)
+                # A plain file outside them gets past the check, and only the stand-in Recycle Bin turns it away.
+                (Send-ToBinOrParked $plain $false 4096 'test').Reason | Should BeExactly 'stand-in Recycle Bin, so it could not go to the Recycle Bin'
+                "$(Test-Path -LiteralPath $inCloud) $(Test-Path -LiteralPath $onlineFile) $(Test-Path -LiteralPath $plain)" | Should Be 'True True True'
+            } finally {
+                if (Test-Path -LiteralPath $plain) { Remove-Item -LiteralPath $plain -Force }
+                $Settings.UseToDeleteFolder = $savedToDelete
+                & $dropCloud
+            }
+        }
+        It 'never removes a file or folder whose reparse tag cannot be read: it counts as a link, and a link is left alone' {
+            & $useCloud
+            $binned = New-Object 'System.Collections.Generic.List[string]'
+            . $useBin
+            $base = "$cloudDrive\Теги"
+            $kept = @{ Roots = $script:ScanRoots; Job = $script:Job; Files = $script:Files; Dirs = $script:Dirs }
+            try {
+                New-TreeFile $base 'a.txt' 6511; New-TreeFile $base 'b.txt' 6511
+                foreach ($folder in 'Папка 1', 'Папка 2') { New-TreeFile "$base\$folder" 'x.txt' 6512; New-TreeFile "$base\$folder" 'y.txt' 6513 }
+                Invoke-TestScan @($base)
+                # Read as plain by the scan; a reparse point with a tag that cannot be read by the time it would be removed.
+                foreach ($copy in "$base\a.txt", "$base\Папка 1") {
+                    $group = @(& $groupOf $copy)
+                    "$copy`: $($group.Count)" | Should Be "$copy`: 1"
+                    $other = @($group[0].Members | Where-Object { -not $_.Keep })[0]
+                    [void]$linkNow.Add($other.Path)
+                    Get-PathKind $other.Path | Should Be 'link'
+                    & $removeNow $group[0] @($other.Path) | Should BeExactly "Left alone: Is a link or junction (not followed): $($other.Path)"
+                    "$($binned.Count) $(Test-Path -LiteralPath $other.Path)" | Should Be '0 True'
+                    $linkNow.Clear()
+                }
+                # The same during step 4: a copy in its live list that became such a reparse point is left alone.
+                New-TreeFile $base 'c.txt' 6514; New-TreeFile $base 'd.txt' 6514
+                $script:Files = New-Object 'System.Collections.Generic.List[object]'
+                $script:Dirs = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
+                foreach ($path in "$base\c.txt", "$base\d.txt") {
+                    $info = Get-Item -LiteralPath $path
+                    $hash = Get-WholeFileHash $path
+                    [void]$script:Files.Add([pscustomobject]@{ Path = $path; Name = $info.Name; Dir = $info.DirectoryName; Size = $info.Length; Ticks = $info.LastWriteTimeUtc.Ticks; Hash = $hash; Category = 'Documents' })
+                }
+                $count = New-Object 'System.Collections.Generic.Dictionary[string,int]'
+                $count[$hash] = 2
+                $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveByHash = $null; LiveTotals = $null; LiveSorted = $null; RemovedBytes = [long]0; RemovedAt = @{}
+                    Removed = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase))
+                    LiveEmptied = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)) }
+                $script:ScanRoots = @($base)
+                [void]$linkNow.Add("$base\d.txt")
+                $result = Remove-LiveDuplicates ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $hash; delete = @("$base\d.txt") }) })
+                (@($result.Lines) -join '|') | Should BeExactly "Left alone (Is a link or junction (not followed): $base\d.txt): $base\d.txt"
+                "$($binned.Count) $(Test-Path -LiteralPath "$base\d.txt")" | Should Be '0 True'
+            } finally {
+                $script:ScanRoots = $kept.Roots; $script:Job = $kept.Job; $script:Files = $kept.Files; $script:Dirs = $kept.Dirs
+                & $dropCloud
+                if (Test-Path -LiteralPath $base) { Remove-Item -LiteralPath $base -Recurse -Force }
+            }
+        }
+        It 'never lists an online-only folder: browsing, the folder tree, the empty-folder check and a chosen folder''s group check' {
+            & $useCloud
+            $onlineEmpty = "$syncRoot\Порожня (online)"; $plainEmpty = "$outside\Порожня"
+            try {
+                foreach ($folder in $onlineEmpty, $plainEmpty) { [void][IO.Directory]::CreateDirectory($folder) }
+                Invoke-TestScan @($cloudDrive)
+                # Browsing: the folder is not listed, and the drives are still offered (Windows' check of each drive for an
+                # installation is stood in for, so that no folder of this PC's drives is read).
+                function Get-InstallKind([string]$Folder) { return $null }
+                $browse = Get-BrowseState $onlineFolder
+                "$($browse.CurrentPath)|$(@($browse.Folders).Count)|$($browse.ListingError)" | Should BeExactly "$onlineFolder|0|This folder is online-only (not stored on this PC), so it is not opened: opening it would download it."
+                (Get-ErrorText { [void](Get-FolderListing $onlineFolder) }) | Should BeExactly 'Online-only folders (not stored on this PC) cannot be opened here: opening one would download it.'
+                @((Get-FolderListing $outside).Dirs | ForEach-Object { $_.Name }) -contains 'Порожня' | Should Be $true
+                # Empty on the disk, but an online-only folder is never empty to the organizer. A link is read through, as
+                # before (where it really is decides whether the Recycle Bin can take it).
+                "$(Test-FolderHasNothing $onlineEmpty) $(Test-FolderHasNothing $plainEmpty)" | Should Be 'False True'
+                [void]$linkNow.Add($plainEmpty)
+                Test-FolderHasNothing $plainEmpty | Should Be $true
+                $linkNow.Clear()
+                # The group check of a chosen folder, with the check of protected places stood in for (it stops an
+                # online-only folder first): the folder is still not listed.
+                function Get-ProtectionReason { return $null }
+                Get-GroupFolderBlock $onlineFolder @() | Should BeExactly "Online-only (not stored on this PC), so it is not opened: $onlineFolder"
+                Get-GroupFolderBlock $plainEmpty @() | Should BeNullOrEmpty
+            } finally {
+                & $dropCloud
+                foreach ($folder in $onlineEmpty, $plainEmpty) { if (Test-Path -LiteralPath $folder) { [IO.Directory]::Delete($folder) } }
+            }
+        }
+        It 'never moves an item that became a link after the review: a reparse point whose tag cannot be read, and a real junction' {
+            & $useCloud
+            $binned = New-Object 'System.Collections.Generic.List[string]'
+            . $useBin
+            $root = "$cloudDrive\Перенос"; $source = "$root\Джерело"; $swapped = "$root\Підміна"; $target = "$cloudDrive\Ціль підміни"
+            $sameDrive = "$cloudDrive\Перенесено"
+            $planTo = { param([string]$To)
+                # Each folder in the chosen one moves on its own (not the chosen folder as one group).
+                $payload = [pscustomobject]@{ categories = @($script:Categories | ForEach-Object { [pscustomobject]@{ name = $_; destination = $To; skip = $false } }); overrides = @(); skips = @(); roles = @([pscustomobject]@{ path = $root; role = 'container' }) }
+                Set-OrganizerPlan $payload
+                $asked = @((Get-OrganizerState).Items | Where-Object { $_.Status -eq 'ask' })
+                $payload.overrides = @($asked | ForEach-Object { [pscustomobject]@{ id = $_.Id; category = $_.Category } })
+                Set-OrganizerPlan $payload
+                [void](Get-ReviewSummary)
+            }
+            # The plan this test sets points at this test drive, which goes at the end of this Describe: put back as it was.
+            $planWas = @{ Roles = $script:RoleOverrides; Destinations = @{}; Skipped = @{} }
+            foreach ($name in @($script:CategoryDestinations.Keys)) { $planWas.Destinations[$name] = $script:CategoryDestinations[$name] }
+            foreach ($name in @($script:CategorySkipped.Keys)) { $planWas.Skipped[$name] = $script:CategorySkipped[$name] }
+            try {
+                New-TreeFile $source 'лист.txt' 6601; New-TreeFile $swapped 'лист.txt' 6602
+                Invoke-TestScan @($root)
+                [void][IO.Directory]::CreateDirectory($sameDrive)
+                & $planTo $sameDrive
+                $entries = @{}
+                foreach ($entry in (Get-Plan)) { $entries[$entry.Top.Path] = $entry }
+                "$($entries[$source].Status) $($entries[$swapped].Status)" | Should Be 'move move'
+                # After the review, one folder becomes a reparse point whose tag cannot be read (the tests' stand-in), and
+                # the other is replaced by a real junction to where its files now are.
+                [void]$linkNow.Add($source)
+                [IO.Directory]::Move($swapped, $target)
+                [void](New-Item -ItemType Junction -Path $swapped -Target $target)
+                Start-ApplyJob
+                $steps = 0
+                while ((Test-ApplyRunning) -and $steps -lt 1000) { [void](Invoke-ApplyStep); $steps++ }
+                foreach ($path in $source, $swapped) {
+                    $row = @($script:ApplyJob.Csv | Where-Object { $_.Item -eq $path })[0]
+                    "$path`: $($row.Decision): $($row.Result)" | Should Be "$path`: Move: Left alone: $(Get-KindStop 'link' $path)"
+                }
+                "$(Test-Path -LiteralPath "$source\лист.txt") $(Test-Path -LiteralPath "$target\лист.txt") $(@(Get-ChildItem -LiteralPath $sameDrive -Force).Count) $($binned.Count)" | Should Be 'True True 0 0'
+                # To another drive, the list of what is copied stops at the item itself too.
+                (Get-ErrorText { [void](New-CopyListing $source $true) }) | Should Be (Get-KindStop 'link' $source)
+                (Get-ErrorText { [void](New-CopyListing $swapped $true) }) | Should Be (Get-KindStop 'link' $swapped)
+            } finally {
+                $script:ApplyJob = $null
+                $script:RoleOverrides = $planWas.Roles
+                foreach ($name in @($script:CategoryDestinations.Keys)) { if (-not $planWas.Destinations.ContainsKey($name)) { $script:CategoryDestinations.Remove($name) } }
+                foreach ($name in $planWas.Destinations.Keys) { $script:CategoryDestinations[$name] = $planWas.Destinations[$name] }
+                foreach ($name in $planWas.Skipped.Keys) { $script:CategorySkipped[$name] = $planWas.Skipped[$name] }
+                & $dropCloud
+                # Links first, each on its own (never followed), then the folders.
+                foreach ($folder in $root, $sameDrive) {
+                    if (-not (Test-Path -LiteralPath $folder)) { continue }
+                    foreach ($item in @(Get-ChildItem -LiteralPath $folder -Force)) { if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($item.FullName) } }
+                    Remove-Item -LiteralPath $folder -Recurse -Force
+                }
+                if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+            }
+        }
+        It 'never removes the other copies when the copy that stays became a link: a file, a folder (a real junction to the copy being removed), a folder found inside another, and step 4' {
+            & $useCloud
+            $binned = New-Object 'System.Collections.Generic.List[string]'
+            . $useBin
+            $base = "$cloudDrive\Що лишається"; $away = "$cloudDrive\Перенесена копія"
+            $kept = @{ Roots = $script:ScanRoots; Job = $script:Job; Files = $script:Files; Dirs = $script:Dirs }
+            try {
+                New-TreeFile $base 'a.txt' 6611; New-TreeFile $base 'b.txt' 6611
+                foreach ($name in 'e1.txt', 'e2.txt', 'e3.txt') { New-TreeFile $base $name 6615 }
+                foreach ($folder in 'Папка 1', 'Папка 2') { New-TreeFile "$base\$folder" 'x.txt' 6612; New-TreeFile "$base\$folder" 'y.txt' 6613 }
+                Invoke-TestScan @($base)
+                # The file that stays: a reparse point whose tag cannot be read (the tests' stand-in) after the scan.
+                $group = @(& $groupOf "$base\a.txt")[0]
+                $stays = @($group.Members | Where-Object { $_.Keep })[0].Path
+                $goes = @($group.Members | Where-Object { -not $_.Keep })[0].Path
+                [void]$linkNow.Add($stays)
+                & $removeNow $group @($goes) | Should BeExactly "Left alone: $(Get-KeptLinkReason $stays)"
+                $linkNow.Clear()
+                # The folder that stays: replaced by a real junction to the very folder that would be removed.
+                $group = @(& $groupOf "$base\Папка 1")[0]
+                $stays = @($group.Members | Where-Object { $_.Keep })[0].Path
+                $goes = @($group.Members | Where-Object { -not $_.Keep })[0].Path
+                [IO.Directory]::Move($stays, $away)
+                [void](New-Item -ItemType Junction -Path $stays -Target $goes)
+                & $removeNow $group @($goes) | Should BeExactly "Left alone: $(Get-KeptLinkReason $stays)"
+                "$($binned.Count) $(Test-Path -LiteralPath "$goes\x.txt") $(Test-Path -LiteralPath "$goes\y.txt")" | Should Be '0 True True'
+                [IO.Directory]::Delete($stays); [IO.Directory]::Move($away, $stays)
+                # A folder found inside another: one of the files in the folder that stays.
+                $inner = [pscustomobject]@{ Path = "$base\b.txt"; Size = [long]4096; Ticks = (Get-Item -LiteralPath "$base\b.txt").LastWriteTimeUtc.Ticks; Hash = 'X' }
+                $contained = [pscustomobject]@{ Kind = 'contained'; Matches = @($inner); Members = @([pscustomobject]@{ Path = $base; Role = 'container' }) }
+                [void]$linkNow.Add("$base\b.txt")
+                $plan = Get-KeptCopyPlan $contained @() @()
+                "$($plan.Ok) $($plan.Reason)" | Should BeExactly "False $(Get-KeptLinkReason "$base\b.txt" $base)"
+                $linkNow.Clear()
+                # Or a folder on the way to one of its files: a real junction into the very folder being removed, whose
+                # file the scan read there (same size and time, same contents).
+                New-TreeFile "$cloudDrive\Окрема" 'f.txt' 6616
+                [void](New-Item -ItemType Junction -Path "$base\Вкладена" -Target "$cloudDrive\Окрема")
+                $through = Get-Item -LiteralPath "$base\Вкладена\f.txt"
+                $inner = [pscustomobject]@{ Path = $through.FullName; Size = $through.Length; Ticks = $through.LastWriteTimeUtc.Ticks; Hash = 'X' }
+                $contained = [pscustomobject]@{ Kind = 'contained'; Matches = @($inner); Members = @([pscustomobject]@{ Path = $base; Role = 'container' }) }
+                $plan = Get-KeptCopyPlan $contained @("$cloudDrive\Окрема") @("$cloudDrive\Окрема")
+                "$($plan.Ok) $($plan.Reason)" | Should BeExactly "False $(Get-KeptLinkReason "$base\Вкладена" $base)"
+                [IO.Directory]::Delete("$base\Вкладена")
+                # Made a link after the plan (the plan is made once per row): Test-KeptStill reads the kinds again.
+                New-TreeFile "$base\Вкладена" 'f.txt' 6616
+                $through = Get-Item -LiteralPath "$base\Вкладена\f.txt"
+                $inner = [pscustomobject]@{ Path = $through.FullName; Size = $through.Length; Ticks = $through.LastWriteTimeUtc.Ticks; Hash = 'X' }
+                $contained = [pscustomobject]@{ Kind = 'contained'; Matches = @($inner); Members = @([pscustomobject]@{ Path = $base; Role = 'container' }) }
+                $plan = Get-KeptCopyPlan $contained @() @()
+                "$($plan.Ok) $(Test-KeptStill $plan)" | Should Be 'True True'
+                [void]$linkNow.Add("$base\Вкладена")
+                "$(Test-KeptStill $plan) $(Get-KeptLink $plan)" | Should Be "False $base\Вкладена"
+                $linkNow.Clear()
+                # The copy that stays became a link while its row is being removed (here: while the second ticked copy is
+                # hashed again): read again right before each removal, so the rest of the row stays.
+                $flipOn = @{}
+                $realHash = ${function:Get-WholeFileHash}
+                function Get-WholeFileHash([string]$Path) { if ($flipOn.ContainsKey($Path)) { [void]$linkNow.Add($flipOn[$Path]) }; & $realHash $Path }
+                $group = @(& $groupOf "$base\e1.txt")[0]
+                $stays = @($group.Members | Where-Object { $_.Keep })[0].Path
+                $goes = @($group.Members | Where-Object { -not $_.Keep } | ForEach-Object { $_.Path })
+                $flipOn = @{ $goes[1] = $stays }
+                & $removeNow $group $goes | Should BeExactly 'Moved to Recycle Bin'
+                $script:DedupeJob.Results["$($group.Id)|$($goes[1])"] | Should BeExactly "Left alone: $(Get-KeptLinkReason $stays)"
+                "$($binned -join '|') $(Test-Path -LiteralPath $goes[1]) $(Test-Path -LiteralPath $stays)" | Should Be "$($goes[0]) True True"
+                $linkNow.Clear(); $binned.Clear(); $flipOn = @{}
+                # Step 4: the copy that stays in its live list.
+                New-TreeFile $base 'c.txt' 6614; New-TreeFile $base 'd.txt' 6614; New-TreeFile $base 'e.txt' 6614
+                $script:Files = New-Object 'System.Collections.Generic.List[object]'
+                $script:Dirs = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
+                foreach ($path in "$base\c.txt", "$base\d.txt", "$base\e.txt") {
+                    $info = Get-Item -LiteralPath $path
+                    $hash = Get-WholeFileHash $path
+                    [void]$script:Files.Add([pscustomobject]@{ Path = $path; Name = $info.Name; Dir = $info.DirectoryName; Size = $info.Length; Ticks = $info.LastWriteTimeUtc.Ticks; Hash = $hash; Category = 'Documents' })
+                }
+                $count = New-Object 'System.Collections.Generic.Dictionary[string,int]'
+                $count[$hash] = 3
+                $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveByHash = $null; LiveTotals = $null; LiveSorted = $null; RemovedBytes = [long]0; RemovedAt = @{}
+                    Removed = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase))
+                    LiveEmptied = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)) }
+                $script:ScanRoots = @($base)
+                [void]$linkNow.Add("$base\c.txt")
+                $result = Remove-LiveDuplicates ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $hash; delete = @("$base\d.txt") }) })
+                (@($result.Lines) -join '|') | Should BeExactly "Left alone ($(Get-KeptLinkReason "$base\c.txt" '' 'so nothing in this group is removed')): $base\d.txt"
+                "$($binned.Count) $(Test-Path -LiteralPath "$base\a.txt") $(Test-Path -LiteralPath "$base\b.txt") $(Test-Path -LiteralPath "$base\d.txt")" | Should Be '0 True True True'
+                $linkNow.Clear()
+                # Step 4 the same: the copy that stays became a link while the second file is hashed again.
+                $flipOn = @{ "$base\e.txt" = "$base\c.txt" }
+                $result = Remove-LiveDuplicates ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $hash; delete = @("$base\d.txt", "$base\e.txt") }) })
+                @($result.Lines)[0] | Should BeExactly "Moved to Recycle Bin: $base\d.txt  | undo: restore 'd.txt' from the Recycle Bin (it goes back to $base\d.txt)"
+                @($result.Lines)[1] | Should BeExactly "Left alone ($(Get-KeptLinkReason "$base\c.txt" '' 'so nothing more in this group is removed')): $base\e.txt"
+                "$($binned -join '|') $(Test-Path -LiteralPath "$base\e.txt")" | Should Be "$base\d.txt True"
+                $linkNow.Clear(); $binned.Clear()
+            } finally {
+                $script:ScanRoots = $kept.Roots; $script:Job = $kept.Job; $script:Files = $kept.Files; $script:Dirs = $kept.Dirs
+                & $dropCloud
+                # Links first, each on its own (never followed), then the folders.
+                foreach ($folder in $base) {
+                    if (-not (Test-Path -LiteralPath $folder)) { continue }
+                    foreach ($item in @(Get-ChildItem -LiteralPath $folder -Force)) { if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($item.FullName) } }
+                    Remove-Item -LiteralPath $folder -Recurse -Force
+                }
+                if (Test-Path -LiteralPath $away) { Remove-Item -LiteralPath $away -Recurse -Force }
+                if (Test-Path -LiteralPath "$cloudDrive\Окрема") { Remove-Item -LiteralPath "$cloudDrive\Окрема" -Recurse -Force }
+            }
+        }
+        [void](& subst.exe $cloudDrive /d)
+        $script:CloudTestDrive = $null
+    }
     Describe 'Settings file read again when a scan starts' {
         It 'uses a changed, valid file from that scan on' {
             [IO.File]::WriteAllText($script:SettingsPath, '{"MostlyDuplicatePercent": 70}', (New-Object System.Text.UTF8Encoding($false)))
@@ -5827,6 +6792,895 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             $script:SettingsFatal = $null; $script:StopServer = $false
         }
     }
+    Describe 'Testing data: every scan report of the sessions whose logs are taken' {
+        It 'holds the report and the list of duplicates of each scan of those sessions, coded, and leaves out a report older than the logs taken' {
+            $rSaved = @{ Reports = $script:ReportFolder; Log = $script:LogPath; Scan = $script:ScanReportPath }
+            $rRoot = Join-Path $runRoot ('reports-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            try {
+                $script:ReportFolder = Join-Path $rRoot 'Reports'
+                [void][IO.Directory]::CreateDirectory($script:ReportFolder)
+                # The test before this one left a broken settings file on purpose.
+                [IO.File]::WriteAllText($script:SettingsPath, '{}', (New-Object System.Text.UTF8Encoding($false)))
+                $rNow = Get-Date
+                # Eleven session logs: this one (five minutes ago) and ten older, a day apart. The ten newest are taken.
+                $rLogTimes = @($rNow.AddMinutes(-5)) + @(1..10 | ForEach-Object { $rNow.AddDays(-$_) })
+                foreach ($rTime in $rLogTimes) { [IO.File]::WriteAllText((Join-Path $script:ReportFolder ('FileOrganizer-' + $rTime.ToString('yyyyMMdd-HHmmss') + '.log')), "$($rTime.ToString('yyyy-MM-dd HH:mm:ss'))  Organizer started (localhost port 50000).`r`n") }
+                $script:LogPath = Join-Path $script:ReportFolder ('FileOrganizer-' + $rLogTimes[0].ToString('yyyyMMdd-HHmmss') + '.log')
+                $rOldestTaken = $rLogTimes[9]; $rFirstLeftOut = $rLogTimes[10]
+                $rStamp = { param([datetime]$Time) $Time.ToString('yyyyMMdd-HHmm') }
+                # Four scans of folders with names a person could be told by (Latin and Cyrillic, an apostrophe).
+                $rNames = @(@("Ostap Prokopenko", 'Ярина Бондар'), @("Mykola O'Hara", 'Дмитро Мельник'), @('Zoryana Kovalenko', 'Весілля Оксани Гуменюк'), @("Taras O'Brien", 'Лист Олесі Шевчук'))
+                $rExpected = New-Object 'System.Collections.Generic.List[string]'
+                for ($k = 0; $k -lt 4; $k++) {
+                    foreach ($rFolder in $rNames[$k]) { New-FixtureFile "tdrep$k\$rFolder\Звіт Левка.dat" (6100 + $k) }
+                    Invoke-TestScan @("$($fixtureDrive)tdrep$k")
+                    $rHtml = $script:ScanReportPath; $rCsv = $rHtml -replace '\.html$', '-duplicates.csv'
+                    Test-Path -LiteralPath $rHtml | Should Be $true
+                    Test-Path -LiteralPath $rCsv | Should Be $true
+                    # A scan a minute after the one before: its report is named by the minute it was made in.
+                    $rStamps = @(if ($k -eq 0) { (& $rStamp $rOldestTaken.AddMinutes(1)); (& $rStamp $rFirstLeftOut.AddMinutes(1)) } else { & $rStamp $rNow.AddMinutes(-5 + $k) })
+                    foreach ($rOne in $rStamps) {
+                        Copy-Item -LiteralPath $rHtml -Destination (Join-Path $script:ReportFolder "Scan-Report-$rOne.html")
+                        Copy-Item -LiteralPath $rCsv -Destination (Join-Path $script:ReportFolder "Scan-Report-$rOne-duplicates.csv")
+                    }
+                    Remove-Item -LiteralPath $rHtml, $rCsv
+                    $script:ScanReportPath = Join-Path $script:ReportFolder "Scan-Report-$($rStamps[0]).html"
+                    if ($k -ge 1) { [void]$rExpected.Add($rStamps[0]) }
+                    if ($k -eq 0) { $rInStamp = $rStamps[0]; $rOutStamp = $rStamps[1] }
+                }
+                [void]$rExpected.Add($rInStamp)
+                # A report of an older version (no format mark in it): its list of duplicates goes in, the report does not.
+                $rOldStamp = & $rStamp $rNow.AddMinutes(-1)
+                $rOldText = [IO.File]::ReadAllText((Join-Path $script:ReportFolder "Scan-Report-$rInStamp.html")) -replace '<meta name="organizer-report-format" content="2">', ''
+                $rOldText | Should Not Match 'organizer-report-format'
+                [IO.File]::WriteAllText((Join-Path $script:ReportFolder "Scan-Report-$rOldStamp.html"), $rOldText, (New-Object System.Text.UTF8Encoding($true)))
+                Copy-Item -LiteralPath (Join-Path $script:ReportFolder "Scan-Report-$rInStamp-duplicates.csv") -Destination (Join-Path $script:ReportFolder "Scan-Report-$rOldStamp-duplicates.csv")
+                $rZip = New-TestingDataZip $null
+                $rTexts = Read-ZipTexts $rZip.Path
+                $rEntries = @($rTexts.Keys)
+                # The report and the list of each scan of the sessions taken: the three of this session and the one of the
+                # oldest session taken; every one named in README.txt.
+                foreach ($rOne in $rExpected) {
+                    foreach ($rEntry in "reports/Scan-Report-$rOne.html", "reports/Scan-Report-$rOne-duplicates.csv") {
+                        $rEntries -contains $rEntry | Should Be $true
+                        $rTexts['README.txt'] | Should Match ([regex]::Escape($rEntry))
+                    }
+                }
+                @($rEntries | Where-Object { $_ -match '^reports/Scan-Report-' }).Count | Should Be 9
+                $rEntries -contains "reports/Scan-Report-$rOldStamp-duplicates.csv" | Should Be $true
+                $rEntries -contains "reports/Scan-Report-$rOldStamp.html" | Should Be $false
+                $rTexts['README.txt'] | Should Match ([regex]::Escape("Reports\Scan-Report-$rOldStamp.html") + ' \(.*made by an older version of the organizer')
+                # One of the session older than the oldest log taken: not in the zip, only counted.
+                @($rEntries | Where-Object { $_ -match [regex]::Escape($rOutStamp) }).Count | Should Be 0
+                $rTexts['README.txt'] | Should Not Match ([regex]::Escape($rOutStamp))
+                $rTexts['README.txt'] | Should Match 'Reports\\ \d+ older logs, scan reports'
+                # Every list of duplicates still has all its rows, and no name of any of the four scans is left in the zip.
+                foreach ($rOne in $rExpected) {
+                    $rCoded = @($rTexts["reports/Scan-Report-$rOne-duplicates.csv"].TrimStart([char]0xFEFF) | ConvertFrom-Csv)
+                    $rCoded.Count | Should BeGreaterThan 1
+                    $rCoded.Count | Should Be @(Import-Csv -LiteralPath (Join-Path $script:ReportFolder "Scan-Report-$rOne-duplicates.csv") -Encoding UTF8).Count
+                }
+                $rAll = @($rNames | ForEach-Object { $_ }) + @('Звіт Левка')
+                (Find-NamesInZip $rTexts $rAll -AnyCase) -join "`n" | Should BeNullOrEmpty
+                (Find-NamesInZip $rTexts @("O'Hara", "O'Brien", 'Prokopenko', 'Kovalenko', 'Мельник', 'Бондар', 'Гуменюк', 'Шевчук') -AnyCase) -join "`n" | Should BeNullOrEmpty
+            } finally {
+                $script:ReportFolder = $rSaved.Reports; $script:LogPath = $rSaved.Log; $script:ScanReportPath = $rSaved.Scan
+            }
+        }
+        It 'codes a name that stands bare in the organizer''s own words and is known only from an older scan''s list of duplicates' {
+            # The names are in no path of any file: the unit's reason ("(has <exe>)", "named like a lab, version or project"),
+            # the item left out of the scan, and the personal papers note carry them between the organizer's words. They
+            # are learned from those words in the list of an older scan (taken as a CSV), and must be coded in the log of
+            # the session too, where each of them stands in plain sentences.
+            $rSaved = @{ Reports = $script:ReportFolder; Log = $script:LogPath; Scan = $script:ScanReportPath }
+            $rRoot = Join-Path $runRoot ('reports-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            try {
+                $script:ReportFolder = Join-Path $rRoot 'Reports'
+                [void][IO.Directory]::CreateDirectory($script:ReportFolder)
+                [IO.File]::WriteAllText($script:SettingsPath, '{}', (New-Object System.Text.UTF8Encoding($false)))
+                $rNow = Get-Date
+                $rBare = @('Ліхтар Остапенка.exe', 'Prokop Atlas.exe', 'Лаб 5 Дмитра Коваля', 'Таємний Лист Ганни.txt', 'Паспорт Левка Шевченка.pdf')
+                $rLog = Join-Path $script:ReportFolder ('FileOrganizer-' + $rNow.AddMinutes(-30).ToString('yyyyMMdd-HHmmss') + '.log')
+                $script:LogPath = $rLog
+                [IO.File]::WriteAllLines($rLog, @(
+                        "$($rNow.AddMinutes(-30).ToString('yyyy-MM-dd HH:mm:ss'))  Organizer started (localhost port 50000)."
+                        "$($rNow.AddMinutes(-29).ToString('yyyy-MM-dd HH:mm:ss'))  Looked at Ліхтар Остапенка.exe and Prokop Atlas.exe, then Лаб 5 Дмитра Коваля."
+                        "$($rNow.AddMinutes(-28).ToString('yyyy-MM-dd HH:mm:ss'))  Kept Таємний Лист Ганни.txt and Паспорт Левка Шевченка.pdf: in use"), (New-Object System.Text.UTF8Encoding($true)))
+                $rStamp = $rNow.AddMinutes(-10).ToString('yyyyMMdd-HHmm')
+                $rRows = @(
+                    @{ Path = 'Q:\Фото Миколи\Гра Оксани'; Note = 'One game (has Ліхтар Остапенка.exe)'; Locked = ''; Keep = '' }
+                    @{ Path = 'Q:\Фото Миколи\Копія Оксани'; Note = 'One game (has Prokop Atlas.exe)'; Locked = ''; Keep = '' }
+                    @{ Path = 'Q:\Фото Миколи\Курс'; Note = ''; Locked = ''; Keep = "One project, named like a lab, version or project: 'Лаб 5 Дмитра Коваля'" }
+                    @{ Path = 'Q:\Фото Миколи\Архів'; Note = ''; Locked = 'Holds an item that was left out of the scan, Таємний Лист Ганни.txt: File is in use'; Keep = '' }
+                    @{ Path = 'Q:\Фото Миколи\Папка'; Note = 'personal papers inside? (Паспорт Левка Шевченка.pdf): review by hand, not ticked for you'; Locked = ''; Keep = '' })
+                $rObjects = foreach ($rRow in $rRows) {
+                    $rObject = [ordered]@{}
+                    foreach ($rColumn in 'Category', 'Group', 'Kind', 'Match', 'Copies', 'Size', 'Files', 'SuggestedKeep', 'Path', 'Modified', 'Relation', 'Role', 'CoverageThisInOther', 'CoverageOtherInThis', 'Tie', 'SuggestedRemove', 'LockedBecause', 'Note', 'FolderDuplicatePct', 'Volume', 'Tier', 'Badges', 'Parent', 'KeepReason', 'Freed') { $rObject[$rColumn] = '' }
+                    $rObject['Category'] = 'Folders'; $rObject['Kind'] = 'folder'; $rObject['Path'] = $rRow.Path; $rObject['Note'] = $rRow.Note; $rObject['LockedBecause'] = $rRow.Locked; $rObject['KeepReason'] = $rRow.Keep
+                    [pscustomobject]$rObject
+                }
+                $rCsvText = (@($rObjects | ConvertTo-Csv -NoTypeInformation) -join "`r`n") + "`r`n"
+                [IO.File]::WriteAllText((Join-Path $script:ReportFolder "Scan-Report-$rStamp-duplicates.csv"), $rCsvText, (New-Object System.Text.UTF8Encoding($true)))
+                # No last scan: the zip takes the reports by the logs, as for a scan of an earlier session.
+                $script:ScanReportPath = $null
+                $rTexts = Read-ZipTexts (New-TestingDataZip $null).Path
+                $rTexts.Keys -contains "reports/Scan-Report-$rStamp-duplicates.csv" | Should Be $true
+                (Find-NamesInZip $rTexts @('Ліхтар Остапенка', 'Prokop Atlas', 'Лаб 5 Дмитра Коваля', 'Таємний Лист Ганни', 'Паспорт Левка Шевченка', 'Остапенка', 'Prokop', 'Ганни', 'Левка', 'Шевченка', 'Коваля') -AnyCase) -join "`n" | Should BeNullOrEmpty
+                # The organizer's words stay readable around the codes, in the list and in the log.
+                $rAllText = $rTexts.Values -join "`n"
+                foreach ($rPattern in @(
+                        'One game \(has N\d+(\.exe)?\)'
+                        "named like a lab, version or project: 'N\d+'"
+                        'Holds an item that was left out of the scan, N\d+\.txt: File is in use'
+                        'personal papers inside\? \(N\d+\.pdf\): review by hand, not ticked for you'
+                        'Looked at N\d+\.exe and N\d+\.exe, then N\d+\.')) { $rAllText | Should Match $rPattern }
+                # One code for one name, in the list and in the log.
+                $rLogText = ($rTexts.Keys | Where-Object { $_ -match '^logs/' } | ForEach-Object { $rTexts[$_] }) -join "`n"
+                $rLogCode = [regex]::Match($rLogText, 'Looked at (N\d+)\.exe').Groups[1].Value
+                $rLogCode | Should Not BeNullOrEmpty
+                $rTexts["reports/Scan-Report-$rStamp-duplicates.csv"] | Should Match "\(has $rLogCode(\.exe)?\)"
+            } finally {
+                $script:ReportFolder = $rSaved.Reports; $script:LogPath = $rSaved.Log; $script:ScanReportPath = $rSaved.Scan
+            }
+        }
+        It 'takes only the last scan report when no session log is taken to say which sessions count' {
+            $rSaved = @{ Reports = $script:ReportFolder; Log = $script:LogPath; Scan = $script:ScanReportPath }
+            $rRoot = Join-Path $runRoot ('reports-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            try {
+                $script:ReportFolder = Join-Path $rRoot 'Reports'
+                [void][IO.Directory]::CreateDirectory($script:ReportFolder)
+                $script:LogPath = Join-Path $script:ReportFolder 'FileOrganizer-20990101-000000.log.missing'
+                foreach ($rOne in '20250101-0900', '20250102-0900') {
+                    [IO.File]::WriteAllText((Join-Path $script:ReportFolder "Scan-Report-$rOne.html"), '<html><body>Scan report</body></html>')
+                    [IO.File]::WriteAllText((Join-Path $script:ReportFolder "Scan-Report-$rOne-duplicates.csv"), '"Category","Path"')
+                }
+                $script:ScanReportPath = Join-Path $script:ReportFolder 'Scan-Report-20250102-0900.html'
+                $rTexts = Read-ZipTexts (New-TestingDataZip $null).Path
+                @($rTexts.Keys | Where-Object { $_ -match '^reports/Scan-Report-' }) -join ',' | Should Be 'reports/Scan-Report-20250102-0900.html,reports/Scan-Report-20250102-0900-duplicates.csv'
+            } finally {
+                $script:ReportFolder = $rSaved.Reports; $script:LogPath = $rSaved.Log; $script:ScanReportPath = $rSaved.Scan
+            }
+        }
+    }
+    Describe 'Testing data: the verified copy in the Downloads folder' {
+        # Everything here is in folders of this run's own test folder: the Downloads folder, the OneDrive roots, the Desktop,
+        # the drive type and the free space are stood in (the functions the copy asks), so no real folder is touched.
+        $bStand = {
+            function Get-DownloadsFolder { return $script:BDownloads }
+            function Get-OneDriveRoots { return @($script:BOneDrive | Where-Object { $_ }) }
+            function Get-DesktopFolders { return @($script:BDesktop | Where-Object { $_ }) }
+            function Get-CopyDriveType([string]$Path) { return $script:BType }
+            function Get-FreeBytes([string]$Path) { return $script:BFree }
+        }
+        # A fresh Downloads folder, and a zip with its key as New-TestingDataZip leaves them.
+        $bNew = {
+            $root = Join-Path $runRoot ('copy-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            $made = [pscustomobject]@{ Root = $root; Downloads = (Join-Path $root 'Downloads'); Source = (Join-Path $root 'Reports\Testing data') }
+            [void][IO.Directory]::CreateDirectory($made.Downloads); [void][IO.Directory]::CreateDirectory($made.Source)
+            $bytes = New-Object byte[] 300000; (New-Object Random 7).NextBytes($bytes)
+            $zip = Join-Path $made.Source 'Testing-data-20260101-120000.zip'
+            $key = Join-Path $made.Source 'Testing-data-20260101-120000 - KEY, keep it, do not send.txt'
+            [IO.File]::WriteAllBytes($zip, $bytes); [IO.File]::WriteAllText($key, 'KEY for the zip.' + [char]13 + [char]10 + 'N1' + [char]9 + 'something' + [char]13 + [char]10)
+            $made | Add-Member -NotePropertyName Zip -NotePropertyValue $zip -PassThru | Add-Member -NotePropertyName Key -NotePropertyValue $key -PassThru
+        }
+        $bReset = { $script:BOneDrive = @(); $script:BDesktop = @(); $script:BType = 'Fixed'; $script:BFree = [long]50GB; $script:CopyFault = $null; $script:TestingCopy = $null }
+        $bHash = { param([string]$Path) (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+        It 'saves the zip and its key in a folder of their own, byte for byte, and records it' {
+            . $bStand; . $bReset
+            $m = & $bNew; $script:BDownloads = $m.Downloads
+            $saved = $script:TestingZip
+            try {
+                $script:TestingZip = [pscustomobject]@{ Path = $m.Zip; KeyPath = $m.Key }
+                $copy = Copy-TestingDataToDownloads $script:TestingZip
+                $copy.Verified | Should Be $true
+                $copy.Error | Should BeNullOrEmpty
+                $copy.Folder | Should Be (Join-Path $m.Downloads 'File Organizer testing data')
+                [IO.Path]::GetFileName($copy.Zip) | Should Be 'Testing-data-20260101-120000.zip'
+                [IO.Path]::GetFileName($copy.Key) | Should Be 'Testing-data-20260101-120000 - KEY, keep it, do not send.txt'
+                (& $bHash $copy.Zip) | Should Be (& $bHash $m.Zip)
+                (& $bHash $copy.Key) | Should Be (& $bHash $m.Key)
+                $copy.Sha256 | Should Be (& $bHash $m.Zip)
+                $copy.KeySha256 | Should Be (& $bHash $m.Key)
+                $copy.Bytes | Should Be 300000
+                $copy.InOneDrive | Should Be $false; $copy.OnDesktop | Should Be $false
+                @(Get-ChildItem -LiteralPath $copy.Folder -Force).Count | Should Be 2
+                @(Get-ChildItem -LiteralPath $m.Downloads -Force).Count | Should Be 1
+                $script:TestingCopy.Zip | Should Be $copy.Zip
+                (Test-TestingCopy $m.Source) | Should BeNullOrEmpty
+                # The original pair is where it was.
+                (& $bHash $m.Zip) | Should Be $copy.Sha256
+                [IO.File]::ReadAllText($script:LogPath) | Should Match 'Testing data copy verified \(SHA-256 [0-9a-f]{64}, .*\): .*File Organizer testing data'
+                (Get-OrganizerState).TestingCopy.Zip | Should Be $copy.Zip
+            } finally { $script:TestingZip = $saved }
+        }
+        It 'never writes over a file: a taken name gives the pair -2, then -3, and a foreign file stays' {
+            . $bStand; . $bReset
+            $m = & $bNew; $script:BDownloads = $m.Downloads
+            $saved = $script:TestingZip
+            try {
+                $script:TestingZip = [pscustomobject]@{ Path = $m.Zip; KeyPath = $m.Key }
+                $first = Copy-TestingDataToDownloads $script:TestingZip
+                [IO.File]::WriteAllText((Join-Path $first.Folder 'Mine.txt'), 'foreign')
+                $before = & $bHash $first.Zip
+                $second = Copy-TestingDataToDownloads $script:TestingZip
+                $third = Copy-TestingDataToDownloads $script:TestingZip
+                [IO.Path]::GetFileName($second.Zip) | Should Be 'Testing-data-20260101-120000-2.zip'
+                [IO.Path]::GetFileName($second.Key) | Should Be 'Testing-data-20260101-120000-2 - KEY, keep it, do not send.txt'
+                [IO.Path]::GetFileName($third.Zip) | Should Be 'Testing-data-20260101-120000-3.zip'
+                (& $bHash $first.Zip) | Should Be $before
+                (& $bHash $third.Key) | Should Be (& $bHash $m.Key)
+                [IO.File]::ReadAllText((Join-Path $first.Folder 'Mine.txt')) | Should Be 'foreign'
+                @(Get-ChildItem -LiteralPath $first.Folder -Force).Count | Should Be 7
+                # A half-made file of an earlier try is not written over either.
+                [IO.File]::WriteAllText((Join-Path $first.Folder 'Testing-data-20260101-120000-4.zip.partial'), 'half')
+                [IO.Path]::GetFileName((Copy-TestingDataToDownloads $script:TestingZip).Zip) | Should Be 'Testing-data-20260101-120000-5.zip'
+                [IO.File]::ReadAllText((Join-Path $first.Folder 'Testing-data-20260101-120000-4.zip.partial')) | Should Be 'half'
+            } finally { $script:TestingZip = $saved }
+        }
+        It 'says that the folder is synced by OneDrive or is the Desktop, and still saves the copy' {
+            . $bStand; . $bReset
+            $m = & $bNew; $script:BDownloads = $m.Downloads
+            $saved = $script:TestingZip
+            try {
+                $script:TestingZip = [pscustomobject]@{ Path = $m.Zip; KeyPath = $m.Key }
+                $script:BOneDrive = @($m.Root)
+                $copy = Copy-TestingDataToDownloads $script:TestingZip
+                $copy.Verified | Should Be $true
+                $copy.InOneDrive | Should Be $true; $copy.OnDesktop | Should Be $false
+                ($copy.Notes -join ' ') | Should Match 'inside a OneDrive folder this PC names.*key.*your own OneDrive account'
+                [IO.File]::ReadAllText($script:LogPath) | Should Match 'Note on the testing data copy: This folder is inside a OneDrive folder this PC names'
+                $script:BOneDrive = @(); $script:BDesktop = @($m.Downloads)
+                $copy = Copy-TestingDataToDownloads $script:TestingZip
+                $copy.Verified | Should Be $true
+                $copy.OnDesktop | Should Be $true; $copy.InOneDrive | Should Be $false
+                ($copy.Notes -join ' ') | Should Match 'Desktop'
+                # A OneDrive root that merely starts the same is not the folder.
+                $script:BDesktop = @(); $script:BOneDrive = @($m.Downloads.Substring(0, $m.Downloads.Length - 3))
+                (Copy-TestingDataToDownloads $script:TestingZip).InOneDrive | Should Be $false
+            } finally { $script:TestingZip = $saved }
+        }
+        It 'makes no copy, and says why, when the place is wrong, and leaves nothing behind' {
+            . $bStand; . $bReset
+            $m = & $bNew
+            $saved = $script:TestingZip
+            try {
+                $script:TestingZip = [pscustomobject]@{ Path = $m.Zip; KeyPath = $m.Key }
+                $script:BDownloads = Join-Path $m.Root 'NoDownloads'
+                $copy = Copy-TestingDataToDownloads $script:TestingZip
+                $copy.Verified | Should Be $false; $copy.Error | Should Match 'is not there, and the organizer does not create it'
+                Test-Path -LiteralPath $script:BDownloads | Should Be $false
+                $script:BDownloads = $null
+                (Copy-TestingDataToDownloads $script:TestingZip).Error | Should Match 'did not say where the Downloads folder is'
+                $script:BDownloads = $m.Downloads
+                foreach ($type in 'Network', 'Removable', 'Unknown') {
+                    $script:BType = $type
+                    (Copy-TestingDataToDownloads $script:TestingZip).Error | Should Match "not on a local hard drive \(it is on a '$type' drive\)"
+                }
+                $script:BType = 'Fixed'; $script:BFree = [long]1MB
+                (Copy-TestingDataToDownloads $script:TestingZip).Error | Should Match 'Not enough free space'
+                $script:BFree = [long]50GB
+                [IO.File]::Delete($m.Key)
+                (Copy-TestingDataToDownloads $script:TestingZip).Error | Should Match 'is not there to copy'
+                @(Get-ChildItem -LiteralPath $m.Downloads -Force).Count | Should Be 0
+                (Test-TestingCopy $m.Source) | Should Match 'No verified copy'
+                [IO.File]::ReadAllText($script:LogPath) | Should Match 'Testing data copy not made: Not enough free space'
+            } finally { $script:TestingZip = $saved }
+        }
+        It 'copies twice into a Downloads and a "File Organizer testing data" folder that sync like a cloud folder (attributes 0x410, cloud tag), but refuses a link, an unreadable tag and an online-only folder' {
+            . $bStand; . $bReset
+            $m = & $bNew; $script:BDownloads = $m.Downloads
+            $saved = $script:TestingZip
+            $ownFolder = Join-Path $m.Downloads 'File Organizer testing data'
+            try {
+                $script:TestingZip = [pscustomobject]@{ Path = $m.Zip; KeyPath = $m.Key }
+                # Stand-ins for a sync root: the folders read as 0x410 plus the extra bits of the case; no real sync folder is read.
+                $script:BExtraBits = 0
+                $script:AttributeReader = { param($p, $a) if ($p -eq $script:BDownloads -or $p -eq $script:BOwn) { return ([int]$a -bor 0x410 -bor $script:BExtraBits) } return $a }
+                $script:BOwn = $ownFolder
+                $script:BTag = [uint32]'0x9000701A'
+                $script:SingleTagReader = { param($p) return $script:BTag }
+                $first = Copy-TestingDataToDownloads $script:TestingZip
+                $first.Error | Should BeNullOrEmpty; $first.Verified | Should Be $true
+                $second = Copy-TestingDataToDownloads $script:TestingZip
+                $second.Error | Should BeNullOrEmpty; $second.Verified | Should Be $true
+                [IO.Path]::GetFileName($second.Zip) | Should Be 'Testing-data-20260101-120000-2.zip'
+                @(Get-ChildItem -LiteralPath $ownFolder -Force).Count | Should Be 4
+                # A tag that is not a cloud tag (a junction) or one that could not be read: a link, nothing is copied.
+                foreach ($tag in [uint32]'0xA0000003', [uint32]'0xFFFFFFFF') {
+                    $script:BTag = $tag
+                    (Copy-TestingDataToDownloads $script:TestingZip).Error | Should Match 'is a link to another place'
+                }
+                # Online-only (recall bits): never copied into.
+                $script:BTag = [uint32]'0x9000701A'; $script:BExtraBits = 0x400000
+                (Copy-TestingDataToDownloads $script:TestingZip).Error | Should Match 'online-only folder'
+                @(Get-ChildItem -LiteralPath $ownFolder -Force).Count | Should Be 4
+            } finally { $script:TestingZip = $saved; $script:AttributeReader = $null; $script:SingleTagReader = $null; $script:TestingCopy = $null }
+        }
+        It 'checks the folder again after it exists and before each file: a folder swapped for a junction in between gets nothing, and the record says why' {
+            . $bStand; . $bReset
+            $m = & $bNew; $script:BDownloads = $m.Downloads
+            $saved = $script:TestingZip
+            $own = Join-Path $m.Downloads 'File Organizer testing data'
+            $elsewhere = Join-Path $m.Root 'elsewhere'; [void][IO.Directory]::CreateDirectory($elsewhere)
+            try {
+                $script:TestingZip = [pscustomobject]@{ Path = $m.Zip; KeyPath = $m.Key }
+                # The folder is there and plain (so the first check passes), then, at the Nth check, it becomes a junction.
+                foreach ($swapAt in 1, 2, 3) {
+                    if (Test-Path -LiteralPath $own) { if ((Get-Item -LiteralPath $own -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($own) } else { Remove-Item -LiteralPath $own -Recurse -Force } }
+                    [void][IO.Directory]::CreateDirectory($own)
+                    $script:BChecks = 0; $script:BSwapAt = $swapAt; $script:BOwn = $own; $script:BElsewhere = $elsewhere
+                    $script:CopyFault = { param($what, $path)
+                        if ($what -ne 'target') { return }
+                        $script:BChecks++
+                        if ($script:BChecks -eq $script:BSwapAt) { [IO.Directory]::Delete($script:BOwn); [void](& cmd.exe /c mklink /J ('"' + $script:BOwn + '"') ('"' + $script:BElsewhere + '"')) }
+                    }
+                    $copy = Copy-TestingDataToDownloads $script:TestingZip
+                    $copy.Verified | Should Be $false
+                    $copy.Error | Should Match 'is a link to another place'
+                    @(Get-ChildItem -LiteralPath $elsewhere -Force).Count | Should Be 0
+                    $script:CopyFault = $null
+                    # The link is still there and was not removed by the cleanup.
+                    ((Get-Item -LiteralPath $own -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) | Should Not Be 0
+                    [IO.Directory]::Delete($own)
+                }
+            } finally { $script:TestingZip = $saved; $script:CopyFault = $null; $script:TestingCopy = $null; if ((Test-Path -LiteralPath $own) -and ((Get-Item -LiteralPath $own -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { [IO.Directory]::Delete($own) } }
+        }
+        It 'refuses when the Downloads folder above the target is swapped for a link to a folder that holds a plain one of the same name, and deletes nothing there by name' {
+            . $bStand; . $bReset
+            $m = & $bNew; $script:BDownloads = $m.Downloads
+            $saved = $script:TestingZip
+            $elsewhere = Join-Path $m.Root 'elsewhere2'; $theirs = Join-Path $elsewhere 'File Organizer testing data'
+            [void][IO.Directory]::CreateDirectory($theirs)
+            [IO.File]::WriteAllText((Join-Path $theirs 'Testing-data-20260101-120000.zip'), 'not ours')
+            try {
+                $script:TestingZip = [pscustomobject]@{ Path = $m.Zip; KeyPath = $m.Key }
+                $script:BChecks = 0; $script:BDl = $m.Downloads; $script:BElsewhere = $elsewhere
+                $script:CopyFault = { param($what, $path)
+                    if ($what -ne 'target') { return }
+                    $script:BChecks++
+                    # At the first check (right after the folder was made) Downloads itself becomes a junction.
+                    if ($script:BChecks -eq 1) { Remove-Item -LiteralPath $script:BDl -Recurse -Force; [void](& cmd.exe /c mklink /J ('"' + $script:BDl + '"') ('"' + $script:BElsewhere + '"')) }
+                }
+                $copy = Copy-TestingDataToDownloads $script:TestingZip
+                $copy.Verified | Should Be $false
+                $copy.Error | Should Match 'no longer where it was'
+                @(Get-ChildItem -LiteralPath $theirs -Force).Count | Should Be 1
+                [IO.File]::ReadAllText((Join-Path $theirs 'Testing-data-20260101-120000.zip')) | Should Be 'not ours'
+            } finally {
+                $script:TestingZip = $saved; $script:CopyFault = $null; $script:TestingCopy = $null
+                if ((Test-Path -LiteralPath $m.Downloads) -and ((Get-Item -LiteralPath $m.Downloads -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { [IO.Directory]::Delete($m.Downloads) }
+            }
+        }
+        It 'never copies into the organizer''s own folder, or a link, but does into the folder that holds the organizer' {
+            . $bStand; . $bReset
+            $m = & $bNew
+            $saved = $script:TestingZip
+            $link = $null
+            try {
+                $script:TestingZip = [pscustomobject]@{ Path = $m.Zip; KeyPath = $m.Key }
+                # Downloads inside the organizer's folder (a made-up one inside the test copy of it), and the folder itself.
+                $inside = Join-Path $script:AppRoot 'Downloads-test'
+                [void][IO.Directory]::CreateDirectory($inside)
+                try {
+                    $script:BDownloads = $inside
+                    (Copy-TestingDataToDownloads $script:TestingZip).Error | Should Match 'inside the organizer''s own folder'
+                    $script:BDownloads = $script:AppRoot
+                    (Copy-TestingDataToDownloads $script:TestingZip).Error | Should Match 'inside the organizer''s own folder'
+                    @(Get-ChildItem -LiteralPath $inside -Force).Count | Should Be 0
+                } finally { [IO.Directory]::Delete($inside) }
+                Test-Path -LiteralPath (Join-Path $script:AppRoot 'File Organizer testing data') | Should Be $false
+                # The folder that holds the organizer is fine: the copy sits beside it, not in it.
+                $script:BDownloads = Split-Path -Parent $script:AppRoot
+                $beside = Copy-TestingDataToDownloads $script:TestingZip
+                $beside.Verified | Should Be $true
+                (Test-TestingCopy $script:AppRoot) | Should BeNullOrEmpty
+                (Test-TestingCopy (Split-Path -Parent $script:AppRoot)) | Should Match 'inside the folder to be removed'
+                [IO.File]::Delete($beside.Zip); [IO.File]::Delete($beside.Key); [IO.Directory]::Delete($beside.Folder)
+                # A "File Organizer testing data" that is a link goes nowhere: nothing is written through it.
+                $script:BDownloads = $m.Downloads
+                $elsewhere = Join-Path $m.Root 'Elsewhere'
+                [void][IO.Directory]::CreateDirectory($elsewhere)
+                $link = Join-Path $m.Downloads 'File Organizer testing data'
+                [void](& cmd.exe /c mklink /J ('"' + $link + '"') ('"' + $elsewhere + '"'))
+                (Get-Item -LiteralPath $link -Force).Attributes.ToString() | Should Match 'ReparsePoint'
+                (Copy-TestingDataToDownloads $script:TestingZip).Error | Should Match 'is a link to another place'
+                @(Get-ChildItem -LiteralPath $elsewhere -Force).Count | Should Be 0
+            } finally {
+                $script:TestingZip = $saved
+                if ($link -and (Test-Path -LiteralPath $link)) { [IO.Directory]::Delete($link) }
+            }
+        }
+        It 'refuses, and tells step C, when where the copy really is cannot be found' {
+            . $bStand; . $bReset
+            $m = & $bNew; $script:BDownloads = $m.Downloads
+            $saved = $script:TestingZip
+            try {
+                $script:TestingZip = [pscustomobject]@{ Path = $m.Zip; KeyPath = $m.Key }
+                $good = Copy-TestingDataToDownloads $script:TestingZip
+                $good.Verified | Should Be $true
+                # The lookup of real paths gives nothing (as when it is missing): plain paths are not compared instead.
+                function Get-PhysicalId([string]$Path) { return $null }
+                (Test-TestingCopy $m.Source) | Should Match 'could not be found'
+                $copy = Copy-TestingDataToDownloads $script:TestingZip
+                $copy.Verified | Should Be $false; $copy.Error | Should Match 'could not be found'
+                @(Get-ChildItem -LiteralPath $good.Folder -Force).Count | Should Be 2
+            } finally { $script:TestingZip = $saved }
+        }
+        It 'leaves no file of its own when a copy reads back wrong or a later step fails' {
+            . $bStand; . $bReset
+            $m = & $bNew; $script:BDownloads = $m.Downloads
+            $saved = $script:TestingZip
+            try {
+                $script:TestingZip = [pscustomobject]@{ Path = $m.Zip; KeyPath = $m.Key }
+                # One byte changes in the copy of the key (the second file) after it was written: the zip's copy goes too.
+                $script:CopyFault = { param($stage, $path) if ($stage -eq 'written' -and $path -like '*KEY*') { [IO.File]::AppendAllText($path, 'x') } }
+                $copy = Copy-TestingDataToDownloads $script:TestingZip
+                $copy.Verified | Should Be $false; $copy.Error | Should Match 'did not read back the same'
+                $copy.Folder | Should BeNullOrEmpty; $copy.Sha256 | Should BeNullOrEmpty
+                Test-Path -LiteralPath (Join-Path $m.Downloads 'File Organizer testing data') | Should Be $false
+                (Test-TestingCopy $m.Source) | Should Match 'No verified copy'
+                # The write of the second file fails outright.
+                $script:CopyFault = { param($stage, $path) if ($stage -eq 'written' -and $path -like '*KEY*') { throw 'stand-in: disk full' } }
+                (Copy-TestingDataToDownloads $script:TestingZip).Error | Should Match 'disk full'
+                @(Get-ChildItem -LiteralPath $m.Downloads -Force -Recurse).Count | Should Be 0
+                # The rename of the second file fails every time: the first file, already renamed, is removed again.
+                $script:CopyFault = { param($stage, $path) if ($stage -eq 'rename' -and $path -like '*KEY*') { throw 'stand-in: locked' } }
+                (Copy-TestingDataToDownloads $script:TestingZip).Error | Should Match 'locked'
+                @(Get-ChildItem -LiteralPath $m.Downloads -Force -Recurse).Count | Should Be 0
+                # A rename that fails twice and then works is retried.
+                $script:BFault = 0
+                $script:CopyFault = { param($stage, $path) if ($stage -eq 'rename' -and $path -like '*KEY*' -and $script:BFault++ -lt 2) { throw 'stand-in: locked for a moment' } }
+                (Copy-TestingDataToDownloads $script:TestingZip).Verified | Should Be $true
+                # A folder that was there before stays, with what was in it.
+                $folder = Join-Path $m.Downloads 'File Organizer testing data'
+                [IO.File]::WriteAllText((Join-Path $folder 'Mine.txt'), 'foreign')
+                [IO.File]::Delete((Join-Path $folder 'Testing-data-20260101-120000.zip')); [IO.File]::Delete((Join-Path $folder 'Testing-data-20260101-120000 - KEY, keep it, do not send.txt'))
+                $script:CopyFault = { param($stage, $path) if ($stage -eq 'written') { throw 'stand-in: stop' } }
+                (Copy-TestingDataToDownloads $script:TestingZip).Verified | Should Be $false
+                @(Get-ChildItem -LiteralPath $folder -Force | ForEach-Object Name) -join ',' | Should Be 'Mine.txt'
+            } finally { $script:TestingZip = $saved; $script:CopyFault = $null }
+        }
+        It 'codes a personal name in the Downloads folder that stands in the message of a failed copy' {
+            . $bStand; . $bReset
+            $m = & $bNew
+            $saved = $script:TestingZip
+            $inside = Join-Path $script:AppRoot "Тека Дмитра's"
+            try {
+                $script:TestingZip = [pscustomobject]@{ Path = $m.Zip; KeyPath = $m.Key }
+                # A folder that is not there; a folder on a network drive; one with no room; one inside the organizer's own folder.
+                $script:BDownloads = Join-Path $m.Root "Завантаження Оксани's"
+                (Copy-TestingDataToDownloads $script:TestingZip).Error | Should Match 'is not there'
+                $script:BDownloads = Join-Path $m.Root "Мої завантаження Левка's"; [void][IO.Directory]::CreateDirectory($script:BDownloads)
+                $script:BType = 'Network'
+                (Copy-TestingDataToDownloads $script:TestingZip).Error | Should Match 'not on a local hard drive'
+                $script:BType = 'Fixed'; $script:BFree = [long]1MB
+                $script:BDownloads = Join-Path $m.Root "Папка Ганни's"; [void][IO.Directory]::CreateDirectory($script:BDownloads)
+                (Copy-TestingDataToDownloads $script:TestingZip).Error | Should Match 'Not enough free space'
+                $script:BFree = [long]50GB
+                [void][IO.Directory]::CreateDirectory($inside); $script:BDownloads = $inside
+                (Copy-TestingDataToDownloads $script:TestingZip).Error | Should Match 'inside the organizer''s own folder'
+                [IO.File]::ReadAllText($script:LogPath) | Should Match 'Testing data copy not made: .*Оксани'
+                $rTexts = Read-ZipTexts (New-TestingDataZip $null).Path
+                (Find-NamesInZip $rTexts @('Завантаження Оксани', 'Мої завантаження Левка', 'Папка Ганни', 'Тека Дмитра', 'Оксани', 'Левка', 'Ганни', 'Дмитра') -AnyCase) -join "`n" | Should BeNullOrEmpty
+                ($rTexts.Values -join "`n") | Should Match 'Testing data copy not made: The Downloads folder ''[^'']*\\N\d+'
+            } finally { $script:TestingZip = $saved; if ([IO.Directory]::Exists($inside)) { [IO.Directory]::Delete($inside) } }
+        }
+        It 'tells step C when the copy cannot be relied on: older zip, a file gone or changed' {
+            . $bStand; . $bReset
+            $m = & $bNew; $script:BDownloads = $m.Downloads
+            $saved = $script:TestingZip
+            try {
+                $script:TestingZip = [pscustomobject]@{ Path = $m.Zip; KeyPath = $m.Key }
+                $copy = Copy-TestingDataToDownloads $script:TestingZip
+                (Test-TestingCopy $m.Source) | Should BeNullOrEmpty
+                # No folder given never approves.
+                (Test-TestingCopy $null) | Should Match 'No folder to remove was given'
+                (Test-TestingCopy '') | Should Match 'No folder to remove was given'
+                (Test-TestingCopy $copy.Folder) | Should Match 'inside the folder to be removed'
+                (Test-TestingCopy $m.Downloads) | Should Match 'inside the folder to be removed'
+                # A copy of the other zip: a newer one was made since.
+                $script:TestingZip = [pscustomobject]@{ Path = (Join-Path $m.Source 'Testing-data-20260102-000000.zip'); KeyPath = $m.Key }
+                (Test-TestingCopy $m.Source) | Should Match 'older zip'
+                $script:TestingZip = [pscustomobject]@{ Path = $m.Zip; KeyPath = $m.Key }
+                (Test-TestingCopy $m.Source) | Should BeNullOrEmpty
+                # The tester changes the copy of the zip, then deletes it.
+                $stream = [IO.File]::Open($copy.Zip, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite); $stream.WriteByte(1); $stream.WriteByte(2); $stream.Dispose()
+                (Test-TestingCopy $m.Source) | Should Match 'has changed since it was saved'
+                [IO.File]::Delete($copy.Zip)
+                (Test-TestingCopy $m.Source) | Should Match 'no longer there'
+            } finally { $script:TestingZip = $saved }
+        }
+        It 'finds a Windows known folder by its id, and opens from the page only the Reports folder and the copy''s folder' {
+            # The Windows folder, not Downloads: no real user folder is asked.
+            $windows = Get-KnownFolderPath ([guid]'F38BF404-1D43-42F2-9305-67DE0B28FC23')
+            $windows | Should Be ([IO.Path]::GetFullPath($env:SystemRoot).TrimEnd('\'))
+            Get-KnownFolderPath ([guid]'00000000-0000-0000-0000-000000000001') | Should BeNullOrEmpty
+            $script:TestingCopy = $null
+            { Open-ReportFolder $runRoot } | Should Throw 'can be opened from the page'
+            $script:TestingCopy = [pscustomobject]@{ Verified = $true; Folder = (Join-Path $runRoot 'somewhere-else') }
+            try { { Open-ReportFolder $runRoot } | Should Throw 'can be opened from the page' } finally { $script:TestingCopy = $null }
+        }
+    }
+    Describe 'Quit with "Also remove the organizer from this PC": the guards and the remover' {
+        # Everything is a stand-in organizer folder inside this run's own test folder; the real organizer folder, the real
+        # Downloads folder and every user folder are only ever named as strings, never looked into or changed.
+        $cNew = {
+            param([string]$Name = 'File-Organizer-v2-main', [string]$OuterName = '', [string]$TmpName = 'tmp')
+            if (-not $OuterName) { $OuterName = $Name }
+            $root = Join-Path $runRoot ('rem-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            $outer = Join-Path $root "Downloads\$OuterName"
+            $folder = Join-Path $outer $Name
+            [void][IO.Directory]::CreateDirectory($folder)
+            # Copied file by file with .NET: a folder named with [ ] is a pattern to Copy-Item's -Destination.
+            [IO.File]::Copy((Join-Path $copyRoot 'Organize-Files.ps1'), (Join-Path $folder 'Organize-Files.ps1'))
+            foreach ($part in 'src', 'csharp', 'web') {
+                foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $copyRoot $part) -Recurse -File)) {
+                    $target = Join-Path $folder ($file.FullName.Substring($copyRoot.Length + 1))
+                    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)); [IO.File]::Copy($file.FullName, $target)
+                }
+            }
+            [IO.File]::WriteAllText((Join-Path $folder 'README.md'), 'readme')
+            [IO.File]::WriteAllText((Join-Path $folder 'Organize-Files.settings.json'), '{}')
+            [IO.File]::WriteAllText((Join-Path $folder 'Organize-Files.settings.json.2026.bak'), '{}')
+            [void][IO.Directory]::CreateDirectory((Join-Path $folder 'Data\results')); [IO.File]::WriteAllText((Join-Path $folder 'Data\results\a.tsv'), 'x')
+            [void][IO.Directory]::CreateDirectory((Join-Path $folder 'Reports\Testing data'))
+            $zip = Join-Path $folder 'Reports\Testing data\Testing-data-20260101-120000.zip'
+            $key = Join-Path $folder 'Reports\Testing data\Testing-data-20260101-120000 - KEY, keep it, do not send.txt'
+            $bytes = New-Object byte[] 50000; (New-Object Random 3).NextBytes($bytes)
+            [IO.File]::WriteAllBytes($zip, $bytes); [IO.File]::WriteAllText($key, 'key')
+            # The verified copy, outside the folder (as step B leaves it).
+            $copyFolder = Join-Path $root 'Downloads\File Organizer testing data'
+            [void][IO.Directory]::CreateDirectory($copyFolder)
+            $copyZip = Join-Path $copyFolder 'Testing-data-20260101-120000.zip'; $copyKey = Join-Path $copyFolder 'Testing-data-20260101-120000 - KEY, keep it, do not send.txt'
+            Copy-Item -LiteralPath $zip -Destination $copyZip; Copy-Item -LiteralPath $key -Destination $copyKey
+            $record = [pscustomobject]@{ Verified = $true; Source = $zip; Zip = $copyZip; Key = $copyKey; Sha256 = (Get-FileHash -LiteralPath $copyZip -Algorithm SHA256).Hash.ToLowerInvariant(); KeySha256 = (Get-FileHash -LiteralPath $copyKey -Algorithm SHA256).Hash.ToLowerInvariant() }
+            [pscustomobject]@{ Root = $root; Outer = $outer; Folder = $folder; Zip = $zip; Key = $key; CopyFolder = $copyFolder; CopyZip = $copyZip; CopyKey = $copyKey; Record = $record
+                Tmp = (Join-Path $root $TmpName); Message = (Join-Path $root 'message.txt'); Result = (Join-Path $root 'result.json') }
+        }
+        # Starts the removal as the organizer does (the real Start-OrganizerRemoval and the real remover script, in a process
+        # of its own) and waits for it and for its own temp folder to be gone.
+        $cRun = {
+            param($m, [bool]$NoData, [int[]]$WaitPids = @(), [int]$Timeout = 30)
+            [void][IO.Directory]::CreateDirectory($m.Tmp)
+            $script:TestingCopy = $m.Record
+            $info = Start-OrganizerRemoval $NoData @{ Folder = $m.Folder; WaitPids = $WaitPids; TempRoot = $m.Tmp; MessageFile = $m.Message; ResultFile = $m.Result; Retries = 3; RetryDelayMs = 200; TimeoutSeconds = $Timeout }
+            try { Wait-Process -Id $info.ProcessId -Timeout 90 -ErrorAction Stop } catch {}
+            for ($wait = 0; $wait -lt 100 -and [IO.Directory]::Exists($info.Work); $wait++) { Start-Sleep -Milliseconds 200 }
+            return $info
+        }
+        $cResult = { param($m) if ([IO.File]::Exists($m.Result)) { [IO.File]::ReadAllText($m.Result) | ConvertFrom-Json } else { $null } }
+        $cCount = { param($path) @(Get-ChildItem -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue).Count }
+        It 'removes the organizer''s own items and the outer folder, silently, and leaves the copy and its own temp folder nothing' {
+            $m = & $cNew
+            $before = & $cCount $m.CopyFolder
+            $info = & $cRun $m $false
+            Test-Path -LiteralPath $m.Folder | Should Be $false
+            Test-Path -LiteralPath $m.Outer | Should Be $false
+            Test-Path -LiteralPath (Join-Path $m.Root 'Downloads') | Should Be $true
+            (& $cCount $m.CopyFolder) | Should Be $before
+            (Get-FileHash -LiteralPath $m.CopyZip -Algorithm SHA256).Hash.ToLowerInvariant() | Should Be $m.Record.Sha256
+            (& $cResult $m).Outcome | Should Be 'removed'
+            Test-Path -LiteralPath $m.Message | Should Be $false
+            Test-Path -LiteralPath $info.Work | Should Be $false
+            @(Get-ChildItem -LiteralPath $m.Tmp -Force).Count | Should Be 0
+        }
+        It 'is not held by the folder it removes: it starts from another folder even when the organizer''s current folder is that folder' {
+            $m = & $cNew
+            Push-Location -LiteralPath $m.Folder
+            try { [void](& $cRun $m $false) } finally { Pop-Location }
+            Test-Path -LiteralPath $m.Folder | Should Be $false
+            (& $cResult $m).Outcome | Should Be 'removed'
+            Test-Path -LiteralPath $m.Message | Should Be $false
+        }
+        It 'keeps a name that is not the organizer''s own, removes the rest, and says which and why' {
+            $m = & $cNew
+            [IO.File]::WriteAllText((Join-Path $m.Folder 'My notes.txt'), 'mine')
+            [void][IO.Directory]::CreateDirectory((Join-Path $m.Folder 'My pictures')); [IO.File]::WriteAllText((Join-Path $m.Folder 'My pictures\a.jpg'), 'pic')
+            [IO.File]::WriteAllText((Join-Path $m.Folder 'src\extra-note.txt'), 'in a program folder')
+            [IO.File]::WriteAllText((Join-Path $m.Folder 'Data\thesis.docx'), 'not the organizer''s')
+            [void](& $cRun $m $false)
+            (& $cResult $m).Outcome | Should Be 'kept-unknown'
+            [IO.File]::ReadAllText((Join-Path $m.Folder 'My notes.txt')) | Should Be 'mine'
+            [IO.File]::ReadAllText((Join-Path $m.Folder 'My pictures\a.jpg')) | Should Be 'pic'
+            [IO.File]::ReadAllText((Join-Path $m.Folder 'src\extra-note.txt')) | Should Be 'in a program folder'
+            [IO.File]::ReadAllText((Join-Path $m.Folder 'Data\thesis.docx')) | Should Be 'not the organizer''s'
+            Test-Path -LiteralPath (Join-Path $m.Folder 'Data\results') | Should Be $false
+            @(Get-ChildItem -LiteralPath $m.Folder -Force | ForEach-Object Name | Sort-Object) -join '|' | Should Be 'Data|FILE ORGANIZER REMOVAL NOTE.txt|My notes.txt|My pictures|src'
+            Test-Path -LiteralPath (Join-Path $m.Folder 'Organize-Files.ps1') | Should Be $false
+            Test-Path -LiteralPath $m.Outer | Should Be $true
+            $text = [IO.File]::ReadAllText($m.Message)
+            $text | Should Match 'My notes\.txt'; $text | Should Match 'thesis\.docx'; $text | Should Match 'My pictures'; $text | Should Match 'extra-note\.txt'; $text | Should Match 'is still here because of them'
+            [IO.File]::ReadAllText((Join-Path $m.Folder 'FILE ORGANIZER REMOVAL NOTE.txt')) | Should Match 'My notes\.txt'
+        }
+        It 'takes as the organizer''s own only the names it writes in Data and Reports: a friend''s file there stays, with the folder' {
+            $m = & $cNew
+            [IO.File]::WriteAllText((Join-Path $m.Folder 'Reports\notes.txt'), 'my notes'); [IO.File]::WriteAllText((Join-Path $m.Folder 'Reports\budget.json'), '{"mine":1}')
+            [IO.File]::WriteAllText((Join-Path $m.Folder 'Data\results\my.docx'), 'in results')
+            [IO.File]::WriteAllText((Join-Path $m.Folder 'Reports\Testing data\my-scan.zip'), 'my zip')
+            [IO.File]::WriteAllText((Join-Path $m.Folder 'Reports\FileOrganizer-20260101-120000.log'), 'log')
+            [IO.File]::WriteAllText((Join-Path $m.Folder 'Data\keep-in-place.json.bak'), '{}')
+            [void][IO.Directory]::CreateDirectory((Join-Path $m.Folder 'Reports\Baselines\Scan-20260101-1200\results')); [IO.File]::WriteAllText((Join-Path $m.Folder 'Reports\Baselines\Scan-20260101-1200\results\groups.tsv'), 'x')
+            [IO.File]::WriteAllText((Join-Path $m.Folder 'Reports\Scan-Report-20260101-1200.html'), '<html></html>'); [IO.File]::WriteAllText((Join-Path $m.Folder 'Reports\Scan-Report-20260101-1200-duplicates.csv'), 'a')
+            $plan = Get-RemovalPlan $m.Folder
+            ($plan.Unknown | Sort-Object) -join '|' | Should Be 'Data\results\my.docx|Reports\budget.json|Reports\notes.txt|Reports\Testing data\my-scan.zip'
+            [void](& $cRun $m $false)
+            (& $cResult $m).Outcome | Should Be 'kept-unknown'
+            [IO.File]::ReadAllText((Join-Path $m.Folder 'Reports\notes.txt')) | Should Be 'my notes'
+            [IO.File]::ReadAllText((Join-Path $m.Folder 'Reports\budget.json')) | Should Be '{"mine":1}'
+            [IO.File]::ReadAllText((Join-Path $m.Folder 'Data\results\my.docx')) | Should Be 'in results'
+            [IO.File]::ReadAllText((Join-Path $m.Folder 'Reports\Testing data\my-scan.zip')) | Should Be 'my zip'
+            Test-Path -LiteralPath (Join-Path $m.Folder 'Reports\Baselines') | Should Be $false
+            Test-Path -LiteralPath (Join-Path $m.Folder 'Data\results\a.tsv') | Should Be $false
+            Test-Path -LiteralPath (Join-Path $m.Folder 'Reports\FileOrganizer-20260101-120000.log') | Should Be $false
+            Test-Path -LiteralPath (Join-Path $m.Folder 'Reports\Testing data\Testing-data-20260101-120000.zip') | Should Be $false
+            $text = [IO.File]::ReadAllText($m.Message)
+            $text | Should Match 'notes\.txt'; $text | Should Match 'budget\.json'
+        }
+        It 'never goes through a link: a junction inside refuses the whole removal and the place it points to is untouched' {
+            $m = & $cNew
+            $sentinel = Join-Path $m.Root 'Sentinel'; [void][IO.Directory]::CreateDirectory($sentinel); [IO.File]::WriteAllText((Join-Path $sentinel 'keep.txt'), 'keep')
+            $link = Join-Path $m.Folder 'Data\J'
+            try {
+                [void](& cmd.exe /c mklink /J ('"' + $link + '"') ('"' + $sentinel + '"'))
+                (Get-Item -LiteralPath $link -Force).Attributes.ToString() | Should Match 'ReparsePoint'
+                $before = & $cCount $m.Folder
+                [void](& $cRun $m $false)
+                (& $cResult $m).Outcome | Should Be 'refused'
+                [IO.File]::ReadAllText($m.Message) | Should Match 'is a link, junction or mount point'
+                (& $cCount $m.Folder) | Should Be $before
+                [IO.File]::ReadAllText((Join-Path $sentinel 'keep.txt')) | Should Be 'keep'
+                Test-Path -LiteralPath (Join-Path $m.Folder 'THIS COPY WAS MARKED FOR REMOVAL.txt') | Should Be $false
+            } finally { if (Test-Path -LiteralPath $link) { [IO.Directory]::Delete($link) } }
+        }
+        It 'removes what it can when another program has a file open, marks and explains the rest, and what is left does not start' {
+            $m = & $cNew
+            $locked = Join-Path $m.Folder 'Reports\FileOrganizer-20260101-120000.log'; [IO.File]::WriteAllText($locked, 'open')
+            $entry = Join-Path $m.Folder 'Organize-Files.ps1'
+            $stream = [IO.File]::Open($locked, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+            $entryStream = [IO.File]::Open($entry, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+            try { [void](& $cRun $m $false) } finally { $stream.Dispose(); $entryStream.Dispose() }
+            (& $cResult $m).Outcome | Should Be 'partly-removed'
+            [IO.File]::ReadAllText($locked) | Should Be 'open'
+            Test-Path -LiteralPath (Join-Path $m.Folder 'THIS COPY WAS MARKED FOR REMOVAL.txt') | Should Be $true
+            Test-Path -LiteralPath (Join-Path $m.Folder 'src') | Should Be $false
+            $text = [IO.File]::ReadAllText($m.Message)
+            $text | Should Match 'FileOrganizer-20260101-120000\.log'; $text | Should Match 'Organize-Files\.ps1'; $text | Should Match 'will not start'
+            [IO.File]::ReadAllText((Join-Path $m.Folder 'FILE ORGANIZER REMOVAL NOTE.txt')) | Should Match 'FileOrganizer-20260101-120000\.log'
+            # The entry script was held open, so only the marker stops it: it refuses at once.
+            $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "' + $entry + '" -TestMode') -Wait -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $m.Root 'out.txt') -RedirectStandardError (Join-Path $m.Root 'err.txt')
+            $process.ExitCode | Should Be 1
+            [IO.File]::ReadAllText((Join-Path $m.Root 'out.txt')) | Should Match 'marked for removal and does not start'
+        }
+        It 'waits for the window that ran the organizer to end, and removes nothing when it does not end in time' {
+            $m = & $cNew
+            # A process whose current folder is inside the folder, standing in for the .bat's command prompt.
+            $holder = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile -Command Start-Sleep -Seconds 5' -WorkingDirectory (Join-Path $m.Folder 'Data') -PassThru -WindowStyle Hidden
+            try {
+                [void][IO.Directory]::CreateDirectory($m.Tmp); $script:TestingCopy = $m.Record
+                $info = Start-OrganizerRemoval $false @{ Folder = $m.Folder; WaitPids = @($holder.Id); TempRoot = $m.Tmp; MessageFile = $m.Message; ResultFile = $m.Result; Retries = 3; RetryDelayMs = 200; TimeoutSeconds = 60 }
+                Start-Sleep -Milliseconds 2000
+                Test-Path -LiteralPath $m.Folder | Should Be $true
+                Test-Path -LiteralPath (Join-Path $m.Folder 'src') | Should Be $true
+                try { Wait-Process -Id $info.ProcessId -Timeout 60 -ErrorAction Stop } catch {}
+                for ($wait = 0; $wait -lt 100 -and [IO.Directory]::Exists($info.Work); $wait++) { Start-Sleep -Milliseconds 200 }
+                Test-Path -LiteralPath $m.Folder | Should Be $false
+                (& $cResult $m).Outcome | Should Be 'removed'
+            } finally { if (-not $holder.HasExited) { Stop-Process -Id $holder.Id -Force } }
+            # One that stays: the time runs out and nothing is changed.
+            $m = & $cNew
+            $holder = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile -Command Start-Sleep -Seconds 30' -WorkingDirectory (Join-Path $m.Folder 'Data') -PassThru -WindowStyle Hidden
+            try {
+                $before = & $cCount $m.Folder
+                [void](& $cRun $m $false @($holder.Id) 2)
+                (& $cResult $m).Outcome | Should Be 'still-running'
+                (& $cCount $m.Folder) | Should Be $before
+                Test-Path -LiteralPath (Join-Path $m.Folder 'THIS COPY WAS MARKED FOR REMOVAL.txt') | Should Be $false
+                [IO.File]::ReadAllText($m.Message) | Should Match 'did not end within 2 seconds'
+            } finally { if (-not $holder.HasExited) { Stop-Process -Id $holder.Id -Force } }
+        }
+        It 'removes nothing when the copy of the testing data is gone, changed, not the newest, or inside the folder' {
+            foreach ($case in 'missing', 'changed', 'newer', 'inside') {
+                $m = & $cNew
+                switch ($case) {
+                    'missing' { [IO.File]::Delete($m.CopyKey) }
+                    'changed' { [IO.File]::AppendAllText($m.CopyZip, 'x') }
+                    'newer' { [IO.File]::WriteAllText((Join-Path $m.Folder 'Reports\Testing data\Testing-data-20260102-000000.zip'), 'newer') }
+                    'inside' { $m.Record.Zip = Join-Path $m.Folder 'Reports\Testing data\Testing-data-20260101-120000.zip'; $m.Record.Key = Join-Path $m.Folder 'Reports\Testing data\Testing-data-20260101-120000 - KEY, keep it, do not send.txt' }
+                }
+                $before = & $cCount $m.Folder
+                [void](& $cRun $m $false)
+                (& $cResult $m).Outcome | Should Be 'refused'
+                (& $cCount $m.Folder) | Should Be $before
+                Test-Path -LiteralPath (Join-Path $m.Folder 'THIS COPY WAS MARKED FOR REMOVAL.txt') | Should Be $false
+            }
+            # "I don't need the testing data" lifts the copy check and nothing else.
+            $m = & $cNew
+            [IO.File]::Delete($m.CopyKey)
+            [void](& $cRun $m $true)
+            (& $cResult $m).Outcome | Should Be 'removed'
+            Test-Path -LiteralPath $m.Folder | Should Be $false
+        }
+        It 'refuses the folders that are never the organizer''s own, without looking into them' {
+            $profileParent = Split-Path -Parent $env:USERPROFILE
+            foreach ($never in @("$($env:SystemDrive)\", $env:USERPROFILE, $profileParent, [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('MyDocuments'), [Environment]::GetFolderPath('MyPictures'),
+                    $env:SystemRoot, $env:ProgramFiles, (Join-Path $env:SystemRoot 'System32'), (Join-Path $env:ProgramFiles 'Common Files'))) {
+                (Get-RemovalPlan $never).Refusal | Should Not BeNullOrEmpty
+            }
+            # A Downloads folder named by the organizer (as an extra), and a folder that holds one of the never folders.
+            (Get-RemovalPlan $runRoot '' @($runRoot)).Refusal | Should Match 'folder of the user'
+            (Get-RemovalPlan (Split-Path -Parent $runRoot) '' @($runRoot)).Refusal | Should Match 'holds'
+            $m = & $cNew
+            (Get-RemovalPlan $m.Folder).Refusal | Should BeNullOrEmpty
+            (Get-RemovalPlan $m.Folder (Join-Path $m.Root 'somewhere else')).Refusal | Should Match 'not where it was'
+            [void][IO.Directory]::CreateDirectory((Join-Path $m.Folder '.git'))
+            (Get-RemovalPlan $m.Folder).Refusal | Should Match 'git checkout'
+            (Get-RemovalPlan (Join-Path $m.Root 'no such folder')).Refusal | Should Match 'is not there'
+            # A folder reached through a link has no real path to compare.
+            $link = Join-Path $m.Root 'LinkToOrganizer'
+            try {
+                [void](& cmd.exe /c mklink /J ('"' + $link + '"') ('"' + $m.Outer + '"'))
+                (Get-RemovalPlan (Join-Path $link 'File-Organizer-v2-main')).Refusal | Should Match 'is a link to another place'
+            } finally { if (Test-Path -LiteralPath $link) { [IO.Directory]::Delete($link) } }
+        }
+        It 'offers the removal only when it is safe, and Quit with it ticked does not quit or start anything when it is not' {
+            $m = & $cNew
+            $saved = @{ Copy = $script:TestingCopy; Zip = $script:TestingZip; Journal = $script:MoveJournalPath }
+            function Get-RemovalFolder { return $m.Folder }
+            try {
+                $script:TestingZip = [pscustomobject]@{ Path = $m.Zip; KeyPath = $m.Key }
+                $script:TestingCopy = $null
+                $offer = Get-OrganizerRemovalOffer $false
+                $offer.Available | Should Be $false; $offer.NeedsNoData | Should Be $true; ($offer.Reasons -join ' ') | Should Match 'No verified copy'
+                (Get-OrganizerRemovalOffer $true).Available | Should Be $true
+                $script:TestingCopy = $m.Record
+                $offer = Get-OrganizerRemovalOffer $false
+                $offer.Available | Should Be $true; $offer.Folder | Should Be $m.Folder
+                [IO.File]::WriteAllText((Join-Path $m.Folder 'My notes.txt'), 'mine')
+                (Get-OrganizerRemovalOffer $false).Unknown -join ',' | Should Be 'My notes.txt'
+                [IO.File]::Delete((Join-Path $m.Folder 'My notes.txt'))
+                # A move to another drive that was cut off: Data holds the only record of how to finish it.
+                $script:MoveJournalPath = Join-Path $m.Root 'moving.json'; [IO.File]::WriteAllText($script:MoveJournalPath, '{}')
+                $offer = Get-OrganizerRemovalOffer $false
+                $offer.Available | Should Be $false; ($offer.Reasons -join ' ') | Should Match 'cut off'
+                [IO.File]::Delete($script:MoveJournalPath)
+                # A scan or a move under way.
+                function Test-ScanRunning { return $true }
+                ((Get-OrganizerRemovalOffer $false).Reasons -join ' ') | Should Match 'scan is running'
+                Remove-Item Function:\Test-ScanRunning
+                # Quit with the box ticked, when it is not offered: an error, the organizer stays open, nothing is started.
+                function Start-OrganizerRemoval { throw 'must not start' }
+                $script:TestingCopy = $null
+                $script:StopServer = $false
+                $response = Get-ApiResponse '/api/quit' 'POST' '{"remove":true,"noData":false}'
+                $response.Status | Should Be 409
+                $response.Body | Should Match 'is still open'
+                [bool]$script:StopServer | Should Be $false
+                $check = Get-ApiResponse '/api/removal-check' 'POST' '{"noData":false}'
+                $check.Status | Should Be 200
+                ($check.Body | ConvertFrom-Json).Available | Should Be $false
+            } finally { $script:TestingCopy = $saved.Copy; $script:TestingZip = $saved.Zip; $script:MoveJournalPath = $saved.Journal; $script:StopServer = $false }
+        }
+        It 'takes a program file by its exact name only: a friend''s file in src, csharp or web, or in a folder of Reports the organizer does not make, stays' {
+            $m = & $cNew
+            [IO.File]::WriteAllText((Join-Path $m.Folder 'src\mytool.ps1'), 'mine'); [IO.File]::WriteAllText((Join-Path $m.Folder 'web\x.css'), 'mine'); [IO.File]::WriteAllText((Join-Path $m.Folder 'csharp\y.cs'), 'mine')
+            [void][IO.Directory]::CreateDirectory((Join-Path $m.Folder 'Reports\My stuff')); [IO.File]::WriteAllText((Join-Path $m.Folder 'Reports\My stuff\a.txt'), 'mine')
+            ((Get-RemovalPlan $m.Folder).Unknown | Sort-Object) -join '|' | Should Be 'csharp\y.cs|Reports\My stuff|src\mytool.ps1|web\x.css'
+            [void](& $cRun $m $false)
+            (& $cResult $m).Outcome | Should Be 'kept-unknown'
+            foreach ($kept in 'src\mytool.ps1', 'web\x.css', 'csharp\y.cs', 'Reports\My stuff\a.txt') { [IO.File]::ReadAllText((Join-Path $m.Folder $kept)) | Should Be 'mine' }
+            Test-Path -LiteralPath (Join-Path $m.Folder 'src\Server.ps1') | Should Be $false
+            Test-Path -LiteralPath (Join-Path $m.Folder 'web\index.html') | Should Be $false
+        }
+        It 'knows every program file the loader reads, and no other (the list in the remover cannot drift from PartFiles)' {
+            $loaded = @($script:PartFiles | ForEach-Object { $_.Substring($script:AppRoot.Length + 1).ToLowerInvariant() } | Sort-Object)
+            (@($script:RemovalCodeFiles | ForEach-Object { $_.ToLowerInvariant() } | Sort-Object) -join '|') | Should Be ($loaded -join '|')
+        }
+        It 'takes everything a real session of the organizer wrote as its own: nothing in the test run''s own organizer folder is unknown' {
+            # The test run's own organizer folder has had the scans, reports, saved results, testing data, settings backups, hash cache
+            # and move records of every test written into it by the organizer's own code.
+            $plan = Get-RemovalPlan $script:AppRoot
+            $plan.Refusal | Should BeNullOrEmpty
+            ($plan.Unknown | Sort-Object) -join '|' | Should BeNullOrEmpty
+            $plan.Files.Count | Should BeGreaterThan 15
+        }
+        It 'refuses when a move to another drive was cut off, even if the organizer did not know' {
+            $m = & $cNew
+            [IO.File]::WriteAllText((Join-Path $m.Folder 'Data\moving.json'), '{}')
+            $before = & $cCount $m.Folder
+            [void](& $cRun $m $false)
+            (& $cResult $m).Outcome | Should Be 'refused'
+            [IO.File]::ReadAllText($m.Message) | Should Match 'cut off'
+            (& $cCount $m.Folder) | Should Be $before
+        }
+        It 'stays open and cleans up when the remover cannot start' {
+            $m = & $cNew
+            $script:TestingCopy = $m.Record
+            [void][IO.Directory]::CreateDirectory($m.Tmp)
+            # A program that ends at once stands in for a remover that an execution policy or a virus scanner stopped.
+            $failure = $null
+            try { [void](Start-OrganizerRemoval $false @{ Folder = $m.Folder; TempRoot = $m.Tmp; Executable = (Join-Path $env:SystemRoot 'System32\cmd.exe'); Arguments = '/c exit 3' }) } catch { $failure = $_.Exception.Message }
+            $failure | Should Match 'ended at once \(exit code 3\)'
+            @(Get-ChildItem -LiteralPath $m.Tmp -Force).Count | Should Be 0
+            Test-Path -LiteralPath (Join-Path $m.Folder 'src') | Should Be $true
+            # The route says so and does not quit: a stand-in for the start that fails.
+            function Get-RemovalFolder { return $m.Folder }
+            function Start-OrganizerRemoval { throw 'the remover ended at once (exit code 3)' }
+            $script:StopServer = $false
+            try {
+                $response = Get-ApiResponse '/api/quit' 'POST' '{"remove":true,"noData":true}'
+                $response.Status | Should Be 409
+                $response.Body | Should Match 'could not be started'
+                [bool]$script:StopServer | Should Be $false
+            } finally { $script:StopServer = $false }
+        }
+        It 'removes a folder named with brackets, an apostrophe and Cyrillic, from a temp folder with a space in it' {
+            $m = & $cNew "Org [2] O'Hara Олена" '' 'tmp with space'
+            [void](& $cRun $m $false)
+            (& $cResult $m).Outcome | Should Be 'removed'
+            Test-Path -LiteralPath $m.Folder | Should Be $false
+            Test-Path -LiteralPath $m.Outer | Should Be $false
+            Test-Path -LiteralPath $m.Message | Should Be $false
+            @(Get-ChildItem -LiteralPath $m.Tmp -Force).Count | Should Be 0
+        }
+        It 'leaves the outer folder when it is not empty or has another name, and says nothing about it' {
+            $m = & $cNew
+            [IO.File]::WriteAllText((Join-Path $m.Outer 'other.txt'), 'in the outer folder')
+            [void](& $cRun $m $false)
+            (& $cResult $m).Outcome | Should Be 'removed'
+            Test-Path -LiteralPath $m.Folder | Should Be $false
+            [IO.File]::ReadAllText((Join-Path $m.Outer 'other.txt')) | Should Be 'in the outer folder'
+            $m = & $cNew 'File-Organizer-v2-main' 'Some other name'
+            [void](& $cRun $m $false)
+            (& $cResult $m).Outcome | Should Be 'removed'
+            Test-Path -LiteralPath $m.Folder | Should Be $false
+            Test-Path -LiteralPath $m.Outer | Should Be $true
+        }
+        It 'says what a cloud file is when it carries the mark of a link, and keeps refusing' {
+            (Get-RemovalLinkText 'Data\a.tsv' ([Enum]::ToObject([IO.FileAttributes], 0x400400))) | Should Match 'sync programs such as OneDrive use for files kept online'
+            (Get-RemovalLinkText 'Data\a.tsv' ([Enum]::ToObject([IO.FileAttributes], 0x40400))) | Should Match 'treated as a link, so nothing is removed'
+            (Get-RemovalLinkText 'Data\J' ([IO.FileAttributes]([int][IO.FileAttributes]::ReparsePoint -bor [int][IO.FileAttributes]::Directory))) | Should Match 'is a link, junction or mount point'
+        }
+        It 'is not offered for a folder at or under a OneDrive folder (stand-in root), with a reason of its own; a folder elsewhere is not refused for it' {
+            $m = & $cNew
+            $script:TestingCopy = $m.Record
+            function Get-RemovalFolder { return $m.Folder }
+            function Get-RemovalOneDriveRoots { return @($m.Root) }
+            $offer = Get-OrganizerRemovalOffer $true
+            $offer.Available | Should Be $false
+            (@($offer.Reasons) -join '|') | Should Match 'This folder is in OneDrive\. The organizer does not remove folders that OneDrive keeps; delete it by hand\.'
+            (Get-RemovalPlan $m.Folder '' @() @($m.Folder)).Refusal | Should Match 'is in OneDrive'
+            (Get-RemovalPlan $m.Folder '' @() @((Join-Path $m.Root 'elsewhere'))).Refusal | Should BeNullOrEmpty
+            # The remover refuses by itself, whatever the organizer said, and nothing is removed.
+            $before = & $cCount $m.Folder
+            [void](& $cRun $m $false)
+            (& $cResult $m).Outcome | Should Be 'refused'
+            [IO.File]::ReadAllText($m.Message) | Should Match 'is in OneDrive'
+            (& $cCount $m.Folder) | Should Be $before
+        }
+        It 'does not delete what is a link at the moment of the delete, or sits in one' {
+            $m = & $cNew
+            $sentinel = Join-Path $m.Root 'Sentinel2'; [void][IO.Directory]::CreateDirectory($sentinel); [IO.File]::WriteAllText((Join-Path $sentinel 'keep.txt'), 'keep')
+            $link = Join-Path $m.Folder 'Data\J2'
+            try {
+                [void](& cmd.exe /c mklink /J ('"' + $link + '"') ('"' + $sentinel + '"'))
+                Remove-RemovalItem $link $true 1 10 | Should Be $false
+                Remove-RemovalItem (Join-Path $link 'keep.txt') $false 1 10 | Should Be $false
+                # A link higher up than the parent is seen too, when the organizer's folder is given.
+                [void][IO.Directory]::CreateDirectory((Join-Path $sentinel 'sub')); [IO.File]::WriteAllText((Join-Path $sentinel 'sub\deep.txt'), 'keep')
+                Remove-RemovalItem (Join-Path $link 'sub\deep.txt') $false 1 10 $m.Folder | Should Be $false
+                [IO.File]::ReadAllText((Join-Path $sentinel 'sub\deep.txt')) | Should Be 'keep'
+                [IO.File]::ReadAllText((Join-Path $sentinel 'keep.txt')) | Should Be 'keep'
+                Test-Path -LiteralPath $link | Should Be $true
+            } finally { if (Test-Path -LiteralPath $link) { [IO.Directory]::Delete($link) } }
+        }
+        It 'a copy marked for removal does not start' {
+            $result = Invoke-SettingsCase $null $null { param($caseRoot) [IO.File]::WriteAllText((Join-Path $caseRoot 'THIS COPY WAS MARKED FOR REMOVAL.txt'), 'marked') }
+            $result.ExitCode | Should Be 1
+            $result.Output | Should Match 'marked for removal and does not start'
+            Test-Path -LiteralPath (Join-Path $result.Folder 'Data') | Should Be $false
+            $script:TestingCopy = $null
+        }
+    }
 } finally {
     if (Test-ScanRunning) { Stop-ScanJob }
     [void](& subst.exe "$($fixtureLetter):" /d)
@@ -5842,4 +7696,6 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
     [void](& subst.exe $removeDrive /d)
     [void](& subst.exe $bootDrive /d)
     [void](& subst.exe $bootCopyDrive /d)
+    if ($script:CloudTestDrive) { [void](& subst.exe $script:CloudTestDrive /d) }
+    foreach ($oneDriveVariable in $savedOneDriveVariables.Keys) { [Environment]::SetEnvironmentVariable($oneDriveVariable, $savedOneDriveVariables[$oneDriveVariable]) }
 }

@@ -271,8 +271,14 @@ function New-ProbeRecord([string]$Dir) {
     $dots = New-Object 'System.Collections.Generic.List[string]'
     $subs = New-Object 'System.Collections.Generic.List[object]'
     $exe = 0; $dll = 0; $hint = $null
+    # Names only, nothing is opened: a synced item counts and so does an online-only file; a link is not followed and an
+    # online-only folder is not listed (that would fetch its listing from the cloud).
+    $kinds = Get-ListingKinds $Dir $entries
     foreach ($entry in $entries) {
-        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        if ($kinds.Count -and $kinds.ContainsKey($entry.Name)) {
+            $kind = $kinds[$entry.Name]
+            if ($kind -eq 'link' -or ($kind -eq 'online' -and $entry -is [IO.DirectoryInfo])) { continue }
+        }
         if ($entry.Name.StartsWith('.')) { [void]$dots.Add($entry.Name); continue }
         if ($entry -is [IO.DirectoryInfo]) { [void]$record.Subdirs.Add($entry.FullName); [void]$subs.Add($entry); continue }
         $extension = $entry.Extension.ToLowerInvariant()
@@ -454,7 +460,7 @@ function Test-InsideLockRoot([string]$Path) {
 
 # Why an item can never be suggested or ticked for removal on its own, or $null. A copy on a boot or recovery
 # partition stays; its twins elsewhere can go.
-function Get-LockReason([string]$Path, [bool]$IsFolder) {
+function Get-LockReason([string]$Path, [bool]$IsFolder, [bool]$WithSync = $true) {
     $parts = $Path.Split('\')
     $last = if ($IsFolder) { $parts.Length - 1 } else { $parts.Length - 2 }
     for ($i = 1; $i -le $last; $i++) {
@@ -480,7 +486,10 @@ function Get-LockReason([string]$Path, [bool]$IsFolder) {
     }
     $unit = if ($IsFolder) { Get-EnclosingUnit $Path $false } else { Get-EnclosingUnit ([IO.Path]::GetDirectoryName($Path)) $true }
     if ($unit) { return "inside the $($unit.Reason) at $($unit.Path): only the whole $(Get-UnitWord $unit.Kind) can be removed" }
-    return $null
+    # In a cloud provider's sync root (OneDrive and the like), or a folder that holds one: compared, never removed. The
+    # zip pass ($WithSync off) still looks into a synced zip kept on this PC: reading it downloads nothing.
+    if (-not $WithSync) { return $null }
+    return Get-SyncReason $Path $IsFolder
 }
 
 # Project, game or program internals (node_modules, .git, Assets, bin, saves...): REVIEW only.
@@ -514,6 +523,7 @@ function Get-SubtreeBlock($DirRecord) {
         if ($script:NestedParents.Contains($record.Path)) { return "holds a folder you chose to scan on its own, so this folder was not compared as a whole: $($record.Path)" }
         if ($record.Dots) { return "holds '$($record.Dots.Split('|')[0])' in $($record.Path): names starting with a dot are not scanned, so this folder was not fully compared" }
         if ($record.Links) { return "holds a link or junction ($($record.Links)) that is not followed, so this folder was not fully compared" }
+        if ($record.Online) { return "holds an online-only item ($($record.Online)) that is not downloaded, so this folder was not fully compared" }
         foreach ($sub in $record.Subdirs) { $pending.Push($script:Dirs[$sub]) }
     }
     return $null
@@ -606,6 +616,8 @@ function New-FolderMember($DirRecord, [bool]$WithSnapshot, [bool]$CheckInside) {
         Volume = $DirRecord.Volume; Role = 'copy'; Score = (Get-PathScore $DirRecord.Path $true); Fp = $DirRecord.Fp
         # Step 11: the folder not to move it is in or holds (keeper choice), from the list this scan started with.
         KeptIn = $(if ($script:ScanKeepFolders.Count) { Get-KeptInFolder $DirRecord.Path $true } else { '' })
+        # The cloud provider whose sync root it is in or holds, or ''.
+        Synced = (Get-SyncProvider $DirRecord.Path $true)
         Snapshot = $(if ($WithSnapshot) { New-Snapshot $DirRecord $files } else { $null })
     }
 }
@@ -666,7 +678,8 @@ function Set-GroupKeeper($Group, $Deleted, [bool]$Suggest) {
     }
     $Group.KeepReason = Get-KeepReason $keeper $(if ($ranked.Count -ge 2) { $ranked[1] } else { $null }) $Group.Tie $isBook
     if ($others.Count) { $Group.KeepReason += '; the other copies sit inside folders suggested for removal' }
-    if ($Suggest) { foreach ($member in $ranked) { if (-not $member.Keep -and -not $member.Locked -and -not $member.Note -and -not $member.KeptIn) { $member.Delete = $true } } }
+    # A kept copy in a cloud provider's sync root: the other copies are never ticked for you (Complete-Group says why).
+    if ($Suggest -and -not $keeper.Synced) { foreach ($member in $ranked) { if (-not $member.Keep -and -not $member.Locked -and -not $member.Note -and -not $member.KeptIn) { $member.Delete = $true } } }
     $Group.Members = @($ranked) + @($others.ToArray())
 }
 
@@ -687,8 +700,8 @@ function Update-ClusterMarks($Group) {
 function Get-FolderFingerprint($record, $hashCount) {
     Update-ProgramFacts $record
     [long]$size = 0; $count = 0; [long]$shared = 0; $complete = $true
-    # Something below was not scanned (a name starting with a dot, or a link that is not followed).
-    $hasDots = [bool]$record.Dots -or [bool]$record.Links
+    # Something below was not scanned (a name starting with a dot, a link that is not followed, an online-only item).
+    $hasDots = [bool]$record.Dots -or [bool]$record.Links -or [bool]$record.Online
     $named = New-Object 'System.Collections.Generic.List[string]'
     $content = New-Object 'System.Collections.Generic.List[string]'
     foreach ($file in $record.Files) {
@@ -809,6 +822,7 @@ function New-FileMember($File, [string]$Lock) {
         FolderFiles = $(if ($dirRecord) { $dirRecord.Count } else { $null }); Tier = ''
         Volume = $(if ($dirRecord) { $dirRecord.Volume } else { Get-VolumeId $File.Path }); Role = 'copy'; Score = (Get-PathScore $File.Path $false); Snapshot = $null; Fp = $null
         KeptIn = $(if ($script:ScanKeepFolders.Count) { Get-KeptInFolder $File.Path $false } else { '' })
+        Synced = (Get-SyncProvider $File.Path $false)
     }
 }
 
@@ -884,6 +898,7 @@ function New-PairGroup([string]$DirA, [string]$DirB, $Fold) {
             FolderFiles = $(if ($record) { $record.Count } else { $Measured.Count }); Tier = ''
             Volume = $(if ($record) { $record.Volume } else { Get-VolumeId $Path }); Role = $Role; Score = 0; Snapshot = $null; Fp = $null
             KeptIn = $(if ($script:ScanKeepFolders.Count) { Get-KeptInFolder $Path $true } else { '' })
+            Synced = (Get-SyncProvider $Path $true)
         }
     }
     $group = New-DupGroup 'pair' $relation @((& $folderMember $DirA $filesA $a 'pairA'), (& $folderMember $DirB $filesB $b 'pairB'))
@@ -920,6 +935,17 @@ function Complete-Group($Group) {
             if ($keeper -and -not (Test-Readable $keeper.Path $isFolder)) {
                 $Group.Note = 'The copy to keep could not be opened just now, so nothing is suggested.'
                 foreach ($member in $Group.Members) { $member.Delete = $false }
+            }
+        }
+        # The kept copy is in a cloud provider's sync root, or holds one: the other copies can be ticked by hand, never for
+        # you, and each says why under its name.
+        $keeper = @($Group.Members | Where-Object { $_.Keep })[0]
+        if ($keeper -and $keeper.Synced -and -not $Group.Alias) {
+            $syncNote = Get-SyncedKeeperNote ([string]$keeper.Synced) (-not (Get-SyncRootOf ([string]$keeper.Path)))
+            foreach ($member in $Group.Members) {
+                if ($member.Keep -or $member.Locked -or $member.Role -in @('container', 'pairA', 'pairB')) { continue }
+                $member.Delete = $false
+                $member.Note = if ($member.Note) { $member.Note + '; ' + $syncNote } else { $syncNote }
             }
         }
     }
@@ -1083,9 +1109,11 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 Update-ClusterMarks $group
                 # When every copy is locked (never removed, or inside a project or other unit) nothing can be done
                 # here: it is not listed, but what is inside is still covered by it. Copies that all sit inside
-                # one game, program or project (its language packs, say) are counted apart.
+                # one game, program or project (its language packs, say) are counted apart. Copies all in cloud sync
+                # roots (OneDrive and the like) are listed: the line under the row says where to delete the extra ones.
                 if (@($memberObjects | Where-Object { -not $_.Locked }).Count) { [void]$f.Groups.Add($group) }
                 elseif (Test-SameUnit @($members | ForEach-Object { $_.Path })) { $f.SameUnit++ }
+                elseif (Test-AllInSyncRoots $memberObjects) { [void]$f.Groups.Add($group) }
                 else { $f.LockedOnly++ }
                 [void]$f.ClusterGroups.Add($group)
             }
@@ -1214,6 +1242,8 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 $outerMember = New-FolderMember $B $false $false
                 $outerMember.Role = 'container'; $outerMember.Keep = $true; $outerMember.Locked = $true
                 $outerMember.LockReason = 'keeps the files of the other folder, so it always stays'
+                # The folder that stays is in a cloud provider's sync root: the inner one is never ticked for you (Complete-Group).
+                if ($outerMember.Synced) { $innerMember.Delete = $false }
                 if ($deletable) {
                     # Reported: nothing inside either folder is listed or compared again.
                     [void]$f.ContainCovered.Add($A.Path)
@@ -1342,10 +1372,12 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                     if (-not $lock) { $free++ }
                     [void]$members.Add((New-FileMember $file $lock))
                 }
-                # Nothing can be done file by file when every copy belongs to a matched folder or a unit.
+                # Nothing can be done file by file when every copy belongs to a matched folder or a unit. Copies all in
+                # cloud sync roots (OneDrive and the like), none in a matched folder, are listed all the same: the line
+                # under the row says where to delete the extra ones.
                 if ($free -eq 0) {
-                    if (Test-SameUnit @($picked | ForEach-Object { $_.Dir })) { $f.SameUnit++ } else { $f.LockedOnly++ }
-                    continue
+                    if (Test-SameUnit @($picked | ForEach-Object { $_.Dir })) { $f.SameUnit++; continue }
+                    if (@($states | Where-Object { $_ }).Count -or -not (Test-AllInSyncRoots $members)) { $f.LockedOnly++; continue }
                 }
                 $zipped = $job.ZipIdent -and $job.ZipIdent.ContainsKey($key) -and @($picked | Where-Object { $_.Ident -eq $key -and $_.Extension -eq '.zip' }).Count -gt 0
                 $group = New-DupGroup 'files' $(if ($zipped) { 'SAME_BOOK' } else { 'IDENTICAL' }) $members.ToArray()

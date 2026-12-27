@@ -64,6 +64,8 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false, [bool]$Duplicat
     $script:EmptyFolders = @()
     $script:Skipped = New-Object 'System.Collections.Generic.List[object]'
     $script:DotItems = New-Object 'System.Collections.Generic.List[object]'
+    # Synced items this scan finds by their cloud tags outside the sync roots Windows lists (Add-ScanSyncRoot).
+    $script:ScanSyncRoots = New-Object 'System.Collections.Generic.List[object]'
     $script:InstallRoots = New-Object 'System.Collections.Generic.List[string]'
     $script:UnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
     $script:OuterUnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
@@ -100,6 +102,8 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false, [bool]$Duplicat
         Buffer = New-Object byte[] (1MB)
         FilesFound = 0; DirsScanned = 0; BytesFound = [long]0
         HashTotal = [long]0; HashDone = [long]0; HashFailed = 0; CacheHits = 0; UnreadableFolders = 0
+        # Online-only files and folders left out (never opened, so nothing is downloaded).
+        OnlineOnly = 0; OnlineFolders = 0
         # For the log line at the end of steps 2 and 3: files read from disk, bytes read, files that could not be
         # read, and (step 3) files whose full hash was already in the hash cache.
         PartialRead = 0; PartialBytes = [long]0; PartialFailed = 0
@@ -129,6 +133,7 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false, [bool]$Duplicat
             if ($script:Job.Reader) { $script:Job.Reader.Dispose(); $script:Job.Reader = $null }
             $script:Files.Clear(); $script:Dirs.Clear(); $script:Tops.Clear(); $script:TopById = @{}; $script:Skipped.Clear(); $script:DotItems.Clear()
             $script:Job.Stack.Clear(); $script:Job.RootIndex = 0; $script:Job.NextTop = 0; $script:Job.DirsScanned = 0; $script:Job.ElapsedOffset = 0.0
+            $script:Job.OnlineOnly = 0; $script:Job.OnlineFolders = 0; $script:ScanSyncRoots.Clear()
             $script:Job.Phase = 'enumerate'
             # Started again: the folders not to move as they are now.
             $script:ScanKeepFolders = @($script:KeepInPlace)
@@ -140,6 +145,8 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false, [bool]$Duplicat
     $script:ScanThisRun = $true
     Write-Log "Scan started: $($finalRoots -join '; ') (FolderNameMode=$($Settings.FolderNameMode), MatchRenamedContent=$($Settings.MatchRenamedContent), MostlyDuplicatePercent=$($Settings.MostlyDuplicatePercent), $($script:HashCache.Count) hashes in the cache)"
     Write-Log "Folders not to move for this scan's keeper choice: $(Format-KeepList $script:ScanKeepFolders)$(if ($script:ScanDuplicatesOnly) { '. This scan is for duplicates only: nothing from it is moved.' })"
+    # The sync roots for this scan: those Windows lists, and those a continued scan had found by their cloud tags.
+    Update-SyncRoots $false
 }
 
 function Stop-ScanJob {
@@ -193,6 +200,16 @@ function Add-SkippedEntry([string]$Name, [string]$Path, [string]$Reason) {
     [void]$script:Skipped.Add([pscustomobject]@{ Name = $Name; Path = $Path; Reason = $Reason })
 }
 
+# Online-only items (OneDrive's Files On-Demand and the like) are never opened, so nothing is downloaded: they are left
+# out of the comparison and listed under "Not touched", a folder of them once, the online-only files of a folder in one
+# entry. A file made online-only between step 1 and its read gets an entry of its own.
+$script:OnlineFolderReason = 'Online-only folder (not stored on this PC): not opened, so nothing in it is downloaded or compared'
+$script:OnlineFileReason = 'Online-only now (not stored on this PC): not downloaded, so not compared'
+function Get-OnlineFilesReason([int]$Count) {
+    $what = if ($Count -eq 1) { '1 online-only file' } else { "$Count online-only files" }
+    return "Holds $what (not stored on this PC): not downloaded, so not compared"
+}
+
 function New-TopStats {
     return @{
         CategoryBytes = @{}; AssetBytes = [long]0; ExeDllCount = 0; ExeDllBytes = [long]0; HasExe = $false
@@ -203,6 +220,12 @@ function New-TopStats {
 
 function Add-TopLevelEntries([string]$Root) {
     $job = $script:Job
+    # A chosen folder made online-only since it was chosen (or since step 1 was saved): not listed, so nothing is downloaded.
+    if ((Get-PathKind $Root) -eq 'online') {
+        $job.OnlineFolders += 1
+        Add-SkippedEntry ([IO.Path]::GetFileName($Root.TrimEnd('\'))) $Root $script:OnlineFolderReason
+        return
+    }
     try { $entries = ([IO.DirectoryInfo]$Root).GetFileSystemInfos() }
     catch { throw "Cannot list '$Root': $($_.Exception.Message)" }
     $rootLength = $Root.TrimEnd('\').Length
@@ -219,11 +242,23 @@ function Add-TopLevelEntries([string]$Root) {
         elseif (-not $context.IsInstallRoot) { $null }
         elseif ($context.Kind -eq 'Boot') { 'Right in a boot or recovery partition: searched for duplicates, never moved (choose the folder itself to sort it)' }
         else { 'Right in a Windows installation: searched for duplicates, never moved (choose the folder itself to sort it)' }
+    # Links are not followed; online-only items are not opened; synced items are read and compared, and one that no known
+    # sync root holds becomes one (Add-ScanSyncRoot), so it is never moved or removed.
+    $kinds = Get-ListingKinds $Root $entries
+    $rootSynced = [bool](Get-SyncRootOf $Root)
+    $onlineHere = 0
     foreach ($entry in $entries) {
         $path = $entry.FullName
         $isDirectory = $entry -is [IO.DirectoryInfo]
-        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { Add-SkippedEntry $entry.Name $path 'Link or junction (not followed)'; continue }
+        $kind = if ($kinds.Count) { $kinds[$entry.Name] } else { $null }
+        if ($kind -eq 'link') { Add-SkippedEntry $entry.Name $path 'Link or junction (not followed)'; continue }
         if (($entry.Attributes -band [IO.FileAttributes]::Hidden) -and ($entry.Attributes -band [IO.FileAttributes]::System)) { continue }
+        if ($kind -eq 'online') {
+            if ($isDirectory) { $job.OnlineFolders += 1; Add-SkippedEntry $entry.Name $path $script:OnlineFolderReason }
+            else { $job.OnlineOnly += 1; $onlineHere++ }
+            continue
+        }
+        if ($kind -eq 'cloud' -and -not $rootSynced) { Add-ScanSyncRoot $path }
         $skip = Get-ScanSkip $Root $entry.Name $isDirectory $context
         if ($skip) {
             # AppData, System Volume Information and the like are left out silently, as before; what belongs to
@@ -238,7 +273,8 @@ function Add-TopLevelEntries([string]$Root) {
         $normalized = Normalize-Path $path
         if (-not $isDirectory -and (Test-OrganizerPath $normalized)) { continue }
 
-        $blocked = Get-ProtectionReason $path $isDirectory $job.LocalRoots
+        # What a cloud provider keeps in sync is read and compared: Update-TopUnits says why it is never moved.
+        $blocked = Get-ProtectionReason $path $isDirectory $job.LocalRoots $false $false
         # On a partition it is still read and compared, so it can be the copy that stays: the reason comes with $stay.
         if ($onPartition -and $blocked -eq $script:BootPartitionReason) { $blocked = $null }
         # C:\Users, your user folder, Desktop, Documents and the like are searched for duplicates,
@@ -275,6 +311,7 @@ function Add-TopLevelEntries([string]$Root) {
             Add-ScannedFile $entry $top $null $rootLength
         }
     }
+    if ($onlineHere) { Add-SkippedEntry $(if ([IO.Path]::GetFileName($Root.TrimEnd('\'))) { [IO.Path]::GetFileName($Root.TrimEnd('\')) } else { $Root }) $Root (Get-OnlineFilesReason $onlineHere) }
 }
 
 function Add-ScannedFile([IO.FileInfo]$Info, $Top, $DirRecord, [int]$RootLength) {
@@ -333,6 +370,15 @@ function Invoke-EnumerateStep {
     $frame = $job.Stack.Pop()
     $top = $frame.Top
     $job.CurrentPath = $frame.Path
+    # Made online-only since it was found (a provider freed up space, or step 1 goes on in a later session): not listed, so
+    # nothing in it is downloaded. It holds what was not compared, as an online-only folder found in a listing does.
+    if ((Get-PathKind $frame.Path) -eq 'online') {
+        if (-not $top.UnsafeReason) { $top.UnsafeReason = Get-KindStop 'online' $frame.Path }
+        if (-not $frame.Dir.Online) { $frame.Dir.Online = $frame.Path }
+        $job.OnlineFolders += 1
+        Add-SkippedEntry ([IO.Path]::GetFileName($frame.Path)) $frame.Path $script:OnlineFolderReason
+        return
+    }
     try { $children = ([IO.DirectoryInfo]$frame.Path).GetFileSystemInfos() }
     catch {
         if (-not $top.UnsafeReason) { $top.UnsafeReason = "A subfolder could not be read: $($frame.Path)" }
@@ -349,12 +395,30 @@ function Invoke-EnumerateStep {
     $installRoot = if ($isInstallRoot) { $frame.Path } else { $frame.Install }
     if ($isInstallRoot -and -not $script:InstallRoots.Contains($frame.Path)) { [void]$script:InstallRoots.Add($frame.Path) }
     $context = if ($installRoot) { New-SkipContext $frame.Path $isInstallRoot $installRoot } else { $script:PlainSkipContext }
+    $kinds = Get-ListingKinds $frame.Path $children
+    $frameSynced = $null
+    $onlineHere = 0
     foreach ($child in $children) {
-        if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        $kind = if ($kinds.Count) { $kinds[$child.Name] } else { $null }
+        if ($kind -eq 'link') {
             if (-not $top.UnsafeReason) { $top.UnsafeReason = "Contains a link or junction: $($child.FullName)" }
             # Not followed: what is behind it was never compared, so this folder is never removed as a duplicate.
             if (-not $frame.Dir.Links) { $frame.Dir.Links = $child.FullName }
             continue
+        }
+        if ($kind -eq 'online') {
+            # Never opened, so never downloaded: not compared, so this folder is never removed as a duplicate, and the item
+            # that holds it is never moved. An online-only folder is not listed either.
+            if (-not $top.UnsafeReason) { $top.UnsafeReason = Get-KindStop 'online' $child.FullName }
+            if (-not $frame.Dir.Online) { $frame.Dir.Online = $child.FullName }
+            if ($child -is [IO.DirectoryInfo]) { $job.OnlineFolders += 1; Add-SkippedEntry $child.Name $child.FullName $script:OnlineFolderReason }
+            else { $job.OnlineOnly += 1; $onlineHere++ }
+            continue
+        }
+        if ($kind -eq 'cloud') {
+            # Read and compared like any other item. One that no known sync root holds becomes one.
+            if ($null -eq $frameSynced) { $frameSynced = [bool](Get-SyncRootOf $frame.Path) }
+            if (-not $frameSynced) { Add-ScanSyncRoot $child.FullName }
         }
         $isDirectory = $child -is [IO.DirectoryInfo]
         # Inside a Windows installation, hidden system files and folders are Windows' own: not scanned. Their size
@@ -409,6 +473,7 @@ function Invoke-EnumerateStep {
             Add-ScannedFile $child $top $frame.Dir $top.RootLength
         }
     }
+    if ($onlineHere) { Add-SkippedEntry $frame.Dir.Name $frame.Path (Get-OnlineFilesReason $onlineHere) }
 }
 
 function Register-FileHash($File) {
@@ -483,6 +548,8 @@ function Invoke-PartialStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             $job.PartialRead += 1
             $job.PartialBytes += [Math]::Min($file.Size, $small)
         } catch {
+            # Made online-only since step 1: left unread on purpose (nothing is downloaded), so no "Could not read" line.
+            if ([string]$_.Exception.Message -ceq 'online-only') { $job.OnlineOnly += 1; Add-SkippedEntry $file.Name $file.Path $script:OnlineFileReason; continue }
             $job.HashFailed += 1
             $job.PartialFailed += 1
             Write-Log "Could not read '$($file.Path)': $($_.Exception.Message)"
@@ -536,9 +603,10 @@ function Invoke-HashStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             try {
                 $job.Current = @{ File = $file; Stream = (Open-ReadStream $file.Path); Sha = [Security.Cryptography.SHA256]::Create(); Read = [long]0 }
             } catch {
+                $job.HashDone += $file.Size
+                if ([string]$_.Exception.Message -ceq 'online-only') { $job.OnlineOnly += 1; Add-SkippedEntry $file.Name $file.Path $script:OnlineFileReason; continue }
                 $job.HashFailed += 1
                 $job.FullFailed += 1
-                $job.HashDone += $file.Size
                 Write-Log "Could not read '$($file.Path)': $($_.Exception.Message)"
                 Add-SkippedEntry $file.Name $file.Path "File could not be read, so it was not compared: $($_.Exception.Message)"
                 continue

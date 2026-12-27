@@ -20,7 +20,7 @@ function Read-JsonBody([string]$Body) {
 #   keep-in-place: the list of folders not to move; the plan follows at once, the rows only at the next scan (step 11);
 #   review, export-selection, save-scan, testing-data: they read the results and write files of their own;
 #   live-dups: reads the files of a scan under way (its own list, not the results).
-$script:ReadOnlyRoutes = @('/api/browse', '/api/export-selection', '/api/keep-in-place', '/api/list', '/api/live-dups', '/api/open-folder', '/api/quit', '/api/review', '/api/save-scan', '/api/settings-ack', '/api/testing-data', '/api/update', '/api/validate')
+$script:ReadOnlyRoutes = @('/api/browse', '/api/export-selection', '/api/keep-in-place', '/api/list', '/api/live-dups', '/api/open-folder', '/api/quit', '/api/removal-check', '/api/review', '/api/save-scan', '/api/settings-ack', '/api/testing-data', '/api/update', '/api/validate')
 
 function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
     if ($Route -ne '/close') { $script:ClosingAt = $null }
@@ -46,7 +46,20 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
     if ($script:ReadOnlyRoutes -notcontains $Route) { Update-ResultsVersion }
     $payload = Read-JsonBody $Body
     switch ($Route) {
-        '/api/quit' { $script:StopServer = $true; $script:QuitPressed = $true; Write-Log 'Organizer closed.'; return New-JsonResponse ([pscustomobject]@{ ok = $true }) }
+        '/api/removal-check' { return New-JsonResponse (Get-OrganizerRemovalOffer ([bool]$payload.noData)) }
+        '/api/quit' {
+            # With "Also remove the organizer": checked again here, and the remover started before anything stops. When it
+            # cannot be, the organizer stays open and says why.
+            $removing = $false
+            if ([bool]$payload.remove) {
+                $offer = Get-OrganizerRemovalOffer ([bool]$payload.noData)
+                if (-not $offer.Available) { return New-JsonResponse ([pscustomobject]@{ Error = 'The organizer was not removed and is still open: ' + (@($offer.Reasons) -join ' ') }) 409 }
+                try { [void](Start-OrganizerRemoval ([bool]$payload.noData)); $removing = $true }
+                catch { return New-JsonResponse ([pscustomobject]@{ Error = "The organizer was not removed and is still open: the remover could not be started ($($_.Exception.Message))" }) 409 }
+            }
+            $script:StopServer = $true; $script:QuitPressed = $true; Write-Log 'Organizer closed.'
+            return New-JsonResponse ([pscustomobject]@{ ok = $true; Removing = $removing })
+        }
         '/api/prevent-sleep' { return New-JsonResponse (Set-PreventSleep ([bool]$payload.on)) }
         '/api/browse' { return New-JsonResponse (Get-BrowseState ([string]$payload.path)) }
         '/api/list' { return New-JsonResponse (Get-FolderListing ([string]$payload.path)) }
@@ -91,7 +104,12 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
         '/api/review' { return New-JsonResponse (Get-ReviewSummary) }
         '/api/save-scan' { return New-JsonResponse (Save-ScanCopy) }
         '/api/open-folder' { return New-JsonResponse (Open-ReportFolder ([string]$payload.path)) }
-        '/api/testing-data' { return New-JsonResponse (New-TestingDataZip $payload.browser) }
+        '/api/testing-data' {
+            # The zip is made first; its copy in the Downloads folder is a second step that cannot fail the first.
+            $zip = New-TestingDataZip $payload.browser
+            [void](Copy-TestingDataToDownloads $zip)
+            return New-JsonResponse ($zip | Select-Object *, @{ Name = 'Copy'; Expression = { $script:TestingCopy } })
+        }
         '/api/apply' { Start-ApplyJob; return New-JsonResponse (Get-ApplyStatus) }
         '/api/apply-resume' { Resume-ApplyJob ([string]$payload.action); return New-JsonResponse (Get-ApplyStatus) }
         '/api/apply-pause' { Suspend-ApplyJob; return New-JsonResponse (Get-ApplyStatus) }

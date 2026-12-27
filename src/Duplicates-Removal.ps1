@@ -18,6 +18,8 @@ function Invoke-Dedupe($Payload) {
     if (-not $script:Scanned) { throw 'Scan your folders first.' }
     if ((Test-ScanRunning) -or (Test-ApplyRunning)) { throw 'Wait until the current task has finished.' }
     Sync-PartitionTypes $script:PartitionTypeWaitMs.Job
+    # The sync roots are read again; when they cannot be, nothing is removed.
+    Update-SyncRoots $true
     $groupById = @{}
     foreach ($group in $script:DupGroups) { $groupById[$group.Id] = $group }
     $work = New-Object 'System.Collections.Generic.List[object]'
@@ -42,6 +44,10 @@ function Invoke-Dedupe($Payload) {
         foreach ($pick in $selected) {
             $freshLock = Get-LockReason ([string]$pick.Path) ($group.Kind -ne 'files')
             if ($freshLock -and $freshLock -match '^(inside the (game|program|project|photo set|unit) \(|inside a running program|holds a running program)') { throw "'$($pick.Path)' cannot be removed: $freshLock." }
+            # Whatever the results say (results saved before carry no such lock): an item a cloud provider keeps in sync,
+            # or one that is online-only now, is never removed. Read on the disk now, with every folder above it.
+            $synced = Get-SyncReason ([string]$pick.Path) ($group.Kind -ne 'files') $true
+            if ($synced) { throw "'$($pick.Path)' cannot be removed: $synced." }
         }
         if ($selected.Count -ge $group.Members.Count) { throw 'Keep at least one copy in every group.' }
         foreach ($member in $selected) { [void]$work.Add([pscustomobject]@{ Group = $group; Member = $member }) }
@@ -130,6 +136,39 @@ function Test-ZippedMember($Group, [string]$Path) {
     return [bool]($Group.Relation -eq 'SAME_BOOK' -and $Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase))
 }
 
+# The copy that stays became a link (or a reparse point whose tag cannot be read) after the scan, or a folder in it on
+# the way to one of its files did: it is never read through, as it may lead to a copy about to be removed, and nothing
+# in its row goes.
+function Get-KeptLinkReason([string]$Path, [string]$Kept = '', [string]$Rest = 'so nothing in this row is removed') {
+    $what = if ($Kept -and -not $Path.Equals($Kept, [StringComparison]::OrdinalIgnoreCase)) { "'$Path', in the copy you keep ('$Kept')," } else { "the copy you keep, '$Path'," }
+    return "$what is a link or junction now (not followed), $Rest"
+}
+
+# The first link from $Path up to $Top, both included, or $null. $Seen holds what was read already and found plain, so
+# the folders that many files share are read once.
+function Get-LinkOnTheWay([string]$Top, [string]$Path, $Seen) {
+    $current = $Path
+    while ($current -and (Test-Under $current $Top) -and $Seen.Add($current)) {
+        if ((Get-PathKind $current) -eq 'link') { return $current }
+        $cut = $current.LastIndexOf('\')
+        if ($cut -lt 0) { break }
+        $parent = $current.Substring(0, $cut)
+        if ($parent.EndsWith(':')) { $parent += '\' }
+        if ($parent -eq $current) { break }
+        $current = $parent
+    }
+    return $null
+}
+
+# The first link in the copy that stays, read now, or $null: the copy itself, and for a folder found inside another
+# every folder on the way to each of its matching files. (A kept folder's own files: Get-LiveSnapshot.)
+function Get-KeptLink($Plan) {
+    if ($Plan.Snapshot) { if ((Get-PathKind $Plan.Path) -eq 'link') { return $Plan.Path }; return $null }
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($check in $Plan.Checks) { $link = Get-LinkOnTheWay $Plan.Path $check.Path $seen; if ($link) { return $link } }
+    return $null
+}
+
 function Get-KeptCopyPlan($Group, $SelectedPaths, $SelectedFolders) {
     $isSelected = { param($p) @($SelectedPaths | Where-Object { $_.Equals($p, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0 }
     $rescan = 'these results were saved before file hashes were kept for this check: scan again first'
@@ -138,8 +177,12 @@ function Get-KeptCopyPlan($Group, $SelectedPaths, $SelectedFolders) {
         $container = @($Group.Members | Where-Object { $_.Role -eq 'container' })[0]
         $tasks = New-Object 'System.Collections.Generic.List[object]'
         $checks = New-Object 'System.Collections.Generic.List[object]'
+        $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
         foreach ($match in $Group.Matches) {
             if ((& $isSelected $match.Path) -or (Test-UnderAny $match.Path $SelectedFolders)) { return @{ Ok = $false; Reason = 'the folder that keeps its files is also being removed' } }
+            # Read through no link: not the file, nor a folder on the way to it (one may lead into the folder removed).
+            $link = Get-LinkOnTheWay $container.Path $match.Path $seen
+            if ($link) { return @{ Ok = $false; Reason = (Get-KeptLinkReason $link $container.Path) } }
             $file = Get-Item -LiteralPath $match.Path -ErrorAction SilentlyContinue
             if (-not $file -or $file.Length -ne $match.Size -or $file.LastWriteTimeUtc.Ticks -ne $match.Ticks) { return @{ Ok = $false; Reason = "the kept copy '$($match.Path)' is missing or changed" } }
             if (-not $match.Hash) { return @{ Ok = $false; Reason = $rescan } }
@@ -151,6 +194,8 @@ function Get-KeptCopyPlan($Group, $SelectedPaths, $SelectedFolders) {
     foreach ($keeper in $Group.Members) {
         if ($keeper.Role -in @('pairA', 'pairB')) { continue }
         if ((& $isSelected $keeper.Path) -or (Test-UnderAny $keeper.Path $SelectedFolders)) { continue }
+        # Its own kind first, read now: a link leaves the whole group alone.
+        if ((Get-PathKind $keeper.Path) -eq 'link') { return @{ Ok = $false; Reason = (Get-KeptLinkReason $keeper.Path) } }
         try {
             if ($Group.Kind -eq 'folders') {
                 if (-not $keeper.Snapshot -or -not (Test-Path -LiteralPath $keeper.Path -PathType Container)) { continue }
@@ -171,9 +216,10 @@ function Get-KeptCopyPlan($Group, $SelectedPaths, $SelectedFolders) {
     return @{ Ok = $false; Reason = 'the copy you keep is missing, changed, or also being removed' }
 }
 
-# After a removal: the copy that stays is still there with the same files (size and time).
+# After a removal: the copy that stays is still there with the same files (size and time), and is no link now.
 function Test-KeptStill($Plan) {
     try {
+        if (Get-KeptLink $Plan) { return $false }
         if ($Plan.Snapshot) { return (Test-Path -LiteralPath $Plan.Path -PathType Container) -and (Test-SameSnapshot $Plan.Snapshot (Get-LiveSnapshot $Plan.Path $true)) }
         foreach ($check in $Plan.Checks) {
             $file = Get-Item -LiteralPath $check.Path -ErrorAction SilentlyContinue
@@ -199,7 +245,12 @@ function Get-ToDeletePath([string]$Path, [string]$Stamp) {
 # take it and UseToDeleteFolder is on, to <drive>:\_to_delete\<time>\... on its own drive. Used by removing
 # duplicates and by moving to another drive. Returns How ('bin', 'parked', or $null when neither could take it,
 # with the Reason), Target (for 'parked') and Undo. Throws when Windows did not do it (a cancelled dialog).
+# Throws, too, for an item a cloud provider keeps in sync, a folder that holds a sync root and an online-only item,
+# read on the disk now with every folder above it. Every caller checks that before; this is the last check, here
+# where items are removed, so that no caller can send one past it.
 function Send-ToBinOrParked([string]$Path, [bool]$IsFolder, [long]$Size, [string]$Stamp) {
+    $synced = Get-SyncReason $Path $IsFolder $true
+    if ($synced) { throw ($synced.Substring(0, 1).ToUpperInvariant() + $synced.Substring(1)) }
     $bin = Get-RecycleBinEligibility $Path $Size
     if ($bin.Eligible) {
         if ($IsFolder) {
@@ -247,6 +298,9 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 if ($alias) { throw $alias }
                 $reason = Get-ProtectionReason $path $isFolder $job.Roots $true
                 if ($reason) { throw $reason }
+                # A link, or a reparse point whose tag cannot be read, is never removed: the scan read a plain file or
+                # folder there (a folder's own list of files says the same, below).
+                if ((Get-PathKind $path) -eq 'link') { throw "Is a link or junction (not followed): $path" }
                 $tasks = New-Object 'System.Collections.Generic.List[object]'
                 if ($isFolder) {
                     if (-not $member.Snapshot) { throw 'no list of its files was kept: scan again first' }
@@ -267,7 +321,12 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             while ($item.I -lt $item.Tasks.Count -and $Watch.ElapsedMilliseconds -lt $Milliseconds) {
                 $task = $item.Tasks[$item.I]; $item.I++
                 $actual = $null
-                try { $actual = $(if ($task.Inner) { Get-ZipInnerHash $task.Path } else { Get-WholeFileHash $task.Path }) } catch { throw "could not read '$($task.Path)' to check it again: $($_.Exception.Message)" }
+                try { $actual = $(if ($task.Inner) { Get-ZipInnerHash $task.Path } else { Get-WholeFileHash $task.Path }) }
+                catch {
+                    # Made online-only since the scan (a kept copy in a sync root): not downloaded to be checked, so nothing goes.
+                    if (@('online-only', 'the zip is online-only') -ccontains [string]$_.Exception.Message) { throw "'$($task.Path)' is online-only now (not stored on this PC), so it is not downloaded to be checked again" }
+                    throw "could not read '$($task.Path)' to check it again: $($_.Exception.Message)"
+                }
                 $job.Hashed++
                 if ($actual -ne $task.Hash) { throw $(if ($task.Kept) { "the kept copy '$($task.Path)' changed since the scan" } else { "'$($task.Path)' changed since the scan" }) }
             }
@@ -275,6 +334,13 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             $plan = $job.Kept[$group.Id]
             $plan.Hashed = $true
 
+            # Read again right before it goes: an item a cloud provider began to keep in sync during the check stays.
+            $synced = Get-SyncReason $path $isFolder $true
+            if ($synced) { throw ($synced.Substring(0, 1).ToUpperInvariant() + $synced.Substring(1)) }
+            # The copy that stays, read again right before (its plan is made once per row): one that became a link is
+            # never relied on, and nothing more in its row goes.
+            $link = Get-KeptLink $plan
+            if ($link) { $job.Kept[$group.Id] = @{ Ok = $false; Reason = (Get-KeptLinkReason $link $plan.Path) }; throw $job.Kept[$group.Id].Reason }
             $sent = Send-ToBinOrParked $path $isFolder $member.Size $job.Stamp
             if (-not $sent.How) { throw $sent.Reason }
             $undo = $sent.Undo
@@ -352,9 +418,14 @@ function Stop-DedupeJob([string]$Why) {
 
 function Test-FolderHasNothing([string]$Path, [int]$Depth = 0) {
     if ($Depth -gt 30) { return $false }
+    # The folder itself first (the folders in it are read by their entries below): an online-only one is not listed, as
+    # listing it would ask the provider for it, and it is not empty. A link is read through, as before: where it really
+    # is decides whether the Recycle Bin can take it (Get-RecycleBinEligibility).
+    if ($Depth -eq 0 -and (Get-PathKind $Path) -eq 'online') { return $false }
     try { $info = [IO.DirectoryInfo]$Path; if (-not $info.Exists) { return $false }; $entries = $info.GetFileSystemInfos() } catch { return $false }
     foreach ($entry in $entries) {
-        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        # A link, a synced item or an online-only one: the folder is not empty.
+        if ((Get-EntryAttributes $entry) -band $script:KindBits) { return $false }
         if ($entry -is [IO.DirectoryInfo]) { if (-not (Test-FolderHasNothing $entry.FullName ($Depth + 1))) { return $false } }
         elseif (-not $script:JunkSet.Contains($entry.Name)) { return $false }
     }
@@ -373,6 +444,9 @@ function Get-EmptyFolderBlock([string]$Path) {
     # when it holds them, by the disk when it does not (after a restart).
     $unit = Get-EnclosingUnit $normalized $false
     if ($unit) { return "inside the $($unit.Reason) at $($unit.Path): only the whole $(Get-UnitWord $unit.Kind) can be removed" }
+    # A cloud provider keeps it in sync, or it is online-only: read on the disk now (Get-ProtectionReason asks too).
+    $synced = Get-SyncReason $normalized $true $true
+    if ($synced) { return $(if ($synced.StartsWith('holds ')) { 'a folder that ' + $synced } else { $synced }) }
     $reason = Get-ProtectionReason $normalized $true (Get-GuardRoots (Get-ProtectedRoots)) $true
     if ($reason) { return $reason }
     return $null
@@ -397,7 +471,11 @@ function Get-FoldersEmptiedBy($RemovedPaths) {
 # Windows' own call that sends one item to the Recycle Bin, with no dialog but an error, for the empty folders and
 # the live duplicates. The caller checks Get-RecycleBinEligibility first: what the Recycle Bin cannot take, Windows
 # deletes for good without a word. Alone in a function so the tests can stand in for it and never fill the real one.
+# It refuses, as Send-ToBinOrParked does, an item a cloud provider keeps in sync, a folder that holds a sync root and an
+# online-only item: the last check, whichever caller sends one (each caller checks before).
 function Move-ToRecycleBin([string]$Path, [bool]$IsFolder) {
+    $synced = Get-SyncReason $Path $IsFolder $true
+    if ($synced) { throw ($synced.Substring(0, 1).ToUpperInvariant() + $synced.Substring(1)) }
     if ($IsFolder) {
         [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($Path, [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs, [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin)
     } else {
@@ -414,7 +492,7 @@ function Get-FolderJunk([string]$Path) {
     $folders.Push($Path)
     while ($folders.Count) {
         foreach ($entry in ([IO.DirectoryInfo]$folders.Pop()).GetFileSystemInfos()) {
-            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ((Get-EntryAttributes $entry) -band $script:KindBits) { continue }
             if ($entry -is [IO.DirectoryInfo]) { $folders.Push($entry.FullName) } else { [void]$files.Add($entry.FullName); $bytes += $entry.Length }
         }
     }
@@ -429,6 +507,7 @@ function Remove-EmptyFolders($Payload) {
     $duringStep4 = Test-ScanRunning
     if ($duringStep4 -and $job.Phase -ne 'folders') { throw 'Wait until the current task has finished.' }
     Sync-PartitionTypes $script:PartitionTypeWaitMs.Job
+    Update-SyncRoots $true
     Add-Type -AssemblyName Microsoft.VisualBasic
     $script:OpLog = New-Object 'System.Collections.Generic.List[string]'
     $removed = 0; $leftAlone = 0
@@ -607,12 +686,17 @@ function Get-LiveDuplicates($Payload) {
         $scored = @($rows | Sort-Object @{ Expression = { [int][bool]$_.Lock }; Descending = $true }, @{ Expression = { [int][bool]$_.KeptIn }; Descending = $true }, @{ Expression = { [double]$_.Score }; Descending = $true }, @{ Expression = { [long]$_.File.Ticks }; Descending = $true }, @{ Expression = { $_.File.Path.Split('\').Length }; Descending = $false }, @{ Expression = { $_.File.Path }; Descending = $false })
         $groupCategory = $left[0].Category
         $keeperPath = $scored[0].File.Path
+        # The kept copy is in a cloud provider's sync root: the other copies are never ticked for you.
+        $keeperSynced = Get-SyncProvider $keeperPath $false
+        $syncNote = if ($keeperSynced) { Get-SyncedKeeperNote $keeperSynced } else { $null }
         [void]$page.Add([pscustomobject]@{
             Id = $list[0].Hash; Category = $groupCategory; Size = $left[0].Size
             Members = @($scored | ForEach-Object {
+                $note = Get-PaperNote $_.File.Path $null
+                if ($syncNote -and $_.File.Path -ne $keeperPath -and -not $_.Lock) { $note = if ($note) { $note + '; ' + $syncNote } else { $syncNote } }
                 [pscustomobject]@{ Path = $_.File.Path; Name = $_.File.Name; Location = $_.File.Dir; Size = $_.File.Size
                     Modified = ([DateTime]::new($_.File.Ticks, [DateTimeKind]::Utc)).ToLocalTime().ToString('yyyy-MM-dd HH:mm'); Keep = ($_.File.Path -eq $keeperPath)
-                    LockReason = $_.Lock; KeptIn = $_.KeptIn; Note = (Get-PaperNote $_.File.Path $null) }
+                    LockReason = $_.Lock; KeptIn = $_.KeptIn; Note = $note }
             })
         })
     }
@@ -624,6 +708,7 @@ function Remove-LiveDuplicates($Payload) {
     [void](Get-LiveGroupList)
     if (Test-ApplyRunning) { throw 'Wait until moving or removing has finished.' }
     Sync-PartitionTypes $script:PartitionTypeWaitMs.Job
+    Update-SyncRoots $true
     Add-Type -AssemblyName Microsoft.VisualBasic
     $roots = Get-GuardRoots (Get-ProtectedRoots)
     $script:OpLog = New-Object 'System.Collections.Generic.List[string]'
@@ -654,8 +739,10 @@ function Remove-LiveDuplicates($Payload) {
         # One copy that stays must still be there and unchanged since the scan: same size and time, and
         # hashed again now.
         $keepers = @($left | Where-Object { $selected -notcontains $_ })
-        $keeperOk = $null
+        $keeperOk = $null; $keeperStop = $null
         foreach ($keeper in $keepers) {
+            # A copy that stays which became a link is never read through: the whole group is left alone, as after the scan.
+            if ((Get-PathKind $keeper.Path) -eq 'link') { $keeperStop = Get-KeptLinkReason $keeper.Path '' 'so nothing in this group is removed'; break }
             $info = Get-Item -LiteralPath $keeper.Path -ErrorAction SilentlyContinue
             if (-not $info -or $info.Length -ne $keeper.Size -or $info.LastWriteTimeUtc.Ticks -ne $keeper.Ticks) { continue }
             try { if ((Get-WholeFileHash $keeper.Path) -eq $keeper.Hash) { $keeperOk = $keeper; break } } catch {}
@@ -667,18 +754,22 @@ function Remove-LiveDuplicates($Payload) {
         foreach ($file in $selected) {
             try {
                 if ($stopped) { throw $stopped }
-                if (-not $keeperOk) { throw 'the copy that stays is missing or changed' }
+                if (-not $keeperOk) { throw $(if ($keeperStop) { $keeperStop } else { 'the copy that stays is missing or changed' }) }
                 if (-not (Test-Path -LiteralPath $file.Path)) { throw 'no longer exists' }
                 $alias = Get-AliasReason @($file.Path, $keeperOk.Path)
                 if ($alias) { throw $alias }
                 $reason = Get-ProtectionReason $file.Path $false $roots $true
                 if ($reason) { throw $reason }
+                # A link, or a reparse point whose tag cannot be read, is never removed (as when removing duplicates after
+                # the scan): the scan read a plain file there.
+                if ((Get-PathKind $file.Path) -eq 'link') { throw "Is a link or junction (not followed): $($file.Path)" }
                 if (Test-FileInUse $file.Path) { throw 'file is in use' }
                 if ((Get-WholeFileHash $file.Path) -ne $file.Hash) { throw 'file changed since the scan' }
                 $bin = Get-RecycleBinEligibility $file.Path $file.Size
                 if (-not $bin.Eligible) { throw "$($bin.Reason), so it could not go to the Recycle Bin" }
                 if (-not (Test-KeptStill $kept)) {
-                    $stopped = "the kept copy '$($keeperOk.Path)' is missing or changed, so nothing more in this group is removed"
+                    $link = Get-KeptLink $kept
+                    $stopped = if ($link) { Get-KeptLinkReason $link '' 'so nothing more in this group is removed' } else { "the kept copy '$($keeperOk.Path)' is missing or changed, so nothing more in this group is removed" }
                     throw $stopped
                 }
                 Move-ToRecycleBin $file.Path $false

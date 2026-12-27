@@ -491,6 +491,8 @@ function navItem(id, icon, label, count, sub, alert) {
 function renderNav() {
   const nav = $('nav'), s = state.DupSummary; nav.replaceChildren();
   nav.append(navItem('dups', '🗂️', 'Duplicates', num(s.Groups), s.Groups ? 'up to ' + bytes(s.WastedBytes) + ' to free' : 'none found', s.Groups > 0));
+  // Rows whose copies are all in cloud sync roots are listed, but their space is not in "up to ... to free": the organizer removes none of those copies.
+  if (s.SyncedRows) nav.append(h('div', { id: 'syncedNote', class: 'nav-note', text: '☁ Not counted above: ' + bytes(s.SyncedBytes) + ' in ' + num(s.SyncedRows) + (s.SyncedRows === 1 ? ' row' : ' rows') + ' whose copies are all in cloud sync roots. Delete those extra copies in the provider.' }));
   if (state.AskCount) nav.append(navItem('ask', '❓', 'Needs your choice', num(state.AskCount), 'unclear folders', true));
   nav.append(h('div', { class: 'nav-heading', text: 'Categories' }));
   for (const c of state.Categories) {
@@ -543,15 +545,26 @@ function browserFacts() {
     Window: (window.innerWidth || 0) + 'x' + (window.innerHeight || 0), Screen: (s.width || 0) + 'x' + (s.height || 0), PixelRatio: window.devicePixelRatio || 1, TimeZone: zone, PageErrors: pageErrors.slice() };
 }
 // The button, and where the zip is once it is made: under Save scan in the results, under the screen elsewhere.
+// What the copy in the Downloads folder came to (state.TestingCopy, or the answer of the collect call): a line for the
+// notice, and the notes about the place (OneDrive, Desktop) the organizer worked out.
+function copyOf(z) { const c = state && state.TestingCopy; return (z && c && c.Source === z.Path) ? c : null; }
+function copyNote(c) {
+  if (!c) return null;
+  if (!c.Verified) return 'No copy was made in the Downloads folder: ' + c.Error + ' The zip above is in the Reports folder.';
+  return 'Verified copy in ' + c.Folder + ': ' + leaf(c.Zip) + ' (' + bytes(c.Bytes) + ') and the key ' + leaf(c.Key) + '. SHA-256 of the zip starts ' + String(c.Sha256).slice(0, 12) + '. ' + (c.Notes || []).join(' ');
+}
 function testingParts(where) {
   const z = state && state.TestingZip;
+  const c = copyOf(z);
   return [
     h('div', { class: where === 'nav' ? 'nav-actions more' : 'testing-actions' },
       h('button', { type: 'button', class: 'testing-btn', text: collecting ? '🧪 Collecting…' : '🧪 Collect testing data', disabled: collecting,
         title: 'For testers: packs the logs, the settings, the scan report and results, and facts about this computer into one zip to send us. The names of your folders and files are replaced by codes.', onclick: confirmTestingData }),
-      z ? h('button', { type: 'button', class: 'testing-open', text: '📂 Show zip', title: 'Opens ' + z.Folder + ' in File Explorer', onclick: () => openReportFolder(z.Folder) }) : null),
+      z ? h('button', { type: 'button', class: 'testing-open', text: '📂 Show zip', title: 'Opens ' + z.Folder + ' in File Explorer', onclick: () => openReportFolder(z.Folder) }) : null,
+      c && c.Verified ? h('button', { type: 'button', class: 'testing-open', text: '📂 Show copy', title: 'Opens ' + c.Folder + ' in File Explorer', onclick: () => openReportFolder(c.Folder) }) : null),
     h('div', { class: 'nav-note testing-what', text: 'Packs the logs of this and earlier runs, the settings and any scan results into one zip for you to send. Folder and file names become codes; nothing is sent by itself.' }),
-    z ? h('div', { class: 'nav-note testing-note', text: 'Testing data: ' + z.Path + ' (' + bytes(z.Bytes) + '). Send this zip. Keep the key next to it, do not send it: ' + leaf(z.KeyPath) }) : null
+    z ? h('div', { class: 'nav-note testing-note', text: 'Testing data: ' + z.Path + ' (' + bytes(z.Bytes) + '). Send this zip. Keep the key next to it, do not send it: ' + leaf(z.KeyPath) }) : null,
+    c ? h('div', { class: 'nav-note testing-note', text: copyNote(c) }) : null
   ];
 }
 // Setup and scan screens have no side panel: the button sits under the screen, so it works when no scan finished. It
@@ -567,17 +580,19 @@ function renderTestingBar(screen) {
 function refreshTesting() { if (!$('results').hidden) renderNav(); else renderTestingBar('other'); }
 function confirmTestingData() {
   openModal('🧪 Collect testing data', [
-    h('p', { text: 'This packs what we need to review your test run into one zip under Reports\\Testing data: the logs of recent sessions, the settings, the scan report and saved results (if a scan finished), the state of a scan that did not finish, and facts about this computer (Windows, PowerShell and .NET versions, language, the drives scanned, this browser).' }),
+    h('p', { text: 'This packs what we need to review your test run into one zip under Reports\\Testing data: the logs of recent sessions, the settings, the scan reports of those sessions and the saved results of the last scan (if a scan finished), the state of a scan that did not finish, and facts about this computer (Windows, PowerShell and .NET versions, language, the drives scanned, this browser).' }),
     h('p', { class: 'amber-box', text: '🔒 The names of your folders and files are replaced by codes (N1, N2…), your user name by USER and your computer name by COMPUTER, in every file of the zip. Names from the organizer’s own lists (Desktop, Downloads, Games, bin…), sizes, dates and the organizer’s messages stay readable.' }),
-    h('p', { class: 'muted small', text: 'The key that turns the codes back into names is saved next to the zip, not in it. Keep it and do not send it: when we go through the results together, you can tell us what a code stands for. Nothing is sent anywhere; you send the zip yourself. The list of every file read (the hash cache) is left out.' })
+    h('p', { class: 'muted small', text: 'The key that turns the codes back into names is saved next to the zip, not in it. Keep it and do not send it: when we go through the results together, you can tell us what a code stands for. Nothing is sent anywhere; you send the zip yourself. The list of every file read (the hash cache) is left out.' }),
+    h('p', { class: 'muted small', text: 'A verified copy of the zip and of the key (the key holds the real names) is also saved in your Downloads folder, in a folder named “File Organizer testing data”. If that folder is inside a OneDrive folder this PC names, OneDrive uploads the copy, key included, to your own OneDrive account; if it is the Desktop or inside it, this page says so after the copy is made.' })
   ], [{ label: 'Cancel' }, { label: '🧪 Collect', cls: 'primary', action: collectTestingData }]);
 }
 async function collectTestingData() {
   collecting = true; refreshTesting();
   try {
     const r = await api('/api/testing-data', 'POST', { browser: browserFacts() });
-    state.TestingZip = r;
+    state.TestingZip = r; state.TestingCopy = r.Copy;
     notify('🧪 Testing data saved: ' + r.Path + ' (' + bytes(r.Bytes) + '). Send this zip; keep the key next to it.');
+    if (r.Copy) notify('🧪 ' + copyNote(r.Copy), r.Copy.Verified ? 'info' : 'error');
   } catch (err) { notify(err.message, 'error'); }
   collecting = false; refreshTesting();
 }
@@ -838,6 +853,8 @@ function groupInfo(g, row) {
   if (hasPlainCopy(g)) box.append(h('div', { class: 'muted small', id: 'sameBookNote', text: SAME_BOOK_NOTE }));
   if (g.Alias) box.append(h('div', { class: 'small', style: 'color:var(--red)', text: '⛔ ' + g.Alias }));
   if (g.Kind === 'pair' && g.Note) box.append(h('div', { class: 'muted small', text: g.Note + ' The duplicate files are listed under this row; the folders themselves are never removed from here.' }));
+  // Every copy is in a cloud provider's sync root (OneDrive and the like): none is removed here, so the row says where.
+  if (g.SyncNote) box.append(h('div', { class: 'muted small', text: '☁ ' + g.SyncNote }));
   return box;
 }
 function onlyBothList(g, a, b) {
@@ -1592,14 +1609,49 @@ function closePage(text, extra = null) {
   clearInterval(pollTimer); pollTimer = null; clearInterval(applyTimer); applyTimer = null; clearInterval(pingTimer); pingTimer = null; clearTimeout(noticeTimer);
   document.body.replaceChildren(...[h('div', { class: 'empty', text }), extra].filter(Boolean));
 }
-$('quitBtn').addEventListener('click', async () => {
-  if (!confirm(QUIT_TEXT[lastSleep && lastSleep.Work] || 'Close the organizer? Nothing else will be changed.')) return;
+// Quit asks once. The box "Also remove the organizer from this PC" is off; ticked, Quit removes this folder for good
+// with no further question (src\Removal.ps1 and src\Remover.ps1), so the box says what that is. It is offered only
+// when the organizer says it may (a verified copy of the testing data exists, or "I don't need the testing data" is ticked;
+// nothing runs; the folder is the organizer's own).
+async function askQuit() {
+  const work = QUIT_TEXT[lastSleep && lastSleep.Work] || 'Close the organizer? Nothing else will be changed.';
+  let offer = null;
+  const removeBox = h('input', { type: 'checkbox', id: 'removeBox', disabled: true });
+  const noDataBox = h('input', { type: 'checkbox', id: 'noDataBox' });
+  const reasons = h('div', { class: 'muted small' });
+  const kept = h('div', { class: 'muted small' });
+  const noDataRow = h('label', { class: 'small', hidden: true }, noDataBox, ' I don’t need the testing data');
+  const what = h('div', { class: 'amber-box small', hidden: true });
+  let quitButton = null;
+  const sync = () => {
+    removeBox.disabled = !(offer && offer.Available);
+    if (removeBox.disabled) removeBox.checked = false;
+    noDataRow.hidden = !(offer && (offer.NeedsNoData || noDataBox.checked));
+    reasons.textContent = offer && !offer.Available ? 'Removing the organizer is not offered now: ' + offer.Reasons.join(' ') : '';
+    kept.textContent = offer && offer.Available && offer.Unknown.length ? 'These items are not the organizer’s own and stay, so the folder stays too: ' + offer.Unknown.slice(0, 10).join(', ') + (offer.Unknown.length > 10 ? ' …' : '') : '';
+    what.hidden = !removeBox.checked;
+    if (offer && offer.Folder) what.textContent = 'Permanently deletes this folder from this PC: ' + offer.Folder + ' (not to the Recycle Bin, so it cannot be undone' + (/onedrive/i.test(offer.Folder) ? '; a folder that OneDrive keeps is never removed by the organizer' : '') + '). Only the organizer’s own files are deleted; anything of yours in it stays. ' + (noDataBox.checked ? 'You said you do not need the testing data. ' : 'The verified copy of the testing data stays where it was saved. ') + 'The ZIP you downloaded is not touched.';
+    if (quitButton) quitButton.textContent = removeBox.checked ? 'Quit and remove' : 'Quit';
+  };
+  const refresh = async () => { try { offer = await api('/api/removal-check', 'POST', { noData: noDataBox.checked }); } catch (_) { offer = null; } sync(); };
+  removeBox.addEventListener('change', sync);
+  noDataBox.addEventListener('change', refresh);
+  openModal('Quit', [h('p', { text: work }), h('label', { class: 'small' }, removeBox, ' Also remove the organizer from this PC'), what, reasons, kept, noDataRow],
+    [{ label: 'Cancel' }, { label: 'Quit', cls: 'primary', action: () => doQuit(removeBox.checked, noDataBox.checked) }]);
+  quitButton = $('modalBox').querySelector('.modal-actions button.primary');
+  await refresh();
+}
+async function doQuit(remove, noData) {
+  let answer = null;
+  if (!remove) closed = true;
+  try { answer = await api('/api/quit', 'POST', { remove, noData }); }
+  catch (err) { if (remove) { notify(err.message, 'error'); return; } }
   closed = true;
-  try { await api('/api/quit', 'POST', {}); } catch (_) {}
-  closePage('The organizer is closed. You can close this tab.');
+  closePage(answer && answer.Removing ? 'The organizer is closed and is being removed from this PC. You can close this tab.' : 'The organizer is closed. You can close this tab.');
   // Browsers close only a tab that a script opened; this one was opened by the organizer, so the message mostly stays.
   try { window.close(); } catch (_) {}
-});
+}
+$('quitBtn').addEventListener('click', askQuit);
 // The console window closed (or the organizer stopped by itself while this page was asleep): the page says so.
 function showGone() {
   const fatal = $('fatalBox') && !$('fatalBox').hidden ? $('fatalBox').textContent : '';

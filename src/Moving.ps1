@@ -22,7 +22,8 @@ function Get-ResultsPart([switch]$Fresh) {
     $key = '{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}' -f $script:ResultsVersion, $script:ScanId, @($groups).Count, $Settings.MaxGroupsShownPerCategory,
         @($script:EmptyFolders).Count, $script:DotItems.Count, $script:Skipped.Count, @($script:AppUnits).Count, (@($script:Categories) -join '|')
     $store = $script:ResultsPartStore
-    if (-not $Fresh -and $store -and $store.Key -ceq $key -and [object]::ReferenceEquals($store.Groups, $groups) -and
+    # The line under a row and the space counted apart follow the sync roots, which are a new array each time they are read.
+    if (-not $Fresh -and $store -and $store.Key -ceq $key -and [object]::ReferenceEquals($store.Groups, $groups) -and [object]::ReferenceEquals($store.SyncRoots, $script:SyncRoots) -and
         [object]::ReferenceEquals($store.EmptyFolders, $script:EmptyFolders) -and [object]::ReferenceEquals($store.DotItems, $script:DotItems) -and
         [object]::ReferenceEquals($store.Skipped, $script:Skipped) -and [object]::ReferenceEquals($store.AppUnits, $script:AppUnits)) { return $store }
 
@@ -31,8 +32,8 @@ function Get-ResultsPart([switch]$Fresh) {
     $betweenIds = Get-BetweenUnitIds -Fresh:$Fresh
     # Extra copies and space to free per category, counted the same way as in the scan report.
     $dupByCategory = Get-DupTotalsByCategory $betweenIds $groups
-    [long]$wasted = 0
-    foreach ($entry in $dupByCategory.Values) { $wasted += [long]$entry.Bytes }
+    [long]$wasted = 0; [long]$syncedBytes = 0; $syncedRows = 0
+    foreach ($entry in $dupByCategory.Values) { $wasted += [long]$entry.Bytes; $syncedBytes += [long]$entry.SyncedBytes; $syncedRows += [int]$entry.SyncedRows }
     $shownPerCategory = @{}
     $dupTotals = @{}
     $topCount = 0
@@ -66,6 +67,8 @@ function Get-ResultsPart([switch]$Fresh) {
             Between = $betweenShown.Contains([string]$group.Id) -or ($group.ParentId -and $betweenShown.Contains([string]$group.ParentId))
             Pct = $group.Pct; PctB = $group.PctB; Full = $group.Full; Tie = [bool]$group.Tie; Note = $group.Note
             KeepReason = $group.KeepReason; Alias = $group.Alias; Badges = @($group.Badges); Freed = [long]$group.Freed; ParentId = [string]$group.ParentId; ChildCount = [int]$group.ChildCount
+            # Every copy in cloud sync roots: where to delete the extra ones (worked out here, so saved results get it too).
+            SyncNote = (Get-SyncedGroupNote $group)
             Differing = @($group.Differing); DifferingCount = $group.DifferingCount; DifferingBytes = $group.DifferingBytes
             OnlyInB = @($group.OnlyInB); OnlyInBCount = $group.OnlyInBCount; OnlyInBBytes = $group.OnlyInBBytes; CountA = $group.CountA; MatchedCountA = $group.MatchedCountA
             # A foreach over @(): the same copies as a pipeline passes (one $null when there are none), only faster.
@@ -86,7 +89,7 @@ function Get-ResultsPart([switch]$Fresh) {
     # The games and programs found (biggest first; the page shows at most 2,000).
     $fields.Units = @($script:AppUnits | Select-Object -First 2000)
     $fields.UnitCount = @($script:AppUnits).Count
-    $fields.DupSummary = [pscustomobject]@{ Groups = $topCount; WastedBytes = $wasted; Shown = $shownParents.Count; PerCategoryLimit = $Settings.MaxGroupsShownPerCategory; TotalsByCategory = [pscustomobject]$dupTotals; Between = $betweenCount }
+    $fields.DupSummary = [pscustomobject]@{ Groups = $topCount; WastedBytes = $wasted; Shown = $shownParents.Count; PerCategoryLimit = $Settings.MaxGroupsShownPerCategory; TotalsByCategory = [pscustomobject]$dupTotals; Between = $betweenCount; SyncedRows = $syncedRows; SyncedBytes = $syncedBytes }
     $fields.Skipped = @($script:Skipped.ToArray())
     # Names starting with a dot: folders first; the page shows at most 2,000, the scan report lists more.
     $dotFolders = 0
@@ -97,7 +100,7 @@ function Get-ResultsPart([switch]$Fresh) {
     foreach ($item in $script:DotItems) { if (-not $item.IsFolder -and $dotShown.Count -lt 2000) { [void]$dotShown.Add($item) } }
     $fields.DotItems = @($dotShown.ToArray())
     $part = [pscustomobject]@{
-        Key = $key; Groups = $groups; EmptyFolders = $script:EmptyFolders; DotItems = $script:DotItems; Skipped = $script:Skipped; AppUnits = $script:AppUnits
+        Key = $key; Groups = $groups; SyncRoots = $script:SyncRoots; EmptyFolders = $script:EmptyFolders; DotItems = $script:DotItems; Skipped = $script:Skipped; AppUnits = $script:AppUnits
         DupTotals = $dupByCategory; Fields = $fields; Json = $null
     }
     if (-not $Fresh) { $script:ResultsPartStore = $part }
@@ -234,6 +237,8 @@ function Start-ApplyJob {
     if (-not $script:ReviewedSignature -or $script:ReviewedSignature -ne (Get-PlanSignature $entries)) {
         throw 'The plan changed since you reviewed it. Review it again before confirming.'
     }
+    # The sync roots are read again; when they cannot be, nothing is moved.
+    Update-SyncRoots $true
     $script:ProtectedRoots = Get-ProtectedRoots
     $script:OpLog = New-Object 'System.Collections.Generic.List[string]'
     $csv = New-Object 'System.Collections.Generic.List[object]'
@@ -288,6 +293,9 @@ function Invoke-ApplyStep([Diagnostics.Stopwatch]$Watch = $null, [int]$Milliseco
         if (-not (Test-Path -LiteralPath $top.Path)) { throw 'no longer exists' }
         $reason = Get-ProtectionReason $top.Path $top.IsDirectory $job.Roots
         if ($reason) { throw $reason }
+        # The item itself, read now: one that became a link after the scan (or a reparse point whose tag cannot be
+        # read) is never followed, copied through or moved.
+        if ((Get-PathKind $top.Path) -eq 'link') { throw (Get-KindStop 'link' $top.Path) }
         $destination = Resolve-SafeDestination $entry.Destination $script:ProtectedRoots
         if ($top.IsDirectory -and (Test-Under $destination (Normalize-Path $top.Path))) { throw 'destination is inside this folder' }
         if (-not $top.IsDirectory -and (Test-FileInUse $top.Path)) { throw 'file is in use' }
@@ -521,6 +529,11 @@ function Write-CopyChunk([IO.Stream]$Stream, [byte[]]$Buffer, [int]$Count) { $St
 function New-CopyListing([string]$Source, [bool]$IsDirectory) {
     # A second guard behind the check before each move: nothing on a boot or recovery partition is copied away.
     if (Get-BootPartitionOf (Normalize-Path $Source)) { throw $script:BootPartitionReason }
+    # Nor what a cloud provider keeps in sync, or what is online-only (read on the disk now, with every folder above it).
+    $synced = Get-SyncReason $Source $IsDirectory $true
+    if ($synced) { throw ($synced.Substring(0, 1).ToUpperInvariant() + $synced.Substring(1)) }
+    # Nor an item that became a link after the scan: it is never followed, as the links in it are not (Step-CopyListing).
+    if ((Get-PathKind $Source) -eq 'link') { throw (Get-KindStop 'link' $Source) }
     $listing = @{ Pending = (New-Object 'System.Collections.Generic.Stack[object]'); Dirs = (New-Object 'System.Collections.Generic.List[object]'); Files = (New-Object 'System.Collections.Generic.List[object]'); Bytes = [long]0 }
     if ($IsDirectory) {
         $listing.Pending.Push(@{ Rel = ''; Install = (Get-InstallRootOf $Source); Raw = $false })
@@ -548,8 +561,10 @@ function Step-CopyListing($Listing, [string]$Source, [Diagnostics.Stopwatch]$Wat
             if ($isInstallRoot) { $installRoot = $folder }
             if ($installRoot) { $context = New-SkipContext $folder $isInstallRoot $installRoot }
         }
+        # A link, a synced item or an online-only one stops the move: it would be followed, synced or downloaded.
+        $kinds = Get-ListingKinds $folder $children
         foreach ($child in $children) {
-            if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Contains a link or junction: $($child.FullName)" }
+            if ($kinds.Count -and $kinds.ContainsKey($child.Name)) { throw (Get-KindStop $kinds[$child.Name] $child.FullName) }
             $rel = if ($frame.Rel) { $frame.Rel + '\' + $child.Name } else { $child.Name }
             if ($child -is [IO.DirectoryInfo]) {
                 $raw = $frame.Raw
@@ -693,6 +708,9 @@ function Step-CopyFiles($Copy, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds
             if (-not $info.Exists -or $info.Length -ne $file.Size -or $info.LastWriteTimeUtc.Ticks -ne $file.Written) { throw "changed since it was listed: $from" }
             $part = @{ Phase = 'write'; Pos = [long]0; Size = [long]$file.Size; In = $null; Out = $null; Sha = $null }
             $c.Part = $part
+            # Made online-only since it was listed: not opened, since that would download it.
+            $attributes = Get-PathAttributes $from
+            if ($null -ne $attributes -and ($attributes -band $script:OnlineBits)) { throw "online-only now (not stored on this PC), so it is not downloaded to be copied: $from" }
             $part.In = New-Object IO.FileStream($from, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read, 65536)
             # Unbuffered, and written through to the disk piece by piece: a full drive fails the write itself, with nothing
             # left in a buffer, and the flush at the end of a big file does not hold up the page for seconds.
