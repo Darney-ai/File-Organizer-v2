@@ -23,7 +23,7 @@ For the test, a scan is enough. You don't need to move or remove anything.
 ## 1. What it promises
 
 - **A scan only reads.** Scanning never changes, moves or removes anything. It also opens zip files to see what is inside, and for a zip that holds just one book or document, it reads that file to compare it with your other copies. Nothing is unpacked or changed.
-- **A scan downloads nothing.** A file kept only online, for example in OneDrive, is never opened, so it is not downloaded.
+- **Files kept only online.** A file that OneDrive (or a similar service) keeps only online is skipped, so it is not downloaded. A drive that streams files from the internet, such as Google Drive for desktop, may download files as they are read: leave such a drive out of the test.
 - **Nothing changes until you confirm.** The page says **DRY RUN · nothing changed yet** until then. Before anything is moved or removed, you see a list of every item and press a confirm button. **Back** or **Cancel** leaves everything as it is.
 - **Removed items go to the Recycle Bin,** so you can get them back. If the Recycle Bin can't take an item (for example, it is too big), the item goes into a folder named `_to_delete` on the same drive. If that isn't possible either, the item stays where it is.
 - **One copy of every duplicate always stays.**

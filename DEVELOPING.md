@@ -59,7 +59,7 @@ Testers send a zip made with **🧪 Collect testing data**. Their folder and fil
 - Put zips you receive into the folder `Tester zips`, which git ignores.
 - Never commit a tester's zip, and never ask for the key.
 
-What the zip holds: the logs of the newest ten sessions plus the current one; the scan report and the CSV list of duplicates, if a scan finished; the lists of what was removed, moved or exported recently; the settings file; the saved results of the last scan; the state of a scan that did not finish; the list of "Folders not to move"; a note of a move to another drive that was cut off, if there was one; and facts about the computer (Windows, PowerShell and .NET versions, language and time zone, processors and memory, whether the organizer ran as administrator, the drives involved, and the browser and window size).
+What the zip holds: the logs of the ten newest sessions, the current one among them, plus the log of the session that ran the loaded scan if that one is older; the scan report and the CSV list of duplicates, if a scan finished; the lists of what was removed, moved or exported recently; the settings file; the saved results of the last scan; the state of a scan that did not finish; the list of "Folders not to move"; a note of a move to another drive that was cut off, if there was one; and facts about the computer (Windows, PowerShell and .NET versions, language and time zone, processors and memory, whether the organizer ran as administrator, the drives involved, and the browser and window size).
 
 How names are coded (`src\TesterZip.ps1`, `csharp\OrganizerNameCoder.cs`):
 
