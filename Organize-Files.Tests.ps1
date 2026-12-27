@@ -448,8 +448,8 @@ try {
                 $with = Invoke-SettingsCase $null $null { param($root) [IO.File]::WriteAllText((Join-Path $root 'Organize-Files.settings.json'), '{}', (New-Object System.Text.UTF8Encoding($false))); & $close $root }
                 foreach ($case in $without, $with) {
                     $case.ExitCode | Should Be 1
-                    $case.Output | Should Match "Organize-Files did not start: the organizer's own folder '.*' cannot be written to \(Windows denies your account access to it\)"
-                    $case.Output | Should Match 'Extract the ZIP archive to a folder you can write to, such as Downloads or Documents'
+                    $case.Output | Should Match "Organize-Files did not start: the organizer's own folder '.*' cannot be written to \(Windows denies access to it\)"
+                    $case.Output | Should Match 'Extract the ZIP archive to a folder you can write to, such as Downloads, and start it from there'
                     $case.Output | Should Not Match 'must be fixed first'
                     $case.Output | Should Not Match 'settings\.json'
                     @(Get-ChildItem -LiteralPath $case.Folder -Filter 'Organize-Files.write-test*' -Force).Count | Should Be 0

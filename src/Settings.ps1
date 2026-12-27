@@ -327,7 +327,7 @@ function Test-AppFolderWritable([string]$Folder) {
     } catch {
         $problem = $_.Exception.GetBaseException()
         # The message of an access denied names the probe file, which says nothing to a friend.
-        if ($problem -is [UnauthorizedAccessException] -or $problem -is [Security.SecurityException]) { return 'Windows denies your account access to it' }
+        if ($problem -is [UnauthorizedAccessException] -or $problem -is [Security.SecurityException]) { return 'Windows denies access to it' }
         return $problem.Message
     }
 }
@@ -335,7 +335,7 @@ function Test-AppFolderWritable([string]$Folder) {
 function Get-AppFolderErrorText([string]$Folder, [string]$Reason) {
     return "Organize-Files did not start: the organizer's own folder '$Folder' cannot be written to ($Reason)`n" +
         "The organizer keeps its settings, logs and results in its own folder, so it cannot run from a folder that your account cannot write to, such as Program Files.`n" +
-        'Extract the ZIP archive to a folder you can write to, such as Downloads or Documents, and start it from there.'
+        'Extract the ZIP archive to a folder you can write to, such as Downloads, and start it from there.'
 }
 
 function Get-SettingsErrorText($Errors, [string]$Lead) {
