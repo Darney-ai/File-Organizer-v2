@@ -137,7 +137,6 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false, [bool]$Duplicat
         Remove-ScanState
     }
     Save-LastScan $false
-    Set-KeepAwake $true
     Write-Log "Scan started: $($finalRoots -join '; ') (FolderNameMode=$($Settings.FolderNameMode), MatchRenamedContent=$($Settings.MatchRenamedContent), MostlyDuplicatePercent=$($Settings.MostlyDuplicatePercent), $($script:HashCache.Count) hashes in the cache)"
     Write-Log "Folders not to move for this scan's keeper choice: $(Format-KeepList $script:ScanKeepFolders)$(if ($script:ScanDuplicatesOnly) { '. This scan is for duplicates only: nothing from it is moved.' })"
 }
@@ -152,7 +151,6 @@ function Stop-ScanJob {
         $times = try { Format-StepTimes (Get-StepSeconds) (Get-ScanElapsed) } catch { 'not known' }
         Write-Log "Scan stopped by the user; checked files are saved for next time. Time per step so far (pauses not counted): $times. Folders chosen: $(@($script:Job.Roots) -join '; ')"
     }
-    Set-KeepAwake $false
     $script:Job = $null
     $script:Scanned = $false
 }
@@ -173,12 +171,10 @@ function Set-ScanPaused([bool]$Paused) {
         $job.Watch.Stop()
         if ($job.Phase -eq 'enumerate') { Save-ScanState $false }
         Save-HashCache
-        Set-KeepAwake $false
         Write-Log "Scan paused at $($job.CurrentPath); progress saved."
     } else {
         $job.Paused = $false
         $job.Watch.Start()
-        Set-KeepAwake $true
         Write-Log 'Scan resumed.'
     }
 }

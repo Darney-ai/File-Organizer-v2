@@ -321,7 +321,7 @@ function Get-SettingsErrorText($Errors, [string]$Lead) {
 # At start Write-Log does not exist yet: the problem goes to a log file of its own in the same folder.
 function Write-SettingsErrorLog([string]$Text) {
     try {
-        $folder = if ($script:AppRoot) { Join-Path $script:AppRoot 'Reports' } else { Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'FileOrganizer Reports' }
+        $folder = Join-Path $script:AppRoot 'Reports'
         if (-not (Test-Path -LiteralPath $folder)) { [void](New-Item -ItemType Directory -Path $folder) }
         $path = Join-Path $folder ('FileOrganizer-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date))
         $lines = foreach ($line in ($Text -split "`n")) { '{0:yyyy-MM-dd HH:mm:ss}  {1}' -f (Get-Date), $line }

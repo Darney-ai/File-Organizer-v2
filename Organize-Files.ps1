@@ -57,7 +57,8 @@ $Settings = @{
     # During a scan, checked files are saved this often, so a crash, restart or power cut loses
     # at most this much work. "Continue unfinished scan" then reuses everything already checked.
     CheckpointMinutes      = 2
-    # Keep Windows from going to sleep while a scan is running (not while it is paused).
+    # Where the switch "Prevent sleep" starts for each scan, move or removal: true keeps Windows from going to sleep by
+    # itself while one runs (not while it is paused), until the user turns the switch off; false starts it off.
     KeepAwakeWhileScanning = $true
     # How many differing files to list under a folder match (files only in this folder).
     MaxDifferingFilesShown = 300
@@ -171,6 +172,9 @@ $ErrorActionPreference = 'Stop'
 # are in csharp\*.cs (each is loaded by the part that uses it) and the page is web\index.html (read by src\Server.ps1).
 $script:AppScript = $PSCommandPath
 $script:AppRoot = $PSScriptRoot
+# Everything the organizer makes goes into its own folder. Run as text (pasted, or a selection run in an editor), it
+# has no file and so no folder: it stops here, before anything is read or made.
+if ([string]::IsNullOrWhiteSpace($script:AppRoot)) { throw 'The organizer must be started from its folder: double-click "Start File Organizer.bat" there. It does not run as pasted or selected text, because it keeps everything it makes in its own folder.' }
 $script:SourceParts = @('Settings', 'Protection', 'Storage', 'Scan', 'Duplicates', 'Organize', 'TesterZip', 'Moving', 'Duplicates-Removal', 'Server') | ForEach-Object { Join-Path $script:AppRoot "src\$_.ps1" }
 $script:PartFiles = @($script:SourceParts) + @('OrganizerJson', 'OrganizerPhysical', 'OrganizerNameCoder' | ForEach-Object { Join-Path $script:AppRoot "csharp\$_.cs" }) + @(Join-Path $script:AppRoot 'web\index.html')
 # `exit` inside a part ends only that part, so a part that must stop the organizer sets ExitNow (a settings file that is broken).
@@ -218,6 +222,8 @@ try {
     if (-not $NoBrowser) { Start-Process $url }
 
     while (-not $script:StopServer) {
+        # After every request and every slice of work: Prevent sleep follows the run that is going on (or none).
+        Sync-PreventSleep
         if ($null -ne $script:ClosingAt -and ((Get-Date) - $script:ClosingAt).TotalSeconds -gt 15 -and -not (Test-ApplyRunning)) {
             Write-Host 'No browser request followed page close; stopping the local server.'
             break
@@ -271,15 +277,8 @@ try {
 } finally {
     if ($client) { $client.Close() }
     if ($script:Listener) { $script:Listener.Stop(); $script:Listener = $null }
-    if ($script:Job -and $script:Job.Current) { Close-HashStream }
-    # A move to another drive under way: its files are closed; Data\moving.json tells the next start what is where.
-    if ($script:ApplyJob -and $script:ApplyJob.Copy) { Close-CopyPart $script:ApplyJob.Copy $false; Write-Log "Server stopped during a move to another drive; the original is where it was: $($script:ApplyJob.Copy.Source)" }
-    if ($script:Job -and $script:Job.Phase -eq 'enumerate') { Save-ScanState $false }
-    if ($script:Job -and $script:Job.Reader) { $script:Job.Reader.Dispose() }
-    if (Test-ScanRunning) { Save-HashCache; Write-Log 'Server stopped during a scan; progress is saved, use "Continue unfinished scan" next time.' }
-    Set-KeepAwake $false
-    Write-Log 'Server stopped.'
+    Stop-OrganizerWork
     Write-Host 'Local File Organizer server stopped.'
 }
-# A settings file that broke while the server ran: exit code 1 keeps Run-File-Organizer.bat's window open.
+# A settings file that broke while the server ran: exit code 1 keeps the window of "Start File Organizer.bat" open.
 if ($script:SettingsFatal) { exit 1 }

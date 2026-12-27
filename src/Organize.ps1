@@ -574,7 +574,6 @@ function Complete-Scan {
     $script:ScanFinished = Get-Date -Format 'yyyy-MM-dd HH:mm'
     Save-LastScan $true
     Remove-ScanState
-    Set-KeepAwake $false
     $kindCounts = @{}
     foreach ($group in $script:DupGroups) { $label = "$($group.Kind) $($group.Relation)".ToLowerInvariant(); $kindCounts[$label] = [int]$kindCounts[$label] + 1 }
     $byKind = $kindCounts.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Value) $($_.Key)" }
@@ -912,7 +911,6 @@ function Invoke-ScanSlice([int]$Milliseconds) {
         $job.Phase = 'failed'
         Close-HashStream
         Save-HashCache
-        Set-KeepAwake $false
         Write-Log "Scan failed: $($job.Error)"
     }
     return $true

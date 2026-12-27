@@ -421,19 +421,15 @@ function Measure-SkippedFolder([string]$Path) {
     return [pscustomobject]@{ Bytes = $total; Problem = $null }
 }
 
-$script:OrganizerFolder = $null
+$script:OrganizerFolder = Normalize-Path $script:AppRoot
 $script:OrganizerFiles = New-Object 'System.Collections.Generic.List[string]'
-if (-not [string]::IsNullOrWhiteSpace($script:AppRoot)) {
-    $script:OrganizerFolder = Normalize-Path $script:AppRoot
-    foreach ($organizerFile in @($script:AppScript, (Join-Path $script:AppRoot 'Run-File-Organizer.bat')) + @($script:PartFiles)) {
-        if (-not [string]::IsNullOrWhiteSpace($organizerFile)) { [void]$script:OrganizerFiles.Add((Normalize-Path $organizerFile)) }
-    }
-    $script:ReportFolder = Join-Path $script:AppRoot 'Reports'
-    $script:HashCachePath = Join-Path $script:AppRoot 'Data\hash-cache.tsv'
-} else {
-    $script:ReportFolder = Join-Path $script:Desktop 'FileOrganizer Reports'
-    $script:HashCachePath = Join-Path $env:LOCALAPPDATA 'FileOrganizer\hash-cache.tsv'
+foreach ($organizerFile in @($script:AppScript, (Join-Path $script:AppRoot 'Start File Organizer.bat')) + @($script:PartFiles)) {
+    if (-not [string]::IsNullOrWhiteSpace($organizerFile)) { [void]$script:OrganizerFiles.Add((Normalize-Path $organizerFile)) }
 }
+# Everything the organizer makes stays in its own folder: deleting the folder removes it all. (Organize-Files.ps1
+# stops when it is not run from its file, so its folder is always known here.)
+$script:ReportFolder = Join-Path $script:AppRoot 'Reports'
+$script:HashCachePath = Join-Path $script:AppRoot 'Data\hash-cache.tsv'
 foreach ($folder in @($script:ReportFolder, (Split-Path $script:HashCachePath))) {
     if (-not (Test-Path -LiteralPath $folder)) { [void](New-Item -ItemType Directory -Path $folder) }
 }

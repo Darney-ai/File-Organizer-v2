@@ -185,7 +185,7 @@ function New-NameCoder {
             'Program Files', 'Program Files (x86)', 'Windows', 'System32', 'SysWOW64', 'Microsoft', 'Start Menu', 'Startup', 'Recent', 'Local Disk',
             'New Volume', 'System Reserved', 'Recovery',
             'Reports', 'Data', 'results', 'scan-state', 'scan-state.tmp', 'Baselines', 'Testing data', 'FileOrganizer', 'FileOrganizer Reports', 'Organizer',
-            'Organize-Files.ps1', 'Organize-Files.settings.json', 'Organize-Files.Tests.ps1', 'Run-File-Organizer.bat', 'hash-cache.tsv', 'last-scan.json',
+            'Organize-Files.ps1', 'Organize-Files.settings.json', 'Organize-Files.Tests.ps1', 'Start File Organizer.bat', 'Run-File-Organizer.bat', 'hash-cache.tsv', 'last-scan.json',
             'README.txt', 'run-info.json',
             'All', 'App', 'Game', 'ask', 'blocked', 'contained', 'container', 'copy', 'done', 'enumerate', 'failed', 'files', 'folders', 'hash',
             'identical', 'inside', 'keep', 'move', 'moving', 'nodest', 'overlap', 'pair', 'pairA', 'pairB', 'partial', 'paused', 'restore', 'review',
@@ -630,11 +630,11 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
         Settings = [ordered]@{ Origin = $script:SettingsOrigin; Note = $script:SettingsNote; UnknownNames = @($script:UnknownSettings | ForEach-Object { $_.Name }); Acknowledged = [bool]$script:SettingsAcknowledged }
         # What the page shows besides the results: why saved results were not loaded, a move to another drive that was
         # cut off, the folders not to move (or why their file could not be read), a scan for duplicates only, and moving
-        # or removing under way or done.
+        # or removing under way or done, and the Prevent sleep switch.
         State = [ordered]@{
             ResultsNote = $script:ResultsNote; MoveNote = $script:MoveNote
             KeepInPlace = @($script:KeepInPlace); KeepInPlaceError = $script:KeepInPlaceError; DuplicatesOnly = [bool]$script:ScanDuplicatesOnly
-            Moving = Get-ApplyStatus; Removing = Get-DedupeStatus; PhysicalLookupError = $script:PhysicalLookupError
+            Moving = Get-ApplyStatus; Removing = Get-DedupeStatus; PreventSleep = Get-PreventSleepState; PhysicalLookupError = $script:PhysicalLookupError
         }
         System = Get-TestingEnvironment
         Drives = Get-TestingDrives $roots
@@ -778,7 +778,7 @@ function Get-OrganizerState($ResultsPart = $null) {
     $result = [ordered]@{
         ScanId = $script:ScanId; Scanned = [bool]$script:Scanned; Finished = [bool]$script:Finished; ScanFinished = $script:ScanFinished
         ScanRoots = @($script:ScanRoots); Desktop = $script:Desktop; ResultsNote = $script:ResultsNote; MoveNote = $script:MoveNote
-        Progress = Get-ScanProgress; Apply = Get-ApplyStatus
+        Progress = Get-ScanProgress; Apply = Get-ApplyStatus; PreventSleep = Get-PreventSleepState
         Report = @($script:OpLog.ToArray()); ReportPath = $script:LastReportPath; CsvPath = $script:LastCsvPath; LogPath = $script:LogPath; ScanReportPath = $script:ScanReportPath
         SavedScanPath = $script:SavedScanPath; ReportFolder = $script:ReportFolder
         Unfinished = Get-UnfinishedScan

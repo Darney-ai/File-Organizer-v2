@@ -27,11 +27,11 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
     if ($Route -eq '/' -and $Method -eq 'GET') { return [pscustomobject]@{ Status = 200; Type = 'text/html; charset=utf-8'; Body = $script:Html } }
     if ($Method -eq 'GET') {
         switch ($Route) {
-            '/api/ping' { return New-JsonResponse ([pscustomobject]@{ ok = $true }) }
+            '/api/ping' { return New-JsonResponse ([pscustomobject]@{ ok = $true; PreventSleep = Get-PreventSleepState }) }
             '/api/state' { return New-StateResponse }
-            '/api/progress' { return New-JsonResponse (Get-ScanProgress) }
-            '/api/apply-status' { return New-JsonResponse (Get-ApplyStatus) }
-            '/api/dedupe-status' { return New-JsonResponse (Get-DedupeStatus) }
+            '/api/progress' { return New-JsonResponse (Add-PreventSleepState (Get-ScanProgress)) }
+            '/api/apply-status' { return New-JsonResponse (Add-PreventSleepState (Get-ApplyStatus)) }
+            '/api/dedupe-status' { return New-JsonResponse (Add-PreventSleepState (Get-DedupeStatus)) }
             '/api/keep-in-place' { Sync-KeepInPlace; return New-JsonResponse ([pscustomobject]@{ Folders = @($script:KeepInPlace); Error = $script:KeepInPlaceError; Path = $script:KeepInPlacePath }) }
             '/report' {
                 if (-not $script:ScanReportPath -or -not (Test-Path -LiteralPath $script:ScanReportPath)) { return New-JsonResponse ([pscustomobject]@{ Error = 'No scan report yet. It is created when a scan finishes.' }) 404 }
@@ -45,7 +45,8 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
     if ($script:ReadOnlyRoutes -notcontains $Route) { Update-ResultsVersion }
     $payload = Read-JsonBody $Body
     switch ($Route) {
-        '/api/quit' { $script:StopServer = $true; Write-Log 'Organizer closed.'; return New-JsonResponse ([pscustomobject]@{ ok = $true }) }
+        '/api/quit' { $script:StopServer = $true; $script:QuitPressed = $true; Write-Log 'Organizer closed.'; return New-JsonResponse ([pscustomobject]@{ ok = $true }) }
+        '/api/prevent-sleep' { return New-JsonResponse (Set-PreventSleep ([bool]$payload.on)) }
         '/api/browse' { return New-JsonResponse (Get-BrowseState ([string]$payload.path)) }
         '/api/list' { return New-JsonResponse (Get-FolderListing ([string]$payload.path)) }
         '/api/validate' {
@@ -85,7 +86,7 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
         '/api/remove-empty' { return New-JsonResponse (Remove-EmptyFolders $payload) }
         '/api/live-dups' { return New-JsonResponse (Get-LiveDuplicates $payload) }
         '/api/export-selection' { return New-JsonResponse (Export-Selection $payload) }
-        '/api/live-remove' { return New-JsonResponse (Remove-LiveDuplicates $payload) }
+        '/api/live-remove' { return New-JsonResponse (Invoke-KeepingAwake { Remove-LiveDuplicates $payload }) }
         '/api/review' { return New-JsonResponse (Get-ReviewSummary) }
         '/api/save-scan' { return New-JsonResponse (Save-ScanCopy) }
         '/api/open-folder' { return New-JsonResponse (Open-ReportFolder ([string]$payload.path)) }
@@ -96,6 +97,38 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
         '/api/apply-stop' { Stop-ApplyJob; return New-JsonResponse (Get-ApplyStatus) }
     }
     return New-JsonResponse ([pscustomobject]@{ Error = 'Not found' }) 404
+}
+
+# The status the page polls while a scan, a move or a removal runs also carries the Prevent sleep switch, so the switch
+# follows the run. With no status yet ($null), the answer holds the switch alone, which the page reads as no status.
+function Add-PreventSleepState($Status) {
+    $answer = if ($null -eq $Status) { [pscustomobject]@{} } else { $Status }
+    $answer | Add-Member -NotePropertyName PreventSleep -NotePropertyValue (Get-PreventSleepState) -Force
+    return $answer
+}
+
+# When the server stops (Quit, the page closed, no sign of the page for five minutes): the work under way is closed so
+# that the next start can go on from it, and the PC may sleep again. Closing the console window ends the process within
+# seconds instead, so this may not run: Windows lets the PC sleep again anyway, and the next start finds the scan's last
+# checkpoint and the record of a move cut off, as before. Each part has its own try, so one that fails is logged and the
+# rest still runs, in this order: the scan's and the move's files, the removal, the keep-awake, then "Server stopped.".
+$script:QuitPressed = $false
+function Invoke-StopPart([string]$What, [scriptblock]$Part) {
+    try { & $Part } catch { Write-Log "While the server stopped, $What failed: $($_.Exception.Message)" }
+}
+function Stop-OrganizerWork {
+    Invoke-StopPart 'closing the file being checked' { if ($script:Job -and $script:Job.Current) { Close-HashStream } }
+    # A move to another drive under way: its files are closed; Data\moving.json tells the next start what is where.
+    Invoke-StopPart 'closing the move to another drive' { if ($script:ApplyJob -and $script:ApplyJob.Copy) { Close-CopyPart $script:ApplyJob.Copy $false; Write-Log "Server stopped during a move to another drive; the original is where it was: $($script:ApplyJob.Copy.Source)" } }
+    Invoke-StopPart 'saving the unfinished scan' { if ($script:Job -and $script:Job.Phase -eq 'enumerate') { Save-ScanState $false } }
+    Invoke-StopPart "closing the scan's folder reader" { if ($script:Job -and $script:Job.Reader) { $script:Job.Reader.Dispose() } }
+    Invoke-StopPart 'saving the files the scan has checked' { if (Test-ScanRunning) { Save-HashCache; Write-Log 'Server stopped during a scan; progress is saved, use "Continue unfinished scan" next time.' } }
+    if (Test-DedupeRunning) {
+        try { Stop-DedupeJob $(if ($script:QuitPressed) { 'Quit' } else { 'the organizer stopping' }) }
+        catch { Write-Log "Removing duplicates stopped; its report could not be written: $($_.Exception.Message)" }
+    }
+    Invoke-StopPart 'letting the PC sleep again' { Stop-PreventSleep }
+    Write-Log 'Server stopped.'
 }
 
 function Read-HttpRequest($Client) {
