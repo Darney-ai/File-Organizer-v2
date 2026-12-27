@@ -437,6 +437,31 @@ try {
             $result.Log | Should Match "did not start.*must be fixed first"
             $result.Log | Should Match "invalid setting 'CheckpointMinutes'"
         }
+        It 'names the folder, not the settings file, when the organizer''s own folder cannot be written to (Program Files stands in for by a Deny rule), with and without a settings file' {
+            # A temp folder of this run, closed to the user running the tests for new files and folders. The rule comes off at the end.
+            $script:DeniedCases = New-Object 'System.Collections.Generic.List[string]'
+            $deny = New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.WindowsIdentity]::GetCurrent().User, ([Security.AccessControl.FileSystemRights]'CreateFiles,CreateDirectories'), [Security.AccessControl.AccessControlType]::Deny)
+            # The two files the child's output goes to exist before the folder is closed: Start-Process does not make them in a closed folder.
+            $close = { param($root) $script:DeniedCases.Add($root); foreach ($leaf in 'stdout.txt', 'stderr.txt') { [IO.File]::WriteAllText((Join-Path $root $leaf), '') }; $acl = [IO.Directory]::GetAccessControl($root); $acl.AddAccessRule($deny); [IO.Directory]::SetAccessControl($root, $acl) }
+            try {
+                $without = Invoke-SettingsCase $null $null $close
+                $with = Invoke-SettingsCase $null $null { param($root) [IO.File]::WriteAllText((Join-Path $root 'Organize-Files.settings.json'), '{}', (New-Object System.Text.UTF8Encoding($false))); & $close $root }
+                foreach ($case in $without, $with) {
+                    $case.ExitCode | Should Be 1
+                    $case.Output | Should Match "Organize-Files did not start: the organizer's own folder '.*' cannot be written to \(Windows denies access to it\)"
+                    $case.Output | Should Match 'Extract the ZIP archive to a folder you can write to, such as Downloads, and start it from there'
+                    $case.Output | Should Not Match 'must be fixed first'
+                    $case.Output | Should Not Match 'settings\.json'
+                    @(Get-ChildItem -LiteralPath $case.Folder -Filter 'Organize-Files.write-test*' -Force).Count | Should Be 0
+                }
+            } finally {
+                foreach ($root in $script:DeniedCases) { $acl = [IO.Directory]::GetAccessControl($root); [void]$acl.RemoveAccessRule($deny); [IO.Directory]::SetAccessControl($root, $acl) }
+            }
+            # A folder that can be written to starts as usual and leaves no probe file.
+            $open = Invoke-SettingsCase $null
+            $open.ExitCode | Should Be 0
+            @(Get-ChildItem -LiteralPath $open.Folder -Filter 'Organize-Files.write-test*' -Force).Count | Should Be 0
+        }
         It 'accepts margin 0, a drive written as F:\ and repeated _ notes' {
             $result = Invoke-SettingsCase '{"_note": "a", "_note": "b", "ClassifySureMargin": 0, "KeepDrivePreference": ["F:\\", "G:"]}'
             $result.ExitCode | Should Be 0
@@ -474,7 +499,10 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             $result.Output | Should Match 'SCAN_ALLOWED_AFTER_ACK'
         }
         It "accepts the project's own settings file" {
-            $result = Invoke-SettingsCase ([IO.File]::ReadAllText((Join-Path $projectRoot 'Organize-Files.settings.json')))
+            # The file is made by the organizer when it is missing (it is not part of the download), so a fresh checkout has none: the one a start writes stands in.
+            $ownSettings = Join-Path $projectRoot 'Organize-Files.settings.json'
+            if (-not [IO.File]::Exists($ownSettings)) { $ownSettings = Join-Path (Invoke-SettingsCase $null).Folder 'Organize-Files.settings.json' }
+            $result = Invoke-SettingsCase ([IO.File]::ReadAllText($ownSettings))
             $result.ExitCode | Should Be 0
             $result.Output | Should Not Match 'must be fixed first'
         }
