@@ -13,10 +13,10 @@ You got this link from a friend who is building it. Thank you for testing it. Yo
 1. Download it: **Code** → **Download ZIP** on this page (not GitHub Desktop, not git).
 2. Unpack it: right-click the zip → **Extract All…** → **Extract**.
 3. Start it: double-click **Start File Organizer** in the unpacked folder.
-4. Scan one small folder: **📁 Choose folders or drives…** → **Start scan**.
+4. Choose the drives or folders you'd like to scan (**📁 Choose folders or drives…**), then press **Start scan**. Pick places where copies pile up, such as Downloads: a small folder may find no duplicates. [Section 4](#4-test-it) suggests a few.
 5. Press **🧪 Collect testing data** (it appears once there is something to send, such as that scan), then send the zip it makes to the friend who sent you this link, privately (in a message or an email). Keep the key file; never send it.
 
-For the test, a scan is enough. You don't need to move or remove anything.
+For the test, scanning is enough. You don't need to move or remove anything.
 
 ---
 
@@ -24,6 +24,7 @@ For the test, a scan is enough. You don't need to move or remove anything.
 
 - **A scan only reads.** Scanning never changes, moves or removes anything. It also opens zip files to see what is inside, and for a zip that holds just one book or document, it reads that file to compare it with your other copies. Nothing is unpacked or changed.
 - **Files kept only online.** A file that OneDrive (or a similar service) keeps only online is skipped, so it is not downloaded. A drive that streams files from the internet, such as Google Drive for desktop, may download files as they are read: leave such a drive out of the test.
+- **Folders in OneDrive are not scanned yet.** This version skips every file in OneDrive, also the ones kept on your PC. If OneDrive backs up your Desktop, Documents or Pictures, those folders are in OneDrive too (their path has "OneDrive" in it): choose other folders for now.
 - **Nothing changes until you confirm.** The page says **DRY RUN · nothing changed yet** until then. Before anything is moved or removed, you see a list of every item and press a confirm button. **Back** or **Cancel** leaves everything as it is.
 - **Removed items go to the Recycle Bin,** so you can get them back. If the Recycle Bin can't take an item (for example, it is too big), the item goes into a folder named `_to_delete` on the same drive. If that isn't possible either, the item stays where it is.
 - **One copy of every duplicate always stays.**
@@ -47,8 +48,8 @@ For the test, a scan is enough. You don't need to move or remove anything.
    - **Don't start it from inside the zip.** Windows would take out only one file, and the organizer needs all of them.
 3. Open the new folder `File-Organizer-v2-main`. Inside it there is usually another folder with the same name; open that one too. Keep going until you see **Start File Organizer** (its type is "Windows Batch File").
 4. Double-click **Start File Organizer**. (Not `Organize-Files.ps1`: that one opens as text instead of starting.)
-5. A black window opens with a lot of text. You don't need to read it. **Keep this window open while you test.**
-6. Your browser opens the organizer's page. If it doesn't, find the line that starts with `Organizer page:` in the black window, and copy the address on that line into your browser.
+5. A terminal window opens: a plain window with lines of text. You don't need to read it. **Keep this window open while you test.**
+6. Your browser opens the organizer's page. If it doesn't, find the line that starts with `Organizer page:` in the terminal window, and copy the address on that line into your browser.
 
 **Keep everything in the unpacked folder together.** Don't move single files out of it. The other files you see there are for developers; leave them where they are.
 
@@ -65,10 +66,16 @@ The files come from the internet, so Windows may ask before it runs them. What y
 
 ## 4. Test it
 
-1. On the first screen, press **📁 Choose folders or drives…**. Click through the folders and tick the one you want to scan. Then press **OK**.
-   - **Start small:** one folder with a few hundred to a few thousand files, such as a folder of photos. A whole drive can take a long time.
-   - **If you have zipped books,** include a folder with some of them: a zip such as `Story.fb2.zip`, or a zip with only book files in it.
-   - If you choose a drive that holds Windows, a line under the list says what is left out of the scan. This is expected.
+1. On the first screen, press **📁 Choose folders or drives…**. Click through the folders and tick the drives or folders you'd like to scan. You can tick several: they are searched together and compared with each other. Then press **OK**.
+   - **Choose places where copies pile up.** Duplicates show up only where there are copies, so a small folder may find none. Folders in OneDrive are not scanned yet ([section 1](#1-what-it-promises)).
+   - **Each of these tests something different.** Try one or more, one scan at a time:
+     - your **Downloads** folder, or a folder of photos outside OneDrive;
+     - a whole **second drive or external drive** (not a drive that streams files from the internet, such as Google Drive);
+     - an **old backup together with the folder it came from** (tick both);
+     - a folder with **zipped books**, such as `Story.fb2.zip`, or a zip with only book files in it;
+     - the whole **Windows drive** (usually C:). Windows, Program Files, AppData and the other system folders are left out by themselves, and a line under the list says so.
+   - **A scan only reads,** so a bigger choice changes nothing on your disk; it only takes longer. A whole drive can take a long time: you can pause or stop it at any time (step 2).
+   - **Collect the testing data after each scan** (section 5): the zip holds the results of the last scan only.
 2. Press **Start scan**. The page shows four steps, with the time each one took. You can press **⏸ Pause** or **Stop scan** at any time. Stopping changes nothing on your disk. While the scan runs, **Prevent sleep** at the top right keeps your PC from going to sleep by itself. It turns off when the scan ends, and you can turn it off yourself.
 3. When the scan is finished, click around the results:
    - **Duplicates**: groups of identical files, with one copy suggested to keep. A zip that holds just one book you also have unzipped shows with that copy, marked **ZIPPED**. As with other duplicates, the copy in the better place is suggested to keep; when both are equally good, the zip is kept, because it takes less space.
@@ -89,7 +96,7 @@ You can do this at any time once there is something to send: during a scan, afte
 
 When you send the zip, a few words help:
 
-- what you scanned, for example "one folder of photos, about 3,000 files";
+- what you scanned, for example "Downloads and an external drive, about 40,000 files";
 - anything confusing: a button, a word or a screen you didn't understand;
 - anything that looks wrong: a wrong category, or a copy suggested for removal that you would keep;
 - how long it took, and anything that felt slow;
@@ -116,20 +123,20 @@ When you send the zip, a few words help:
 
 ## 6. Stop it
 
-- Press **Quit** at the top right of the page, and confirm. The page says "The organizer is closed. You can close this tab.", and the black window closes.
-- If you close the black window instead, the organizer stops at once. Within about 20 seconds the page says "The organizer is no longer running".
+- Press **Quit** at the top right of the page, and confirm. The page says "The organizer is closed. You can close this tab.", and the terminal window closes.
+- If you close the terminal window instead, the organizer stops at once. Within about 20 seconds the page says "The organizer is no longer running".
 - Closing the browser tab also works. The organizer stops by itself about 15 seconds later, or after 5 minutes if the browser closed without telling it.
 - While it is moving or removing files, it doesn't stop by itself. It waits until that is finished, or until you press **Quit**.
 - If you close it during a scan, the scan's progress is saved. Next time, press **▶ Continue unfinished scan**.
 
 ## 7. If something goes wrong
 
-- **The page doesn't open.** Copy the address after `Organizer page:` from the black window into your browser.
+- **The page doesn't open.** Copy the address after `Organizer page:` from the terminal window into your browser.
 - **The page says the organizer is closed or no longer running, or it stops answering.** The organizer has stopped. Start it again with **Start File Organizer**, and use the page it opens. Each start gets a new address, so an old tab doesn't work.
 - **Windows Defender or another antivirus blocks or removes Start File Organizer.** Don't turn the protection off. Tell the friend who sent you this link.
-- **The black window shows "Organizer file missing" in red.** Some files were not unpacked. Unpack the zip again with **Extract All…**, and start it from the unpacked folder.
+- **The terminal window shows "Organizer file missing" in red.** Some files were not unpacked. Unpack the zip again with **Extract All…**, and start it from the unpacked folder.
 - **A warning says "Real-path lookup is not available".** While this warning shows, the organizer moves and removes nothing. Scanning and collecting the testing data still work. Restart it once. If the warning stays, collect the testing data and send it to your friend.
-- **A red box about the settings, or a note that results were "saved by an older version".** Neither should happen in a new folder. For the settings: close the black window, delete the file `Organize-Files.settings.json` from the organizer's folder, and start the organizer again; it writes a fresh settings file. For older results: choose your folder and scan again.
+- **A red box about the settings, or a note that results were "saved by an older version".** Neither should happen in a new folder. For the settings: close the terminal window, delete the file `Organize-Files.settings.json` from the organizer's folder, and start the organizer again; it writes a fresh settings file. For older results: choose your folder and scan again.
 
 ## 8. A new test version, and removing it
 
