@@ -160,6 +160,7 @@ When you send the archive, a few words help:
 **2.0-beta.9:**
 
 - **🖼 Visual compare for photos.** With the Category filter on Pictures, the Duplicates page has a button that shows the identical photos as pictures in a new tab: which copy stays and which go. It only shows and opens; the removal is still confirmed on the Duplicates page ([section 3](#3-test-it)). A tick changed in one tab shows in the other.
+- **Photos that sit only in different photo sets are listed now.** Their rows are in **🔗 Matches between different games, programs, projects and photo sets**: view only, never ticked, and not counted as space to free, because a photo set is only removed whole. Visual compare shows them in a section of their own, **🔗 Copies in different photo sets**. Before, such photos were not listed at all.
 - **Safer removal to the Recycle Bin:**
   - A whole Windows user folder is never removed as a duplicate: your profile folder and its Desktop, Documents, Downloads, Music, Pictures and Videos, the same folders of the other accounts of this Windows (Public and Default too), and a folder that holds one. The files inside can still be removed as duplicates.
   - Right before an item goes, the organizer checks again that neither the item nor the copy that stays changed while they were hashed again, and that the item is still the one it checked, not another file, a link or a junction put in its place. If not, the item stays, and the list at the end says why.
