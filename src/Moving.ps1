@@ -601,7 +601,7 @@ function New-CopyMove([string]$Source, [bool]$IsDirectory, [string]$Target, [lon
         Started = (Get-Date -Format 's'); Stage = 'list'; List = (New-CopyListing $Source $IsDirectory); Root = $root; Again = $null; AgainIndex = 0
         Index = 0; Part = $null; Current = ''; CopiedBytes = [long]0; CheckedBytes = [long]0; Buffer = $null; Made = $false; DirsMade = $false; Placed = $false; AgainMap = $null
         Wait = $null; Outcome = $null; Reason = $null; Parked = $null; Undo = $null; Leftover = $null; LeftoverShort = $null
-        # What the original is on disk now, before anything is read from it: the item that goes to the Recycle Bin at the end must be this one.
+        # What the original is on disk when the move starts, before the copy reads any of it (the listing above reads only its first entry): the item that goes to the Recycle Bin at the end must be this one.
         SourceId = (Get-PhysicalId $Source)
     }
 }
