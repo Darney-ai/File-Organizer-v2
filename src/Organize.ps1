@@ -1259,6 +1259,7 @@ function Get-PlanSignature($Entries) {
 # whatever this PC's calendar is (the page shows them with English month names). Versions before 2.0-beta.4 wrote this
 # PC's own calendar, so results saved on a PC set to another one (fa-IR writes its own year, month and day) may hold a
 # day no Gregorian date has: such a text is read both ways and the time nearer to now is taken; $null when neither reads.
+# When a scan started is written the same way (up to 2.0-beta.9 in this PC's own form); it is only shown, never read.
 function Get-OrganizerStamp { return (Get-Date).ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) }
 function ConvertFrom-OrganizerStamp([string]$Text) {
     $best = $null

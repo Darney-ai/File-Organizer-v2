@@ -1051,6 +1051,63 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             $response.Status | Should Be 200
             ($response.Body | ConvertFrom-Json).Path | Should Be ($first.Path + '-3')
         }
+        It 'writes the dates the results show in one form on a PC with another calendar and time separator; the usual settings write the same text as before' {
+            $dateCulture = [Threading.Thread]::CurrentThread.CurrentCulture
+            $dateForm = 'yyyy-MM-dd HH:mm'; $fixed = [Globalization.CultureInfo]::InvariantCulture
+            try {
+                # Thai: the Buddhist calendar (2026 is 2569), here with "." between hours and minutes, as Finnish has.
+                $thai = New-Object Globalization.CultureInfo 'th-TH'
+                $thai.DateTimeFormat.TimeSeparator = '.'
+                [Threading.Thread]::CurrentThread.CurrentCulture = $thai
+                $dateBefore = (Get-Date).ToString($dateForm, $fixed)
+                Invoke-TestScan @($fixtureDrive)
+                $dateAfter = (Get-Date).ToString($dateForm, $fixed)
+                @($dateBefore, $dateAfter) -contains $script:ScanStarted | Should Be $true
+                # Every copy and folder of the duplicates, as the pages, the photo review and the CSV get it.
+                $dated = @($script:DupGroups | ForEach-Object { $_.Members } | Where-Object { $_.Ticks })
+                $dated.Count | Should BeGreaterThan 3
+                # Folders of both kinds are among them: a folder inside another (New-FolderMember) and a pair of folders.
+                foreach ($folderKind in 'contained', 'pair') { @($script:DupGroups | Where-Object { $_.Kind -eq $folderKind -and @($_.Members | Where-Object { $_.Ticks }).Count }).Count | Should BeGreaterThan 0 }
+                foreach ($member in $dated) {
+                    $time = ([DateTime]::new([long]$member.Ticks, [DateTimeKind]::Utc)).ToLocalTime()
+                    $member.Modified | Should BeExactly $time.ToString($dateForm, $fixed)
+                    $member.Modified | Should Not Be $time.ToString($dateForm, $thai)
+                }
+                # The items at the top of the scanned folders (the Organize page).
+                # ToArray, not @(): Windows PowerShell 5.1 throws "Argument types do not match" for @() around a List[object].
+                $scanTops = $script:Tops.ToArray()
+                $scanTops.Count | Should BeGreaterThan 0
+                foreach ($top in $scanTops) { $top.Modified | Should BeExactly ((Get-Item -LiteralPath $top.Path -Force).LastWriteTime.ToString($dateForm, $fixed)) }
+                # The CSV of every duplicate copy.
+                $csvText = [IO.File]::ReadAllText(($script:ScanReportPath -replace '\.html$', '-duplicates.csv'))
+                $csvDates = @([regex]::Matches($csvText, '\d{4}-\d\d-\d\d \d\d.\d\d') | ForEach-Object { $_.Value })
+                $csvDates.Count | Should BeGreaterThan 3
+                @($csvDates | Where-Object { $_ -notmatch '^20\d\d-\d\d-\d\d \d\d:\d\d$' }).Count | Should Be 0
+                # The duplicates listed while a scan runs.
+                $savedLive = @{ Job = $script:Job; Files = $script:Files; Keep = $script:ScanKeepFolders }
+                try {
+                    $script:Files = New-Object 'System.Collections.Generic.List[object]'
+                    $liveTicks = [long]636000000000000000
+                    $expected = @{}
+                    foreach ($relative in 'Photos\2019\a.jpg', 'Photos\2020\a.jpg', 'Loose\a.jpg') {
+                        $path = "$keepDrive\$relative"
+                        [void]$script:Files.Add([pscustomobject]@{ Path = $path; Name = 'a.jpg'; Dir = (Split-Path $path); Size = [long]4096; Ticks = $liveTicks; Hash = 'H11'; Category = 'Pictures' })
+                        $expected[$path] = ([DateTime]::new($liveTicks, [DateTimeKind]::Utc)).ToLocalTime().ToString($dateForm, $fixed)
+                        $liveTicks += 10000000
+                    }
+                    $count = New-Object 'System.Collections.Generic.Dictionary[string,int]'; $count['H11'] = 3
+                    $script:ScanKeepFolders = @()
+                    $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveByHash = $null; LiveTotals = $null; LiveSorted = $null; RemovedBytes = [long]0; RemovedAt = @{}
+                        Removed = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)) }
+                    $live = @((Get-LiveDuplicates ([pscustomobject]@{ category = 'All'; offset = 0; limit = 100; sort = ''; desc = $false })).Groups[0].Members)
+                    $live.Count | Should Be 3
+                    foreach ($copy in $live) { $copy.Modified | Should BeExactly $expected[[string]$copy.Path] }
+                } finally { $script:Job = $savedLive.Job; $script:Files = $savedLive.Files; $script:ScanKeepFolders = $savedLive.Keep }
+                # On a PC with the usual settings the text is the one written before: only the form is fixed.
+                $sample = [datetime]'2026-12-28T14:05:00'
+                foreach ($name in 'en-US', 'en-GB', 'uk-UA', 'ru-RU', 'de-DE', 'pl-PL') { $sample.ToString($dateForm, [Globalization.CultureInfo]::GetCultureInfo($name)) | Should BeExactly '2026-12-28 14:05' }
+            } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $dateCulture }
+        }
         It 'saves a copy on a PC set to the Persian calendar, also of results saved there before on a day no Gregorian date has' {
             $faCulture = [Threading.Thread]::CurrentThread.CurrentCulture
             $faMeta = Join-Path $script:ResultsPath 'meta.json'
