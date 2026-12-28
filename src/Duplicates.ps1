@@ -470,6 +470,8 @@ function Get-LockReason([string]$Path, [bool]$IsFolder, [bool]$WithSync = $true)
         if (Test-ProtectedFolderName $part) { return $(if ($i -eq $parts.Length - 1) { "named '$part', a protected Windows name: never removed" } else { "inside a folder named '$part', a protected Windows name: never removed" }) }
     }
     if (Get-BootPartitionOf $Path) { return 'on a boot or recovery partition: never removed' }
+    # A whole Windows user folder (Documents, Desktop, Pictures...), or a folder that holds one, is never offered.
+    if ($IsFolder) { $userFolder = Get-UserFolderReason $Path; if ($userFolder) { return $userFolder } }
     # A running program or an installed app inside the scanned folders (the scan's snapshot): removal refuses it
     # anyway, so it is never offered (step 21). The file itself, then every folder above it.
     if ($script:LockRootSet.Count) {

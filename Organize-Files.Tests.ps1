@@ -3529,7 +3529,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 if ($beforeBin) { & $beforeBin $Path }
                 return [pscustomobject]@{ Eligible = $true; Reason = $null }
             }
-            function Move-ToRecycleBin([string]$Path, [bool]$IsFolder) {
+            function Move-ToRecycleBin([string]$Path, [bool]$IsFolder, $ExpectedId = $null, [string[]]$KeptPaths = @()) {
                 [void]$sent.Add($Path)
                 $target = "$removeDrive\_bin\" + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '-' + [IO.Path]::GetFileName($Path)
                 if ($IsFolder) { [IO.Directory]::Move($Path, $target) } else { [IO.File]::Move($Path, $target) }
@@ -3671,7 +3671,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
         It 'leaves a duplicate the Recycle Bin cannot take where it is, during step 4 too' {
             # The real check (a subst drive); only Windows' call is stood in for, so a removal would show in $sent.
             $sent = New-Object 'System.Collections.Generic.List[string]'
-            function Move-ToRecycleBin([string]$Path, [bool]$IsFolder) { [void]$sent.Add($Path) }
+            function Move-ToRecycleBin([string]$Path, [bool]$IsFolder, $ExpectedId = $null, [string[]]$KeptPaths = @()) { [void]$sent.Add($Path) }
             try {
                 $ids = & $newLive @{ eight = @('keep\eight.txt', 'del\eight.txt') }
                 $bin = Get-RecycleBinEligibility "$L\del\eight.txt" 16
@@ -3709,7 +3709,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 if ((Normalize-Path $Path).StartsWith("$removeDrive\Links\", [StringComparison]::OrdinalIgnoreCase)) { return [pscustomobject]@{ Eligible = $true; Reason = $null } }
                 return [pscustomobject]@{ Eligible = $false; Reason = 'Drive is not a fixed drive' }
             }
-            function Move-ToRecycleBin([string]$Path, [bool]$IsFolder) { [void]$sent.Add($Path) }
+            function Move-ToRecycleBin([string]$Path, [bool]$IsFolder, $ExpectedId = $null, [string[]]$KeptPaths = @()) { [void]$sent.Add($Path) }
         }
         $newLinks = {
             & $newFile "$removeDrive\Real\target\a.txt" 'a'
@@ -4728,7 +4728,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
         It 'refuses every removal when the type loads but could not look up the Windows folder, as when it cannot load (step 17b)' {
             $sentToBin = New-Object 'System.Collections.Generic.List[string]'
             # Windows' Recycle Bin call stood in: nothing can reach the real Recycle Bin, whatever the checks say.
-            function Move-ToRecycleBin([string]$Path, [bool]$IsFolder) { [void]$sentToBin.Add($Path) }
+            function Move-ToRecycleBin([string]$Path, [bool]$IsFolder, $ExpectedId = $null, [string[]]$KeptPaths = @()) { [void]$sentToBin.Add($Path) }
             $root = "$removeDrive\S17b"
             foreach ($file in @(@('Empty\Thumbs.db', 'thumbs'), @('Keep\a.txt', 'same text'), @('Del\a.txt', 'same text'), @('solo.txt', 'solo'))) {
                 [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName("$root\$($file[0])")); [IO.File]::WriteAllText("$root\$($file[0])", $file[1])
@@ -5651,7 +5651,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
         # Folder B (a copy of A) and the file B\x.txt from its own row are removed; the file comes after the folder. A scan
         # folds the files of a copied folder into the folder's row, but the removal takes a file inside a folder it
         # removes as well (it goes with the folder): a row for the file alone stands in for that here.
-        # Test-KeptStill stands in after each removal: it waits longer than the slice, so the slice ends right after
+        # Test-KeptStill stands in: right before the folder goes it finds the kept copy unchanged; after that it waits longer than the slice, so the slice ends right after
         # the folder, and gives the answer the test sets.
         $psFolderAndChild = {
             Remove-Fixture22
@@ -5675,7 +5675,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
         $psChildRow = { param($Case) @(Import-Csv -LiteralPath $script:DedupeJob.Result.CsvPath | Where-Object { $_.Path -eq $Case.Child })[0].Result }
         It 'reports an item inside a folder the removal took as removed with it, also when the removal stopped after the folder' {
             $psStamps = New-Object 'System.Collections.Generic.List[string]'
-            function Test-KeptStill($Plan) { Start-Sleep -Milliseconds 300; return $keptStill }
+            function Test-KeptStill($Plan) { if (Test-Path -LiteralPath $drop) { return $true }; Start-Sleep -Milliseconds 300; return $keptStill }
             try {
                 # Quit right after the folder went.
                 $keptStill = $true
@@ -5950,11 +5950,11 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
         # $binned. The real Recycle Bin is never used.
         $useBin = {
             function Get-RecycleBinEligibility([string]$Path, [long]$Size) { return [pscustomobject]@{ Eligible = $true; Reason = $null } }
-            function Send-ToBinOrParked([string]$Path, [bool]$IsFolder, [long]$Size, [string]$Stamp) {
+            function Send-ToBinOrParked([string]$Path, [bool]$IsFolder, [long]$Size, [string]$Stamp, $ExpectedId = $null, [string[]]$KeptPaths = @()) {
                 Move-ToRecycleBin $Path $IsFolder
                 return [pscustomobject]@{ How = 'bin'; Target = $null; Reason = $null; Undo = "restore '$([IO.Path]::GetFileName($Path))' from the Recycle Bin (it goes back to $Path)" }
             }
-            function Move-ToRecycleBin([string]$Path, [bool]$IsFolder) {
+            function Move-ToRecycleBin([string]$Path, [bool]$IsFolder, $ExpectedId = $null, [string[]]$KeptPaths = @()) {
                 [void]$binned.Add($Path)
                 $bin = [IO.Path]::GetPathRoot($Path) + '.bin'
                 [void][IO.Directory]::CreateDirectory($bin)
@@ -6793,6 +6793,89 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 }
                 if (Test-Path -LiteralPath $away) { Remove-Item -LiteralPath $away -Recurse -Force }
                 if (Test-Path -LiteralPath "$cloudDrive\Окрема") { Remove-Item -LiteralPath "$cloudDrive\Окрема" -Recurse -Force }
+            }
+        }
+        It 'removes nothing when the item or the copy that stays changed while they were hashed again' {
+            & $useCloud
+            $binned = New-Object 'System.Collections.Generic.List[string]'
+            . $useBin
+            $base = "$cloudDrive\Зміни під час перевірки"
+            # What happens once, right after a file was hashed again.
+            $after = @{}
+            $realHash = ${function:Get-WholeFileHash}
+            function Get-WholeFileHash([string]$Path) {
+                $hash = & $realHash $Path
+                if ($after.ContainsKey($Path)) { $then = $after[$Path]; $after.Remove($Path); & $then }
+                return $hash
+            }
+            try {
+                New-TreeFile $base 'a.txt' 6621; New-TreeFile $base 'b.txt' 6621
+                foreach ($name in 'c1.txt', 'c2.txt', 'c3.txt') { New-TreeFile $base $name 6622 }
+                foreach ($folder in 'Папка 1', 'Папка 2') { New-TreeFile "$base\$folder" 'x.txt' 6623; New-TreeFile "$base\$folder" 'y.txt' 6624 }
+                Invoke-TestScan @($base)
+                # A new file saved in the folder that would go.
+                $group = @(& $groupOf "$base\Папка 1")[0]
+                $goes = @($group.Members | Where-Object { -not $_.Keep })[0].Path
+                $after["$goes\x.txt"] = { [IO.File]::WriteAllText("$goes\новий.txt", 'new') }
+                & $removeNow $group @($goes) | Should BeExactly 'Left alone: folder changed since the scan'
+                "$($after.Count) $($binned.Count) $(Test-Path -LiteralPath "$goes\новий.txt")" | Should Be '0 0 True'
+                # The file that would go was changed after it was read.
+                $group = @(& $groupOf "$base\a.txt")[0]
+                $goes = @($group.Members | Where-Object { -not $_.Keep })[0].Path
+                $after[$goes] = { [IO.File]::AppendAllText($goes, 'more') }
+                & $removeNow $group @($goes) | Should BeExactly "Left alone: '$goes' changed since the scan"
+                "$($after.Count) $($binned.Count) $(Test-Path -LiteralPath $goes)" | Should Be '0 0 True'
+                # The copy that stays was changed after it was read: nothing in its row goes.
+                $group = @(& $groupOf "$base\c1.txt")[0]
+                $stays = @($group.Members | Where-Object { $_.Keep })[0].Path
+                $goes = @($group.Members | Where-Object { -not $_.Keep } | ForEach-Object { $_.Path })
+                $after[$stays] = { [IO.File]::AppendAllText($stays, 'more') }
+                $why = "Left alone: the kept copy '$stays' is missing or changed, so nothing more in this group is removed"
+                & $removeNow $group $goes | Should BeExactly $why
+                $script:DedupeJob.Results["$($group.Id)|$($goes[1])"] | Should BeExactly $why
+                "$($after.Count) $($binned.Count) $(Test-Path -LiteralPath $goes[0]) $(Test-Path -LiteralPath $goes[1])" | Should Be '0 0 True True'
+            } finally {
+                & $dropCloud
+                if (Test-Path -LiteralPath $base) { Remove-Item -LiteralPath $base -Recurse -Force }
+            }
+        }
+        It 'hashes a big file again in slices, and closes it when the removal is stopped in the middle of it' {
+            & $useCloud
+            $binned = New-Object 'System.Collections.Generic.List[string]'
+            . $useBin
+            $base = "$cloudDrive\Великі файли"
+            $sizes = @($script:RecheckSliceBytes, $script:RecheckChunkBytes)
+            $isOpen = { param([string]$Path) try { ([IO.File]::Open($Path, 'Open', 'ReadWrite', 'None')).Dispose(); $false } catch { $true } }
+            try {
+                New-TreeFile $base 'a.txt' 6631; New-TreeFile $base 'b.txt' 6631
+                Invoke-TestScan @($base)
+                $group = @(& $groupOf "$base\a.txt")[0]
+                $goes = @($group.Members | Where-Object { -not $_.Keep })[0].Path
+                # The file is 4096 bytes: two pieces of 2048, then the end. One piece a call, then the same hash as in one go.
+                $script:RecheckSliceBytes = 0; $script:RecheckChunkBytes = 2048
+                $item = @{ Part = $null }
+                $watch = [Diagnostics.Stopwatch]::StartNew()
+                Step-RecheckHash $item $goes $watch 0 | Should BeNullOrEmpty
+                Step-RecheckHash $item $goes $watch 0 | Should BeNullOrEmpty
+                & $isOpen $goes | Should Be $true
+                Step-RecheckHash $item $goes $watch 0 | Should BeExactly (Get-WholeFileHash $goes)
+                "$($null -eq $item.Part) $(& $isOpen $goes)" | Should Be 'True False'
+                # Quit in the middle of the file: it is closed and stays.
+                $script:RecheckChunkBytes = 1
+                [void](Invoke-Dedupe ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $group.Id; delete = @($goes) }) }))
+                $steps = 0
+                while (-not ($script:DedupeJob.Item -and $script:DedupeJob.Item.Part) -and $steps -lt 1000) { [void](Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) 5); $steps++ }
+                "$($script:DedupeJob.Phase) $($script:DedupeJob.Hashed) $(& $isOpen $goes)" | Should Be 'running 0 True'
+                Stop-DedupeJob 'Quit'
+                "$($script:DedupeJob.Phase) $($binned.Count) $(& $isOpen $goes)" | Should Be 'done 0 False'
+                # And to the end, in pieces: it goes.
+                $script:RecheckChunkBytes = 4096
+                & $removeNow $group @($goes) | Should BeExactly 'Moved to Recycle Bin'
+            } finally {
+                $script:RecheckSliceBytes = $sizes[0]; $script:RecheckChunkBytes = $sizes[1]
+                if ($script:DedupeJob) { Close-RecheckPart $script:DedupeJob.Item }
+                & $dropCloud
+                if (Test-Path -LiteralPath $base) { Remove-Item -LiteralPath $base -Recurse -Force }
             }
         }
         [void](& subst.exe $cloudDrive /d)
@@ -7711,6 +7794,163 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             $result.Output | Should Match 'marked for removal and does not start'
             Test-Path -LiteralPath (Join-Path $result.Folder 'Data') | Should Be $false
             $script:TestingCopy = $null
+        }
+    }
+    Describe 'Recycle Bin safety: no desktop, the item looked at again at the call, Windows user folders locked' {
+        # Nothing here reaches the real Recycle Bin: where a call could, the path is one that is not there, or the Recycle Bin
+        # check is stood in for and _to_delete is off.
+        $binSafe = Join-Path $runRoot 'bin-safety'
+        [void][IO.Directory]::CreateDirectory($binSafe)
+        $newPlainFile = { param([string]$Path, [string]$Text) [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path)); [IO.File]::WriteAllText($Path, $Text); return $Path }
+        It 'sends nothing to the Recycle Bin when the process has no desktop' {
+            $savedReader = $script:InteractiveReader; $savedParked = $Settings.UseToDeleteFolder
+            $script:InteractiveReader = { $false }; $Settings.UseToDeleteFolder = $false
+            try {
+                $file = & $newPlainFile (Join-Path $binSafe 'no-desktop\a.txt') 'a'
+                $drive = Get-DriveBinEligibility $file 1
+                "$($drive.Eligible)|$($drive.Reason)" | Should BeExactly "False|$($script:BinNotInteractiveReason)"
+                (Get-RecycleBinEligibility $file 1).Eligible | Should Be $false
+                $sent = Send-ToBinOrParked $file $false 1 'nd'
+                $sent.How | Should BeNullOrEmpty
+                $sent.Reason | Should Be "$($script:BinNotInteractiveReason), so it could not go to the Recycle Bin"
+                Test-Path -LiteralPath $file | Should Be $true
+                # The call itself refuses too, whoever skipped the check. The path is not there, so nothing could be sent anyway.
+                (Get-ErrorText { Move-ToRecycleBin (Join-Path $binSafe 'no-desktop\not there.txt') $false }) | Should Be $script:BinNotInteractiveReason
+            } finally { $script:InteractiveReader = $savedReader; $Settings.UseToDeleteFolder = $savedParked }
+        }
+        It 'looks at the item again right at the call: a link, a replaced item, a swapped folder, the same item as the copy that stays' {
+            $base = Join-Path $binSafe 'again'
+            $file = & $newPlainFile "$base\plain\a.txt" 'one'
+            $id = Get-PhysicalId $file
+            $id | Should Not BeNullOrEmpty
+            Get-ErrorText { Assert-ItemUnchanged $file $id @() } | Should Be ''
+            # Written to again, it is still the same item (a change of content is the hash's to find).
+            [IO.File]::WriteAllText($file, 'two')
+            Get-ErrorText { Assert-ItemUnchanged $file $id @() } | Should Be ''
+            # Replaced by another file of the same name.
+            [void](& $newPlainFile "$base\plain\b.txt" 'other')
+            [IO.File]::Delete($file); [IO.File]::Move("$base\plain\b.txt", $file)
+            Get-ErrorText { Assert-ItemUnchanged $file $id @() } | Should Match '^It is not the item that was checked any more'
+            # Gone: with an identity to match, where it is cannot be found again; with none, the Recycle Bin check decides.
+            [IO.File]::Delete($file)
+            Get-ErrorText { Assert-ItemUnchanged $file $id @() } | Should Match '^where it really is on disk could not be found again'
+            # A folder above it swapped for a junction to another folder with a file of the same name.
+            [void](& $newPlainFile "$base\swap\a.txt" 'one')
+            [void](& $newPlainFile "$base\elsewhere\a.txt" 'one')
+            $swapId = Get-PhysicalId "$base\swap\a.txt"
+            [IO.Directory]::Move("$base\swap", "$base\swap-old")
+            New-Item -ItemType Junction -Path "$base\swap" -Target "$base\elsewhere" | Out-Null
+            try {
+                Get-ErrorText { Assert-ItemUnchanged "$base\swap\a.txt" $swapId @() } | Should Match '^It is not the item that was checked any more'
+                # The junction itself is a link, whatever else is asked.
+                Get-ErrorText { Assert-ItemUnchanged "$base\swap" $null @() } | Should Match '^Is a link or junction \(not followed\)'
+                # The same item on disk as a copy that stays, reached through the junction.
+                Get-ErrorText { Assert-ItemUnchanged "$base\elsewhere\a.txt" $null @("$base\swap\a.txt") } | Should Match '^ALIAS'
+            } finally { if (Test-Path -LiteralPath "$base\swap") { [IO.Directory]::Delete("$base\swap") } }
+            Test-Path -LiteralPath "$base\elsewhere\a.txt" | Should Be $true
+            # A separate copy that stays is fine.
+            Get-ErrorText { Assert-ItemUnchanged "$base\elsewhere\a.txt" $null @("$base\swap-old\a.txt") } | Should Be ''
+        }
+        It 'hashes a big file again a piece at a time, to the same hash as in one go, and closes it when it is let go' {
+            $file = & $newPlainFile (Join-Path $binSafe 'slices\big.bin') 'x'
+            [IO.File]::WriteAllBytes($file, [byte[]](1..255 * 1200))
+            $saved = @($script:RecheckSliceBytes, $script:RecheckChunkBytes)
+            $isOpen = { param([string]$Path) try { ([IO.File]::Open($Path, 'Open', 'ReadWrite', 'None')).Dispose(); $false } catch { $true } }
+            try {
+                $script:RecheckSliceBytes = 0; $script:RecheckChunkBytes = 2048
+                $item = @{ Part = $null }
+                $watch = [Diagnostics.Stopwatch]::StartNew()
+                # A call with no time left reads one piece and says there is more.
+                Step-RecheckHash $item $file $watch 0 | Should BeNullOrEmpty
+                & $isOpen $file | Should Be $true
+                $calls = 1; $hash = $null
+                while (-not $hash -and $calls -lt 1000) { $hash = Step-RecheckHash $item $file $watch 0; $calls++ }
+                $hash | Should BeExactly (Get-WholeFileHash $file)
+                $calls | Should BeGreaterThan 50
+                "$($null -eq $item.Part) $(& $isOpen $file)" | Should Be 'True False'
+                # Let go in the middle (the removal was stopped): closed.
+                [void](Step-RecheckHash $item $file $watch 0)
+                & $isOpen $file | Should Be $true
+                Close-RecheckPart $item
+                "$($null -eq $item.Part) $(& $isOpen $file)" | Should Be 'True False'
+                # A file not over the limit is read in one go.
+                $script:RecheckSliceBytes = 16MB
+                Step-RecheckHash $item $file $watch 0 | Should BeExactly (Get-WholeFileHash $file)
+                $null -eq $item.Part | Should Be $true
+            } finally { $script:RecheckSliceBytes = $saved[0]; $script:RecheckChunkBytes = $saved[1]; Close-RecheckPart $item }
+        }
+        It 'hands what was checked to the call on every way to the Recycle Bin, and checks it before Windows is asked' {
+            $text = Get-OrganizerSourceText $projectRoot -ScriptsOnly
+            $text | Should Match ([regex]::Escape('Id = $itemId'))
+            $text | Should Match ([regex]::Escape('Send-ToBinOrParked $path $isFolder $member.Size $job.Stamp $item.Id @($plan.Path)'))
+            $text | Should Match ([regex]::Escape('Move-ToRecycleBin $file.Path $false $fileId @($keeperOk.Path)'))
+            $text | Should Match ([regex]::Escape('Move-ToRecycleBin $path $true $folderId'))
+            $text | Should Match ([regex]::Escape('Send-ToBinOrParked $c.Source $c.IsDirectory $c.Expected $c.Stamp $c.SourceId @($c.Target)'))
+            $text | Should Match ([regex]::Escape('SourceId = (Get-PhysicalId $Source)'))
+            $move = [regex]::Match($text, '(?s)function Move-ToRecycleBin\(.*?\n\}\r?\n').Value
+            $send = [regex]::Match($text, '(?s)function Send-ToBinOrParked\(.*?\n\}\r?\n').Value
+            $move.IndexOf('Assert-ItemUnchanged') | Should BeGreaterThan 0
+            $move.IndexOf('Test-BinSessionInteractive') | Should BeGreaterThan $move.IndexOf('Assert-ItemUnchanged')
+            $move.IndexOf('::DeleteFile') | Should BeGreaterThan $move.IndexOf('Test-BinSessionInteractive')
+            $move.IndexOf('::DeleteDirectory') | Should BeGreaterThan $move.IndexOf('Test-BinSessionInteractive')
+            $send.IndexOf('Assert-ItemUnchanged') | Should BeGreaterThan 0
+            $send.IndexOf('Assert-ItemUnchanged') | Should BeGreaterThan $send.IndexOf('Get-RecycleBinEligibility')
+            $send.IndexOf('Test-BinSessionInteractive') | Should BeGreaterThan $send.IndexOf('Assert-ItemUnchanged')
+        }
+        It 'locks a whole Windows user folder, and a folder that holds one, against removal; what is inside stays removable' {
+            $savedFolders = $script:UserFolders
+            $home1 = 'R:\Locked-Home\me'
+            $script:UserFolders = New-Object 'System.Collections.Generic.List[string]'
+            foreach ($folder in $home1, "$home1\Documents", "$home1\Pictures", "$home1\Downloads") { [void]$script:UserFolders.Add($folder) }
+            try {
+                foreach ($folder in "$home1\Documents", "$home1\Pictures", $home1, 'R:\Locked-Home') {
+                    Get-LockReason $folder $true | Should Match '^a Windows user folder \(or holds one\): never removed as a whole'
+                    Get-ProtectionReason $folder $true @() $true | Should Match '^Is a Windows user folder'
+                }
+                # Inside one, a file or a folder is still an ordinary item; and a file with such a name is not a folder.
+                [string](Get-LockReason "$home1\Documents\Trip" $true) | Should Not Match 'Windows user folder'
+                [string](Get-LockReason "$home1\Documents\Trip\a.jpg" $false) | Should Not Match 'Windows user folder'
+                [string](Get-LockReason "$home1\Documents" $false) | Should Not Match 'Windows user folder'
+                [string](Get-ProtectionReason "$home1\Documents\Trip" $true @() $true) | Should Not Match 'Windows user folder'
+                # Moves and scans keep their own rule: only a removal asks.
+                [string](Get-ProtectionReason "$home1\Documents" $true @() $false) | Should Not Match 'Windows user folder'
+                # With no scan yet (results saved before a restart), Windows' own list is read.
+                $script:UserFolders = $null
+                Get-LockReason ([Environment]::GetFolderPath('MyDocuments')) $true | Should Match '^a Windows user folder'
+            } finally { $script:UserFolders = $savedFolders }
+        }
+        It 'locks every other account''s profile in the running Windows'' Users folder the same way, and no old copy of one on another drive' {
+            $savedFolders = $script:UserFolders; $savedUsers = $script:UsersFolderReader; $savedProfiles = $script:UserProfileReader
+            $users = 'R:\Locked-Users'
+            $script:UserFolders = New-Object 'System.Collections.Generic.List[string]'
+            [void]$script:UserFolders.Add('R:\Locked-Home\me')
+            $script:UsersFolderReader = { 'R:\Locked-Users' }
+            $script:UserProfileReader = { param($folder) @("$folder\alice", "$folder\Public", "$folder\Default") }
+            $script:UsersFolderCache = $null; $script:OtherProfileCache = $null
+            try {
+                # Another profile, its standard folders, Public and Default, and the Users folder that holds them: locked.
+                foreach ($folder in "$users\alice", "$users\alice\Documents", "$users\alice\Desktop", "$users\alice\Downloads", "$users\alice\Music", "$users\alice\Pictures", "$users\alice\Videos", "$users\Public", "$users\Public\Desktop", "$users\Default", $users, 'R:\') {
+                    Get-LockReason $folder $true | Should Match '^a Windows user folder \(or holds one\): never removed as a whole'
+                    Get-ProtectionReason $folder $true @() $true | Should Match '^Is a Windows user folder'
+                }
+                # Inside them, a folder that is not one of the standard ones, a file named like one, and a move: ordinary.
+                foreach ($folder in "$users\alice\Documents\Trip", "$users\alice\Other", "$users\alice\AppData2", "$users\Public\Documents\Shared") {
+                    [string](Get-LockReason $folder $true) | Should Not Match 'Windows user folder'
+                    [string](Get-ProtectionReason $folder $true @() $true) | Should Not Match 'Windows user folder'
+                }
+                [string](Get-LockReason "$users\alice\Documents" $false) | Should Not Match 'Windows user folder'
+                [string](Get-ProtectionReason "$users\alice\Documents" $true @() $false) | Should Not Match 'Windows user folder'
+                # An old copy of a Users folder on another drive is not the running Windows' Users folder.
+                $oldUsers = 'J:\' + 'Users'
+                foreach ($folder in $oldUsers, "$oldUsers\alice", "$oldUsers\alice\Documents", "$oldUsers\Public") {
+                    [string](Get-LockReason $folder $true) | Should Not Match 'Windows user folder'
+                    [string](Get-ProtectionReason $folder $true @() $true) | Should Not Match 'Windows user folder'
+                }
+                # A Users folder that is a whole drive is not taken for one: nothing on that drive is locked by it.
+                $script:UsersFolderReader = { 'D:\' }; $script:UsersFolderCache = $null; $script:OtherProfileCache = $null
+                [string](Get-LockReason 'D:\Photos' $true) | Should Not Match 'Windows user folder'
+                [string](Get-LockReason 'D:\Photos\Documents' $true) | Should Not Match 'Windows user folder'
+            } finally { $script:UserFolders = $savedFolders; $script:UsersFolderReader = $savedUsers; $script:UserProfileReader = $savedProfiles; $script:UsersFolderCache = $null; $script:OtherProfileCache = $null }
         }
     }
     Describe 'Photo review (Visual compare): identical photos as pictures the organizer makes, asked for by number; the ticks shared; the server stays while a review tab is open' {
