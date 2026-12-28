@@ -5769,6 +5769,207 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             }
         }
     }
+    # Quit while moving: what has moved is in the Moves report and its decisions CSV, as after "Stop moving", and the next
+    # "Collect testing data" takes them. Each test moves files of its own between the two move drives (or within one),
+    # one smallest piece at a time; nothing outside this run's test folder is moved or removed.
+    Describe 'Quit while moving: the Moves report and its decisions CSV say what was done' {
+        # Files to sort from a chosen folder of their own (sorted item by item) into $Destination; moving starts.
+        $qmStart = {
+            param([string]$Folder, [string]$Destination, [string[]]$Names)
+            $seed = 7100
+            foreach ($name in $Names) { $seed++; New-TreeFile "$moveSrc\$Folder" "Unsorted\$name" $seed 300000 }
+            [void][IO.Directory]::CreateDirectory($Destination)
+            Invoke-TestScan @("$moveSrc\$Folder\Unsorted")
+            $asked = @((Get-OrganizerState).Items | Where-Object { $_.Status -eq 'ask' })
+            Set-OrganizerPlan ([pscustomobject]@{
+                    categories = @($script:Categories | ForEach-Object { [pscustomobject]@{ name = $_; destination = $Destination; skip = $false } })
+                    overrides = @($asked | ForEach-Object { [pscustomobject]@{ id = $_.Id; category = $_.Category } }); skips = @()
+                })
+            (Get-ReviewSummary).Moves.Count | Should Be $Names.Count
+            $script:CopyChunkBytes = 64KB; $script:MoveSliceMs = 0
+            Start-ApplyJob
+        }
+        # Moving goes on, one smallest piece at a time, until $Until is true.
+        $qmRunUntil = { param([scriptblock]$Until) $steps = 0; while ((Test-ApplyRunning) -and -not (& $Until) -and $steps -lt 5000) { [void](Invoke-ApplyStep); $steps++ } }
+        $qmCopying = { $job.Index -ge 1 -and $job.Copy -and $job.Copy.Part -and $job.Copy.Part.Phase -eq 'write' -and $job.Copy.Part.Pos -gt 0 }
+        $qmLines = { @(Get-Content -LiteralPath $script:LastReportPath -Encoding UTF8) }
+        $qmRow = { param([string]$Item) @(Import-Csv -LiteralPath $script:LastCsvPath | Where-Object { $_.Item -eq $Item })[0] }
+        $qmLogLength = { if (Test-Path -LiteralPath $script:LogPath) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 } }
+        $qmEnd = {
+            $script:QuitPressed = $false; $script:StopReason = $null; $script:CopyChunkBytes = 1MB; $script:MoveSliceMs = 150
+            if ([IO.File]::Exists($script:MoveJournalPath)) { [IO.File]::Delete($script:MoveJournalPath) }
+            $script:MoveNote = $null
+            Sync-PreventSleep
+        }
+        It 'writes them at Quit while a file is copied to another drive: what moved, that file left alone as it is, the rest not moved' {
+            $logFrom = & $qmLogLength
+            try {
+                & $qmStart 'QM1' "$moveDst\QM1 sorted" @('q1.jpg', 'q2.jpg', 'q3.jpg')
+                $job = $script:ApplyJob
+                & $qmRunUntil $qmCopying
+                "$($job.Phase) $($job.Index) $($job.Moved)" | Should Be 'moving 1 1'
+                $moved = $job.Entries[0].Top.Path; $under = $job.Copy.Source; $part = $job.Copy.Temp; $rest = $job.Entries[2].Top.Path
+                $under | Should Be $job.Entries[1].Top.Path
+                $hash = Get-WholeFileHash $under
+                # Quit with "Also remove the organizer" is not offered while moving, so the remover never starts now.
+                ((Get-OrganizerRemovalOffer $true).Reasons -join ' ') | Should Match 'Moving or removing duplicates is running'
+                $script:QuitPressed = $true
+                Stop-OrganizerWork
+                "$($job.Phase) $($job.Moved) $($job.Copied) $($job.LeftAlone)" | Should Be 'done 1 0 1'
+                # The report: each item once, with its whole path.
+                $script:LastReportPath | Should Match '\\FileOrganizer-Moves-\d{8}-\d{6}\.txt$'
+                $lines = & $qmLines
+                $lines.Count | Should Be 4
+                @($lines | Where-Object { $_.StartsWith("Moved to another drive (copied and checked; the original was moved to _to_delete on its drive): $moved -> $moveDst\QM1 sorted\") }).Count | Should Be 1
+                @($lines | Where-Object { $_ -eq "Left alone (stopped by Quit while it was being copied to another drive; the original was not touched): $under" }).Count | Should Be 1
+                @($lines | Where-Object { $_ -eq "What was copied of it so far stays, under a name that starts with a dot; you can delete it: $part" }).Count | Should Be 1
+                @($lines | Where-Object { $_ -eq "Not moved (stopped by Quit): $rest" }).Count | Should Be 1
+                # The CSV: a row for each, the one that moved with its undo.
+                $script:LastCsvPath | Should Match '\\Decisions-Moves-\d{8}-\d{6}\.csv$'
+                @(Import-Csv -LiteralPath $script:LastCsvPath).Count | Should Be 3
+                (& $qmRow $moved).Result | Should Match '^Moved: copied and checked, the original moved to '
+                (& $qmRow $moved).Undo | Should Match ([regex]::Escape("back to '$moved'"))
+                (& $qmRow $under).Result | Should Be "Left alone: stopped by Quit while it was being copied to another drive (what was copied so far stays in $part)"
+                (& $qmRow $rest).Result | Should Be 'Not moved: stopped by Quit'
+                # As it really is: the file under way and the rest where they were, unchanged. What was copied of it stays
+                # (Quit removes nothing), and so does the record that tells the next start.
+                Test-Path -LiteralPath $moved | Should Be $false
+                Get-WholeFileHash $under | Should Be $hash
+                Test-Path -LiteralPath $rest | Should Be $true
+                Test-Path -LiteralPath $part | Should Be $true
+                $log = [IO.File]::ReadAllText($script:LogPath).Substring($logFrom)
+                $order = @("Server stopped during a move to another drive; the original is where it was: $under", 'Moving stopped by Quit: 1 of 3 done.',
+                    'Moving finished: 1 moved, 0 copied with the original kept, 1 left alone.', 'Server stopped.') | ForEach-Object { $log.IndexOf($_) }
+                ($order -join ',') | Should Not Match '-1'
+                (($order | Sort-Object) -join ',') | Should Be ($order -join ',')
+                $log | Should Match ([regex]::Escape("Decisions written to $($script:LastCsvPath)"))
+                Read-InterruptedMove
+                $script:MoveNote | Should Be "A move to another drive was cut off while copying. The original was not touched. What was copied is in a folder whose name starts with a dot; you can delete it. The original, then what was copied: $under | $part"
+            } finally { & $qmEnd }
+        }
+        It 'reports a file copied and checked whose original was not yet removed as copied with the original kept, never as moved (Quit while paused)' {
+            try {
+                & $qmStart 'QM2' "$moveDst\QM2 sorted" @('p1.jpg', 'p2.jpg')
+                $job = $script:ApplyJob
+                & $qmRunUntil { $job.Copy -and $job.Copy.Placed }
+                $c = $job.Copy
+                "$($job.Index) $($c.Stage) [$($c.Outcome)]" | Should Be '0 remove []'
+                $source = $c.Source; $target = $c.Target; $rest = $job.Entries[1].Top.Path
+                Suspend-ApplyJob
+                $job.Phase | Should Be 'paused'
+                $script:QuitPressed = $true
+                Stop-OrganizerWork
+                "$($job.Phase) $($job.Moved) $($job.Copied) $($job.LeftAlone)" | Should Be 'done 0 1 0'
+                $lines = & $qmLines
+                ($lines -join "`n") | Should Be ("Copied to another drive and checked, but the original stays where it was (stopped by Quit): $source -> $target`nNot moved (stopped by Quit): $rest")
+                $row = & $qmRow $source
+                "$($row.Target) | $($row.Result) | $($row.Undo)" | Should Be "$target | Copied and checked; the original stays where it was: stopped by Quit | delete the copy '$target'; the original was not removed"
+                (& $qmRow $rest).Result | Should Be 'Not moved: stopped by Quit'
+                @(Import-Csv -LiteralPath $script:LastCsvPath | Where-Object { $_.Result -like 'Moved*' }).Count | Should Be 0
+                # Both are there, the same; the next start says so too.
+                Get-WholeFileHash $target | Should Be (Get-WholeFileHash $source)
+                Read-InterruptedMove
+                $script:MoveNote | Should Be "A move to another drive was cut off after its copy was complete and checked. The original was not removed and is still where it was. Check both and remove one yourself. The copy, then the original: $target | $source"
+            } finally { & $qmEnd }
+        }
+        It 'writes them when the organizer stops from its console window too, and an item already written down is not written again' {
+            $logFrom = & $qmLogLength
+            try {
+                & $qmStart 'QM3' "$moveSrc\QM3 sorted" @('m1.jpg', 'm2.jpg')
+                $job = $script:ApplyJob
+                & $qmRunUntil { $job.Index -ge 1 }
+                "$($job.Moved) [$($job.Copy)]" | Should Be '1 []'
+                $moved = $job.Entries[0].Top.Path; $rest = $job.Entries[1].Top.Path
+                # Stopped in the middle of a slice: the move was written down, the slice did not get to the next item.
+                $job.Index = 0
+                $script:QuitPressed = $false; $script:StopReason = $null
+                Stop-OrganizerWork
+                "$($job.Phase) $($job.Moved) $($job.LeftAlone)" | Should Be 'done 1 0'
+                $lines = & $qmLines
+                $lines.Count | Should Be 2
+                $lines[0] | Should Be "Moved: $moved -> $moveSrc\QM3 sorted\$(Split-Path -Leaf $moved)"
+                $lines[1] | Should Be "Not moved (stopped by the organizer stopping): $rest"
+                @(Import-Csv -LiteralPath $script:LastCsvPath).Count | Should Be 2
+                (& $qmRow $moved).Result | Should Be 'Moved'
+                (& $qmRow $rest).Result | Should Be 'Not moved: stopped by the organizer stopping'
+                $log = [IO.File]::ReadAllText($script:LogPath).Substring($logFrom)
+                $log | Should Match ([regex]::Escape('The server was stopped from its console window'))
+                $log | Should Match ([regex]::Escape('Moving stopped by the organizer stopping: 1 of 2 done.'))
+            } finally { & $qmEnd }
+        }
+        It 'reads from the report and the disk what the item under way did when a console stop came mid-slice: a move on one drive, a copy just renamed, an original already sent away' {
+            $logFrom = & $qmLogLength
+            try {
+                $script:QuitPressed = $false; $script:StopReason = $null
+                # A move on one drive whose "Moved:" line was written, the stop before its row: the row is added, once.
+                & $qmStart 'QM5' "$moveSrc\QM5 sorted" @('n1.jpg', 'n2.jpg')
+                $job = $script:ApplyJob
+                & $qmRunUntil { $job.Index -ge 1 }
+                $moved = $job.Entries[0].Top.Path; $target = "$moveSrc\QM5 sorted\$(Split-Path -Leaf $moved)"; $rest = $job.Entries[1].Top.Path
+                $job.Csv.RemoveAt($job.Csv.Count - 1); $job.Index = 0; $job.Moved = 0
+                Stop-OrganizerWork
+                "$($job.Phase) $($job.Moved) $($job.LeftAlone)" | Should Be 'done 1 0'
+                ((& $qmLines) -join "`n") | Should Be "Moved: $moved -> $target`nNot moved (stopped by the organizer stopping): $rest"
+                $row = & $qmRow $moved
+                "$($row.Target) | $($row.Result) | $($row.Undo)" | Should Be "$target | Moved | move '$target' back to '$moved'"
+                # A copy to another drive renamed to its name just before the stop, before the job knew: copied, the original kept.
+                & $qmStart 'QM6' "$moveDst\QM6 sorted" @('r1.jpg', 'r2.jpg')
+                $job = $script:ApplyJob
+                & $qmRunUntil { $job.Copy -and $job.Copy.Stage -eq 'place' }
+                $c = $job.Copy; $source = $c.Source; $copyTarget = $c.Target
+                $c.Placed | Should Be $false
+                [IO.File]::Move($c.Temp, $c.Target)
+                Stop-OrganizerWork
+                "$($job.Moved) $($job.Copied) $($job.LeftAlone)" | Should Be '0 1 0'
+                (& $qmLines)[0] | Should Be "Copied to another drive and checked, but the original stays where it was (stopped by the organizer stopping): $source -> $copyTarget"
+                Get-WholeFileHash $copyTarget | Should Be (Get-WholeFileHash $source)
+                [IO.File]::Delete($script:MoveJournalPath)
+                # The original sent away (here into a folder of this test, as the Recycle Bin would take it) when the stop came,
+                # before the job heard back: moved, and where to look for the original.
+                & $qmStart 'QM7' "$moveDst\QM7 sorted" @('g1.jpg', 'g2.jpg')
+                $job = $script:ApplyJob
+                & $qmRunUntil { $job.Copy -and $job.Copy.Placed }
+                $c = $job.Copy; $source = $c.Source; $copyTarget = $c.Target
+                [void][IO.Directory]::CreateDirectory("$moveSrc\QM7 gone")
+                [IO.File]::Move($source, "$moveSrc\QM7 gone\$(Split-Path -Leaf $source)")
+                $logFrom = & $qmLogLength
+                Stop-OrganizerWork
+                "$($job.Moved) $($job.Copied) $($job.LeftAlone)" | Should Be '1 0 0'
+                (& $qmLines)[0] | Should Be "Moved to another drive (copied and checked; the original is no longer where it was: if the organizer was removing it when it stopped, look for it in the Recycle Bin or in _to_delete on its drive): $source -> $copyTarget"
+                $row = & $qmRow $source
+                "$($row.Result) | $($row.Undo)" | Should Be "Moved: copied and checked; the original is no longer where it was (if the organizer was removing it when it stopped, look in the Recycle Bin or in _to_delete) | move '$copyTarget' back to '$source' (the original may also be in the Recycle Bin or in _to_delete)"
+                [IO.File]::ReadAllText($script:LogPath).Substring($logFrom) | Should Match ([regex]::Escape("Server stopped during a move to another drive; the original is no longer where it was: $source"))
+            } finally { & $qmEnd }
+        }
+        It 'puts that report and its CSV in the next testing-data zip, with every name coded like the other reports' {
+            $private = @('Мирослави', 'Мирославі', 'Богдани', 'Скарби')
+            try {
+                & $qmStart 'Скарби Мирослави' "$moveDst\Альбом Богдани" @('Лист Мирославі.jpg', 'Фото Богдани.jpg', 'Весілля Мирослави.jpg')
+                $job = $script:ApplyJob
+                & $qmRunUntil $qmCopying
+                $job.Index | Should Be 1
+                $script:QuitPressed = $true
+                Stop-OrganizerWork
+                $report = [IO.Path]::GetFileName($script:LastReportPath); $csv = [IO.Path]::GetFileName($script:LastCsvPath)
+                # The next start reads the record of the move cut off; then "Collect testing data" makes the zip.
+                Read-InterruptedMove
+                $texts = Read-ZipTexts (New-TestingDataZip $null).Path
+                "$($texts.Contains("reports/$report")) $($texts.Contains("reports/$csv"))" | Should Be 'True True'
+                (Find-NamesInZip $texts $private -AnyCase) -join "`n" | Should BeNullOrEmpty
+                $path = '[A-Z]:\\(?:(?:N\d+|Unsorted)\\)*N\d+\.jpg'
+                $part = '[A-Z]:\\N\d+\\\.organizer-moving-\d{8}-\d{6}-N\d+\.jpg'
+                foreach ($pattern in @(
+                        "(?m)^Moved to another drive \(copied and checked; the original was moved to _to_delete on its drive\): $path -> $path; the original is now at [A-Z]:\\_to_delete\\\d{8}-\d{6}\\(?:(?:N\d+|Unsorted)\\)*N\d+\.jpg\r?$"
+                        "(?m)^Left alone \(stopped by Quit while it was being copied to another drive; the original was not touched\): $path\r?$"
+                        "(?m)^What was copied of it so far stays, under a name that starts with a dot; you can delete it: $part\r?$"
+                        "(?m)^Not moved \(stopped by Quit\): $path\r?$")) {
+                    $texts["reports/$report"] | Should Match $pattern
+                }
+                $texts["reports/$csv"] | Should Match ([regex]::Escape('Left alone: stopped by Quit while it was being copied to another drive (what was copied so far stays in ') + $part + '\)')
+                $texts["reports/$csv"] | Should Match 'Not moved: stopped by Quit'
+            } finally { & $qmEnd }
+        }
+    }
     Describe 'Why the server stops, in the log; protected folders that cannot be read again' {
         # The log of this session from an offset on; it is made by the first line written, so it may not be there yet.
         $whyLogSince = { param([int]$From) [IO.File]::ReadAllText($script:LogPath).Substring($From) }

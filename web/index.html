@@ -1599,7 +1599,7 @@ $('notice').addEventListener('click', () => { if ($('notice').dataset.sticky) cl
 // Quit says what happens to the work under way (the organizer stops it as Stop-OrganizerWork says).
 const QUIT_TEXT = {
   scan: 'Close the organizer? The scan stops here. What it has checked is saved, and “▶ Continue unfinished scan” goes on from there next time.',
-  move: 'Close the organizer? Moving stops: the item under way stays where it was, and so does the rest; what has moved stays moved. If that item was being copied to another drive, its original is not touched, and the next start says where the part copied so far is.',
+  move: 'Close the organizer? Moving stops: the item under way stays where it was, and so does the rest; what has moved stays moved. If that item was being copied to another drive, its original is not touched, and the next start says where the part copied so far is. The log and the report list what was done.',
   removal: 'Close the organizer? Removing duplicates stops: nothing more goes to the Recycle Bin, and the rest stays where it is. The log and the report list what was done.'
 };
 // After Quit, or once the organizer is gone: every timer stops and the page is replaced by a message, so nothing on it

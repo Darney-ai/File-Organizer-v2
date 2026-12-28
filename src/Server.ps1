@@ -130,7 +130,10 @@ function Add-PreventSleepState($Status) {
 # that the next start can go on from it, and the PC may sleep again. Closing the console window ends the process within
 # seconds instead, so this may not run: Windows lets the PC sleep again anyway, and the next start finds the scan's last
 # checkpoint and the record of a move cut off, as before. Each part has its own try, so one that fails is logged and the
-# rest still runs, in this order: the scan's and the move's files, the removal, the keep-awake, then "Server stopped.".
+# rest still runs, in this order: the scan's and the move's files, the scan's progress, the moves report, the removal,
+# the keep-awake, then "Server stopped.". The reports of a move or a removal cut short are written to Reports here,
+# before the process ends, and the next "Collect testing data" takes them. Quit with "Also remove the organizer" is not
+# offered while either runs (Get-OrganizerRemovalOffer), so the remover never starts with one of them under way.
 # Why it stops is in the log before that: Quit and a broken settings file write their own lines; the stops by itself
 # and an error that ends the server loop go through Write-StopReason; anything else came from its console window.
 $script:QuitPressed = $false
@@ -158,10 +161,14 @@ function Stop-OrganizerWork {
     if (-not ($script:StopReason -or $script:QuitPressed -or $script:SettingsFatal)) { Write-Log 'The server was stopped from its console window (Ctrl+C or Ctrl+Break, or the window was closed).' }
     Invoke-StopPart 'closing the file being checked' { if ($script:Job -and $script:Job.Current) { Close-HashStream } }
     # A move to another drive under way: its files are closed; Data\moving.json tells the next start what is where.
-    Invoke-StopPart 'closing the move to another drive' { if ($script:ApplyJob -and $script:ApplyJob.Copy) { Close-CopyPart $script:ApplyJob.Copy $false; Write-Log "Server stopped during a move to another drive; the original is where it was: $($script:ApplyJob.Copy.Source)" } }
+    # (A stop from the console window while the original was being removed finds it gone: the log says so.)
+    Invoke-StopPart 'closing the move to another drive' { if ($script:ApplyJob -and $script:ApplyJob.Copy) { $source = $script:ApplyJob.Copy.Source; Close-CopyPart $script:ApplyJob.Copy $false; Write-Log "Server stopped during a move to another drive; the original $(if (Test-Path -LiteralPath $source) { 'is where it was' } else { 'is no longer where it was' }): $source" } }
     Invoke-StopPart 'saving the unfinished scan' { if ($script:Job -and $script:Job.Phase -eq 'enumerate') { Save-ScanState $false } }
     Invoke-StopPart "closing the scan's folder reader" { if ($script:Job -and $script:Job.Reader) { $script:Job.Reader.Dispose() } }
     Invoke-StopPart 'saving the files the scan has checked' { if (Test-ScanRunning) { Save-HashCache; Write-Log 'Server stopped during a scan; progress is saved, use "Continue unfinished scan" next time.' } }
+    # Moving under way or paused: what has moved, the item under way as it ended, and the rest, in the Moves report and
+    # its decisions CSV, as after "Stop moving".
+    Invoke-StopPart 'writing the moves report' { Stop-ApplyJobAtExit $(if ($script:QuitPressed) { 'Quit' } else { 'the organizer stopping' }) }
     if (Test-DedupeRunning) {
         try { Stop-DedupeJob $(if ($script:QuitPressed) { 'Quit' } else { 'the organizer stopping' }) }
         catch { Write-Log "Removing duplicates stopped; its report could not be written: $($_.Exception.Message)" }
