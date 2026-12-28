@@ -176,14 +176,15 @@ $ErrorActionPreference = 'Stop'
 # ---------------------------------------------------------------- the parts of the organizer (step 19)
 # This file starts the organizer. Its code is in src\*.ps1, read here one after the other at the top level of this
 # script, so every function and $script: variable is where it was when the organizer was one file. Three pieces of C#
-# are in csharp\*.cs (each is loaded by the part that uses it) and the page is web\index.html (read by src\Server.ps1).
+# are in csharp\*.cs (each is loaded by the part that uses it) and the pages are web\index.html and web\review.html (the
+# photo review), read by src\Server.ps1.
 $script:AppScript = $PSCommandPath
 $script:AppRoot = $PSScriptRoot
 # Everything the organizer makes goes into its own folder. Run as text (pasted, or a selection run in an editor), it
 # has no file and so no folder: it stops here, before anything is read or made.
 if ([string]::IsNullOrWhiteSpace($script:AppRoot)) { throw 'The organizer must be started from its folder: double-click "Start File Organizer.bat" there. It does not run as pasted or selected text, because it keeps everything it makes in its own folder.' }
-$script:SourceParts = @('Settings', 'Protection', 'Storage', 'Scan', 'Duplicates', 'Organize', 'TesterZip', 'Moving', 'Duplicates-Removal', 'Remover', 'Removal', 'Server') | ForEach-Object { Join-Path $script:AppRoot "src\$_.ps1" }
-$script:PartFiles = @($script:SourceParts) + @('OrganizerJson', 'OrganizerPhysical', 'OrganizerNameCoder' | ForEach-Object { Join-Path $script:AppRoot "csharp\$_.cs" }) + @(Join-Path $script:AppRoot 'web\index.html')
+$script:SourceParts = @('Settings', 'Protection', 'Storage', 'Scan', 'Duplicates', 'Organize', 'TesterZip', 'Moving', 'Duplicates-Removal', 'Remover', 'Removal', 'Photos', 'Server') | ForEach-Object { Join-Path $script:AppRoot "src\$_.ps1" }
+$script:PartFiles = @($script:SourceParts) + @('OrganizerJson', 'OrganizerPhysical', 'OrganizerNameCoder' | ForEach-Object { Join-Path $script:AppRoot "csharp\$_.cs" }) + @('index', 'review' | ForEach-Object { Join-Path $script:AppRoot "web\$_.html" })
 # `exit` inside a part ends only that part, so a part that must stop the organizer sets ExitNow (a settings file that is broken).
 $script:ExitNow = 0
 foreach ($partFile in $script:PartFiles) {
@@ -206,6 +207,7 @@ try {
     Sync-PartitionTypes 0
     $script:Token = [Guid]::NewGuid().ToString('N')
     $script:Html = $script:Html.Replace('__SESSION__', $script:Token)
+    $script:ReviewHtml = $script:ReviewHtml.Replace('__SESSION__', $script:Token)
     Import-ScanResults
     Read-InterruptedMove
     Sync-KeepInPlace
@@ -261,7 +263,7 @@ try {
             if ([string]::IsNullOrEmpty($route)) { $route = '/' }
             try {
                 $response = Get-ApiResponse $route $request.Method $request.Body
-                Write-HttpResponse $request.Stream $response.Status $response.Type $response.Body
+                Write-HttpResponse $request.Stream $response.Status $response.Type $response.Body $response.Policy
             } catch {
                 $message = $_.Exception.Message
                 Write-Host "Request failed: $message"
