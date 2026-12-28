@@ -157,7 +157,10 @@ function Add-PreventSleepState($Status) {
 # that the next start can go on from it, and the PC may sleep again. Closing the console window ends the process within
 # seconds instead, so this may not run: Windows lets the PC sleep again anyway, and the next start finds the scan's last
 # checkpoint and the record of a move cut off, as before. Each part has its own try, so one that fails is logged and the
-# rest still runs, in this order: the scan's and the move's files, the removal, the keep-awake, then "Server stopped.".
+# rest still runs, in this order: the scan's and the move's files, the scan's progress, the moves report, the removal,
+# the keep-awake, then "Server stopped.". The reports of a move or a removal cut short are written to Reports here,
+# before the process ends, and the next "Collect testing data" takes them. Quit with "Also remove the organizer" is not
+# offered while either runs (Get-OrganizerRemovalOffer), so the remover never starts with one of them under way.
 # Why it stops is in the log before that: Quit and a broken settings file write their own lines; the stops by itself
 # and an error that ends the server loop go through Write-StopReason; anything else came from its console window.
 $script:QuitPressed = $false
@@ -170,8 +173,24 @@ function Write-StopReason([string]$Text, [switch]$LogOnly) {
 # The server stops by itself when the page was closed and no request followed within 15 seconds, or after five
 # minutes without any sign of the page; never while moving or removing (or while a move is paused). $true when it
 # stops; the reason is then on the console and in the log.
+# The page can give no sign while the PC sleeps or one long step (a very big file) holds up the server, and its requests
+# wait until this has run: after such a gap, the five minutes start again, and a photo review tab keeps the time it had
+# left before it.
 function Test-SelfStop {
     $why = $null
+    $now = Get-Date
+    $gap = if ($null -ne $script:LastStopCheck) { ($now - $script:LastStopCheck).TotalSeconds } else { 0 }
+    $script:LastStopCheck = $now
+    if ($gap -gt 60) {
+        $script:LastHeartbeat = $now
+        # Each review tab is moved on by the gap, so the time lost does not count against it either: one gone before the
+        # gap stays gone. Never past now: a ping answered just before the PC slept would be moved past it.
+        foreach ($tab in @($script:ReviewTabs.Keys)) {
+            $moved = $script:ReviewTabs[$tab].AddSeconds($gap)
+            $script:ReviewTabs[$tab] = $(if ($moved -gt $now) { $now } else { $moved })
+        }
+        Write-Log "The server was held up for $([Math]::Round($gap)) seconds (the PC slept, or one step took that long); the page has five minutes again to give a sign."
+    }
     # A photo review tab still open keeps the server: closing the Duplicates tab alone does not stop it.
     if ($null -ne $script:ClosingAt -and ((Get-Date) - $script:ClosingAt).TotalSeconds -gt 15 -and -not (Test-ReviewOpen)) { $why = 'No browser request followed page close; stopping the local server.' }
     elseif (((Get-Date) - $script:LastHeartbeat).TotalSeconds -gt 300) { $why = 'No browser heartbeat for five minutes; stopping the local server.' }
@@ -186,10 +205,14 @@ function Stop-OrganizerWork {
     if (-not ($script:StopReason -or $script:QuitPressed -or $script:SettingsFatal)) { Write-Log 'The server was stopped from its console window (Ctrl+C or Ctrl+Break, or the window was closed).' }
     Invoke-StopPart 'closing the file being checked' { if ($script:Job -and $script:Job.Current) { Close-HashStream } }
     # A move to another drive under way: its files are closed; Data\moving.json tells the next start what is where.
-    Invoke-StopPart 'closing the move to another drive' { if ($script:ApplyJob -and $script:ApplyJob.Copy) { Close-CopyPart $script:ApplyJob.Copy $false; Write-Log "Server stopped during a move to another drive; the original is where it was: $($script:ApplyJob.Copy.Source)" } }
+    # (A stop from the console window while the original was being removed finds it gone: the log says so.)
+    Invoke-StopPart 'closing the move to another drive' { if ($script:ApplyJob -and $script:ApplyJob.Copy) { $source = $script:ApplyJob.Copy.Source; Close-CopyPart $script:ApplyJob.Copy $false; Write-Log "Server stopped during a move to another drive; the original $(if (Test-Path -LiteralPath $source) { 'is where it was' } else { 'is no longer where it was' }): $source" } }
     Invoke-StopPart 'saving the unfinished scan' { if ($script:Job -and $script:Job.Phase -eq 'enumerate') { Save-ScanState $false } }
     Invoke-StopPart "closing the scan's folder reader" { if ($script:Job -and $script:Job.Reader) { $script:Job.Reader.Dispose() } }
     Invoke-StopPart 'saving the files the scan has checked' { if (Test-ScanRunning) { Save-HashCache; Write-Log 'Server stopped during a scan; progress is saved, use "Continue unfinished scan" next time.' } }
+    # Moving under way or paused: what has moved, the item under way as it ended, and the rest, in the Moves report and
+    # its decisions CSV, as after "Stop moving".
+    Invoke-StopPart 'writing the moves report' { Stop-ApplyJobAtExit $(if ($script:QuitPressed) { 'Quit' } else { 'the organizer stopping' }) }
     if (Test-DedupeRunning) {
         try { Stop-DedupeJob $(if ($script:QuitPressed) { 'Quit' } else { 'the organizer stopping' }) }
         catch { Write-Log "Removing duplicates stopped; its report could not be written: $($_.Exception.Message)" }

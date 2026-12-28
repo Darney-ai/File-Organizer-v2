@@ -317,6 +317,9 @@ function Invoke-ApplyStep([Diagnostics.Stopwatch]$Watch = $null, [int]$Milliseco
         }
         $target = Get-UniqueDestination $destination $top.Name $job.Reserved
         Move-Item -LiteralPath $top.Path -Destination $target -ErrorAction Stop
+        # Stop-ApplyJobAtExit reads this line's text ("Moved: <path> -> ") to know a move that ended just before a
+        # stop from the console window, before its row. Reworded here, that item would be reported "Not moved", so keep
+        # the two in step.
         Add-Report "Moved: $($top.Path) -> $target"
         Add-MoveResult $entry $target 'Moved' "move '$target' back to '$($top.Path)'"
         $job.Moved++
@@ -447,6 +450,71 @@ function Complete-ApplyJob {
     Write-Log "Moving finished: $($job.Moved) moved, $($job.Copied) copied with the original kept, $($job.LeftAlone) left alone."
     # A hand edit of the list of folders not to move made while moving counts from now on (step 11).
     Sync-KeepInPlace
+}
+
+# The server stops while moving, or while moving is paused (Quit, or the organizer stopping otherwise): nothing more is
+# moved, and the report, the decisions CSV and the log say what was done, as after "⏹ Stop moving (rest stays)". What
+# has moved stays moved, and the rest stays where it is. A move to another drive under way is not undone here: its files
+# are closed (Stop-OrganizerWork), the original is not touched, and Data\moving.json tells the next start what is where.
+# So that item is reported as it is: copied and checked with the original still in place (both stay), or left alone,
+# with where the part copied so far is.
+function Stop-ApplyJobAtExit([string]$Why) {
+    $job = $script:ApplyJob
+    if (-not $job -or $job.Phase -notin @('moving', 'paused')) { return }
+    $stopped = "stopped by $Why"
+    $c = $job.Copy
+    # Quit comes between slices. A stop from the console window can come in the middle of one, so what the item under
+    # way has done is read from what is written down and from the disk, not only from the job: an item already written
+    # down is not written again; a move on one drive whose "Moved:" line is written gets its row; a move to another drive
+    # that is over is reported as it ended.
+    if ($job.Index -lt $job.Entries.Count) {
+        $entry = $job.Entries[$job.Index]
+        $last = if ($job.Csv.Count) { $job.Csv[$job.Csv.Count - 1] } else { $null }
+        $movedLine = "Moved: $($entry.Top.Path) -> "
+        $lastLine = if ($script:OpLog.Count) { [string]$script:OpLog[$script:OpLog.Count - 1] } else { '' }
+        if ($last -and $last.Decision -eq 'Move' -and $last.Item -eq $entry.Top.Path) { $job.Index++; $c = $null }
+        elseif ($c -and $c.Outcome) { Complete-CopyEntry $entry $c; $job.Index++; $c = $null }
+        elseif (-not $c -and $lastLine.StartsWith($movedLine, [StringComparison]::Ordinal)) {
+            $target = $lastLine.Substring($movedLine.Length)
+            Add-MoveResult $entry $target 'Moved' "move '$target' back to '$($entry.Top.Path)'"
+            $job.Moved++; $job.Index++
+            if ($entry.Top.Kind -eq 'group') { try { Update-MovedScanRoot $entry.Top.Path $target } catch { Write-Log "The list of folders to scan could not follow the folder that moved ($($_.Exception.Message)): $($entry.Top.Path) -> $target" } }
+        }
+    }
+    # Every item may have ended already (after "Stop moving", say), with only the slice that writes the report to come.
+    if ($job.Index -lt $job.Entries.Count) { Write-Log "Moving $($stopped): $($job.Index) of $($job.Entries.Count) done." }
+    # The move to another drive under way, as it is now. Its copy has its name once it is placed (also right after the
+    # rename, before the job knew it). An original no longer in its place was being removed as the stop came, or was
+    # moved or deleted by someone else while moving was paused; either way only the copy is where the job put it.
+    if ($c -and $job.Index -lt $job.Entries.Count) {
+        $entry = $job.Entries[$job.Index]
+        $placed = $c.Placed -or ($c.Stage -eq 'place' -and -not (Test-Path -LiteralPath $c.Temp) -and (Test-Path -LiteralPath $c.Target))
+        if ($placed -and -not (Test-Path -LiteralPath $c.Source)) {
+            Add-Report "Moved to another drive (copied and checked; the original is no longer where it was: if the organizer was removing it when it stopped, look for it in the Recycle Bin or in _to_delete on its drive): $($c.Source) -> $($c.Target)"
+            Add-MoveResult $entry $c.Target 'Moved: copied and checked; the original is no longer where it was (if the organizer was removing it when it stopped, look in the Recycle Bin or in _to_delete)' "move '$($c.Target)' back to '$($c.Source)' (the original may also be in the Recycle Bin or in _to_delete)"
+            $job.Moved++
+            if ($entry.Top.Kind -eq 'group') { try { Update-MovedScanRoot $c.Source $c.Target } catch { Write-Log "The list of folders to scan could not follow the folder that moved ($($_.Exception.Message)): $($c.Source) -> $($c.Target)" } }
+        } elseif ($placed) {
+            Add-Report "Copied to another drive and checked, but the original stays where it was ($stopped): $($c.Source) -> $($c.Target)"
+            Add-MoveResult $entry $c.Target "Copied and checked; the original stays where it was: $stopped" "delete the copy '$($c.Target)'; the original was not removed"
+            $job.Copied++
+        } else {
+            $part = if ($c.Made -and (Test-Path -LiteralPath $c.Temp)) { $c.Temp } else { $null }
+            Add-Report "Left alone ($stopped while it was being copied to another drive; the original was not touched): $($c.Source)"
+            if ($part) { Add-Report "What was copied of it so far stays, under a name that starts with a dot; you can delete it: $part" }
+            Add-MoveResult $entry '' "Left alone: $stopped while it was being copied to another drive$(if ($part) { " (what was copied so far stays in $part)" })"
+            $job.LeftAlone++
+        }
+        $job.Index++
+    }
+    $job.Copy = $null
+    for ($i = $job.Index; $i -lt $job.Entries.Count; $i++) {
+        Add-MoveResult $job.Entries[$i] '' "Not moved: $stopped"
+        Add-Report "Not moved ($stopped): $($job.Entries[$i].Top.Path)"
+    }
+    $job.Index = $job.Entries.Count
+    $job.Pause = $null
+    Complete-ApplyJob
 }
 
 # A chosen folder that moved whole (a group) is scanned at its new place from now on: the scan list follows it, in
