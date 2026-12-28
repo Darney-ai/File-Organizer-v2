@@ -7804,6 +7804,39 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 Get-LockReason ([Environment]::GetFolderPath('MyDocuments')) $true | Should Match '^a Windows user folder'
             } finally { $script:UserFolders = $savedFolders }
         }
+        It 'locks every other account''s profile in the running Windows'' Users folder the same way, and no old copy of one on another drive' {
+            $savedFolders = $script:UserFolders; $savedUsers = $script:UsersFolderReader; $savedProfiles = $script:UserProfileReader
+            $users = 'R:\Locked-Users'
+            $script:UserFolders = New-Object 'System.Collections.Generic.List[string]'
+            [void]$script:UserFolders.Add('R:\Locked-Home\me')
+            $script:UsersFolderReader = { 'R:\Locked-Users' }
+            $script:UserProfileReader = { param($folder) @("$folder\alice", "$folder\Public", "$folder\Default") }
+            $script:UsersFolderCache = $null; $script:OtherProfileCache = $null
+            try {
+                # Another profile, its standard folders, Public and Default, and the Users folder that holds them: locked.
+                foreach ($folder in "$users\alice", "$users\alice\Documents", "$users\alice\Desktop", "$users\alice\Downloads", "$users\alice\Music", "$users\alice\Pictures", "$users\alice\Videos", "$users\Public", "$users\Public\Desktop", "$users\Default", $users, 'R:\') {
+                    Get-LockReason $folder $true | Should Match '^a Windows user folder \(or holds one\): never removed as a whole'
+                    Get-ProtectionReason $folder $true @() $true | Should Match '^Is a Windows user folder'
+                }
+                # Inside them, a folder that is not one of the standard ones, a file named like one, and a move: ordinary.
+                foreach ($folder in "$users\alice\Documents\Trip", "$users\alice\Other", "$users\alice\AppData2", "$users\Public\Documents\Shared") {
+                    [string](Get-LockReason $folder $true) | Should Not Match 'Windows user folder'
+                    [string](Get-ProtectionReason $folder $true @() $true) | Should Not Match 'Windows user folder'
+                }
+                [string](Get-LockReason "$users\alice\Documents" $false) | Should Not Match 'Windows user folder'
+                [string](Get-ProtectionReason "$users\alice\Documents" $true @() $false) | Should Not Match 'Windows user folder'
+                # An old copy of a Users folder on another drive is not the running Windows' Users folder.
+                $oldUsers = 'J:\' + 'Users'
+                foreach ($folder in $oldUsers, "$oldUsers\alice", "$oldUsers\alice\Documents", "$oldUsers\Public") {
+                    [string](Get-LockReason $folder $true) | Should Not Match 'Windows user folder'
+                    [string](Get-ProtectionReason $folder $true @() $true) | Should Not Match 'Windows user folder'
+                }
+                # A Users folder that is a whole drive is not taken for one: nothing on that drive is locked by it.
+                $script:UsersFolderReader = { 'D:\' }; $script:UsersFolderCache = $null; $script:OtherProfileCache = $null
+                [string](Get-LockReason 'D:\Photos' $true) | Should Not Match 'Windows user folder'
+                [string](Get-LockReason 'D:\Photos\Documents' $true) | Should Not Match 'Windows user folder'
+            } finally { $script:UserFolders = $savedFolders; $script:UsersFolderReader = $savedUsers; $script:UserProfileReader = $savedProfiles; $script:UsersFolderCache = $null; $script:OtherProfileCache = $null }
+        }
     }
 } finally {
     if (Test-ScanRunning) { Stop-ScanJob }

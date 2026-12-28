@@ -614,6 +614,56 @@ function Get-GuardHolder([string]$Path) {
     return $null
 }
 
+# The running Windows' Users folder (ProfileList's ProfilesDirectory, or the parent of this profile), '' when it cannot
+# be found. Read once. The tests stand in for the registry with $script:UsersFolderReader and for the folder list with
+# $script:UserProfileReader (given the Users folder), and clear $script:UsersFolderCache.
+$script:UsersFolderReader = $null
+$script:UserProfileReader = $null
+$script:UsersFolderCache = $null
+function Get-UsersFolder {
+    if ($null -ne $script:UsersFolderCache) { return $script:UsersFolderCache }
+    $found = $null
+    try {
+        $raw = if ($script:UsersFolderReader) { & $script:UsersFolderReader } else { (Get-ItemProperty -LiteralPath 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' -Name ProfilesDirectory -ErrorAction Stop).ProfilesDirectory }
+        if ($raw) { $found = (Normalize-Path ([Environment]::ExpandEnvironmentVariables([string]$raw))).TrimEnd('\') }
+    } catch {}
+    if (-not $found -and $env:USERPROFILE) { try { $found = (Normalize-Path (Split-Path -Parent $env:USERPROFILE)).TrimEnd('\') } catch {} }
+    $script:UsersFolderCache = [string]$found
+    return $script:UsersFolderCache
+}
+
+# Every other account's profile in the Users folder (Public and Default too) and its standard user folders are locked
+# like the current user's: the folder itself, or a folder that holds one. Only the running Windows' Users folder counts:
+# an old copy of one on another drive (J:\Users\<name>) is an ordinary folder. The list is read from the disk at most once
+# a minute (a new account shows up then), not for every folder asked about; the tests clear $script:OtherProfileCache.
+$script:OtherProfileCache = $null
+function Get-OtherProfileFolders([string]$Users) {
+    $cache = $script:OtherProfileCache
+    if ($cache -and $cache.Users -eq $Users -and ([DateTime]::UtcNow - $cache.At).TotalSeconds -lt 60) { return $cache.List }
+    $profiles = if ($script:UserProfileReader) { @(& $script:UserProfileReader $Users) } else { try { @([IO.Directory]::GetDirectories($Users + '\')) } catch { @() } }
+    $list = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($profile in $profiles) {
+        if (-not $profile) { continue }
+        $root = ([string]$profile).TrimEnd('\')
+        [void]$list.Add($root)
+        foreach ($name in 'Desktop', 'Documents', 'Downloads', 'Music', 'Pictures', 'Videos') { [void]$list.Add("$root\$name") }
+    }
+    $script:OtherProfileCache = @{ Users = $Users; At = [DateTime]::UtcNow; List = $list }
+    return $list
+}
+
+function Get-OtherProfileReason([string]$Trimmed) {
+    $users = Get-UsersFolder
+    # A Users folder that is a whole drive is not taken for one: every folder on it would be locked.
+    if (-not $users -or $users -match '^[A-Za-z]:$') { return $null }
+    # The Users folder itself, or a folder that holds it (a drive).
+    if (Test-Under $users $Trimmed) { return $true }
+    if (-not (Test-Under $Trimmed $users)) { return $null }
+    foreach ($locked in (Get-OtherProfileFolders $users)) {
+        if (Test-Under $locked $Trimmed) { return $true }
+    }
+    return $null
+}
 # A folder that is one of the Windows user folders (the profile, Desktop, Downloads, Documents, Pictures, Music, Videos) or
 # holds one (the Users folder, a drive): never removed as a whole. Read from the folders the scan took, or from Windows when
 # no scan has run yet (results saved before a restart).
@@ -624,6 +674,7 @@ function Get-UserFolderReason([string]$Path) {
     foreach ($folder in $folders) {
         if ($folder -and (Test-Under ([string]$folder).TrimEnd('\') $trimmed)) { return 'a Windows user folder (or holds one): never removed as a whole' }
     }
+    if (Get-OtherProfileReason $trimmed) { return 'a Windows user folder (or holds one): never removed as a whole' }
     return $null
 }
 
