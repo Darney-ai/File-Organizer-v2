@@ -317,6 +317,9 @@ function Invoke-ApplyStep([Diagnostics.Stopwatch]$Watch = $null, [int]$Milliseco
         }
         $target = Get-UniqueDestination $destination $top.Name $job.Reserved
         Move-Item -LiteralPath $top.Path -Destination $target -ErrorAction Stop
+        # Stop-ApplyJobAtExit reads this line's text ("Moved: <path> -> ") to know a move that ended just before a
+        # stop from the console window, before its row. Reworded here, that item would be reported "Not moved", so keep
+        # the two in step.
         Add-Report "Moved: $($top.Path) -> $target"
         Add-MoveResult $entry $target 'Moved' "move '$target' back to '$($top.Path)'"
         $job.Moved++
