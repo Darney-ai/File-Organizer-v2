@@ -174,7 +174,8 @@ function Write-StopReason([string]$Text, [switch]$LogOnly) {
 # minutes without any sign of the page; never while moving or removing (or while a move is paused). $true when it
 # stops; the reason is then on the console and in the log.
 # The page can give no sign while the PC sleeps or one long step (a very big file) holds up the server, and its requests
-# wait until this has run: after such a gap, the five minutes start again.
+# wait until this has run: after such a gap, the five minutes start again, and a photo review tab open before it is
+# still open after it.
 function Test-SelfStop {
     $why = $null
     $now = Get-Date
@@ -182,6 +183,12 @@ function Test-SelfStop {
     $script:LastStopCheck = $now
     if ($gap -gt 60) {
         $script:LastHeartbeat = $now
+        # Each review tab is moved on by the gap, so the time lost does not count against it either: one gone before the
+        # gap stays gone. Never past now: a ping answered just before the PC slept would be moved past it.
+        foreach ($tab in @($script:ReviewTabs.Keys)) {
+            $moved = $script:ReviewTabs[$tab].AddSeconds($gap)
+            $script:ReviewTabs[$tab] = $(if ($moved -gt $now) { $now } else { $moved })
+        }
         Write-Log "The server was held up for $([Math]::Round($gap)) seconds (the PC slept, or one step took that long); the page has five minutes again to give a sign."
     }
     # A photo review tab still open keeps the server: closing the Duplicates tab alone does not stop it.

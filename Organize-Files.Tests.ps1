@@ -6044,6 +6044,36 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 $script:ApplyJob = $gapSaved.Apply; $script:DedupeJob = $gapSaved.Dedupe; $script:StopReason = $gapSaved.Reason
             }
         }
+        It 'keeps a photo review tab open across such a gap: seen a minute before it keeps the server, six minutes before it does not' {
+            $tabSaved = @{ Closing = $script:ClosingAt; Beat = $script:LastHeartbeat; Check = $script:LastStopCheck; Main = $script:MainClosed; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob; Reason = $script:StopReason; Tabs = [Collections.Generic.Dictionary[string, datetime]]::new($script:ReviewTabs) }
+            try {
+                $script:ApplyJob = $null; $script:DedupeJob = $null
+                # The Duplicates tab was closed, a review tab stayed open, then the PC slept for seven hours.
+                $before = (Get-Date).AddHours(-7)
+                $script:ReviewTabs.Clear(); $script:ReviewTabs['tabsleep1234'] = $before.AddMinutes(-1)
+                $script:MainClosed = $true; $script:ClosingAt = $before; $script:LastHeartbeat = $before; $script:LastStopCheck = $before; $script:StopReason = $null
+                Test-SelfStop | Should Be $false
+                Test-ReviewOpen | Should Be $true
+                # Moved on by the gap: seen about a minute ago, as before the PC slept.
+                $age = ((Get-Date) - $script:ReviewTabs['tabsleep1234']).TotalSeconds
+                ($age -ge 55 -and $age -lt 75) | Should Be $true
+                # Not heard from for six minutes before the PC slept: it was gone already, and the gap does not bring it back.
+                $script:ReviewTabs.Clear(); $script:ReviewTabs['tabsleep1234'] = $before.AddMinutes(-6)
+                $script:ClosingAt = $before; $script:LastHeartbeat = $before; $script:LastStopCheck = $before; $script:StopReason = $null
+                Test-SelfStop | Should Be $true
+                $script:StopReason | Should Be 'No browser request followed page close; stopping the local server.'
+                # Heard from after the last check (a ping answered just before the PC slept): moved to now, never past it.
+                $script:ReviewTabs.Clear(); $script:ReviewTabs['tabsleep1234'] = (Get-Date).AddSeconds(-10)
+                $script:ClosingAt = $before; $script:LastHeartbeat = $before; $script:LastStopCheck = $before; $script:StopReason = $null
+                Test-SelfStop | Should Be $false
+                ($script:ReviewTabs['tabsleep1234'] -le (Get-Date)) | Should Be $true
+                Test-ReviewOpen | Should Be $true
+            } finally {
+                $script:ReviewTabs.Clear(); foreach ($tab in $tabSaved.Tabs.Keys) { $script:ReviewTabs[$tab] = $tabSaved.Tabs[$tab] }
+                $script:ClosingAt = $tabSaved.Closing; $script:LastHeartbeat = $tabSaved.Beat; $script:LastStopCheck = $tabSaved.Check; $script:MainClosed = $tabSaved.Main
+                $script:ApplyJob = $tabSaved.Apply; $script:DedupeJob = $tabSaved.Dedupe; $script:StopReason = $tabSaved.Reason
+            }
+        }
         It 'stops about 15 seconds after the page closed, with the reason in its log (a copy of the organizer in its own process)' {
             $whyRoot = Join-Path $runRoot ('case-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
             New-Item -ItemType Directory -Path $whyRoot | Out-Null
@@ -8586,7 +8616,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             (@($again.Keys | Sort-Object) -join "`n") | Should Be (@(& $suggestedOf) -join "`n")
         }
         It 'keeps running while a review tab is open: closing only the Duplicates tab, or only the review tab, never stops it' {
-            $saved = @{ Closing = $script:ClosingAt; Beat = $script:LastHeartbeat; Reason = $script:StopReason; Main = $script:MainClosed; Job = $script:Job; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob }
+            $saved = @{ Closing = $script:ClosingAt; Beat = $script:LastHeartbeat; Check = $script:LastStopCheck; Reason = $script:StopReason; Main = $script:MainClosed; Job = $script:Job; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob }
             try {
                 $script:Job = $null; $script:ApplyJob = $null; $script:DedupeJob = $null; $script:ReviewTabs.Clear()
                 $script:ClosingAt = $null; $script:MainClosed = $false; $script:LastHeartbeat = Get-Date
@@ -8636,7 +8666,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 (Get-ApiResponse '/api/photo-ping/x' 'GET' '').Status | Should Be 404
             } finally {
                 $script:ReviewTabs.Clear()
-                $script:ClosingAt = $saved.Closing; $script:LastHeartbeat = $saved.Beat; $script:StopReason = $saved.Reason; $script:MainClosed = $saved.Main
+                $script:ClosingAt = $saved.Closing; $script:LastHeartbeat = $saved.Beat; $script:LastStopCheck = $saved.Check; $script:StopReason = $saved.Reason; $script:MainClosed = $saved.Main
                 $script:Job = $saved.Job; $script:ApplyJob = $saved.Apply; $script:DedupeJob = $saved.Dedupe
             }
         }
