@@ -7869,7 +7869,11 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             $stale.Status | Should Be 409
             ($stale.Body | ConvertFrom-Json).Stale | Should Be $true
             (Get-ApiResponse "/photo/$($table.Rv)/999999/thumb" 'GET' '').Status | Should Be 404
-            foreach ($route in "/photo/$($table.Rv)/$($first.Pid)/original", "/photo/$($table.Rv)/-1/thumb", "/photo/$($table.Rv)/$($first.Pid)/thumb/x", "/photo/$photoDrive/Камера Остапа/IMG_1.jpg", "/api/photo-info/$($table.Rv)/x") {
+            # Another spelling of the kind, or digits of another script (\d would take them, and they could not be read as
+            # a number): no route either, never a second entry in the picture cache or an error.
+            $otherOne = [string][char]0x0661
+            foreach ($route in "/photo/$($table.Rv)/$($first.Pid)/original", "/photo/$($table.Rv)/-1/thumb", "/photo/$($table.Rv)/$($first.Pid)/thumb/x", "/photo/$photoDrive/Камера Остапа/IMG_1.jpg", "/api/photo-info/$($table.Rv)/x",
+                "/photo/$($table.Rv)/$($first.Pid)/THUMB", "/photo/$($table.Rv)/$($first.Pid)/View", "/photo/$($table.Rv)/$otherOne/thumb", "/api/photo-info/$otherOne/$($first.Pid)", "/api/ticks/$otherOne", "/api/photo-ticks/$otherOne") {
                 "$route $((Get-ApiResponse $route 'GET' '').Status)" | Should Be "$route 404"
             }
             $info = (Get-ApiResponse "/api/photo-info/$($table.Rv)/$($first.Pid)" 'GET' '').Body | ConvertFrom-Json
@@ -7956,7 +7960,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             $one = & $copyOf "$photoDrive\Камера Остапа\IMG_1.jpg"
             # The reply as the page reads it: its body, with the status.
             $open = { param([string]$How, $Rv = $table.Rv) $reply = Invoke-PhotoOpen ([pscustomobject]@{ rv = $Rv; pid = $one.Pid; how = $How }); $body = $reply.Body | ConvertFrom-Json; $body | Add-Member -NotePropertyName Status -NotePropertyValue $reply.Status; $body }
-            Get-ExplorerSelectArgument 'Z:\Фото Остапа\IMG 1.jpg' | Should BeExactly '/select,"Z:\Фото Остапа\IMG 1.jpg"'
+            Get-ExplorerSelectArgument 'Z:\Фото з відпустки\IMG 1.jpg' | Should BeExactly '/select,"Z:\Фото з відпустки\IMG 1.jpg"'
             $script:PhotoRan = New-Object 'System.Collections.Generic.List[string]'
             # While Windows is asked, the photo checked is held: it cannot be renamed (or swapped for a link).
             $script:ShellRunner = {
@@ -8003,7 +8007,25 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 (Get-ApiResponse "/api/photo-info/$($table.Rv)/$($one.Pid)" 'GET' '').Status | Should Be 503
                 ((Get-ApiResponse '/api/photo-ping/tabbusy1234' 'GET' '').Body | ConvertFrom-Json).Busy | Should Match 'being removed'
                 $script:PhotoRan.Count | Should Be 3
-            } finally { $env:PATHEXT = $savedPathExt; $script:AssociationReader = $null; $script:ShellRunner = $null; $script:DedupeJob = $null; $script:ReviewTabs.Clear() }
+                $script:DedupeJob = $null
+                # What Windows is asked to start, both through ShellExecute (no handle of the organizer passed on), and
+                # the process object let go at once, also when Windows gives none back.
+                $script:ShellRunner = $null
+                $script:AssociationReader = { param($Extension, $AppId) if ($AppId) { $null } else { '"C:\Program Files\Viewer\view.exe" "%1"' } }
+                $script:PhotoStarted = New-Object 'System.Collections.Generic.List[string]'
+                $script:ProcessStarter = {
+                    param($Info)
+                    $fake = [pscustomobject]@{ Info = "$($Info.FileName)|$($Info.Arguments)|$($Info.Verb)|$($Info.UseShellExecute)" }
+                    $fake | Add-Member -MemberType ScriptMethod -Name Dispose -Value { [void]$script:PhotoStarted.Add("disposed $($this.Info)") }
+                    $fake
+                }
+                (& $open 'folder').ok | Should Be $true
+                (& $open 'app').ok | Should Be $true
+                $explorer = Join-Path ([Environment]::GetFolderPath('Windows')) 'explorer.exe'
+                (@($script:PhotoStarted) -join "`n") | Should Be ((@("disposed $explorer|/select,`"$($one.Path)`"||True", "disposed $($one.Path)||open|True")) -join "`n")
+                $script:ProcessStarter = { param($Info) $null }
+                (& $open 'app').ok | Should Be $true
+            } finally { $env:PATHEXT = $savedPathExt; $script:AssociationReader = $null; $script:ShellRunner = $null; $script:ProcessStarter = $null; $script:DedupeJob = $null; $script:ReviewTabs.Clear() }
         }
         It 'only reads: its routes and the ticks change no row and no version of the results' {
             $table = & $photoTable
@@ -8026,6 +8048,26 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 }
                 (Get-ApiResponse '/photos' 'GET' '').Body | Should BeExactly $script:ReviewHtml
             } finally { $script:ShellRunner = $null; $script:ReviewTabs.Clear(); $script:ClosingAt = $null; $script:MainClosed = $false }
+        }
+        It 'gives the photo table a new version when a copy is locked or kept since, so an open tab reloads; the same results keep their version' {
+            $table = & $photoTable
+            $one = & $copyOf "$photoDrive\Камера Остапа\IMG_2.png"
+            $row = @($script:DupGroups | Where-Object { @($_.Members | Where-Object { $_.Path -eq $one.Path }).Count })[0]
+            $member = @($row.Members | Where-Object { $_.Path -eq $one.Path })[0]
+            $saved = @{ Locked = $member.Locked; Keep = $member.Keep }
+            try {
+                Update-ResultsVersion
+                (& $photoTable).Rv | Should Be $table.Rv
+                $member.Locked = -not $saved.Locked; Update-ResultsVersion
+                $locked = & $photoTable
+                $locked.Rv | Should Be ($table.Rv + 1)
+                @($locked.Groups | ForEach-Object { @($_.Members) } | Where-Object { $_.Pid -eq $one.Pid })[0].Locked | Should Be (-not $saved.Locked)
+                # A request made with the version before is told to reload.
+                (Get-ApiResponse "/photo/$($table.Rv)/$($one.Pid)/thumb" 'GET' '').Status | Should Be 409
+                $member.Locked = $saved.Locked; $member.Keep = -not $saved.Keep; Update-ResultsVersion
+                (& $photoTable).Rv | Should Be ($table.Rv + 2)
+            } finally { $member.Locked = $saved.Locked; $member.Keep = $saved.Keep; Update-ResultsVersion }
+            (& $photoTable).Rv | Should Be ($table.Rv + 3)
         }
         It 'holds the ticks for both tabs: the suggested copies first, never a locked copy, one copy of every group stays; a new scan starts again' {
             $suggestedOf = { @(foreach ($row in @((Get-ResultsPart).Fields.Duplicates)) { foreach ($member in @($row.Members)) { if ($member.Delete -and -not $member.Locked) { [string]$row.Id + '|' + $member.Path } } }) | Sort-Object }

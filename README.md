@@ -94,7 +94,7 @@ Every step runs in short slices, so the page keeps answering. **⏸ Pause** and 
 - **One copy of every duplicate always stays.**
 - **Windows and system folders are never changed.** The Windows folder, Program Files, AppData and the Recycle Bin's own folders are not even scanned. The boot and recovery partitions are searched for duplicates, but nothing on them is moved or removed. Running programs and installed apps are never moved or removed, nor is anything in them.
 - **Games, programs, projects and photo sets are kept whole.** Nothing inside one is moved or removed on its own.
-- **Visual compare only looks.** It never opens a photo that is online-only or reached through a link or junction, never runs a file, and writes nothing to disk.
+- **Visual compare only looks.** It never opens a photo that is online-only or reached through a link or junction, never runs a file, and writes no file of its own: the pictures stay in memory, and what you look at full size, show in a folder or open in the photo app goes in the organizer's log.
 - **Nothing is sent anywhere.** The page is served on 127.0.0.1 only, so it is reachable only from your PC. Testing data is a ZIP archive you send yourself ([Testing data](#testing-data)).
 - **No installation and no administrator rights.** It changes no Windows setting.
 

@@ -127,7 +127,7 @@ public static class OrganizerPhysical {
     //   \??\C:\Photos                                       C:\Photos              (subst)
     //   \??\UNC\server\share                                \\server\share         (subst of a share)
     //   \Device\LanmanRedirector\;Z:0000000000012345\server\share   \\server\share (a mapped network drive; also the
-    //   \Device\Mup\;LanmanRedirector\;Z:â€¦\server\share form and other redirectors, such as WebDAV)
+    //   \Device\Mup\;LanmanRedirector\;Z:...\server\share form and other redirectors, such as WebDAV)
     public static string DosTargetToPath(string device) {
         if (string.IsNullOrEmpty(device)) return null;
         if (device.StartsWith(@"\??\UNC\")) return @"\\" + device.Substring(8).TrimEnd('\\');

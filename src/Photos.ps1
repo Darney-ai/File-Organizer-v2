@@ -58,6 +58,8 @@ $script:MainClosed = $false
 # ShellRunner gets 'folder' or 'app' and the path, and stands in for File Explorer and the photo app.
 $script:PhotoOpener = $null
 $script:ShellRunner = $null
+# ProcessStarter gets the ProcessStartInfo and returns what stands for the process started (or $null).
+$script:ProcessStarter = $null
 # AssociationReader gets the extension and $true for the app id (else the command), and stands in for Windows' list of apps.
 $script:AssociationReader = $null
 
@@ -76,7 +78,6 @@ function Get-PhotoBusyReason {
 # The routes only a review tab uses. Its requests never count as a sign that the Duplicates tab is open.
 function Test-ReviewRoute([string]$Route) { return $Route -eq '/photos' -or $Route.StartsWith('/photo/') -or $Route.StartsWith('/api/photo') -or $Route.StartsWith('/close-review/') }
 
-# A review tab heard from within the last five minutes (a tab in the background may ping only once a minute).
 # A review tab's ping: it was seen now. Tabs not seen for 300 seconds are forgotten, and at most 50 are kept (the ones
 # seen last), so the list never grows with each page load.
 function Set-ReviewTabSeen([string]$TabId) {
@@ -85,6 +86,7 @@ function Set-ReviewTabSeen([string]$TabId) {
     $script:ReviewTabs[$TabId] = $now
     while ($script:ReviewTabs.Count -gt 50) { [void]$script:ReviewTabs.Remove(@($script:ReviewTabs.GetEnumerator() | Sort-Object Value | Select-Object -First 1)[0].Key) }
 }
+# A review tab heard from within the last five minutes (a tab in the background may ping only once a minute).
 function Test-ReviewOpen {
     $now = Get-Date
     foreach ($seen in $script:ReviewTabs.Values) { if (($now - $seen).TotalSeconds -lt 300) { return $true } }
@@ -115,7 +117,8 @@ function Get-PhotoTable {
             $source = if ($original) { @($original.Members | Where-Object { [string]$_.Path -ceq [string]$member.Path })[0] } else { $null }
             $entry = [pscustomobject]@{ Pid = $entries.Count; GroupId = [string]$page.Id; Path = [string]$member.Path; Size = [long]$member.Size; Ticks = $(if ($source) { [long]$source.Ticks } else { [long]0 }) }
             [void]$entries.Add($entry)
-            [void]$signature.Append($entry.GroupId).Append('|').Append($entry.Path).Append('|').Append($entry.Size).Append('|').Append($entry.Ticks).Append("`n")
+            # What a tile shows that a page cannot know otherwise: a copy locked or kept since is a new version too.
+            [void]$signature.Append($entry.GroupId).Append('|').Append($entry.Path).Append('|').Append($entry.Size).Append('|').Append($entry.Ticks).Append('|').Append([bool]$member.Locked).Append('|').Append([bool]$member.Keep).Append('|').Append([string]$member.LockReason).Append("`n")
             [pscustomobject]@{
                 Pid = $entry.Pid; Path = $member.Path; Name = $member.Name; Location = $member.Location; Size = $member.Size; Modified = $member.Modified
                 Delete = [bool]$member.Delete; Keep = [bool]$member.Keep; Tie = [bool]$member.Tie; Locked = [bool]$member.Locked; LockReason = $member.LockReason
@@ -394,6 +397,28 @@ function Get-PhotoAssociation([string]$Extension, [bool]$AppId) {
 # File Explorer's argument to open the folder with the photo selected.
 function Get-ExplorerSelectArgument([string]$Path) { return '/select,"' + $Path + '"' }
 
+# What Windows is asked to start: File Explorer with the photo selected, or the photo itself with the "open" verb (the
+# app set for it runs; not Start-Process -FilePath, which reads [ ] as a pattern). Both through ShellExecute, which
+# hands the new process none of the organizer's handles (such as its server's socket).
+function Get-PhotoStartInfo([string]$How, [string]$Path) {
+    if ($How -eq 'folder') {
+        $start = New-Object Diagnostics.ProcessStartInfo (Join-Path ([Environment]::GetFolderPath('Windows')) 'explorer.exe'), (Get-ExplorerSelectArgument $Path)
+    } else {
+        $start = New-Object Diagnostics.ProcessStartInfo $Path
+        $start.Verb = 'open'
+    }
+    $start.UseShellExecute = $true
+    return $start
+}
+
+# Starts it and lets go of the process object at once: the organizer does not wait for File Explorer or the app, and
+# keeps no handle to them. (Windows may hand the photo to an app already running and give no process back.)
+function Start-PhotoProcess([Diagnostics.ProcessStartInfo]$StartInfo) {
+    $process = $null
+    if ($script:ProcessStarter) { $process = & $script:ProcessStarter $StartInfo } else { $process = [Diagnostics.Process]::Start($StartInfo) }
+    if ($process) { $process.Dispose() }
+}
+
 # POST /api/photo-open { rv, pid, how: 'folder' | 'app' }: File Explorer with the photo selected, or the app Windows has
 # for its kind of file. Windows runs that app with the photo; the photo itself is never run (it has a photo extension,
 # which is not one of the kinds Windows runs, and the app set for it must not be the file itself). Logged, refused or not.
@@ -434,14 +459,7 @@ function Invoke-PhotoOpen($Payload) {
             if (-not $held) { throw $why }
         }
         if ($script:ShellRunner) { & $script:ShellRunner $how $path }
-        elseif ($how -eq 'folder') { Start-Process -FilePath 'explorer.exe' -ArgumentList (Get-ExplorerSelectArgument $path) }
-        else {
-            # ShellExecute with the "open" verb, the file as given (not Start-Process -FilePath, which reads [ ] as a pattern).
-            $start = New-Object Diagnostics.ProcessStartInfo $path
-            $start.UseShellExecute = $true
-            $start.Verb = 'open'
-            [void][Diagnostics.Process]::Start($start)
-        }
+        else { Start-PhotoProcess (Get-PhotoStartInfo $how $path) }
         Write-Log "Photo review: $done`: $path"
         return (New-JsonResponse ([pscustomobject]@{ ok = $true }))
     } catch {

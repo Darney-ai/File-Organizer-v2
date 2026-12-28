@@ -40,6 +40,9 @@ const sandbox = {
       const call = { url: url.replace(/^.*?(\/api\/ticks)/, '$1'), method: (opts && opts.method) || 'GET', body: opts && opts.body ? JSON.parse(opts.body) : null };
       (sandbox.__tickCalls = sandbox.__tickCalls || []).push(call);
       const b = sandbox.__ticksReply ? sandbox.__ticksReply(call) : {};
+      // A check can answer as the organizer refusing the request (a status), or as one that does not answer.
+      if (b && b.__network) throw new TypeError('Failed to fetch');
+      if (b && b.__status) return { ok: false, status: b.__status, json: async () => ({ error: b.error }), text: async () => '' };
       return { ok: true, status: 200, json: async () => b, text: async () => JSON.stringify(b) };
     }
     const route = url.replace(/^.*?(\/api\/[\w-]+)$/, '$1');
@@ -934,6 +937,32 @@ async function ticksShared() {
     ok('the final summary says how many ticked copies are in rows the filters hide, and that they are not removed now', /move 1 item to the Recycle Bin/.test(hiddenModal) && hiddenModal.includes('1 more ticked copy is in rows the filters hide, and is not removed now.') && !hiddenModal.includes(g2.Members[0].Path), hiddenModal.slice(0, 200));
   }
   ev('closeModal(); doRecycle = globalThis.__realDoRecycle; dupFilter = "All"; listPages.clear(); renderView()');
+  // A large change (Untick all over many rows) goes in chunks of at most 2,000, in order, each far under the organizer's
+  // 8 MB limit for a request; only the last answer is taken.
+  sandbox.__tickCalls = []; let chunkSeq = 90;
+  sandbox.__ticksReply = c => c.method === 'POST' ? { Seq: ++chunkSeq, ScanId: scanId, Keys: [k0], Refused: [] } : { Seq: chunkSeq, ScanId: scanId, Same: true };
+  ev('for (let i = 0; i < 4500; i++) queueTick("chunk|" + i, true)');
+  await ev('syncTicks(false)'); await settle();
+  const chunks = sandbox.__tickCalls.filter(c => c.method === 'POST');
+  ok('ticks: a large change goes in chunks of at most 2,000, in order, and the last answer is taken', chunks.length === 3 && chunks.map(c => c.body.changes.length).join() === '2000,2000,500' && chunks[0].body.changes[0].key === 'chunk|0' && chunks[2].body.changes[499].key === 'chunk|4499' && ev('tickSync.seq') === 93 && ev('tickSync.queue.length') === 0, chunks.map(c => c.body.changes.length).join());
+  // Refused by the organizer (a request too large, say): never sent again; the page says so and shows the organizer's ticks.
+  sandbox.__tickCalls = []; byId.notice.hidden = true;
+  sandbox.__ticksReply = c => c.method === 'POST' ? { __status: 400, error: 'Bad request' } : { Seq: 94, ScanId: scanId, Keys: [k1] };
+  ev('for (let i = 0; i < 2500; i++) queueTick("refused|" + i, true)');
+  await ev('syncTicks(false)'); await settle();
+  const afterRefused = sandbox.__tickCalls.map(c => c.method + ' ' + c.url).join(', ');
+  await ev('syncTicks(false)'); await settle();
+  ok('ticks: a change the organizer refused is not sent again; the page says so and shows the organizer\'s ticks', afterRefused === 'POST /api/ticks, GET /api/ticks' && sandbox.__tickCalls.length === 2 && ev('tickSync.queue.length') === 0 && !byId.notice.hidden && byId.notice.textContent.includes(ev('plural(2500, "change")') + ' of the ticks could not be shared with the photo review (Bad request)') && ev('tickSync.seq') === 94 && ev('dupChecks.get(' + JSON.stringify(k1) + ')') === true, afterRefused + ' | ' + byId.notice.textContent);
+  // Not answered (the organizer busy or gone for a moment): put back in front and sent again; given up after three times running.
+  sandbox.__tickCalls = []; byId.notice.hidden = true;
+  sandbox.__ticksReply = c => c.method === 'POST' ? { __network: true } : { Seq: 95, ScanId: scanId, Keys: [k0] };
+  ev('queueTick("later|1", true)'); await ev('syncTicks(false)'); await settle();
+  const keptFirst = ev('tickSync.queue.map(c => c.key).join()');
+  ev('queueTick("later|2", true)'); await ev('syncTicks(false)'); await settle();
+  const keptBoth = ev('tickSync.queue.map(c => c.key).join()');
+  await ev('syncTicks(false)'); await settle();
+  ok('ticks: not answered, a change is put back in front and sent again; after three times running it is given up, said, and the organizer\'s ticks are read', keptFirst === 'later|1' && keptBoth === 'later|1,later|2' && ev('tickSync.queue.length') === 0 && sandbox.__tickCalls.filter(c => c.method === 'POST').length === 3 && sandbox.__tickCalls.filter(c => c.method === 'GET').length === 1 && /could not be shared with the photo review/.test(byId.notice.textContent) && ev('tickSync.seq') === 95, keptFirst + ' | ' + keptBoth + ' | ' + byId.notice.textContent);
+  sandbox.__ticksReply = c => ({ Seq: 95, ScanId: scanId, Same: true });
   // Visual compare: shown with the Category filter on Pictures only; it opens the review in a tab of its own.
   ev('dupFilter = "All"; renderView()');
   const noButton = !content.querySelectorAll('button').some(b => b.attrs.id === 'visualBtn');

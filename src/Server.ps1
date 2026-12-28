@@ -37,13 +37,15 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
     elseif (-not (Test-ReviewRoute $Route)) { $script:ClosingAt = $null; $script:MainClosed = $false }
     if ($Route -eq '/' -and $Method -eq 'GET') { return [pscustomobject]@{ Status = 200; Type = 'text/html; charset=utf-8'; Body = $script:Html } }
     if ($Method -eq 'GET') {
-        # The photo review (src\Photos.ps1): its page, its list, its pictures by number, the ticks, and its ping.
+        # The photo review (src\Photos.ps1): its page, its list, its pictures by number, the ticks, and its ping. Matched
+        # case-sensitively and with ASCII digits only ([0-9], not \d, which takes other scripts' digits too): another
+        # spelling is no route, never a second entry in the picture cache or a number that cannot be read.
         if ($Route -eq '/photos') { return [pscustomobject]@{ Status = 200; Type = 'text/html; charset=utf-8'; Body = $script:ReviewHtml } }
         if ($Route -eq '/api/photos') { return Get-PhotosReply }
-        if ($Route -match '^/photo/(\d{1,9})/(\d{1,9})/(thumb|view|full)$') { return Get-PhotoReply ([int]$Matches[1]) ([int]$Matches[2]) $Matches[3] }
-        if ($Route -match '^/api/photo-info/(\d{1,9})/(\d{1,9})$') { return Get-PhotoInfo ([int]$Matches[1]) ([int]$Matches[2]) }
-        if ($Route -match '^/api/(photo-)?ticks(/(\d{1,9}))?$') { return New-JsonResponse (Get-TicksReply $(if ($Matches[3]) { [int]$Matches[3] } else { -1 })) }
-        if ($Route -match '^/api/photo-ping/([A-Za-z0-9]{8,40})$') {
+        if ($Route -cmatch '^/photo/([0-9]{1,9})/([0-9]{1,9})/(thumb|view|full)$') { return Get-PhotoReply ([int]$Matches[1]) ([int]$Matches[2]) $Matches[3] }
+        if ($Route -cmatch '^/api/photo-info/([0-9]{1,9})/([0-9]{1,9})$') { return Get-PhotoInfo ([int]$Matches[1]) ([int]$Matches[2]) }
+        if ($Route -cmatch '^/api/(photo-)?ticks(/([0-9]{1,9}))?$') { return New-JsonResponse (Get-TicksReply $(if ($Matches[3]) { [int]$Matches[3] } else { -1 })) }
+        if ($Route -cmatch '^/api/photo-ping/([A-Za-z0-9]{8,40})$') {
             Set-ReviewTabSeen $Matches[1]
             return New-JsonResponse ([pscustomobject]@{ ok = $true; Busy = (Get-PhotoBusyReason); TicksSeq = $script:SelectionSeq })
         }

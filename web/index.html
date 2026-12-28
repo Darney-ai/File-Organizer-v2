@@ -192,7 +192,10 @@ let browserBase = [];
 // The ticks of the duplicates list are held by the organizer too (src\Photos.ps1), so this page and the photo review
 // tab (Visual compare) tick the same copies. A change here is sent to it a moment later; its ticks are read again when
 // this tab comes back into view, when the ping says they changed, and before the final summary of a removal.
-const tickSync = { send: false, seq: -1, scanId: null, queue: [], timer: null, chain: Promise.resolve() };
+const tickSync = { send: false, seq: -1, scanId: null, queue: [], timer: null, chain: Promise.resolve(), failures: 0 };
+// At most this many changes in one request: a large change (Untick all over many rows) goes in several, each far under
+// the organizer's 8 MB limit for a request.
+const TICK_CHUNK = 2000;
 class TickMap extends Map {
   set(k, v) { const was = !!super.get(k); super.set(k, v); if (tickSync.send && was !== !!v) queueTick(k, !!v); return this; }
 }
@@ -212,10 +215,25 @@ async function syncTicksOnce(pull) {
   if (tickSync.scanId === null || closed) return;
   if (tickSync.queue.length) {
     clearTimeout(tickSync.timer); tickSync.timer = null;
-    const changes = tickSync.queue.splice(0);
-    let r;
-    // Not sent (the organizer busy or gone): kept, to be sent with the next change or read.
-    try { r = await api('/api/ticks', 'POST', { scanId: tickSync.scanId, changes }); } catch (e) { tickSync.queue.unshift(...changes); return; }
+    let r = null;
+    while (tickSync.queue.length) {
+      const changes = tickSync.queue.splice(0, TICK_CHUNK);
+      try { r = await api('/api/ticks', 'POST', { scanId: tickSync.scanId, changes }); tickSync.failures = 0; }
+      catch (e) {
+        // Refused (the organizer cannot take it as it is), or not sent three times running: never sent again. This page
+        // says so and shows the ticks the organizer holds, so both tabs show the same ones again.
+        if ((e && e.status >= 400 && e.status < 500) || ++tickSync.failures >= 3) {
+          const lost = changes.length + tickSync.queue.length;
+          tickSync.failures = 0; tickSync.queue = [];
+          notify('⚠ ' + plural(lost, 'change') + ' of the ticks could not be shared with the photo review (' + e.message + '). The ticks the organizer holds are shown.', 'warn');
+          adoptTicks(await api('/api/ticks'));
+          return;
+        }
+        // Not sent (the organizer busy or gone for a moment): put back in front, to be sent with the next change or read.
+        tickSync.queue = changes.concat(tickSync.queue);
+        return;
+      }
+    }
     adoptTicks(r);
   } else if (pull) adoptTicks(await api('/api/ticks/' + Math.max(tickSync.seq, 0)));
 }
@@ -266,7 +284,9 @@ async function api(route, method = 'GET', payload = null) {
   if (!response.ok) {
     const message = (data && (data.Error || data.error)) || ('Request failed (' + response.status + ').');
     if (data && data.Fatal) showFatal(message);
-    throw new Error(message);
+    // The status goes with it, so a caller can tell a request the organizer refused from one it could not answer now.
+    const error = new Error(message); error.status = response.status;
+    throw error;
   }
   return data;
 }
