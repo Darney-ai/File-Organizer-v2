@@ -598,6 +598,8 @@ $script:SavedScanPath = $null
 $script:Finished = $false
 $script:StopServer = $false
 $script:LastHeartbeat = Get-Date
+# When Test-SelfStop last ran: a long gap means the PC slept, or one step held up the server.
+$script:LastStopCheck = $null
 $script:ClosingAt = $null
 $script:ScanRoots = @()
 $script:Files = New-Object 'System.Collections.Generic.List[object]'

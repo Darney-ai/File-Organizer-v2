@@ -16,7 +16,7 @@ The organizer runs only on Windows, not on a Mac or Linux.
 - **Start File Organizer.bat** starts `Organize-Files.ps1` with `powershell.exe -NoProfile -ExecutionPolicy Bypass`, so the execution policy is bypassed for that one run only. No Windows setting changes.
 - **A local web server on 127.0.0.1.** It listens on the loopback address only, on a port Windows picks, and opens no network interface. The page's address is `http://127.0.0.1:<port>/<key>/`, with a new random key at every start; a request without the key gets "Not found". The terminal window shows the address after `Organizer page:`, and the organizer opens it in your default browser.
 - **Its folder stays together.** The organizer is `Organize-Files.ps1` plus its parts in `src`, `csharp` and `web`; if one is missing, it stops with "Organizer file missing". Its settings, data and reports go into the same folder ([What it writes](#what-it-writes-and-where)).
-- **It stops** when you press **Quit**, when you close the terminal window, 15 seconds after the page was closed if no request followed, or after five minutes without any sign of the page. While it is moving or removing files, it doesn't stop by itself.
+- **It stops** when you press **Quit**, when you close the terminal window, 15 seconds after the page was closed if no request followed, or after five minutes without any sign of the page (time the PC was asleep doesn't count). While it is moving or removing files, it doesn't stop by itself.
 
 ## How it works
 

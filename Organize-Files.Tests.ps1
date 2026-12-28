@@ -6015,6 +6015,27 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 Sync-PreventSleep
             }
         }
+        It 'gives the page five minutes again after the PC slept or one step held up the server' {
+            $gapSaved = @{ Closing = $script:ClosingAt; Beat = $script:LastHeartbeat; Check = $script:LastStopCheck; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob; Reason = $script:StopReason }
+            try {
+                $script:ApplyJob = $null; $script:DedupeJob = $null; $script:ClosingAt = $null
+                # Seven hours without a check or a sign of the page: the PC slept.
+                $script:LastStopCheck = (Get-Date).AddHours(-7); $script:LastHeartbeat = (Get-Date).AddHours(-7)
+                $from = & $whyLogLength
+                Test-SelfStop | Should Be $false
+                & $whyLogSince $from | Should Match 'The server was held up for \d+ seconds'
+                Test-SelfStop | Should Be $false
+                # The checks ran all the time and the page gave no sign: it stops, as before.
+                $script:LastHeartbeat = (Get-Date).AddMinutes(-6)
+                Test-SelfStop | Should Be $true
+                # The page was closed before the PC slept: it stops.
+                $script:LastStopCheck = (Get-Date).AddHours(-7); $script:LastHeartbeat = (Get-Date).AddHours(-7); $script:ClosingAt = (Get-Date).AddHours(-7)
+                Test-SelfStop | Should Be $true
+            } finally {
+                $script:ClosingAt = $gapSaved.Closing; $script:LastHeartbeat = $gapSaved.Beat; $script:LastStopCheck = $gapSaved.Check
+                $script:ApplyJob = $gapSaved.Apply; $script:DedupeJob = $gapSaved.Dedupe; $script:StopReason = $gapSaved.Reason
+            }
+        }
         It 'stops about 15 seconds after the page closed, with the reason in its log (a copy of the organizer in its own process)' {
             $whyRoot = Join-Path $runRoot ('case-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
             New-Item -ItemType Directory -Path $whyRoot | Out-Null

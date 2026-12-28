@@ -146,8 +146,17 @@ function Write-StopReason([string]$Text, [switch]$LogOnly) {
 # The server stops by itself when the page was closed and no request followed within 15 seconds, or after five
 # minutes without any sign of the page; never while moving or removing (or while a move is paused). $true when it
 # stops; the reason is then on the console and in the log.
+# The page can give no sign while the PC sleeps or one long step (a very big file) holds up the server, and its requests
+# wait until this has run: after such a gap, the five minutes start again.
 function Test-SelfStop {
     $why = $null
+    $now = Get-Date
+    $gap = if ($null -ne $script:LastStopCheck) { ($now - $script:LastStopCheck).TotalSeconds } else { 0 }
+    $script:LastStopCheck = $now
+    if ($gap -gt 60) {
+        $script:LastHeartbeat = $now
+        Write-Log "The server was held up for $([Math]::Round($gap)) seconds (the PC slept, or one step took that long); the page has five minutes again to give a sign."
+    }
     if ($null -ne $script:ClosingAt -and ((Get-Date) - $script:ClosingAt).TotalSeconds -gt 15) { $why = 'No browser request followed page close; stopping the local server.' }
     elseif (((Get-Date) - $script:LastHeartbeat).TotalSeconds -gt 300) { $why = 'No browser heartbeat for five minutes; stopping the local server.' }
     if (-not $why -or (Test-ApplyRunning)) { return $false }
