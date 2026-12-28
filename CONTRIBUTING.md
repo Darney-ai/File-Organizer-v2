@@ -67,6 +67,7 @@ The files come from the internet, so Windows may ask before it runs them. What y
 3. When the scan finishes, look through the results:
    - **Duplicates**: groups of identical files (confirmed by SHA-256), with one copy suggested to keep. A ZIP archive that holds just one book you also have unzipped shows in that book's group, marked **ZIPPED**. As with other duplicates, the copy in the better place is suggested to keep; when both are equally good, the archive is kept, because it takes less space.
      - A group whose copies are all in OneDrive (or another synced folder) is listed with a line under it that says where to delete the extra copies. Its space is shown apart, under the total, and not counted in "up to … to free".
+     - Choose **Pictures** in the Category filter and press **🖼 Visual compare**: a new tab shows every copy of each group of identical photos as a picture, with KEEP, REMOVE or 🔒 on it. Click a picture to see it large; try **📂 Show in folder** and **🖼 Open in photo app**. Ticking there ticks the same copy on the Duplicates page. Tell us if a picture is shown turned the wrong way, or as **No preview** for a JPEG, PNG, GIF, BMP or TIFF photo that Windows' Photos app shows (HEIC, WebP and RAW photos always show No preview for now).
    - **Categories**: what was found, sorted into Movies, Music, Pictures and so on. Zipped books count as Books.
    - **Not touched**: what the organizer leaves alone, and why.
 
@@ -158,6 +159,7 @@ When you send the archive, a few words help:
 
 **2.0-beta.8:**
 
+- **🖼 Visual compare for photos.** With the Category filter on Pictures, the Duplicates page has a button that shows the identical photos as pictures in a new tab: which copy stays and which go. It only shows and opens; the removal is still confirmed on the Duplicates page ([section 3](#3-test-it)).
 - **A clearer message when the organizer can't write to its folder.** Started from a folder it can't write to, such as one in Program Files, it now says "Organize-Files did not start: the organizer's own folder … cannot be written to", names that folder, and says where to extract it instead. Before, the message blamed the settings file ([section 6](#6-if-something-goes-wrong)).
 - **A smaller download.** The ZIP archive no longer holds the tests or the developers' page; they stay on GitHub.
 

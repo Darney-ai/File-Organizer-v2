@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visual compare · Local File Organizer</title>
+<style>
+:root{--ink:#18222d;--muted:#5d6b79;--line:#dfe5eb;--soft:#f5f7f9;--bg:#eef2f5;--panel:#fff;--blue:#1662b8;--blue-soft:#e7f0fb;--red:#b42318;--red-soft:#fdecea;--green:#1b7a45;--green-soft:#e7f6ed;--amber:#8a5a00;--amber-soft:#fff5d6}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI",system-ui,Arial,sans-serif}
+header{display:flex;align-items:center;gap:16px;background:#14324f;color:#fff;padding:10px 20px;position:sticky;top:0;z-index:5;flex-wrap:wrap}
+header h1{font-size:17px;margin:0;font-weight:600}header .spacer{flex:1}header #scanStamp{color:#dbe7f3;font-size:13px}
+.dry{display:inline-block;background:var(--amber-soft);color:var(--amber);border-radius:99px;padding:2px 10px;font-size:12px;font-weight:600}
+main{padding:14px 20px 40px;max-width:1500px;margin:0 auto}
+.muted{color:var(--muted)}.small{font-size:12.5px}.path{font:12.5px Consolas,monospace;color:#3d5063;overflow-wrap:anywhere}
+button{font:inherit;font-weight:600;border:1px solid #b8c4cf;background:#fff;border-radius:6px;padding:5px 10px;cursor:pointer;color:var(--ink)}
+button:hover{background:#f0f4f8}button:disabled{opacity:.45;cursor:not-allowed}button.link{border:0;background:none;color:var(--blue);padding:0}
+input[type=checkbox]{width:16px;height:16px;cursor:pointer;accent-color:var(--red);vertical-align:-3px}
+.notice{margin:12px 0 0;padding:9px 12px;border-radius:6px;background:var(--blue-soft);color:#174a7c}
+.notice.error{background:var(--red-soft);color:var(--red)}.notice.warn{background:var(--amber-soft);color:var(--amber)}
+.box{border-radius:6px;padding:9px 12px;margin:10px 0}.box.amber{background:var(--amber-soft);color:var(--amber)}.box.red{background:var(--red-soft);color:var(--red)}
+.summary{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:10px 0}
+.summary .spacer{flex:1}
+.pager{display:flex;gap:8px;align-items:center;margin:10px 0}
+.group{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:12px 0}
+.group-head{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin-bottom:8px}.group-head b{font-size:14.5px}
+.tiles{display:flex;gap:12px;flex-wrap:wrap}
+.tile{width:236px;border:2px solid var(--line);border-radius:8px;padding:8px;background:#fff;display:flex;flex-direction:column;gap:4px}
+.tile.keep{border-color:#7cc49a}.tile.remove{border-color:#e08a82;background:#fffafa}.tile.lock{border-color:#c4ccd4;background:var(--soft)}
+.thumb{width:216px;height:216px;padding:0;border:0;border-radius:6px;background:#e9edf1;display:grid;place-items:center;overflow:hidden;cursor:zoom-in}
+.thumb img{max-width:100%;max-height:100%;object-fit:contain;display:block}
+.nopreview{font-size:12.5px;color:var(--muted);padding:10px;text-align:center;font-weight:400}
+.mark{font-size:12px;font-weight:700;border-radius:99px;padding:1px 9px;align-self:flex-start}
+.mark.keep{background:var(--green-soft);color:var(--green)}.mark.remove{background:var(--red-soft);color:var(--red)}.mark.lock{background:#e2e7ec;color:var(--muted)}
+.name{font-weight:600;overflow-wrap:anywhere}.why{font-size:12px;color:var(--muted)}.note{font-size:12px;color:var(--amber)}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.acts{display:flex;gap:6px;flex-wrap:wrap}.acts button{font-size:12px;padding:3px 7px}
+details.between{margin-top:18px;border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:var(--panel)}details.between summary{cursor:pointer;font-weight:600}
+.viewer{position:fixed;inset:0;background:#0d1d2bf0;z-index:20;display:flex;flex-direction:column;color:#fff}
+.viewer .bar{display:flex;gap:8px;align-items:center;padding:8px 14px;flex-wrap:wrap}.viewer .bar .spacer{flex:1}
+.viewer .bar button{background:#1d4369;color:#fff;border-color:#47698a}.viewer .bar button:hover{background:#285a8a}
+.viewer .stage{flex:1;overflow:auto;display:grid;place-items:center;padding:6px}
+.viewer .stage img{max-width:100%;max-height:100%;object-fit:contain}.viewer .stage.full img{max-width:none;max-height:none}
+.viewer .facts{padding:8px 14px 12px;font-size:13px;color:#dbe7f3}.viewer .facts .path{color:#dbe7f3}.viewer .changed{color:#ffd27a;font-weight:600}
+</style>
+</head>
+<body>
+<header>
+  <h1>🖼 Visual compare: identical photos</h1><span class="dry">DRY RUN · nothing changed yet</span>
+  <span class="spacer"></span><span id="scanStamp"></span>
+</header>
+<main>
+  <div id="notice" class="notice" hidden></div>
+  <div id="goneBox" class="box red" hidden>The organizer is closed, so this tab shows nothing more. You can close it.</div>
+  <div id="staleBox" class="box red" hidden></div>
+  <div id="busyBox" class="box amber" hidden></div>
+  <p class="muted">Every copy of each group of identical photos (the same file, byte for byte) from the Duplicates page, as pictures. The marks are the Duplicates page's: <b>KEEP</b> stays, <b>REMOVE</b> is ticked for removal, and 🔒 cannot be removed here, with the reason. The ticks here and on the Duplicates tab are the same ticks. Nothing is removed from this tab: the removal is confirmed on the Duplicates tab, whose red button shows the Final summary of exactly what is ticked. Copies in rows that tab's filters hide stay ticked but are not removed while hidden.</p>
+  <div id="summary" class="summary" hidden></div>
+  <div id="pagerTop" class="pager"></div>
+  <div id="groups"></div>
+  <div id="pagerBottom" class="pager"></div>
+  <details id="betweenBox" class="between" hidden><summary id="betweenTitle"></summary><div id="betweenList"></div></details>
+</main>
+<div id="viewer" class="viewer" hidden role="dialog" aria-modal="true" aria-label="Photo, large">
+  <div class="bar">
+    <span id="viewerMark" class="mark"></span><span id="viewerName" class="name"></span><span class="spacer"></span>
+    <button type="button" id="vPrevGroup" title="The group before (Page Up)">⇞ Group</button>
+    <button type="button" id="vPrev" title="The copy before (←)">← Copy</button>
+    <button type="button" id="vNext" title="The next copy (→)">Copy →</button>
+    <button type="button" id="vNextGroup" title="The next group (Page Down)">Group ⇟</button>
+    <button type="button" id="vFull" title="Show the photo at its own size (up to 8,192 pixels)">100%</button>
+    <button type="button" id="vFolder">📂 Show in folder</button>
+    <button type="button" id="vApp">🖼 Open in photo app</button>
+    <button type="button" id="vClose" title="Close (Esc)">✕ Close</button>
+  </div>
+  <div id="viewerStage" class="stage"></div>
+  <div class="facts"><div id="viewerPath" class="path"></div><div id="viewerInfo"></div></div>
+</div>
+<script>
+(() => {
+'use strict';
+const base = '/__SESSION__';
+const $ = id => document.getElementById(id);
+const PER_PAGE = 30;
+// The tab's own id, for the organizer's count of open review tabs (it keeps running while one is open).
+const tabId = (() => { const a = new Uint8Array(12); try { crypto.getRandomValues(a); } catch (_) { for (let i = 0; i < a.length; i++) a[i] = Math.floor(Math.random() * 256); } return Array.from(a, b => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join(''); })();
+let data = null, page = 0, closed = false, stale = false, busy = null, pingFailures = 0;
+// The ticks: the organizer holds them (the Duplicates tab ticks the same ones); seq is their version.
+const ticks = { keys: new Set(), seq: -1, chain: Promise.resolve() };
+// Every tile shown, by the copy's number: its parts, to change its mark without loading the picture again.
+const tiles = new Map();
+let viewerList = [], viewerAt = -1, viewerFull = false;
+
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  if (props) for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'text') el.textContent = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'checked' || k === 'disabled' || k === 'value') el[k] = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+function bytes(v) { let n = Number(v || 0), u = ['B','KB','MB','GB','TB'], i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return (i ? n.toFixed(n >= 100 ? 0 : 1) : n.toFixed(0)) + ' ' + u[i]; }
+function num(v) { return Number(v || 0).toLocaleString(); }
+function plural(n, word) { return num(n) + ' ' + word + (Number(n) === 1 ? '' : 's'); }
+function copiesText(n) { return num(n) + (Number(n) === 1 ? ' copy' : ' copies'); }
+// 2019-07-14 18:03 → 19-07-14
+function shortDate(t) { const m = /^\d{2}(\d{2})-(\d{2})-(\d{2})/.exec(String(t || '')); return m ? m[1] + '-' + m[2] + '-' + m[3] : ''; }
+let noticeTimer = null;
+function notify(text, kind = 'info') {
+  const el = $('notice'); el.textContent = text; el.className = 'notice ' + (kind === 'info' ? '' : kind); el.hidden = false;
+  clearTimeout(noticeTimer); if (kind !== 'error') noticeTimer = setTimeout(() => { el.hidden = true; }, 7000);
+}
+async function api(route, method = 'GET', payload = null) {
+  if (closed) throw new Error('The organizer is closed.');
+  const opts = { method, headers: {}, cache: 'no-store' };
+  if (payload !== null) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(payload); }
+  const response = await fetch(base + route, opts);
+  let d = null; try { d = await response.json(); } catch (_) {}
+  if (response.status === 409 && d && d.Stale) showStale();
+  if (!response.ok) throw new Error((d && d.Error) || ('Request failed (' + response.status + ').'));
+  return d;
+}
+const keyOf = (g, m) => g.Id + '|' + m.Path;
+function markOf(g, m) {
+  if (m.Locked) return { cls: 'lock', text: '🔒 LOCKED' };
+  return ticks.keys.has(keyOf(g, m)) ? { cls: 'remove', text: 'REMOVE' } : { cls: 'keep', text: 'KEEP' };
+}
+const photoUrl = (m, kind) => base + '/photo/' + data.Rv + '/' + m.Pid + '/' + kind;
+
+/* ---------- the small pictures: two at a time (the organizer answers one request at a time) ---------- */
+const queue = [];
+let inFlight = 0;
+function enqueue(item) { queue.push(item); pump(); }
+function pump() {
+  while (!busy && !stale && !closed && inFlight < 2 && queue.length) {
+    const item = queue.shift();
+    if (item.img.isConnected === false) continue;
+    inFlight++;
+    item.img.src = item.url;
+  }
+}
+function thumbDone(item, okay) {
+  inFlight = Math.max(0, inFlight - 1);
+  if (!okay) noPreview(item);
+  pump();
+}
+// The picture failed: the organizer says why (it remembers, so this reads nothing again). Busy: asked again later.
+async function noPreview(item) {
+  let why = 'No preview.';
+  try {
+    const r = await fetch(item.url, { cache: 'no-store' });
+    let d = null; try { d = await r.json(); } catch (_) {}
+    if (r.status === 503) { setBusy((d && d.Error) || 'The organizer is busy.'); queue.unshift(item); return; }
+    if (r.status === 409) { showStale(); return; }
+    // Made this time (it failed while the organizer was busy, say): loaded once more, never twice.
+    if (r.ok && !d && !item.again) { item.again = true; queue.unshift(item); pump(); return; }
+    if (d && d.Error) why = d.Error;
+  } catch (_) {}
+  item.holder.replaceChildren(h('div', { class: 'nopreview', text: '🖼 ' + why }));
+  item.holder.setAttribute('title', why);
+}
+
+/* ---------- the page ---------- */
+async function load() {
+  try { data = await api('/api/photos'); }
+  catch (e) { if (!stale) $('groups').replaceChildren(h('div', { class: 'box red', text: e.message })); return; }
+  $('scanStamp').textContent = data.ScanFinished ? 'Scan of ' + data.ScanFinished : '';
+  setBusy(data.Busy || null);
+  await syncTicks(true);
+  render();
+}
+const mainGroups = () => data.Groups.filter(g => !g.Between);
+const betweenGroups = () => data.Groups.filter(g => g.Between);
+function render() {
+  tiles.clear(); queue.length = 0;
+  const groups = mainGroups(), pages = Math.max(1, Math.ceil(groups.length / PER_PAGE));
+  page = Math.min(page, pages - 1);
+  renderSummary();
+  const host = $('groups'); host.replaceChildren();
+  if (!groups.length) host.append(h('div', { class: 'box amber', text: 'No group of identical photos can be changed here: none of the duplicates is a group of photos only, or every one is between photo sets (below).' }));
+  for (const g of groups.slice(page * PER_PAGE, (page + 1) * PER_PAGE)) host.append(groupBox(g, false));
+  for (const id of ['pagerTop', 'pagerBottom']) {
+    const p = $(id); p.replaceChildren();
+    if (pages > 1) p.append(h('button', { type: 'button', text: '◀ Previous', disabled: page === 0, onclick: () => goPage(page - 1) }),
+      h('span', { class: 'muted', text: 'Page ' + (page + 1) + ' of ' + pages + ' · ' + plural(groups.length, 'group') }),
+      h('button', { type: 'button', text: 'Next ▶', disabled: page >= pages - 1, onclick: () => goPage(page + 1) }));
+  }
+  // Between different photo sets: view only, in a section that stays closed until opened.
+  const between = betweenGroups(), box = $('betweenBox');
+  box.hidden = !between.length;
+  $('betweenTitle').textContent = '🔗 Copies in different photo sets (' + num(between.length) + ') — view only: a photo set is only removed as a whole, so none of these can be ticked here, and they are not counted as space to free';
+  $('betweenList').replaceChildren();
+  if (box.open) fillBetween();
+}
+function fillBetween() { const list = $('betweenList'); if (list.children.length) return; for (const g of betweenGroups()) list.append(groupBox(g, true)); }
+function goPage(p) { page = p; render(); window.scrollTo(0, 0); }
+function renderSummary() {
+  let n = 0, size = 0, copies = 0;
+  for (const g of mainGroups()) for (const m of g.Members) { copies++; if (!m.Locked && ticks.keys.has(keyOf(g, m))) { n++; size += Number(m.Size || 0); } }
+  const s = $('summary'); s.hidden = false;
+  s.replaceChildren(h('span', { text: plural(mainGroups().length, 'group') + ' of identical photos · ' + copiesText(copies) }),
+    h('span', { id: 'tickedText', class: n ? '' : 'muted', text: n ? num(n) + ' ticked for removal · frees ' + bytes(size) : 'Nothing ticked for removal' }),
+    h('span', { class: 'spacer' }), h('span', { class: 'muted small', text: 'Confirm the removal on the Duplicates tab.' }));
+}
+function groupBox(g, viewOnly) {
+  const box = h('section', { class: 'group', 'data-group': g.Id });
+  const first = g.Members[0] || {};
+  box.append(h('div', { class: 'group-head' }, h('b', { text: first.Name || '' }),
+    h('span', { class: 'muted', text: copiesText(g.Members.length) + ' · ' + bytes(first.Size) + ' each' }),
+    g.Tie ? h('span', { class: 'mark lock', text: 'TIE', title: 'The copy suggested to keep was a close call: check which one to keep.' }) : null,
+    g.SyncNote ? h('span', { class: 'why', text: '☁ ' + g.SyncNote }) : null));
+  const row = h('div', { class: 'tiles' });
+  for (const m of g.Members) row.append(tile(g, m, viewOnly));
+  box.append(row);
+  return box;
+}
+function tile(g, m, viewOnly) {
+  const mk = markOf(g, m);
+  const img = h('img', { alt: '' });
+  const holder = h('button', { type: 'button', class: 'thumb', 'aria-label': 'Look at ' + m.Name + ' large', onclick: () => openViewer(g, m) }, img);
+  const item = { img, holder, url: photoUrl(m, 'thumb') };
+  img.addEventListener('load', () => thumbDone(item, true));
+  img.addEventListener('error', () => thumbDone(item, false));
+  const mark = h('span', { class: 'mark ' + mk.cls, text: mk.text });
+  const cb = viewOnly || m.Locked ? null : h('input', { type: 'checkbox', checked: ticks.keys.has(keyOf(g, m)), 'aria-label': 'Remove ' + m.Name, onchange: e => setTick(g, m, e.target.checked, e.target) });
+  const el = h('div', { class: 'tile ' + mk.cls, 'data-pid': String(m.Pid) }, holder, mark,
+    h('div', { class: 'name', title: m.Path, text: m.Name }),
+    h('div', { class: 'small muted', text: shortDate(m.Modified) + ' · ' + bytes(m.Size) }),
+    h('div', { class: 'path', title: m.Location, text: m.Location }),
+    m.Locked ? h('div', { class: 'why', text: m.LockReason || 'Locked.' }) : null,
+    m.Note ? h('div', { class: 'note', text: '⚠ ' + m.Note }) : null,
+    cb ? h('div', { class: 'row' }, h('label', null, cb, ' Remove'), h('button', { type: 'button', class: 'link small', text: 'Keep this one', title: 'Ticks every other copy of this group for removal and unticks this one', onclick: () => keepOnly(g, m) })) : null,
+    h('div', { class: 'acts' }, h('button', { type: 'button', text: '📂 Show in folder', onclick: () => openPhoto(m, 'folder') }), h('button', { type: 'button', text: '🖼 Open in photo app', onclick: () => openPhoto(m, 'app') })));
+  tiles.set(m.Pid, { el, mark, cb, g, m });
+  enqueue(item);
+  return el;
+}
+// The marks and ticks shown, after the ticks changed (here or in the Duplicates tab).
+function refreshMarks() {
+  for (const t of tiles.values()) {
+    const mk = markOf(t.g, t.m);
+    t.el.className = 'tile ' + mk.cls; t.mark.className = 'mark ' + mk.cls; t.mark.textContent = mk.text;
+    if (t.cb) t.cb.checked = ticks.keys.has(keyOf(t.g, t.m));
+  }
+  renderSummary();
+  if (!$('viewer').hidden) showViewerMark();
+}
+
+/* ---------- ticks ---------- */
+// The same rule as the Duplicates page: one copy of every group stays (a locked one counts).
+function wouldLeaveNone(g, m) { return g.Members.every(x => x.Path === m.Path || (!x.Locked && ticks.keys.has(keyOf(g, x)))); }
+function setTick(g, m, on, cb) {
+  if (on && wouldLeaveNone(g, m)) { if (cb) cb.checked = false; notify('⚠ At least one copy in every group must stay. Untick another copy first.', 'warn'); return; }
+  sendTicks([{ key: keyOf(g, m), on }]);
+}
+function keepOnly(g, m) {
+  const changes = [{ key: keyOf(g, m), on: false }];
+  for (const x of g.Members) if (x !== m && !x.Locked) changes.push({ key: keyOf(g, x), on: true });
+  sendTicks(changes);
+}
+function sendTicks(changes) {
+  for (const c of changes) { if (c.on) ticks.keys.add(c.key); else ticks.keys.delete(c.key); }
+  refreshMarks();
+  ticks.chain = ticks.chain.then(async () => {
+    try {
+      const r = await api('/api/photo-ticks', 'POST', { scanId: String(data.ScanId), changes });
+      // Not taken (a scan running, say): said, and the organizer's ticks shown again.
+      if (r && r.Error && typeof r.Seq !== 'number') { notify('⚠ ' + r.Error, 'warn'); await pullTicks(true); } else adopt(r);
+    }
+    catch (e) { notify('⚠ The tick was not saved: ' + e.message, 'error'); await pullTicks(true); }
+  });
+  return ticks.chain;
+}
+function syncTicks(full) { ticks.chain = ticks.chain.then(() => pullTicks(full)).catch(() => {}); return ticks.chain; }
+async function pullTicks(full) {
+  if (!data || closed) return;
+  try { adopt(await api('/api/photo-ticks' + (full || ticks.seq < 0 ? '' : '/' + ticks.seq))); } catch (_) {}
+}
+function adopt(r) {
+  if (!r || typeof r.Seq !== 'number' || String(r.ScanId) !== String(data.ScanId)) { if (r && r.ScanId !== undefined && String(r.ScanId) !== String(data.ScanId)) showStale(); return; }
+  ticks.seq = r.Seq;
+  if (r.Same || !Array.isArray(r.Keys)) return;
+  ticks.keys = new Set(r.Keys);
+  if (r.Refused && r.Refused.length) notify('⚠ ' + plural(r.Refused.length, 'tick') + ' could not be kept: at least one copy in every group must stay, and a locked copy is never ticked.', 'warn');
+  refreshMarks();
+}
+
+/* ---------- File Explorer and the photo app ---------- */
+async function openPhoto(m, how) {
+  try {
+    const r = await api('/api/photo-open', 'POST', { rv: data.Rv, pid: m.Pid, how });
+    if (r && r.Error) notify('⚠ ' + r.Error, 'error');
+    else notify(how === 'folder' ? 'Shown in File Explorer: ' + m.Name : 'Opened in the photo app: ' + m.Name);
+  } catch (e) { notify('⚠ ' + e.message, 'error'); }
+}
+
+/* ---------- the large view ---------- */
+function openViewer(g, m) {
+  const view = g.Between ? betweenGroups() : mainGroups().slice(page * PER_PAGE, (page + 1) * PER_PAGE);
+  viewerList = []; for (const x of view) for (const y of x.Members) viewerList.push({ g: x, m: y });
+  viewerAt = viewerList.findIndex(v => v.m === m); viewerFull = false;
+  $('viewer').hidden = false; showViewer();
+}
+function closeViewer() { $('viewer').hidden = true; $('viewerStage').replaceChildren(); }
+function showViewerMark() {
+  const v = viewerList[viewerAt]; if (!v) return;
+  const mk = markOf(v.g, v.m); const el = $('viewerMark'); el.className = 'mark ' + mk.cls; el.textContent = mk.text;
+}
+function showViewer() {
+  const v = viewerList[viewerAt]; if (!v) return;
+  showViewerMark();
+  $('viewerName').textContent = v.m.Name;
+  $('viewerPath').textContent = v.m.Path;
+  $('vFull').textContent = viewerFull ? 'Fit' : '100%';
+  const stage = $('viewerStage'); stage.className = 'stage' + (viewerFull ? ' full' : '');
+  const url = photoUrl(v.m, viewerFull ? 'full' : 'view');
+  const img = h('img', { alt: v.m.Name });
+  img.addEventListener('error', async () => {
+    let why = 'No preview.';
+    try { const r = await fetch(url, { cache: 'no-store' }); const d = await r.json(); if (r.status === 409) showStale(); if (d && d.Error) why = d.Error; } catch (_) {}
+    stage.replaceChildren(h('div', { class: 'nopreview', style: 'color:#dbe7f3', text: '🖼 ' + why + ' Show in folder and Open in photo app still work.' }));
+  });
+  stage.replaceChildren(img);
+  if (!busy && !stale) img.src = url;
+  else stage.replaceChildren(h('div', { class: 'nopreview', style: 'color:#dbe7f3', text: busy || 'Reload this page.' }));
+  const info = $('viewerInfo');
+  info.textContent = shortDate(v.m.Modified) + ' · ' + bytes(v.m.Size) + (v.m.Locked ? ' · 🔒 ' + (v.m.LockReason || '') : '');
+  const at = viewerAt;
+  api('/api/photo-info/' + data.Rv + '/' + v.m.Pid).then(r => {
+    if (at !== viewerAt || !r) return;
+    const parts = [];
+    if (r.Width && r.Height) parts.push(r.Width + ' × ' + r.Height + ' pixels');
+    if (r.Modified) parts.push('changed on disk ' + r.Modified);
+    if (r.Size !== null && r.Size !== undefined) parts.push(bytes(r.Size));
+    info.replaceChildren(h('span', { text: parts.join(' · ') }));
+    if (r.Changed) info.append(h('div', { class: 'changed', text: '⚠ This file changed since the scan: scan again before removing anything in this group.' }));
+    if (r.Problem) info.append(h('div', { class: 'changed', text: '⚠ ' + r.Problem }));
+  }).catch(() => {});
+}
+function stepViewer(d) { if (viewerAt + d < 0 || viewerAt + d >= viewerList.length) return; viewerAt += d; viewerFull = false; showViewer(); }
+function stepGroup(d) {
+  const g = viewerList[viewerAt] && viewerList[viewerAt].g; if (!g) return;
+  let i = viewerAt;
+  if (d > 0) { while (i < viewerList.length && viewerList[i].g === g) i++; if (i >= viewerList.length) return; }
+  else { while (i > 0 && viewerList[i - 1].g === g) i--; if (i === 0) return; const prev = viewerList[i - 1].g; while (i > 0 && viewerList[i - 1].g === prev) i--; }
+  viewerAt = i; viewerFull = false; showViewer();
+}
+$('vPrev').addEventListener('click', () => stepViewer(-1));
+$('vNext').addEventListener('click', () => stepViewer(1));
+$('vPrevGroup').addEventListener('click', () => stepGroup(-1));
+$('vNextGroup').addEventListener('click', () => stepGroup(1));
+$('vFull').addEventListener('click', () => { viewerFull = !viewerFull; showViewer(); });
+$('vClose').addEventListener('click', closeViewer);
+$('vFolder').addEventListener('click', () => { const v = viewerList[viewerAt]; if (v) openPhoto(v.m, 'folder'); });
+$('vApp').addEventListener('click', () => { const v = viewerList[viewerAt]; if (v) openPhoto(v.m, 'app'); });
+document.addEventListener('keydown', e => {
+  if ($('viewer').hidden) return;
+  const k = e.key;
+  if (k === 'Escape') closeViewer();
+  else if (k === 'ArrowRight') stepViewer(1);
+  else if (k === 'ArrowLeft') stepViewer(-1);
+  else if (k === 'PageDown') stepGroup(1);
+  else if (k === 'PageUp') stepGroup(-1);
+  else return;
+  e.preventDefault();
+});
+$('betweenBox').addEventListener('toggle', () => { if ($('betweenBox').open) fillBetween(); });
+
+/* ---------- the organizer's state: busy, results changed, closed ---------- */
+function setBusy(reason) {
+  const was = busy; busy = reason || null;
+  const b = $('busyBox'); b.hidden = !busy; b.textContent = busy ? '⏸ ' + busy + ' The pictures wait until then.' : '';
+  // Done: the results may have changed with it (a scan, a removal), so the list is checked before more pictures load.
+  if (was && !busy) api('/api/photos').then(d => { if (d && data && d.Rv !== data.Rv) showStale(); else pump(); }).catch(() => {});
+}
+function showStale() {
+  if (stale) return; stale = true; queue.length = 0;
+  const b = $('staleBox'); b.hidden = false;
+  b.replaceChildren(h('span', { text: '⟳ The results changed since this page was loaded (a new scan, or copies removed). Reload this page to see them. ' }),
+    h('button', { type: 'button', text: 'Reload', onclick: () => location.reload() }));
+}
+function showGone() { closed = true; queue.length = 0; $('goneBox').hidden = false; clearInterval(pingTimer); }
+async function ping() {
+  if (closed) return;
+  try {
+    const r = await fetch(base + '/api/photo-ping/' + tabId, { cache: 'no-store' });
+    if (!r.ok) throw new Error('ping ' + r.status);
+    pingFailures = 0;
+    let d = null; try { d = await r.json(); } catch (_) {}
+    if (d) { setBusy(d.Busy || null); if (typeof d.TicksSeq === 'number' && d.TicksSeq !== ticks.seq && data) syncTicks(false); }
+  } catch (_) { if (++pingFailures >= 2) showGone(); }
+}
+// Every 10 seconds the tab tells the organizer it is open, so the organizer keeps running even when the Duplicates tab
+// is closed. Closing this tab tells it so; it never stops the organizer by itself.
+const pingTimer = setInterval(ping, 10000);
+window.addEventListener('pagehide', () => { if (closed) return; try { navigator.sendBeacon(base + '/close-review/' + tabId, new Blob([''], { type: 'text/plain' })); } catch (_) {} });
+window.addEventListener('focus', () => { if (data) syncTicks(false); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && data) syncTicks(false); });
+ping();
+load();
+})();
+</script>
+</body>
+</html>

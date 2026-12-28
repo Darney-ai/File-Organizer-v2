@@ -18,7 +18,7 @@ function Copy-OrganizerTree([string]$Destination) {
 # The text of all its files, the script first (with -ScriptsOnly: the .ps1 files, as one script).
 function Get-OrganizerSourceText([string]$Root, [switch]$ScriptsOnly) {
     $files = @(Join-Path $Root 'Organize-Files.ps1') + @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Filter *.ps1 | Sort-Object Name | ForEach-Object FullName)
-    if (-not $ScriptsOnly) { $files += @(Get-ChildItem -LiteralPath (Join-Path $Root 'csharp') -Filter *.cs | Sort-Object Name | ForEach-Object FullName); $files += Join-Path $Root 'web\index.html' }
+    if (-not $ScriptsOnly) { $files += @(Get-ChildItem -LiteralPath (Join-Path $Root 'csharp') -Filter *.cs | Sort-Object Name | ForEach-Object FullName); $files += @('index', 'review' | ForEach-Object { Join-Path $Root "web\$_.html" }) }
     return (($files | ForEach-Object { [IO.File]::ReadAllText($_) }) -join "`n")
 }
 Copy-OrganizerTree $copyRoot
@@ -306,6 +306,8 @@ New-TreeFile $cloudTarget 'за посиланням.txt' 6005
 # Its drive letter is taken only while that Describe runs: the other drives of the fixture hold every letter from M to Z
 # but one, which the tests that take a letter of their own need.
 $script:CloudTestDrive = $null
+# The photo review's drive letter, also taken only while its Describe runs.
+$script:PhotoTestDrive = $null
 
 . (Join-Path $copyRoot 'Organize-Files.ps1') -TestMode
 # Step 20: the tests stand in for Windows' list of partitions, so that no test depends on this PC's partitions. The
@@ -677,7 +679,7 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             foreach ($group in $script:DupGroups) { if ($group.Id -ne $rows[0].Id) { $freeable += Get-ExtraBytes $group } }
             [double]$pageState.DupSummary.WastedBytes | Should Be $freeable
             $reportText = [IO.File]::ReadAllText((Save-ScanReport))
-            $section = $reportText.IndexOf('<h2>Matches between different games, programs and projects</h2>')
+            $section = $reportText.IndexOf('<h2>Matches between different games, programs, projects and photo sets</h2>')
             $section | Should BeGreaterThan 0
             $reportText.IndexOf((Get-HtmlText $shared), $section) | Should BeGreaterThan $section
         }
@@ -707,7 +709,7 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             $summary | Should Not Match '>Duplicate groups<|>Top-level items<|>Size of duplicates<'
             foreach ($key in '<b>Files found</b>, <b>Size of files</b>: every file in the scanned folders, counted one by one by its own type',
                 '<b>Items to sort (top level)</b>: the items right inside the scanned folders, each judged as a whole',
-                '<b>Rows in the duplicates list</b>: the rows of the main duplicates list', 'Matches between different games, programs and projects are not counted',
+                '<b>Rows in the duplicates list</b>: the rows of the main duplicates list', 'Matches between different games, programs, projects and photo sets are not counted',
                 '<b>Extra copies</b>: the copies beyond the one that stays', 'A duplicate folder counts as one copy',
                 '<b>Space to free (up to)</b>: the space those extra copies take', 'The total is the page&rsquo;s &ldquo;up to &hellip; to free&rdquo;',
                 'the progress card on the page counts duplicate files one by one') {
@@ -845,7 +847,7 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
                 'Add-ScannedFile.Size', 'Add-SkippedEntry.Skipped.Add', 'Add-TopLevelEntries.InstallRoots.Add', 'Add-TopLevelEntries.Name', 'Add-TopLevelEntries.Path',
                 'Add-TopLevelEntries.Volume', 'Complete-Group.Alias', 'Complete-Group.Badges', 'Complete-Group.Delete', 'Complete-Group.Freed',
                 'Complete-Group.LockReason', 'Complete-Group.Locked', 'Complete-Group.Note', 'Complete-Group.Tier', 'Get-FolderFingerprint.Size',
-                'Import-ScanResults.AppUnits', 'Import-ScanResults.ChildCount', 'Import-ScanResults.Delete', 'Import-ScanResults.Differing',
+                'Get-PhotoInfo.Modified', 'Get-PhotoInfo.Size', 'Import-ScanResults.AppUnits', 'Import-ScanResults.ChildCount', 'Import-ScanResults.Delete', 'Import-ScanResults.Differing',
                 'Import-ScanResults.Differing.Add', 'Import-ScanResults.DupGroups', 'Import-ScanResults.EmptyFolders', 'Import-ScanResults.GroupTops',
                 'Import-ScanResults.GroupTops.Add', 'Import-ScanResults.InstallRoots', 'Import-ScanResults.InstallRoots.Add', 'Import-ScanResults.Keep',
                 'Import-ScanResults.KeepReason', 'Import-ScanResults.LockReason', 'Import-ScanResults.Locked', 'Import-ScanResults.Members',
@@ -2537,12 +2539,12 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             foreach ($clause in $switches[0].Clauses) { [void]$routes.Add([string]$clause.Item1.Value) }
             # Every POST route, so that a new one is noticed here and classified.
             (@($routes) -join ', ') | Should Be ('/api/apply, /api/apply-pause, /api/apply-resume, /api/apply-stop, /api/browse, /api/dedupe, /api/export-selection, /api/keep-in-place, ' +
-                '/api/list, /api/live-dups, /api/live-remove, /api/open-folder, /api/prevent-sleep, /api/quit, /api/removal-check, /api/remove-empty, /api/review, /api/save-scan, /api/scan, /api/scan-cancel, ' +
-                '/api/scan-pause, /api/settings-ack, /api/testing-data, /api/update, /api/validate')
+                '/api/list, /api/live-dups, /api/live-remove, /api/open-folder, /api/photo-open, /api/photo-ticks, /api/prevent-sleep, /api/quit, /api/removal-check, /api/remove-empty, /api/review, /api/save-scan, /api/scan, /api/scan-cancel, ' +
+                '/api/scan-pause, /api/settings-ack, /api/testing-data, /api/ticks, /api/update, /api/validate')
             $readOnly = New-Object 'System.Collections.Generic.SortedSet[string]' ([StringComparer]::Ordinal)
             foreach ($route in $script:ReadOnlyRoutes) { [void]$readOnly.Add($route) }
-            (@($readOnly) -join ', ') | Should Be ('/api/browse, /api/export-selection, /api/keep-in-place, /api/list, /api/live-dups, /api/open-folder, /api/quit, /api/removal-check, /api/review, ' +
-                '/api/save-scan, /api/settings-ack, /api/testing-data, /api/update, /api/validate')
+            (@($readOnly) -join ', ') | Should Be ('/api/browse, /api/export-selection, /api/keep-in-place, /api/list, /api/live-dups, /api/open-folder, /api/photo-open, /api/photo-ticks, /api/quit, /api/removal-check, /api/review, ' +
+                '/api/save-scan, /api/settings-ack, /api/testing-data, /api/ticks, /api/update, /api/validate')
             $readOnly.IsSubsetOf($routes) | Should Be $true
             (@($routes | Where-Object { -not $readOnly.Contains($_) }) -join ', ') | Should Be '/api/apply, /api/apply-pause, /api/apply-resume, /api/apply-stop, /api/dedupe, /api/live-remove, /api/prevent-sleep, /api/remove-empty, /api/scan, /api/scan-cancel, /api/scan-pause'
             # A route the organizer does not know yet counts as a change; a read-only one does not.
@@ -4359,9 +4361,11 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
         It 'loads every file of src, lists every part among its own files and has a page' {
             $names = @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'src') -Filter *.ps1 | ForEach-Object Name | Sort-Object)
             (@($script:SourceParts | ForEach-Object { Split-Path -Leaf $_ } | Sort-Object) -join '|') | Should Be ($names -join '|')
-            foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'csharp') -Filter *.cs) + @(Get-Item -LiteralPath (Join-Path $copyRoot 'web\index.html'))) { $script:PartFiles -contains $file.FullName | Should Be $true }
+            foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'csharp') -Filter *.cs) + @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'web') -Filter *.html)) { $script:PartFiles -contains $file.FullName | Should Be $true }
+            @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'web') -Filter *.html).Count | Should Be 2
             foreach ($part in $script:PartFiles) { $script:OrganizerFiles -contains (Normalize-Path $part) | Should Be $true }
             $script:Html.StartsWith('<!doctype html>') | Should Be $true
+            $script:ReviewHtml.StartsWith('<!doctype html>') | Should Be $true
             (Get-OrganizerVersion).PartsSha256 | Should Match '^[0-9A-F]{64}$'
             # "Last changed" is the newest of all the organizer's files, and says which one.
             $serverPart = Join-Path $copyRoot 'src\Server.ps1'
@@ -7709,6 +7713,484 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             $script:TestingCopy = $null
         }
     }
+    Describe 'Photo review (Visual compare): identical photos as pictures the organizer makes, asked for by number; the ticks shared; the server stays while a review tab is open' {
+        Add-Type -AssemblyName PresentationCore, WindowsBase
+        # Made-up photos, made here and now (no picture is kept in the repository): four coloured quarters, red and green
+        # above, blue and white below, so a test can see which way up a picture came out. $Tint makes another photo that
+        # looks the same (another file).
+        function New-QuarterPhoto([string]$Format, [int]$Orientation = 1, [int]$Tint = 0) {
+            $width = 64; $height = 48; $stride = $width * 3
+            $pixels = New-Object byte[] ($stride * $height)
+            for ($y = 0; $y -lt $height; $y++) {
+                for ($x = 0; $x -lt $width; $x++) {
+                    $bgr = if ($y -lt $height / 2) { if ($x -lt $width / 2) { 0, 0, 255 } else { 0, 255, 0 } } elseif ($x -lt $width / 2) { 255, 0, 0 } else { 255, 255, 255 }
+                    $i = $y * $stride + $x * 3; $pixels[$i] = $bgr[0]; $pixels[$i + 1] = $bgr[1]; $pixels[$i + 2] = $bgr[2]
+                }
+            }
+            $pixels[0] = [byte]$Tint
+            $bitmap = [Windows.Media.Imaging.BitmapSource]::Create($width, $height, 96, 96, [Windows.Media.PixelFormats]::Bgr24, $null, $pixels, $stride)
+            $encoder = switch ($Format) {
+                'jpg' { New-Object Windows.Media.Imaging.JpegBitmapEncoder } 'png' { New-Object Windows.Media.Imaging.PngBitmapEncoder } 'gif' { New-Object Windows.Media.Imaging.GifBitmapEncoder }
+                'bmp' { New-Object Windows.Media.Imaging.BmpBitmapEncoder } 'tif' { New-Object Windows.Media.Imaging.TiffBitmapEncoder }
+            }
+            if ($Format -eq 'jpg') { $encoder.QualityLevel = 100 }
+            $metadata = $null
+            if ($Orientation -gt 1) { $metadata = New-Object Windows.Media.Imaging.BitmapMetadata 'jpg'; $metadata.SetQuery('/app1/ifd/{ushort=274}', [uint16]$Orientation) }
+            $encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bitmap, $null, $metadata, $null))
+            $stream = New-Object IO.MemoryStream
+            $encoder.Save($stream)
+            return , $stream.ToArray()
+        }
+        # The size of a picture and the colour of its four corners: top left, top right, bottom left, bottom right.
+        function Get-PictureCorners([byte[]]$Jpeg) {
+            $decoder = [Windows.Media.Imaging.BitmapDecoder]::Create((New-Object IO.MemoryStream (, $Jpeg)), [Windows.Media.Imaging.BitmapCreateOptions]::None, [Windows.Media.Imaging.BitmapCacheOption]::OnLoad)
+            $frame = New-Object Windows.Media.Imaging.FormatConvertedBitmap $decoder.Frames[0], ([Windows.Media.PixelFormats]::Bgr24), $null, 0
+            $width = $frame.PixelWidth; $height = $frame.PixelHeight; $stride = $width * 3
+            $pixels = New-Object byte[] ($stride * $height)
+            $frame.CopyPixels($pixels, $stride, 0)
+            $corners = foreach ($at in @(@(4, 4), @(($width - 5), 4), @(4, ($height - 5)), @(($width - 5), ($height - 5)))) {
+                $i = $at[1] * $stride + $at[0] * 3; $b = $pixels[$i]; $g = $pixels[$i + 1]; $r = $pixels[$i + 2]
+                if ($r -gt 180 -and $g -gt 180 -and $b -gt 180) { 'W' } elseif ($r -gt 180) { 'R' } elseif ($g -gt 180) { 'G' } elseif ($b -gt 180) { 'B' } else { '?' }
+            }
+            return "$width x $height " + (@($corners) -join '')
+        }
+        # The fixture: a pair of folders sharing two photos (one turned by its EXIF, one PNG), a GIF in three folders, a
+        # HEIC Windows cannot read in two, a PDF in two (no photo), and two photo sets sharing one photo (view only).
+        $photoRoot = Join-Path $runRoot 'photo-review'
+        function Write-TestPhoto([string]$Relative, [byte[]]$Bytes) {
+            $path = Join-Path $photoRoot $Relative
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+            [IO.File]::WriteAllBytes($path, $Bytes)
+        }
+        $turned = New-QuarterPhoto 'jpg' 6
+        $png = New-QuarterPhoto 'png'
+        $gif = New-QuarterPhoto 'gif'
+        $shared = New-QuarterPhoto 'jpg' 1 40
+        foreach ($folder in 'Камера Остапа', 'Копії Остапа') { Write-TestPhoto "$folder\IMG_1.jpg" $turned; Write-TestPhoto "$folder\IMG_2.png" $png }
+        New-TreeFile $photoRoot 'Камера Остапа\нотатки.txt' 7001; New-TreeFile $photoRoot 'Копії Остапа\інше.txt' 7002
+        $seed = 7010
+        foreach ($folder in 'Різне', 'Інше', 'Ще') { Write-TestPhoto "$folder\kit.gif" $gif; New-TreeFile $photoRoot "$folder\$folder.txt" ($seed++) }
+        New-TreeFile $photoRoot 'Різне\Мушля.heic' 7020; New-TreeFile $photoRoot 'Ще\Мушля.heic' 7020
+        New-TreeFile $photoRoot 'Різне\Звіт Остапа.pdf' 7030; New-TreeFile $photoRoot 'Інше\Звіт Остапа.pdf' 7030
+        $seed = 7100
+        foreach ($set in 'Весілля Зоряни 2019', 'Родина Остапа 2020') { Write-TestPhoto "$set\Спільне.jpg" $shared; foreach ($k in 1..3) { New-TreeFile $photoRoot "$set\Кадр $k.jpg" ($seed++) } }
+        # Its drive letter is taken only while this Describe runs (as for the cloud providers').
+        $photoDrive = "$(Get-FreeDriveLetter):"
+        [void](& subst.exe $photoDrive $photoRoot)
+        $script:PhotoTestDrive = $photoDrive
+        $photoTable = { (Get-ApiResponse '/api/photos' 'GET' '').Body | ConvertFrom-Json }
+        $copyOf = { param([string]$Path) foreach ($row in @((& $photoTable).Groups)) { foreach ($member in @($row.Members)) { if ($member.Path -eq $Path) { return $member } } } }
+
+        It 'lists the groups of identical photos, each copy with a number; copies in two photo sets are a row of their own between units, view only' {
+            Invoke-TestScan @("$photoDrive\")
+            $table = & $photoTable
+            $table.Rv | Should Not BeNullOrEmpty
+            (@($table.Groups | ForEach-Object { $_.Members[0].Name } | Sort-Object) -join '|') | Should Be ((@('IMG_1.jpg', 'IMG_2.png', 'kit.gif', 'Мушля.heic', 'Спільне.jpg') | Sort-Object) -join '|')
+            (@($table.Groups | ForEach-Object { $_.Members } | ForEach-Object { [int]$_.Pid } | Sort-Object) -join ',') | Should Be ((0..10) -join ',')
+            @(@($table.Groups | Where-Object { $_.Members[0].Name -eq 'kit.gif' })[0].Members).Count | Should Be 3
+            $sets = @($table.Groups | Where-Object { $_.Between })
+            $sets.Count | Should Be 1
+            $sets[0].Members[0].Name | Should Be 'Спільне.jpg'
+            @($sets[0].Members | Where-Object { $_.Locked -and -not $_.Delete -and $_.Unit -eq 'Photos' -and $_.LockReason -match 'photo set' }).Count | Should Be 2
+            # In the results: never under a pair of folders, in the section between units, nothing to remove (before,
+            # such a group was only counted in the log).
+            $row = @($script:DupGroups | Where-Object { $_.Kind -eq 'files' -and @($_.Members | Where-Object { $_.Name -eq 'Спільне.jpg' }).Count })[0]
+            $row.PhotoSets | Should Be $true
+            $row.Parent | Should BeNullOrEmpty
+            Test-BetweenUnits $row | Should Be $true
+            ((Get-OrganizerState).DupSummary.Between -ge 1) | Should Be $true
+            @($row.Members | Where-Object { $_.Delete }).Count | Should Be 0
+        }
+        It 'makes every picture itself: a new JPEG turned as its EXIF says, never the file''s own bytes, by version and number only' {
+            $table = & $photoTable
+            $first = & $copyOf "$photoDrive\Камера Остапа\IMG_1.jpg"
+            $script:OpenedFiles = New-Object 'System.Collections.Generic.List[string]'
+            try {
+                $reply = Get-ApiResponse "/photo/$($table.Rv)/$($first.Pid)/thumb" 'GET' ''
+                $reply.Status | Should Be 200
+                $reply.Type | Should Be 'image/jpeg'
+                $reply.Policy | Should Be "default-src 'none'; sandbox"
+                ($reply.Body -is [byte[]]) | Should Be $true
+                ('{0:X2}{1:X2}' -f $reply.Body[0], $reply.Body[1]) | Should Be 'FFD8'
+                ([Convert]::ToBase64String($reply.Body) -eq [Convert]::ToBase64String($turned)) | Should Be $false
+                Get-PictureCorners $reply.Body | Should Be '48 x 64 BRWG'
+                # Kept in memory: asked again, the photo is not read again.
+                [void](Get-ApiResponse "/photo/$($table.Rv)/$($first.Pid)/thumb" 'GET' '')
+                $script:OpenedFiles.Count | Should Be 1
+            } finally { $script:OpenedFiles = $null }
+            # Every EXIF orientation, and the other formats Windows reads.
+            $expected = @{ 1 = '64 x 48 RGBW'; 2 = '64 x 48 GRWB'; 3 = '64 x 48 WBGR'; 4 = '64 x 48 BWRG'; 5 = '48 x 64 RBGW'; 6 = '48 x 64 BRWG'; 7 = '48 x 64 WGBR'; 8 = '48 x 64 GWRB' }
+            foreach ($orientation in 1..8) {
+                $picture = ConvertTo-PhotoJpeg (New-Object IO.MemoryStream (, (New-QuarterPhoto 'jpg' $orientation))) 320 80
+                "$orientation $(Get-PictureCorners $picture.Bytes)" | Should Be "$orientation $($expected[$orientation])"
+            }
+            foreach ($format in 'png', 'gif', 'bmp', 'tif') {
+                $picture = ConvertTo-PhotoJpeg (New-Object IO.MemoryStream (, (New-QuarterPhoto $format))) 320 80
+                "$format $(Get-PictureCorners $picture.Bytes) $('{0:X2}{1:X2}' -f $picture.Bytes[0], $picture.Bytes[1])" | Should Be "$format 64 x 48 RGBW FFD8"
+            }
+            # The decoder is chosen by what the file is inside (Windows' own five), never by its name or by Windows' own
+            # search for one: a PNG named .jpg is read as a PNG. HEIC, WebP and RAW photos are never decoded here.
+            $kinds = foreach ($format in 'jpg', 'png', 'gif', 'bmp', 'tif') { Get-PhotoKind (New-Object IO.MemoryStream (, (New-QuarterPhoto $format))) '.jpg' }
+            (@($kinds) -join ' ') | Should Be 'Jpeg Png Gif Bmp Tiff'
+            Get-PictureCorners (ConvertTo-PhotoJpeg (New-Object IO.MemoryStream (, (New-QuarterPhoto 'png'))) 320 80 '.jpg').Bytes | Should Be '64 x 48 RGBW'
+            (Get-ErrorText { [void](ConvertTo-PhotoJpeg (New-Object IO.MemoryStream (, (New-QuarterPhoto 'jpg'))) 320 80 '.HEIC') }) | Should Be 'Visual compare shows JPEG, PNG, GIF, BMP and TIFF photos; open this HEIC photo in the photo app'
+            (Get-ErrorText { [void](ConvertTo-PhotoJpeg (New-Object IO.MemoryStream (, (New-QuarterPhoto 'tif'))) 320 80 '.cr2') }) | Should Be 'Visual compare shows JPEG, PNG, GIF, BMP and TIFF photos; open this CR2 photo in the photo app'
+            Get-PhotoDecoderRefusal ([pscustomobject]@{ CodecInfo = [pscustomobject]@{ Author = 'Another maker'; FriendlyName = 'Their decoder' } }) | Should Be "only Windows' own picture decoders are used, and Windows gave another one (Their decoder, by Another maker)"
+            # A copy changed since the scan gets no small picture (its tile would show the new photo under the scan's
+            # mark); the large view shows it, and says it changed. A copy gone since: no picture, said plainly.
+            $kit = & $copyOf "$photoDrive\Ще\kit.gif"
+            $savedTime = [IO.File]::GetLastWriteTimeUtc($kit.Path)
+            try {
+                [IO.File]::SetLastWriteTimeUtc($kit.Path, $savedTime.AddHours(1))
+                ((Get-ApiResponse "/photo/$($table.Rv)/$($kit.Pid)/thumb" 'GET' '').Body | ConvertFrom-Json).Error | Should Be 'No preview: it changed since the scan; scan again to compare it.'
+                (Get-ApiResponse "/photo/$($table.Rv)/$($kit.Pid)/view" 'GET' '').Status | Should Be 200
+                ((Get-ApiResponse "/api/photo-info/$($table.Rv)/$($kit.Pid)" 'GET' '').Body | ConvertFrom-Json).Changed | Should Be $true
+            } finally { [IO.File]::SetLastWriteTimeUtc($kit.Path, $savedTime) }
+            (Get-ApiResponse "/photo/$($table.Rv)/$($kit.Pid)/thumb" 'GET' '').Status | Should Be 200
+            [IO.File]::Move($kit.Path, "$($kit.Path).away")
+            try {
+                ((Get-ApiResponse "/photo/$($table.Rv)/$($kit.Pid)/view" 'GET' '').Body | ConvertFrom-Json).Error | Should Be 'No preview: it is no longer there.'
+                ((Get-ApiResponse "/api/photo-info/$($table.Rv)/$($kit.Pid)" 'GET' '').Body | ConvertFrom-Json).Problem | Should Be 'it is no longer there'
+            } finally { [IO.File]::Move("$($kit.Path).away", $kit.Path) }
+            # The large ones are logged: the friend looked at that photo.
+            $png = & $copyOf "$photoDrive\Камера Остапа\IMG_2.png"
+            foreach ($kind in 'view', 'full') { "$kind $((Get-ApiResponse "/photo/$($table.Rv)/$($png.Pid)/$kind" 'GET' '').Status)" | Should Be "$kind 200" }
+            # The decoders' memory is given back at once after each large view, and after every 50 small pictures made.
+            $script:PhotoMadeSinceCleanup | Should Be 0
+            foreach ($n in 1..49) { Clear-PhotoWork $false }
+            $script:PhotoMadeSinceCleanup | Should Be 49
+            Clear-PhotoWork $false
+            $script:PhotoMadeSinceCleanup | Should Be 0
+            Clear-PhotoWork $false; Clear-PhotoWork $true
+            $script:PhotoMadeSinceCleanup | Should Be 0
+            [IO.File]::ReadAllText($script:LogPath) | Should Match ([regex]::Escape("Photo review: shown full size: $photoDrive\Камера Остапа\IMG_2.png"))
+            # Another version of the results, another number, another kind or a path: no picture.
+            $stale = Get-ApiResponse "/photo/$($table.Rv + 1)/$($first.Pid)/thumb" 'GET' ''
+            $stale.Status | Should Be 409
+            ($stale.Body | ConvertFrom-Json).Stale | Should Be $true
+            (Get-ApiResponse "/photo/$($table.Rv)/999999/thumb" 'GET' '').Status | Should Be 404
+            # Another spelling of the kind, or digits of another script (\d would take them, and they could not be read as
+            # a number): no route either, never a second entry in the picture cache or an error.
+            $otherOne = [string][char]0x0661
+            foreach ($route in "/photo/$($table.Rv)/$($first.Pid)/original", "/photo/$($table.Rv)/-1/thumb", "/photo/$($table.Rv)/$($first.Pid)/thumb/x", "/photo/$photoDrive/Камера Остапа/IMG_1.jpg", "/api/photo-info/$($table.Rv)/x",
+                "/photo/$($table.Rv)/$($first.Pid)/THUMB", "/photo/$($table.Rv)/$($first.Pid)/View", "/photo/$($table.Rv)/$otherOne/thumb", "/api/photo-info/$otherOne/$($first.Pid)", "/api/ticks/$otherOne", "/api/photo-ticks/$otherOne") {
+                "$route $((Get-ApiResponse $route 'GET' '').Status)" | Should Be "$route 404"
+            }
+            $info = (Get-ApiResponse "/api/photo-info/$($table.Rv)/$($first.Pid)" 'GET' '').Body | ConvertFrom-Json
+            "$($info.Width) x $($info.Height) $($info.Changed) $($info.Problem)" | Should Be '48 x 64 False '
+        }
+        It 'shows no preview, with the reason, for a photo Windows cannot read, remembers why, and refuses pictures too large' {
+            $table = & $photoTable
+            $heic = & $copyOf "$photoDrive\Різне\Мушля.heic"
+            $script:OpenedFiles = New-Object 'System.Collections.Generic.List[string]'
+            try {
+                $reply = Get-ApiResponse "/photo/$($table.Rv)/$($heic.Pid)/thumb" 'GET' ''
+                $reply.Status | Should Be 422
+                ($reply.Body | ConvertFrom-Json).Error | Should Be 'No preview: Visual compare shows JPEG, PNG, GIF, BMP and TIFF photos; open this HEIC photo in the photo app.'
+                # Its large view, asked twice (the page asks again for the reason): one log line.
+                foreach ($time in 1, 2) { (Get-ApiResponse "/photo/$($table.Rv)/$($heic.Pid)/view" 'GET' '').Status | Should Be 422 }
+                # Never opened: there is nothing here that could read it.
+                $script:OpenedFiles.Count | Should Be 0
+            } finally { $script:OpenedFiles = $null }
+            $logLine = "Photo review: not shown (Visual compare shows JPEG, PNG, GIF, BMP and TIFF photos; open this HEIC photo in the photo app): $($heic.Path)"
+            ([regex]::Matches([IO.File]::ReadAllText($script:LogPath), [regex]::Escape($logLine))).Count | Should Be 1
+            # Not a picture of the five kinds at all: no bytes, a few, and a web page named .jpg.
+            $notPictures = @((New-Object byte[] 0), [byte[]](1..200 | ForEach-Object { [byte]($_ * 7 % 256) }), [Text.Encoding]::UTF8.GetBytes('<html><script>alert(1)</script></html>'))
+            foreach ($bytes in $notPictures) {
+                (Get-ErrorText { [void](ConvertTo-PhotoJpeg (New-Object IO.MemoryStream (, [byte[]]$bytes)) 320 80) }) | Should Be 'it is not a JPEG, PNG, GIF, BMP or TIFF picture inside, the kinds Visual compare shows'
+            }
+            # A broken JPEG: what Windows' decoder says, wherever it fails.
+            (Get-ErrorText { [void](ConvertTo-PhotoJpeg (New-Object IO.MemoryStream (, [byte[]](0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4, 5))) 320 80) }) | Should Match '^Windows could not read it as a picture \('
+            $savedPixels = $script:PhotoMaxPixels; $savedBytes = $script:PhotoMaxBytes
+            try {
+                $script:PhotoMaxPixels = 1000
+                (Get-ErrorText { [void](ConvertTo-PhotoJpeg (New-Object IO.MemoryStream (, (New-QuarterPhoto 'png'))) 320 80) }) | Should Be 'it has 0 megapixels, too large to show here'
+                $script:PhotoMaxBytes = 100
+                (Get-ErrorText { (Open-PhotoFile "$photoDrive\Камера Остапа\IMG_2.png").Dispose() }) | Should Match 'too large to show here$'
+            } finally { $script:PhotoMaxPixels = $savedPixels; $script:PhotoMaxBytes = $savedBytes }
+        }
+        It 'never reads an online-only photo, nor one through a link or junction, and checks where the open handle really leads' {
+            $table = & $photoTable
+            $png = & $copyOf "$photoDrive\Копії Остапа\IMG_2.png"
+            [IO.File]::SetAttributes($png.Path, [IO.FileAttributes]::Offline)
+            $script:OpenedFiles = New-Object 'System.Collections.Generic.List[string]'
+            $script:ShellRunner = { param($How, $Path) throw 'must not run' }
+            try {
+                $reply = Get-ApiResponse "/photo/$($table.Rv)/$($png.Pid)/thumb" 'GET' ''
+                $reply.Status | Should Be 422
+                ($reply.Body | ConvertFrom-Json).Error | Should Match 'online-only'
+                ((Invoke-PhotoOpen ([pscustomobject]@{ rv = $table.Rv; pid = $png.Pid; how = 'folder' })).Body | ConvertFrom-Json).Error | Should Match '^Not shown in File Explorer: it is online-only'
+                ((Get-ApiResponse "/api/photo-info/$($table.Rv)/$($png.Pid)" 'GET' '').Body | ConvertFrom-Json).Problem | Should Match 'online-only'
+                $script:OpenedFiles.Count | Should Be 0
+            } finally { [IO.File]::SetAttributes($png.Path, [IO.FileAttributes]::Normal); $script:OpenedFiles = $null }
+            # The folder of a copy swapped for a junction to it after the scan.
+            $img = & $copyOf "$photoDrive\Копії Остапа\IMG_1.jpg"
+            $junction = Join-Path $photoRoot 'Копії Остапа'
+            $real = Join-Path $photoRoot 'Копії Остапа (справжні)'
+            [IO.Directory]::Move($junction, $real)
+            [void](New-Item -ItemType Junction -Path $junction -Target $real)
+            try {
+                Get-PathKind "$photoDrive\Копії Остапа" | Should Be 'link'
+                (Get-ApiResponse "/photo/$($table.Rv)/$($img.Pid)/thumb" 'GET' '').Body | ConvertFrom-Json | ForEach-Object { $_.Error } | Should Match '^No preview: the way to it leads through a link or junction'
+                ((Invoke-PhotoOpen ([pscustomobject]@{ rv = $table.Rv; pid = $img.Pid; how = 'folder' })).Body | ConvertFrom-Json).Error | Should Match '^Not shown in File Explorer: the way to it leads through a link or junction'
+                # The open itself checks too: its handle leads to the folder the junction points to, not to the path given.
+                $why = $null
+                [OrganizerPhysical]::OpenReadExact($img.Path, [ref]$why) | Should BeNullOrEmpty
+                $why | Should Match '^the path leads elsewhere on disk now \('
+            } finally {
+                # The junction is removed on its own, never with what it points to; then the folder is put back.
+                if (Test-Path -LiteralPath $junction) { [IO.Directory]::Delete($junction) }
+                [IO.Directory]::Move($real, $junction)
+                $script:ShellRunner = $null
+            }
+            $why = $null
+            $stream = [OrganizerPhysical]::OpenReadExact($img.Path, [ref]$why)
+            $stream | Should Not BeNullOrEmpty
+            $stream.Dispose()
+            $saved = $script:PhysicalLookupError
+            try { $script:PhysicalLookupError = 'stand-in'; Get-PhotoRefusal $img.Path | Should Be 'the real-path lookup is not available' } finally { $script:PhysicalLookupError = $saved }
+            Get-PhotoRefusal "$photoDrive\Різне\Звіт Остапа.pdf" | Should Be 'it is not a photo'
+            # A drive letter stands for what QueryDosDevice says: a folder (subst) or a network share (a mapped drive), so
+            # the open handle's real path is compared with that; a drive of its own is compared as it is.
+            $targets = foreach ($device in '\??\C:\Фото\', '\??\UNC\server\share', '\Device\LanmanRedirector\;Z:0000000000012345\server\share', '\Device\Mup\;LanmanRedirector\;Z:00000000000abc\nas\photos\', '\Device\HarddiskVolume3', '') { "[$([OrganizerPhysical]::DosTargetToPath($device))]" }
+            (@($targets) -join ' ') | Should Be '[C:\Фото] [\\server\share] [\\server\share] [\\nas\photos] [] []'
+        }
+        It 'shows a photo in File Explorer or opens it in its app, never runs it, refuses when unsure, waits while work runs, and logs each' {
+            $table = & $photoTable
+            $one = & $copyOf "$photoDrive\Камера Остапа\IMG_1.jpg"
+            # The reply as the page reads it: its body, with the status.
+            $open = { param([string]$How, $Rv = $table.Rv) $reply = Invoke-PhotoOpen ([pscustomobject]@{ rv = $Rv; pid = $one.Pid; how = $How }); $body = $reply.Body | ConvertFrom-Json; $body | Add-Member -NotePropertyName Status -NotePropertyValue $reply.Status; $body }
+            Get-ExplorerSelectArgument 'Z:\Фото з відпустки\IMG 1.jpg' | Should BeExactly '/select,"Z:\Фото з відпустки\IMG 1.jpg"'
+            $script:PhotoRan = New-Object 'System.Collections.Generic.List[string]'
+            # While Windows is asked, the photo checked is held: it cannot be renamed (or swapped for a link).
+            $script:ShellRunner = {
+                param($How, $Path)
+                $state = 'held'
+                try { [IO.File]::Move($Path, "$Path.moved"); [IO.File]::Move("$Path.moved", $Path); $state = 'movable' } catch {}
+                [void]$script:PhotoRan.Add("$How $Path $state")
+            }
+            $savedPathExt = $env:PATHEXT
+            try {
+                $script:AssociationReader = { param($Extension, $AppId) if ($AppId) { $null } else { '"C:\Program Files\Viewer\view.exe" "%1"' } }
+                (& $open 'app').ok | Should Be $true
+                (& $open 'folder').ok | Should Be $true
+                (@($script:PhotoRan) -join '|') | Should Be "app $($one.Path) held|folder $($one.Path) held"
+                foreach ($command in '"%1" /show', '%1', '"%L"', '%0 -x') {
+                    $script:AssociationReader = { param($Extension, $AppId) if ($AppId) { $null } else { $command } }.GetNewClosure()
+                    "$command $((& $open 'app').Error)" | Should Be "$command Not opened: the app set for .jpg files is the file itself."
+                }
+                $script:AssociationReader = { param($Extension, $AppId) $null }
+                (& $open 'app').Error | Should Be 'Not opened: Windows has no app set for .jpg files.'
+                # A Store app (Photos): no command, an app id.
+                $script:AssociationReader = { param($Extension, $AppId) if ($AppId) { 'AppX43hnxtbyyps62jhe9sqpdzxn1790zetc' } else { $null } }
+                (& $open 'app').ok | Should Be $true
+                # A kind of file Windows runs as a program is never opened, whatever app is set.
+                $env:PATHEXT = $savedPathExt + ';.JPG'
+                (& $open 'app').Error | Should Be 'Not opened: .jpg files are programs on this PC (PATHEXT).'
+                $env:PATHEXT = $savedPathExt
+                (& $open 'run').Error | Should Be 'Unknown action.'
+                # A tab older than the results is told so (409), as for its pictures, and the refusal is logged.
+                $stale = & $open 'folder' ($table.Rv + 1)
+                "$($stale.Status) $($stale.Stale) $($stale.Error)" | Should Be '409 True The results changed since this page was loaded: reload it.'
+                $script:PhotoRan.Count | Should Be 3
+                $log = [IO.File]::ReadAllText($script:LogPath)
+                foreach ($line in "Photo review: opened in the photo app: $($one.Path)", "Photo review: shown in File Explorer: $($one.Path)",
+                    "Photo review: not opened in the photo app (the app set for .jpg files is the file itself): $($one.Path)",
+                    "Photo review: not opened in the photo app (.jpg files are programs on this PC (PATHEXT)): $($one.Path)",
+                    "Photo review: not shown in File Explorer (The results changed since this page was loaded: reload it): photo $($one.Pid) of an older or busy page") { "$line $($log.Contains($line))" | Should Be "$line True" }
+                # A removal running: nothing is read or opened, and the page is told why (503, as for its pictures).
+                $script:DedupeJob = [pscustomobject]@{ Phase = 'running' }
+                $busy = & $open 'folder'
+                "$($busy.Status) $($busy.Busy) $($busy.Error)" | Should Be '503 True Duplicates are being removed: the photo review waits until that finishes.'
+                [IO.File]::ReadAllText($script:LogPath).Contains("Photo review: not shown in File Explorer (Duplicates are being removed: the photo review waits until that finishes): photo $($one.Pid) of an older or busy page") | Should Be $true
+                (Get-ApiResponse "/photo/$($table.Rv)/$($one.Pid)/thumb" 'GET' '').Status | Should Be 503
+                (Get-ApiResponse "/api/photo-info/$($table.Rv)/$($one.Pid)" 'GET' '').Status | Should Be 503
+                ((Get-ApiResponse '/api/photo-ping/tabbusy1234' 'GET' '').Body | ConvertFrom-Json).Busy | Should Match 'being removed'
+                $script:PhotoRan.Count | Should Be 3
+                $script:DedupeJob = $null
+                # What Windows is asked to start, both through ShellExecute (no handle of the organizer passed on), and
+                # the process object let go at once, also when Windows gives none back.
+                $script:ShellRunner = $null
+                $script:AssociationReader = { param($Extension, $AppId) if ($AppId) { $null } else { '"C:\Program Files\Viewer\view.exe" "%1"' } }
+                $script:PhotoStarted = New-Object 'System.Collections.Generic.List[string]'
+                $script:ProcessStarter = {
+                    param($Info)
+                    $fake = [pscustomobject]@{ Info = "$($Info.FileName)|$($Info.Arguments)|$($Info.Verb)|$($Info.UseShellExecute)" }
+                    $fake | Add-Member -MemberType ScriptMethod -Name Dispose -Value { [void]$script:PhotoStarted.Add("disposed $($this.Info)") }
+                    $fake
+                }
+                (& $open 'folder').ok | Should Be $true
+                (& $open 'app').ok | Should Be $true
+                $explorer = Join-Path ([Environment]::GetFolderPath('Windows')) 'explorer.exe'
+                (@($script:PhotoStarted) -join "`n") | Should Be ((@("disposed $explorer|/select,`"$($one.Path)`"||True", "disposed $($one.Path)||open|True")) -join "`n")
+                $script:ProcessStarter = { param($Info) $null }
+                (& $open 'app').ok | Should Be $true
+            } finally { $env:PATHEXT = $savedPathExt; $script:AssociationReader = $null; $script:ShellRunner = $null; $script:ProcessStarter = $null; $script:DedupeJob = $null; $script:ReviewTabs.Clear() }
+        }
+        It 'only reads: its routes and the ticks change no row and no version of the results' {
+            $table = & $photoTable
+            $one = & $copyOf "$photoDrive\Камера Остапа\IMG_2.png"
+            [void](Get-ApiResponse '/api/state' 'GET' '')
+            $kept = $script:ResultsPartStore
+            $version = $script:ResultsVersion
+            $ticks = Get-TicksReply
+            $empty = ConvertTo-Json -Compress -Depth 4 ([pscustomobject]@{ scanId = $ticks.ScanId; changes = @() })
+            $script:ShellRunner = { param($How, $Path) }
+            try {
+                $calls = @(
+                    @('/photos', 'GET', ''), @('/api/photos', 'GET', ''), @("/photo/$($table.Rv)/$($one.Pid)/thumb", 'GET', ''), @("/api/photo-info/$($table.Rv)/$($one.Pid)", 'GET', ''),
+                    @('/api/photo-ticks', 'GET', ''), @("/api/ticks/$($ticks.Seq)", 'GET', ''), @('/api/photo-ping/tabread1234', 'GET', ''),
+                    @('/api/photo-open', 'POST', (ConvertTo-Json -Compress ([pscustomobject]@{ rv = $table.Rv; pid = $one.Pid; how = 'folder' }))),
+                    @('/api/ticks', 'POST', $empty), @('/api/photo-ticks', 'POST', $empty), @('/close-review/tabread1234', 'POST', ''))
+                foreach ($call in $calls) {
+                    $status = (Get-ApiResponse $call[0] $call[1] $call[2]).Status
+                    "$($call[0]): $status $([object]::ReferenceEquals($script:ResultsPartStore, $kept)) $($script:ResultsVersion)" | Should Be "$($call[0]): 200 True $version"
+                }
+                (Get-ApiResponse '/photos' 'GET' '').Body | Should BeExactly $script:ReviewHtml
+            } finally { $script:ShellRunner = $null; $script:ReviewTabs.Clear(); $script:ClosingAt = $null; $script:MainClosed = $false }
+        }
+        It 'gives the photo table a new version when a copy is locked or kept since, so an open tab reloads; the same results keep their version' {
+            $table = & $photoTable
+            $one = & $copyOf "$photoDrive\Камера Остапа\IMG_2.png"
+            $row = @($script:DupGroups | Where-Object { @($_.Members | Where-Object { $_.Path -eq $one.Path }).Count })[0]
+            $member = @($row.Members | Where-Object { $_.Path -eq $one.Path })[0]
+            $saved = @{ Locked = $member.Locked; Keep = $member.Keep }
+            try {
+                Update-ResultsVersion
+                (& $photoTable).Rv | Should Be $table.Rv
+                $member.Locked = -not $saved.Locked; Update-ResultsVersion
+                $locked = & $photoTable
+                $locked.Rv | Should Be ($table.Rv + 1)
+                @($locked.Groups | ForEach-Object { @($_.Members) } | Where-Object { $_.Pid -eq $one.Pid })[0].Locked | Should Be (-not $saved.Locked)
+                # A request made with the version before is told to reload.
+                (Get-ApiResponse "/photo/$($table.Rv)/$($one.Pid)/thumb" 'GET' '').Status | Should Be 409
+                $member.Locked = $saved.Locked; $member.Keep = -not $saved.Keep; Update-ResultsVersion
+                (& $photoTable).Rv | Should Be ($table.Rv + 2)
+            } finally { $member.Locked = $saved.Locked; $member.Keep = $saved.Keep; Update-ResultsVersion }
+            (& $photoTable).Rv | Should Be ($table.Rv + 3)
+        }
+        It 'holds the ticks for both tabs: the suggested copies first, never a locked copy, one copy of every group stays; a new scan starts again' {
+            $suggestedOf = { @(foreach ($row in @((Get-ResultsPart).Fields.Duplicates)) { foreach ($member in @($row.Members)) { if ($member.Delete -and -not $member.Locked) { [string]$row.Id + '|' + $member.Path } } }) | Sort-Object }
+            $suggested = @(& $suggestedOf)
+            ($suggested.Count -gt 0) | Should Be $true
+            $start = Get-TicksReply
+            (@($start.Keys | Sort-Object) -join "`n") | Should Be ($suggested -join "`n")
+            (Get-TicksReply $start.Seq).Same | Should Be $true
+            $scanId = $start.ScanId
+            $post = { param([string]$Route, $Changes, [string]$For = $scanId) (Get-ApiResponse $Route 'POST' (ConvertTo-Json -Compress -Depth 5 ([pscustomobject]@{ scanId = $For; changes = @($Changes) }))).Body | ConvertFrom-Json }
+            $change = { param([string]$Key, [bool]$On) [pscustomobject]@{ key = $Key; on = $On } }
+            # A locked copy (in a photo set) and a copy not listed are never ticked; nothing changed, the same version.
+            $between = @((& $photoTable).Groups | Where-Object { $_.Between })[0]
+            $locked = $between.Id + '|' + $between.Members[0].Path
+            $reply = & $post '/api/photo-ticks' @((& $change $locked $true), (& $change 'g0|Z:\nowhere.jpg' $true))
+            (@($reply.Refused) -join '|') | Should Be "$locked|g0|Z:\nowhere.jpg"
+            $reply.Seq | Should Be $start.Seq
+            # One copy of every row stays: all three copies of the GIF untick, then tick in order: the last is refused.
+            $row = @((& $photoTable).Groups | Where-Object { $_.Members[0].Name -eq 'kit.gif' })[0]
+            $keys = @($row.Members | ForEach-Object { $row.Id + '|' + $_.Path })
+            $reply = & $post '/api/photo-ticks' @($keys | ForEach-Object { & $change $_ $false })
+            $reply.Seq | Should Be ($start.Seq + 1)
+            $reply = & $post '/api/photo-ticks' @($keys | ForEach-Object { & $change $_ $true })
+            (@($reply.Refused) -join '|') | Should Be $keys[2]
+            # (The organizer keeps them as a set: in no order.)
+            (@(@($reply.Keys) | Where-Object { $keys -contains $_ } | Sort-Object) -join '|') | Should Be ((@($keys[0], $keys[1]) | Sort-Object) -join '|')
+            $seq = $reply.Seq
+            $seq | Should Be ($start.Seq + 2)
+            # The Duplicates tab's route holds the same ticks: asked with the version it has, only "the same".
+            ((Get-ApiResponse "/api/ticks/$seq" 'GET' '').Body | ConvertFrom-Json).Same | Should Be $true
+            $reply = & $post '/api/ticks' @(& $change $keys[0] $false)
+            @($reply.Keys) -contains $keys[0] | Should Be $false
+            $reply.Seq | Should Be ($seq + 1)
+            @(((Get-ApiResponse "/api/photo-ticks/$seq" 'GET' '').Body | ConvertFrom-Json).Keys) -contains $keys[0] | Should Be $false
+            # Ticks sent for other results are not taken.
+            $reply = & $post '/api/photo-ticks' @(& $change $keys[0] $true) 'other'
+            $reply.Error | Should Be 'These ticks are for other results: reload the page.'
+            @($reply.Keys) -contains $keys[0] | Should Be $false
+            # While a scan runs, no ticks are given or taken: its results are not there yet.
+            $savedJob = $script:Job
+            try {
+                $script:Job = @{ Phase = 'hash'; Paused = $false }
+                (Get-TicksReply).ScanId | Should Be ''
+                (& $post '/api/ticks' @(& $change $keys[0] $true)).Error | Should Be 'A scan is running: ticks wait until it finishes.'
+            } finally { $script:Job = $savedJob }
+            # A new scan: the ticks start again from the copies it suggests.
+            Invoke-TestScan @("$photoDrive\")
+            $again = Get-TicksReply
+            $again.ScanId | Should Not Be $scanId
+            (@($again.Keys | Sort-Object) -join "`n") | Should Be (@(& $suggestedOf) -join "`n")
+        }
+        It 'keeps running while a review tab is open: closing only the Duplicates tab, or only the review tab, never stops it' {
+            $saved = @{ Closing = $script:ClosingAt; Beat = $script:LastHeartbeat; Reason = $script:StopReason; Main = $script:MainClosed; Job = $script:Job; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob }
+            try {
+                $script:Job = $null; $script:ApplyJob = $null; $script:DedupeJob = $null; $script:ReviewTabs.Clear()
+                $script:ClosingAt = $null; $script:MainClosed = $false; $script:LastHeartbeat = Get-Date
+                # The review tab says it is open; then the Duplicates tab closes.
+                [void](Get-ApiResponse '/api/photo-ping/tabone12345' 'GET' '')
+                [void](Get-ApiResponse '/close' 'POST' '')
+                $script:ClosingAt | Should Not BeNullOrEmpty
+                $script:ClosingAt = (Get-Date).AddSeconds(-16)
+                Test-SelfStop | Should Be $false
+                # The review tab's own requests are no sign the Duplicates tab came back, and they stop nothing.
+                foreach ($route in '/api/photos', '/api/photo-ping/tabone12345', '/api/photo-ticks', '/photos') { [void](Get-ApiResponse $route 'GET' '') }
+                $script:ClosingAt | Should Not BeNullOrEmpty
+                $script:MainClosed | Should Be $true
+                Test-SelfStop | Should Be $false
+                # The review tab closes too: now the 15 seconds start.
+                [void](Get-ApiResponse '/close-review/tabone12345' 'POST' '')
+                $script:ReviewTabs.Count | Should Be 0
+                (((Get-Date) - $script:ClosingAt).TotalSeconds -lt 5) | Should Be $true
+                Test-SelfStop | Should Be $false
+                $script:ClosingAt = (Get-Date).AddSeconds(-16)
+                Test-SelfStop | Should Be $true
+                $script:StopReason | Should Be 'No browser request followed page close; stopping the local server.'
+                # With the Duplicates tab open, closing the review tab starts nothing.
+                $script:StopReason = $null; $script:ClosingAt = $null; $script:MainClosed = $false
+                [void](Get-ApiResponse '/api/photo-ping/tabtwo12345' 'GET' '')
+                [void](Get-ApiResponse '/close-review/tabtwo12345' 'POST' '')
+                $script:ClosingAt | Should BeNullOrEmpty
+                Test-SelfStop | Should Be $false
+                # The Duplicates tab loaded again after /close: as before.
+                [void](Get-ApiResponse '/close' 'POST' '')
+                [void](Get-ApiResponse '/api/state' 'GET' '')
+                $script:ClosingAt | Should BeNullOrEmpty
+                $script:MainClosed | Should Be $false
+                # A review tab not heard from for five minutes is not open any more.
+                $script:ReviewTabs['tabold12345'] = (Get-Date).AddMinutes(-6)
+                Test-ReviewOpen | Should Be $false
+                $script:ReviewTabs['tabold12345'] = Get-Date
+                Test-ReviewOpen | Should Be $true
+                # The list of review tabs never grows with each page load: a ping forgets the tabs not heard from for five
+                # minutes, and at most 50 are kept, the ones heard from last.
+                $script:ReviewTabs.Clear()
+                foreach ($n in 1..5) { $script:ReviewTabs["tabgone$n"] = (Get-Date).AddMinutes(-6) }
+                foreach ($n in 1..60) { [void](Get-ApiResponse "/api/photo-ping/tabpage$('{0:D4}' -f $n)" 'GET' ''); $script:ReviewTabs["tabpage$('{0:D4}' -f $n)"] = (Get-Date).AddSeconds($n - 100) }
+                [void](Get-ApiResponse '/api/photo-ping/tablast12345' 'GET' '')
+                "$($script:ReviewTabs.Count) $($script:ReviewTabs.ContainsKey('tabgone1')) $($script:ReviewTabs.ContainsKey('tabpage0001')) $($script:ReviewTabs.ContainsKey('tabpage0060')) $($script:ReviewTabs.ContainsKey('tablast12345'))" | Should Be '50 False False True True'
+                # An id that is not one: no such route.
+                (Get-ApiResponse '/api/photo-ping/x' 'GET' '').Status | Should Be 404
+            } finally {
+                $script:ReviewTabs.Clear()
+                $script:ClosingAt = $saved.Closing; $script:LastHeartbeat = $saved.Beat; $script:StopReason = $saved.Reason; $script:MainClosed = $saved.Main
+                $script:Job = $saved.Job; $script:ApplyJob = $saved.Apply; $script:DedupeJob = $saved.Dedupe
+            }
+        }
+        It 'codes the paths of its log lines in the testing zip, in every form a name could be read' {
+            # The tests above logged photos shown full size, shown in File Explorer and opened, and refusals with a
+            # junction's path in the reason.
+            $log = [IO.File]::ReadAllText($script:LogPath)
+            foreach ($sentence in 'Photo review: shown full size: ', 'Photo review: shown in File Explorer: ', 'Photo review: opened in the photo app: ', 'Photo review: not opened in the photo app (', "Photo review: not shown in File Explorer (the way to it leads through a link or junction ($photoDrive\Копії Остапа)") {
+                "$sentence $($log.Contains($sentence))" | Should Be "$sentence True"
+            }
+            $texts = Read-ZipTexts (New-TestingDataZip $null).Path
+            (Find-NamesInZip $texts @('Камера Остапа', 'Копії Остапа', 'Весілля Зоряни 2019', 'Родина Остапа 2020', 'Мушля', 'Спільне', 'Звіт Остапа', 'Остапа', 'справжні')) -join "`n" | Should Be ''
+            $zipLog = (@($texts.Keys | Where-Object { $_ -like 'logs/*' } | ForEach-Object { $texts[$_] })) -join "`n"
+            $zipLog | Should Match 'Photo review: shown in File Explorer: [A-Z]:\\[^\r\n]+\.jpg'
+            $zipLog | Should Match 'Photo review: shown full size: [A-Z]:\\[^\r\n]+\.png'
+            $zipLog | Should Match 'Photo review: not shown in File Explorer \(the way to it leads through a link or junction \([A-Z]:\\'
+        }
+        [void](& subst.exe $photoDrive /d)
+        $script:PhotoTestDrive = $null
+    }
 } finally {
     if (Test-ScanRunning) { Stop-ScanJob }
     [void](& subst.exe "$($fixtureLetter):" /d)
@@ -7725,5 +8207,6 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
     [void](& subst.exe $bootDrive /d)
     [void](& subst.exe $bootCopyDrive /d)
     if ($script:CloudTestDrive) { [void](& subst.exe $script:CloudTestDrive /d) }
+    if ($script:PhotoTestDrive) { [void](& subst.exe $script:PhotoTestDrive /d) }
     foreach ($oneDriveVariable in $savedOneDriveVariables.Keys) { [Environment]::SetEnvironmentVariable($oneDriveVariable, $savedOneDriveVariables[$oneDriveVariable]) }
 }
