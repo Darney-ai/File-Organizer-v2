@@ -6847,8 +6847,8 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 Invoke-TestScan @($base)
                 $group = @(& $groupOf "$base\a.txt")[0]
                 $goes = @($group.Members | Where-Object { -not $_.Keep })[0].Path
-                # One piece a call, then the same hash as in one go.
-                $script:RecheckSliceBytes = 0; $script:RecheckChunkBytes = 4096
+                # The file is 4096 bytes: two pieces of 2048, then the end. One piece a call, then the same hash as in one go.
+                $script:RecheckSliceBytes = 0; $script:RecheckChunkBytes = 2048
                 $item = @{ Part = $null }
                 $watch = [Diagnostics.Stopwatch]::StartNew()
                 Step-RecheckHash $item $goes $watch 0 | Should BeNullOrEmpty
@@ -7853,7 +7853,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             $saved = @($script:RecheckSliceBytes, $script:RecheckChunkBytes)
             $isOpen = { param([string]$Path) try { ([IO.File]::Open($Path, 'Open', 'ReadWrite', 'None')).Dispose(); $false } catch { $true } }
             try {
-                $script:RecheckSliceBytes = 0; $script:RecheckChunkBytes = 4096
+                $script:RecheckSliceBytes = 0; $script:RecheckChunkBytes = 2048
                 $item = @{ Part = $null }
                 $watch = [Diagnostics.Stopwatch]::StartNew()
                 # A call with no time left reads one piece and says there is more.
