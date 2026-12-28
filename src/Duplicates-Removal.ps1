@@ -302,6 +302,40 @@ function Send-ToBinOrParked([string]$Path, [bool]$IsFolder, [long]$Size, [string
     return [pscustomobject]@{ How = 'parked'; Target = $target; Reason = $bin.Reason; Undo = "move '$target' back to '$Path'" }
 }
 
+# A file bigger than RecheckSliceBytes is hashed again in pieces of RecheckChunkBytes, a slice at a time, so that a very
+# big one does not hold up the page.
+$script:RecheckSliceBytes = 16MB
+$script:RecheckChunkBytes = 1MB
+
+# Closes the file being hashed again, if there is one.
+function Close-RecheckPart($Item) {
+    if (-not $Item -or -not $Item.Part) { return }
+    foreach ($open in @($Item.Part.Stream, $Item.Part.Sha)) { if ($open) { try { $open.Dispose() } catch {} } }
+    $Item.Part = $null
+}
+
+# Hashes a file again for one slice: its SHA-256 when it is read to its end, $null when there is more to read (what is
+# open is kept in $Item.Part). Whatever goes wrong, the file is closed.
+function Step-RecheckHash($Item, [string]$Path, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
+    if (-not $Item.Part) {
+        $info = New-Object IO.FileInfo($Path)
+        if (-not $info.Exists -or $info.Length -le $script:RecheckSliceBytes) { return (Get-WholeFileHash $Path) }
+        $Item.Part = @{ Stream = (Open-ReadStream $Path); Sha = [Security.Cryptography.SHA256]::Create(); Buffer = (New-Object byte[] $script:RecheckChunkBytes) }
+    }
+    $part = $Item.Part
+    $hash = $null
+    try {
+        do {
+            $read = $part.Stream.Read($part.Buffer, 0, $part.Buffer.Length)
+            if ($read -gt 0) { [void]$part.Sha.TransformBlock($part.Buffer, 0, $read, $null, 0); continue }
+            [void]$part.Sha.TransformFinalBlock($part.Buffer, 0, 0)
+            $hash = ([BitConverter]::ToString($part.Sha.Hash)).Replace('-', '')
+        } while (-not $hash -and $Watch.ElapsedMilliseconds -lt $Milliseconds)
+    } catch { Close-RecheckPart $Item; throw }
+    if ($hash) { Close-RecheckPart $Item }
+    return $hash
+}
+
 # One slice of the removal. Returns $true when it did something.
 function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
     $job = $script:DedupeJob
@@ -352,20 +386,22 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 }
                 # The copy that stays is hashed once per group.
                 if (-not $plan.Hashed) { $tasks.AddRange($plan.Tasks) }
-                $job.Item = @{ Tasks = $tasks; I = 0; Id = $itemId; Stamp = $stamp }
+                $job.Item = @{ Tasks = $tasks; I = 0; Id = $itemId; Stamp = $stamp; Part = $null }
             }
-            # Hash again, one file at a time.
+            # Hash again, one file at a time (a big one over several slices).
             $item = $job.Item
             while ($item.I -lt $item.Tasks.Count -and $Watch.ElapsedMilliseconds -lt $Milliseconds) {
-                $task = $item.Tasks[$item.I]; $item.I++
+                $task = $item.Tasks[$item.I]
                 $actual = $null
-                try { $actual = $(if ($task.Inner) { Get-ZipInnerHash $task.Path } else { Get-WholeFileHash $task.Path }) }
+                try { $actual = $(if ($task.Inner) { Get-ZipInnerHash $task.Path } else { Step-RecheckHash $item $task.Path $Watch $Milliseconds }) }
                 catch {
                     # Made online-only since the scan (a kept copy in a sync root): not downloaded to be checked, so nothing goes.
                     if (@('online-only', 'the zip is online-only') -ccontains [string]$_.Exception.Message) { throw "'$($task.Path)' is online-only now (not stored on this PC), so it is not downloaded to be checked again" }
                     throw "could not read '$($task.Path)' to check it again: $($_.Exception.Message)"
                 }
-                $job.Hashed++
+                # A big file not read to its end yet: on with it in the next slice.
+                if ($item.Part) { return $true }
+                $item.I++; $job.Hashed++
                 if ($actual -ne $task.Hash) { throw $(if ($task.Kept) { "the kept copy '$($task.Path)' changed since the scan" } else { "'$($task.Path)' changed since the scan" }) }
             }
             if ($item.I -lt $item.Tasks.Count) { return $true }
@@ -411,6 +447,7 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             $job.Results[$key] = "Left alone: $($_.Exception.Message)"
             $job.LeftAlone++
         }
+        Close-RecheckPart $job.Item
         $job.Item = $null
         $job.Index++
     }
@@ -454,6 +491,7 @@ function Stop-DedupeJob([string]$Why) {
         $job.Halted = "stopped by $Why"
         Add-Report "STOPPED: $($job.Halted)"
     }
+    Close-RecheckPart $job.Item
     $job.Item = $null
     [void](Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) ([int]::MaxValue))
 }

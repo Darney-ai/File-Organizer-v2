@@ -6835,6 +6835,45 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 if (Test-Path -LiteralPath $base) { Remove-Item -LiteralPath $base -Recurse -Force }
             }
         }
+        It 'hashes a big file again in slices, and closes it when the removal is stopped in the middle of it' {
+            & $useCloud
+            $binned = New-Object 'System.Collections.Generic.List[string]'
+            . $useBin
+            $base = "$cloudDrive\Великі файли"
+            $sizes = @($script:RecheckSliceBytes, $script:RecheckChunkBytes)
+            $isOpen = { param([string]$Path) try { ([IO.File]::Open($Path, 'Open', 'ReadWrite', 'None')).Dispose(); $false } catch { $true } }
+            try {
+                New-TreeFile $base 'a.txt' 6631; New-TreeFile $base 'b.txt' 6631
+                Invoke-TestScan @($base)
+                $group = @(& $groupOf "$base\a.txt")[0]
+                $goes = @($group.Members | Where-Object { -not $_.Keep })[0].Path
+                # One piece a call, then the same hash as in one go.
+                $script:RecheckSliceBytes = 0; $script:RecheckChunkBytes = 4096
+                $item = @{ Part = $null }
+                $watch = [Diagnostics.Stopwatch]::StartNew()
+                Step-RecheckHash $item $goes $watch 0 | Should BeNullOrEmpty
+                Step-RecheckHash $item $goes $watch 0 | Should BeNullOrEmpty
+                & $isOpen $goes | Should Be $true
+                Step-RecheckHash $item $goes $watch 0 | Should BeExactly (Get-WholeFileHash $goes)
+                "$($null -eq $item.Part) $(& $isOpen $goes)" | Should Be 'True False'
+                # Quit in the middle of the file: it is closed and stays.
+                $script:RecheckChunkBytes = 1
+                [void](Invoke-Dedupe ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $group.Id; delete = @($goes) }) }))
+                $steps = 0
+                while (-not ($script:DedupeJob.Item -and $script:DedupeJob.Item.Part) -and $steps -lt 1000) { [void](Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) 5); $steps++ }
+                "$($script:DedupeJob.Phase) $($script:DedupeJob.Hashed) $(& $isOpen $goes)" | Should Be 'running 0 True'
+                Stop-DedupeJob 'Quit'
+                "$($script:DedupeJob.Phase) $($binned.Count) $(& $isOpen $goes)" | Should Be 'done 0 False'
+                # And to the end, in pieces: it goes.
+                $script:RecheckChunkBytes = 4096
+                & $removeNow $group @($goes) | Should BeExactly 'Moved to Recycle Bin'
+            } finally {
+                $script:RecheckSliceBytes = $sizes[0]; $script:RecheckChunkBytes = $sizes[1]
+                if ($script:DedupeJob) { Close-RecheckPart $script:DedupeJob.Item }
+                & $dropCloud
+                if (Test-Path -LiteralPath $base) { Remove-Item -LiteralPath $base -Recurse -Force }
+            }
+        }
         [void](& subst.exe $cloudDrive /d)
         $script:CloudTestDrive = $null
     }
@@ -7807,6 +7846,34 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             Test-Path -LiteralPath "$base\elsewhere\a.txt" | Should Be $true
             # A separate copy that stays is fine.
             Get-ErrorText { Assert-ItemUnchanged "$base\elsewhere\a.txt" $null @("$base\swap-old\a.txt") } | Should Be ''
+        }
+        It 'hashes a big file again a piece at a time, to the same hash as in one go, and closes it when it is let go' {
+            $file = & $newPlainFile (Join-Path $binSafe 'slices\big.bin') 'x'
+            [IO.File]::WriteAllBytes($file, [byte[]](1..255 * 1200))
+            $saved = @($script:RecheckSliceBytes, $script:RecheckChunkBytes)
+            $isOpen = { param([string]$Path) try { ([IO.File]::Open($Path, 'Open', 'ReadWrite', 'None')).Dispose(); $false } catch { $true } }
+            try {
+                $script:RecheckSliceBytes = 0; $script:RecheckChunkBytes = 4096
+                $item = @{ Part = $null }
+                $watch = [Diagnostics.Stopwatch]::StartNew()
+                # A call with no time left reads one piece and says there is more.
+                Step-RecheckHash $item $file $watch 0 | Should BeNullOrEmpty
+                & $isOpen $file | Should Be $true
+                $calls = 1; $hash = $null
+                while (-not $hash -and $calls -lt 1000) { $hash = Step-RecheckHash $item $file $watch 0; $calls++ }
+                $hash | Should BeExactly (Get-WholeFileHash $file)
+                $calls | Should BeGreaterThan 50
+                "$($null -eq $item.Part) $(& $isOpen $file)" | Should Be 'True False'
+                # Let go in the middle (the removal was stopped): closed.
+                [void](Step-RecheckHash $item $file $watch 0)
+                & $isOpen $file | Should Be $true
+                Close-RecheckPart $item
+                "$($null -eq $item.Part) $(& $isOpen $file)" | Should Be 'True False'
+                # A file not over the limit is read in one go.
+                $script:RecheckSliceBytes = 16MB
+                Step-RecheckHash $item $file $watch 0 | Should BeExactly (Get-WholeFileHash $file)
+                $null -eq $item.Part | Should Be $true
+            } finally { $script:RecheckSliceBytes = $saved[0]; $script:RecheckChunkBytes = $saved[1]; Close-RecheckPart $item }
         }
         It 'hands what was checked to the call on every way to the Recycle Bin, and checks it before Windows is asked' {
             $text = Get-OrganizerSourceText $projectRoot -ScriptsOnly
