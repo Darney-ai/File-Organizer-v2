@@ -146,13 +146,15 @@ function Get-OrganizerWordsText([string]$Path) {
 }
 
 # The organizer is in several files (step 19): the words of its own text come from every part that holds texts: the
-# script parts and the page. The C# is left out, as it always was.
+# script parts and the pages (the Duplicates page and the photo review). The C# is left out, as it always was.
 function Get-OrganizerAllWordsText([string]$Path) {
     $texts = New-Object 'System.Collections.Generic.List[string]'
     [void]$texts.Add((Get-OrganizerWordsText $Path))
     foreach ($part in @($script:SourceParts)) { if ($part -and (Test-Path -LiteralPath $part -PathType Leaf)) { [void]$texts.Add((Get-OrganizerWordsText $part)) } }
-    $page = if ($script:AppRoot) { Join-Path $script:AppRoot 'web\index.html' } else { $null }
-    if ($page -and (Test-Path -LiteralPath $page -PathType Leaf)) { [void]$texts.Add((Get-OrganizerPageWordsText $page)) }
+    foreach ($pageName in 'index', 'review') {
+        $page = if ($script:AppRoot) { Join-Path $script:AppRoot "web\$pageName.html" } else { $null }
+        if ($page -and (Test-Path -LiteralPath $page -PathType Leaf)) { [void]$texts.Add((Get-OrganizerPageWordsText $page)) }
+    }
     return $texts -join "`n"
 }
 

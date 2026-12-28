@@ -39,7 +39,7 @@ Every step runs in short slices, so the page keeps answering. **⏸ Pause** and 
 - **Copies inside units.** A game, a program, a project or a photo set is one unit ([Categories and moving](#categories-and-moving)), and nothing inside a unit is removed on its own. An ordinary folder of pictures with a descriptive name, such as `Holiday 2019`, is often a photo set. So:
   - **one copy inside a unit and one outside it:** listed; the copy inside the unit stays, and the other can go;
   - **every copy inside one and the same unit:** never compared with each other, so not listed;
-  - **every copy inside a unit, in different units:** nothing can be removed, so a file like that is not listed; the log counts such groups. Some matches between folders inside different units are listed in a section of their own, **🔗 Matches between different games, programs and projects**, for checking only and not counted in the space to free;
+  - **every copy inside a unit, in different units:** nothing can be removed, so most files like that are not listed; the log counts such groups. Some matches between folders inside different units, and photos whose copies all sit in different photo sets, are listed in a section of their own, **🔗 Matches between different games, programs, projects and photo sets**, for checking only and not counted in the space to free;
   - **whole units that match,** such as two copies of the same photo set: compared like other folders and listed; the whole copy can go.
 - **How the copies match,** shown as a badge on each row:
   - `IDENTICAL`: the same files with the same names;
@@ -65,6 +65,7 @@ Every step runs in short slices, so the page keeps answering. **⏸ Pause** and 
   A locked copy has no tier and can't be ticked. When two paths lead to the same item on disk (through a junction, a link, a `subst` drive or a mount point), the row is marked `ALIAS` and blocked.
 - **What you see is what you remove.** **Tick all** and **Untick all** act on the rows the filters show, and the total, **Export selected to CSV** and **🗑 Move selected to Recycle Bin…** count only ticked copies in those rows.
 - The page shows the 1,000 rows with the biggest savings in each category. The CSV next to the scan report lists them all.
+- **🖼 Visual compare.** With the Category filter on **Pictures**, this button opens the groups of identical photos in a new tab, one picture for each copy, marked **KEEP**, **REMOVE** (ticked) or 🔒 with the reason, with its date and folder. Click a picture to see it large or at its own size; **📂 Show in folder** and **🖼 Open in photo app** are on every copy. Ticks there and on the Duplicates page are the same ticks, and the removal is still confirmed on the Duplicates page. Copies in two different photo sets are shown too, view only. The organizer makes the pictures itself with the decoders that are part of Windows (JPEG, PNG, GIF, BMP and TIFF) and keeps them in memory only; HEIC, WebP and RAW photos, and any photo Windows can't read, show **No preview**, and the two buttons still work. The match is still byte for byte: Visual compare shows what was found, and finds nothing new.
 
 ### Categories and moving
 
@@ -78,7 +79,7 @@ Every step runs in short slices, so the page keeps answering. **⏸ Pause** and 
 ### Removing
 
 - Duplicates are removed only after a list of every item and a confirm: with **🗑 Move selected to Recycle Bin…** on the Duplicates page, or with **🗑 Move ticked to Recycle Bin…** in **Duplicates found so far** while step 4 runs.
-- Right before each item, the organizer checks again: the item and the copy that stays are still there and are separate items on disk; the protection rules still allow it; the item is not a link and not in use; the item is hashed again and must still match the scan, and so is the copy that stays, once per row.
+- Right before each item, the organizer checks again: the item and the copy that stays are still there and are separate items on disk; the protection rules still allow it; the item is not a link and not in use; the item is hashed again and must still match the scan, and so is the copy that stays, once per row. If either one changed while they were hashed, the item stays.
 - Then the item goes to the Recycle Bin. When the Recycle Bin can't take it (that drive has none, or the item is too big for it), removing after the scan moves it to `<drive>:\_to_delete\<time>\…` on the same drive, which is a rename (setting `UseToDeleteFolder`). During step 4, or when that isn't possible either, it stays.
 - The copy that stays is checked again after each item, and removing stops if it changed.
 - Removals and moves are logged. Removing after the scan and moving also write a decisions CSV, with how to undo each action. Afterwards the organizer offers the folders the removal left empty, with a confirm of their own; one the Recycle Bin can't take stays.
@@ -91,8 +92,9 @@ Every step runs in short slices, so the page keeps answering. **⏸ Pause** and 
 - **Nothing changes until you confirm.** The page says **DRY RUN · nothing changed yet** until then. Before anything is moved or removed, you see a list of every item and press a confirm button. **Back** or **Cancel** leaves everything as it is.
 - **Removed items go to the Recycle Bin,** so you can get them back. If the Recycle Bin can't take an item, it goes into `_to_delete` on the same drive or stays where it is. The one exception is the organizer's own folder, if you choose to remove it when you quit ([What it writes](#what-it-writes-and-where)): it is deleted permanently.
 - **One copy of every duplicate always stays.**
-- **Windows and system folders are never changed.** The Windows folder, Program Files, AppData and the Recycle Bin's own folders are not even scanned. The boot and recovery partitions are searched for duplicates, but nothing on them is moved or removed. Running programs and installed apps are never moved or removed, nor is anything in them.
+- **Windows and system folders are never changed.** The Windows folder, Program Files, AppData and the Recycle Bin's own folders are not even scanned. The boot and recovery partitions are searched for duplicates, but nothing on them is moved or removed. A whole Windows user folder (Documents, Desktop, Pictures and the rest), or a folder that holds one, is never removed as a duplicate. Running programs and installed apps are never moved or removed, nor is anything in them.
 - **Games, programs, projects and photo sets are kept whole.** Nothing inside one is moved or removed on its own.
+- **Visual compare only looks.** It never opens a photo that is online-only or reached through a link or junction, never runs a file, and writes no file of its own: the pictures stay in memory, and what you look at full size, show in a folder or open in the photo app goes in the organizer's log.
 - **Nothing is sent anywhere.** The page is served on 127.0.0.1 only, so it is reachable only from your PC. Testing data is a ZIP archive you send yourself ([Testing data](#testing-data)).
 - **No installation and no administrator rights.** It changes no Windows setting.
 

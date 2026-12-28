@@ -189,8 +189,68 @@ let dupOnly = false;
 const browserSel = new Map();
 // The list of folders not to move as it was when the dialog opened: what its ticks started from (step 11).
 let browserBase = [];
-const dupChecks = new Map();
+// The ticks of the duplicates list are held by the organizer too (src\Photos.ps1), so this page and the photo review
+// tab (Visual compare) tick the same copies. A change here is sent to it a moment later; its ticks are read again when
+// this tab comes back into view, when the ping says they changed, and before the final summary of a removal.
+const tickSync = { send: false, seq: -1, scanId: null, queue: [], timer: null, chain: Promise.resolve(), failures: 0 };
+// At most this many changes in one request: a large change (Untick all over many rows) goes in several, each far under
+// the organizer's 8 MB limit for a request.
+const TICK_CHUNK = 2000;
+class TickMap extends Map {
+  set(k, v) { const was = !!super.get(k); super.set(k, v); if (tickSync.send && was !== !!v) queueTick(k, !!v); return this; }
+}
+const dupChecks = new TickMap();
 const $ = id => document.getElementById(id);
+function queueTick(key, on) {
+  tickSync.queue.push({ key, on });
+  clearTimeout(tickSync.timer); tickSync.timer = setTimeout(() => syncTicks(false), 250);
+}
+// One exchange at a time, in order: the changes waiting are sent first (the answer holds every tick), else with pull
+// the ticks are read if they changed.
+function syncTicks(pull) {
+  tickSync.chain = tickSync.chain.then(() => syncTicksOnce(pull)).catch(() => {});
+  return tickSync.chain;
+}
+async function syncTicksOnce(pull) {
+  if (tickSync.scanId === null || closed) return;
+  if (tickSync.queue.length) {
+    clearTimeout(tickSync.timer); tickSync.timer = null;
+    let r = null;
+    while (tickSync.queue.length) {
+      const changes = tickSync.queue.splice(0, TICK_CHUNK);
+      try { r = await api('/api/ticks', 'POST', { scanId: tickSync.scanId, changes }); tickSync.failures = 0; }
+      catch (e) {
+        // Refused (the organizer cannot take it as it is), or not sent three times running: never sent again. This page
+        // says so and shows the ticks the organizer holds, so both tabs show the same ones again.
+        if ((e && e.status >= 400 && e.status < 500) || ++tickSync.failures >= 3) {
+          const lost = changes.length + tickSync.queue.length;
+          tickSync.failures = 0; tickSync.queue = [];
+          notify('⚠ ' + plural(lost, 'change') + ' of the ticks could not be shared with the photo review (' + e.message + '). The ticks the organizer holds are shown.', 'warn');
+          adoptTicks(await api('/api/ticks'));
+          return;
+        }
+        // Not sent (the organizer busy or gone for a moment): put back in front, to be sent with the next change or read.
+        tickSync.queue = changes.concat(tickSync.queue);
+        return;
+      }
+    }
+    adoptTicks(r);
+  } else if (pull) adoptTicks(await api('/api/ticks/' + Math.max(tickSync.seq, 0)));
+}
+// The organizer's ticks replace this page's, unless changes of its own still wait to be sent.
+function adoptTicks(r) {
+  // Not taken (a scan running, say): said, and this page's ticks stay as they are.
+  if (r && r.Error && typeof r.Seq !== 'number') { notify('⚠ ' + r.Error, 'warn'); return; }
+  if (!r || typeof r.Seq !== 'number' || String(r.ScanId) !== tickSync.scanId) return;
+  if (r.Same || !Array.isArray(r.Keys) || tickSync.queue.length) { if (r.Same) tickSync.seq = r.Seq; return; }
+  tickSync.seq = r.Seq;
+  const on = new Set(r.Keys); let changed = false;
+  tickSync.send = false;
+  try { for (const [k, v] of dupChecks) if (!!v !== on.has(k)) { dupChecks.set(k, on.has(k)); changed = true; } } finally { tickSync.send = true; }
+  if (r.Error) notify('⚠ ' + r.Error, 'warn');
+  else if (r.Refused && r.Refused.length) notify('⚠ ' + plural(r.Refused.length, 'tick') + ' could not be kept: at least one copy in every group must stay, and a locked copy is never ticked.', 'warn');
+  if (changed && state && view === 'dups' && !$('results').hidden) renderDups();
+}
 
 function h(tag, props, ...kids) {
   const el = document.createElement(tag);
@@ -224,7 +284,9 @@ async function api(route, method = 'GET', payload = null) {
   if (!response.ok) {
     const message = (data && (data.Error || data.error)) || ('Request failed (' + response.status + ').');
     if (data && data.Fatal) showFatal(message);
-    throw new Error(message);
+    // The status goes with it, so a caller can tell a request the organizer refused from one it could not answer now.
+    const error = new Error(message); error.status = response.status;
+    throw error;
   }
   return data;
 }
@@ -374,8 +436,12 @@ function render() {
     return;
   }
   if (state.ScanId !== lastScanId) {
-    lastScanId = state.ScanId; dupChecks.clear(); dupFilter = 'All'; view = null; listPages.clear();
+    lastScanId = state.ScanId; tickSync.send = false; dupChecks.clear(); dupFilter = 'All'; view = null; listPages.clear();
     for (const g of state.Duplicates) for (const m of g.Members) dupChecks.set(g.Id + '|' + m.Path, !!m.Delete);
+    // Then the organizer's ticks for these results: the same unless the photo review tab, or this page before it was
+    // loaded again, changed them.
+    clearTimeout(tickSync.timer); tickSync.queue = []; tickSync.scanId = String(state.ScanId); tickSync.seq = -1; tickSync.send = true;
+    syncTicks(true);
   }
   if (state.Apply && ['moving','paused'].includes(state.Apply.Phase)) { view = 'organize'; ensureApplyPolling(); }
   if (!view) { const first = state.Categories.find(c => c.ItemCount > 0); view = state.Duplicates.length ? 'dups' : (state.AskCount ? 'ask' : 'cat:' + (first ? first.Name : 'Other')); }
@@ -939,7 +1005,9 @@ function renderDups() {
     // The three filter groups are bubbles side by side (they wrap on a narrow window), each with its own labels.
     const bubbles = h('div', { class: 'filter-bubbles' });
     host.append(bubbles);
-    bubbles.append(h('div', { class: 'toolbar fields bubble' }, field('Category', 'what kind of files', filter)));
+    bubbles.append(h('div', { class: 'toolbar fields bubble' }, field('Category', 'what kind of files', filter),
+      // Pictures: the groups of identical photos can be looked at as pictures, in a tab of their own.
+      dupFilter === 'Pictures' ? h('button', { type: 'button', id: 'visualBtn', text: '🖼 Visual compare', title: 'Opens the groups of identical photos in a new tab as pictures: which copy stays, which are ticked for removal, and which are locked and why. Ticks there and here are the same; the removal is confirmed here.', onclick: openPhotoReview }) : null));
     const ds = state.DupSummary || {};
     if (ds.Groups > ds.Shown) host.append(h('div', { class: 'amber-box', style: 'margin:8px 0', text: 'Showing the ' + num(ds.Shown) + ' biggest of ' + num(ds.Groups) + ' duplicate groups (up to ' + num(ds.PerCategoryLimit) + ' per category, biggest savings first). After you remove these, scan again to see the next ones; the scan report CSV lists all of them.' }));
     // Relation and drive filters, export and the selected bytes per tier (under the toolbar above).
@@ -972,7 +1040,7 @@ function renderDups() {
         h('button', { type: 'button', id: 'untickAllBtn', text: 'Untick all', title: 'Unticks every copy in the rows the filters show, on every page (with every filter on All: everything)', onclick: untickAll }))),
       h('span', { class: 'spacer' }), h('span', { id: 'dupSummary', class: 'summary' }),
       h('button', { type: 'button', text: '⬇ Export selected to CSV', onclick: exportSelected }),
-      h('button', { type: 'button', id: 'recycleBtn', class: 'danger-solid', text: '🗑 Move selected to Recycle Bin…', onclick: confirmRecycle })),
+      h('button', { type: 'button', id: 'recycleBtn', class: 'danger-solid', text: '🗑 Move selected to Recycle Bin…', onclick: () => confirmRecycle() })),
       h('p', { id: 'tierSummary', class: 'summary muted small' }), h('p', { id: 'dupHiddenNote', class: 'muted small', hidden: true }));
     const { passes, childrenOf, showChild } = dupRowFilter();
     const tbody = h('tbody');
@@ -999,14 +1067,14 @@ function renderDups() {
     if (pagerTop) host.append(pager('dups', sortedTops.length, pageSize, renderDups, { sizes: true, bottom: true, label: 'Pages of duplicates' }));
     updateDupSummary();
   }
-  // Matches between different games, programs and projects: every copy is inside one of them, so nothing here
+  // Matches between different games, programs, projects and photo sets: every copy is inside one of them, so nothing here
   // can be removed on its own. Listed apart, for checking; the rows are built when the section is opened.
   const between = state.Duplicates.filter(g => g.Between && !g.ParentId);
   if (between.length) {
     const ds = state.DupSummary || {};
     const total = ds.Between || between.length;
     const box = h('details', { class: 'empty-folders', id: 'betweenList', open: betweenOpen },
-      h('summary', { text: '🔗 Matches between different games, programs and projects (' + num(total) + ') — every copy sits inside one of them, so nothing here can be removed on its own; listed for checking' + (total > between.length ? ' · the ' + num(between.length) + ' biggest are listed' : '') }));
+      h('summary', { text: '🔗 Matches between different games, programs, projects and photo sets (' + num(total) + ') — every copy sits inside one of them, so nothing here can be removed on its own; listed for checking' + (total > between.length ? ' · the ' + num(between.length) + ' biggest are listed' : '') }));
     let filled = false;
     const fill = () => {
       if (filled) return; filled = true;
@@ -1035,8 +1103,21 @@ function renderDups() {
   if (units.length) host.append(h('details', { class: 'empty-folders', id: 'unitList' }, h('summary', { text: '🎮 Games and programs found (' + num(state.UnitCount || units.length) + ') — each is compared and removed only as a whole; what is inside one is never compared with itself' + (state.UnitCount > units.length ? ' · the ' + num(units.length) + ' biggest are listed' : '') }),
     pathPages('units', units, u => h('div', null, h('span', { text: u.Kind === 'Game' ? '🎮 ' : '🧩 ' }), h('span', { class: 'path', text: u.Path }), h('span', { class: 'muted small', text: ' · ' + bytes(u.Size) + ' · ' + u.Reason })), 'games and programs')));
 }
-function confirmRecycle() {
-  const sel = selectedDups(); if (!sel.length) return;
+// Visual compare: the photo review in a tab of its own (the same tab again when it is open). Ticks waiting to be sent
+// go first, so it starts from this page's.
+function openPhotoReview() {
+  syncTicks(false);
+  const tab = window.open(base + '/photos', 'organizer-photo-review');
+  if (!tab) notify('⚠ The browser blocked the new tab. Allow pop-ups for this page, then click Visual compare again.', 'warn');
+}
+// The ticks are read again first, so the summary lists exactly what is ticked now, in this tab or the photo review; and
+// again on Confirm: if they changed meanwhile (in the photo review), a new summary is shown instead of removing.
+function selectionText(sel) { return sel.map(s => s.group.Id + '\u0001' + s.members.map(m => m.Path).join('\u0001')).join('\u0002'); }
+async function confirmRecycle(changed) {
+  await syncTicks(true);
+  const sel = selectedDups(); if (!sel.length) { updateDupSummary(); if (changed) notify('The ticks changed in the photo review: nothing is ticked now.', 'warn'); return; }
+  const shownText = selectionText(sel);
+  let hidden = 0; if (dupFiltersOn()) for (const s of selectedDups(true)) hidden += s.members.length;
   let n = 0, size = 0, lost = 0; const list = h('div', { class: 'modal-list' });
   for (const s of sel) {
     size += freedBytes(s);
@@ -1052,8 +1133,14 @@ function confirmRecycle() {
   }
   openModal('Final summary: move ' + plural(n, 'item') + ' to the Recycle Bin?', [
     h('p', { text: 'This frees about ' + bytes(size) + '. Items go to the Recycle Bin, so you can restore them' + (state.Settings.UseToDeleteFolder ? ' (an item the Recycle Bin cannot take is moved to _to_delete on its own drive instead)' : '') + '. Each one and the copy that stays are hashed again first; anything that changed, is in use, is the same place on disk as its kept copy, or whose kept copy is missing is left alone. A log with how to undo each step and a CSV of every decision are saved in the Reports folder.' }),
-    lost ? h('div', { class: 'amber-box', text: '⚠ ' + bytes(lost) + ' of files that exist only in the selected “mostly duplicate” folders will go to the Recycle Bin with them.' }) : null, list],
-    [{ label: 'Cancel' }, { label: 'Confirm: move to Recycle Bin', cls: 'danger-solid', action: () => doRecycle(sel) }]);
+    changed ? h('div', { class: 'amber-box', text: '⚠ The ticks changed in the photo review since the last summary. This is the new list.' }) : null,
+    lost ? h('div', { class: 'amber-box', text: '⚠ ' + bytes(lost) + ' of files that exist only in the selected “mostly duplicate” folders will go to the Recycle Bin with them.' }) : null,
+    hidden ? h('p', { class: 'muted small', text: num(hidden) + ' more ticked ' + (hidden === 1 ? 'copy is' : 'copies are') + ' in rows the filters hide, and ' + (hidden === 1 ? 'is' : 'are') + ' not removed now.' }) : null, list],
+    [{ label: 'Cancel' }, { label: 'Confirm: move to Recycle Bin', cls: 'danger-solid', action: async () => {
+      await syncTicks(true);
+      if (selectionText(selectedDups()) !== shownText) return confirmRecycle(true);
+      return doRecycle(sel);
+    } }]);
 }
 // The list the user confirmed is the list that is removed: it is passed on from the dialog.
 async function doRecycle(sel) {
@@ -1666,6 +1753,9 @@ $('clearSelected').addEventListener('click', () => { browserSel.clear(); renderB
 $('clearScan').addEventListener('click', () => { scanPaths = []; renderSetup(); });
 $('folderModal').addEventListener('click', e => { if (e.target.id === 'folderModal') $('folderModal').hidden = true; });
 window.addEventListener('pagehide', () => { if (closed) return; try { navigator.sendBeacon(base + '/close', new Blob([''], { type: 'text/plain' })); } catch (_) {} });
+// Back in this tab (from the photo review, say): its ticks are read again.
+window.addEventListener('focus', () => { if (tickSync.scanId !== null) syncTicks(true); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && tickSync.scanId !== null) syncTicks(true); });
 // Every 10 seconds the page tells the organizer it is still open. Two pings in a row with no answer (about 20 seconds)
 // mean the organizer is gone. A ping waiting for a busy organizer is no failure: it gets its answer later.
 pingTimer = setInterval(async () => {
@@ -1679,6 +1769,8 @@ pingTimer = setInterval(async () => {
     // Something to send since the page last asked (a warning in the log, say): the testers' bar shows. (In a try of its
     // own: a ping that was answered never counts as one without an answer.)
     if (d && state && typeof d.TestingWorth === 'boolean' && d.TestingWorth !== !!state.TestingWorth) { state.TestingWorth = d.TestingWorth; try { if ($('results').hidden) renderTestingBar('other'); } catch (_) {} }
+    // The ticks changed since this page last read them (in the photo review tab): read them again.
+    if (d && typeof d.TicksSeq === 'number' && d.TicksSeq !== tickSync.seq && tickSync.scanId !== null) syncTicks(true);
   } catch (_) { if (!closed && ++pingFailures >= 2) showGone(); }
 }, 10000);
 api('/api/state').then(s => { state = s; render(); }).catch(e => notify(e.message, 'error'));

@@ -669,6 +669,8 @@ function New-CopyMove([string]$Source, [bool]$IsDirectory, [string]$Target, [lon
         Started = (Get-Date -Format 's'); Stage = 'list'; List = (New-CopyListing $Source $IsDirectory); Root = $root; Again = $null; AgainIndex = 0
         Index = 0; Part = $null; Current = ''; CopiedBytes = [long]0; CheckedBytes = [long]0; Buffer = $null; Made = $false; DirsMade = $false; Placed = $false; AgainMap = $null
         Wait = $null; Outcome = $null; Reason = $null; Parked = $null; Undo = $null; Leftover = $null; LeftoverShort = $null
+        # What the original is on disk when the move starts, before the copy reads any of it (the listing above reads only its first entry): the item that goes to the Recycle Bin at the end must be this one.
+        SourceId = (Get-PhysicalId $Source)
     }
 }
 
@@ -878,7 +880,7 @@ function Step-CopyMove($Copy, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds)
             $c.Stage = 'remove'
         } elseif ($c.Stage -eq 'remove') {
             $c.Current = ''
-            $sent = Send-ToBinOrParked $c.Source $c.IsDirectory $c.Expected $c.Stamp
+            $sent = Send-ToBinOrParked $c.Source $c.IsDirectory $c.Expected $c.Stamp $c.SourceId @($c.Target)
             if ($sent.How) {
                 $c.Outcome = 'moved'
                 if ($sent.How -eq 'parked') { $c.Parked = $sent.Target; $c.Undo = "move '$($c.Target)' back to '$($c.Source)' (the original is also in $($sent.Target))" }

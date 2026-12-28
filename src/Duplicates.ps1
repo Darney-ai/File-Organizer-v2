@@ -470,6 +470,8 @@ function Get-LockReason([string]$Path, [bool]$IsFolder, [bool]$WithSync = $true)
         if (Test-ProtectedFolderName $part) { return $(if ($i -eq $parts.Length - 1) { "named '$part', a protected Windows name: never removed" } else { "inside a folder named '$part', a protected Windows name: never removed" }) }
     }
     if (Get-BootPartitionOf $Path) { return 'on a boot or recovery partition: never removed' }
+    # A whole Windows user folder (Documents, Desktop, Pictures...), or a folder that holds one, is never offered.
+    if ($IsFolder) { $userFolder = Get-UserFolderReason $Path; if ($userFolder) { return $userFolder } }
     # A running program or an installed app inside the scanned folders (the scan's snapshot): removal refuses it
     # anyway, so it is never offered (step 21). The file itself, then every folder above it.
     if ($script:LockRootSet.Count) {
@@ -1375,12 +1377,19 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 # Nothing can be done file by file when every copy belongs to a matched folder or a unit. Copies all in
                 # cloud sync roots (OneDrive and the like), none in a matched folder, are listed all the same: the line
                 # under the row says where to delete the extra ones.
+                # Copies of a photo that all sit in different photo sets are listed all the same, though nothing in
+                # them can be removed: in the section of matches between units, and view only in the photo review
+                # (never ticked, not counted as space to free).
+                $betweenPhotoSets = $false
                 if ($free -eq 0) {
                     if (Test-SameUnit @($picked | ForEach-Object { $_.Dir })) { $f.SameUnit++; continue }
-                    if (@($states | Where-Object { $_ }).Count -or -not (Test-AllInSyncRoots $members)) { $f.LockedOnly++; continue }
+                    $betweenPhotoSets = -not @($states | Where-Object { $_ }).Count -and -not @($members | Where-Object { $_.Unit -ne 'Photos' -or -not (Test-PhotoName ([string]$_.Path)) }).Count
+                    if (-not $betweenPhotoSets -and (@($states | Where-Object { $_ }).Count -or -not (Test-AllInSyncRoots $members))) { $f.LockedOnly++; continue }
                 }
                 $zipped = $job.ZipIdent -and $job.ZipIdent.ContainsKey($key) -and @($picked | Where-Object { $_.Ident -eq $key -and $_.Extension -eq '.zip' }).Count -gt 0
                 $group = New-DupGroup 'files' $(if ($zipped) { 'SAME_BOOK' } else { 'IDENTICAL' }) $members.ToArray()
+                # Such a row is never put under a pair of folders: the pair row would be listed with nothing to remove.
+                if ($betweenPhotoSets) { $group | Add-Member -NotePropertyName PhotoSets -NotePropertyValue $true -Force }
                 $group.Hash = $key; $group.Size = $members[0].Size; $group.FileCount = 1
                 # Copies of one book differ in size (a zip is smaller): the row counts the smallest.
                 if ($zipped) { $group.Size = [long](@($members | ForEach-Object { [long]$_.Size } | Measure-Object -Minimum).Minimum) }
@@ -1397,6 +1406,7 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 if ($group.Kind -ne 'files') { continue }
                 # Copies of one book (a zip and a plain file) stay a row of their own: the pair rows compare byte hashes.
                 if ($group.Relation -eq 'SAME_BOOK') { continue }
+                if ($group.PSObject.Properties['PhotoSets']) { continue }
                 $dirs = @($group.Members | ForEach-Object { $_.Location } | Sort-Object -Unique)
                 if ($dirs.Count -ne 2) { continue }
                 $owner = $null

@@ -19,16 +19,40 @@ function Read-JsonBody([string]$Body) {
 #   update: the plan only (destinations, categories, skips, chosen folder roles), never a row;
 #   keep-in-place: the list of folders not to move; the plan follows at once, the rows only at the next scan (step 11);
 #   review, export-selection, save-scan, testing-data: they read the results and write files of their own;
-#   live-dups: reads the files of a scan under way (its own list, not the results).
-$script:ReadOnlyRoutes = @('/api/browse', '/api/export-selection', '/api/keep-in-place', '/api/list', '/api/live-dups', '/api/open-folder', '/api/quit', '/api/removal-check', '/api/review', '/api/save-scan', '/api/settings-ack', '/api/testing-data', '/api/update', '/api/validate')
+#   live-dups: reads the files of a scan under way (its own list, not the results);
+#   ticks, photo-ticks: the ticks of the duplicates list, which the page held alone before the photo review (no row changes);
+#   photo-open: shows a photo in File Explorer or opens it in the photo app.
+$script:ReadOnlyRoutes = @('/api/browse', '/api/export-selection', '/api/keep-in-place', '/api/list', '/api/live-dups', '/api/open-folder', '/api/photo-open', '/api/photo-ticks', '/api/quit', '/api/removal-check', '/api/review', '/api/save-scan', '/api/settings-ack', '/api/testing-data', '/api/ticks', '/api/update', '/api/validate')
 
 function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
-    if ($Route -ne '/close') { $script:ClosingAt = $null }
+    # The page closed (/close): the server stops 15 seconds later unless a request follows (Test-SelfStop). A request from
+    # a photo review tab is no sign that the Duplicates tab is open, so it does not count here: while a review tab is open
+    # the server stays, and when the last one closes after the Duplicates tab did, the 15 seconds start then.
+    if ($Route -eq '/close') { $script:MainClosed = $true }
+    elseif ($Route.StartsWith('/close-review/')) {
+        [void]$script:ReviewTabs.Remove($Route.Substring('/close-review/'.Length))
+        if ($script:MainClosed -and -not (Test-ReviewOpen)) { $script:ClosingAt = Get-Date }
+        return New-JsonResponse ([pscustomobject]@{ ok = $true })
+    }
+    elseif (-not (Test-ReviewRoute $Route)) { $script:ClosingAt = $null; $script:MainClosed = $false }
     if ($Route -eq '/' -and $Method -eq 'GET') { return [pscustomobject]@{ Status = 200; Type = 'text/html; charset=utf-8'; Body = $script:Html } }
     if ($Method -eq 'GET') {
+        # The photo review (src\Photos.ps1): its page, its list, its pictures by number, the ticks, and its ping. Matched
+        # case-sensitively and with ASCII digits only ([0-9], not \d, which takes other scripts' digits too): another
+        # spelling is no route, never a second entry in the picture cache or a number that cannot be read.
+        if ($Route -eq '/photos') { return [pscustomobject]@{ Status = 200; Type = 'text/html; charset=utf-8'; Body = $script:ReviewHtml } }
+        if ($Route -eq '/api/photos') { return Get-PhotosReply }
+        if ($Route -cmatch '^/photo/([0-9]{1,9})/([0-9]{1,9})/(thumb|view|full)$') { return Get-PhotoReply ([int]$Matches[1]) ([int]$Matches[2]) $Matches[3] }
+        if ($Route -cmatch '^/api/photo-info/([0-9]{1,9})/([0-9]{1,9})$') { return Get-PhotoInfo ([int]$Matches[1]) ([int]$Matches[2]) }
+        if ($Route -cmatch '^/api/(photo-)?ticks(/([0-9]{1,9}))?$') { return New-JsonResponse (Get-TicksReply $(if ($Matches[3]) { [int]$Matches[3] } else { -1 })) }
+        if ($Route -cmatch '^/api/photo-ping/([A-Za-z0-9]{8,40})$') {
+            Set-ReviewTabSeen $Matches[1]
+            return New-JsonResponse ([pscustomobject]@{ ok = $true; Busy = (Get-PhotoBusyReason); TicksSeq = $script:SelectionSeq })
+        }
         switch ($Route) {
             # The ping also says whether testing data has something to send, so the first screen follows it (Test-TestingWorth).
-            '/api/ping' { return New-JsonResponse ([pscustomobject]@{ ok = $true; PreventSleep = Get-PreventSleepState; TestingWorth = Test-TestingWorth }) }
+            # TicksSeq: the version of the ticks (Photos.ps1), so the page reads them again after the photo review changed them.
+            '/api/ping' { return New-JsonResponse ([pscustomobject]@{ ok = $true; PreventSleep = Get-PreventSleepState; TestingWorth = Test-TestingWorth; TicksSeq = $script:SelectionSeq }) }
             '/api/state' { return New-StateResponse }
             '/api/progress' { return New-JsonResponse (Add-PreventSleepState (Get-ScanProgress)) }
             '/api/apply-status' { return New-JsonResponse (Add-PreventSleepState (Get-ApplyStatus)) }
@@ -104,6 +128,9 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
         '/api/review' { return New-JsonResponse (Get-ReviewSummary) }
         '/api/save-scan' { return New-JsonResponse (Save-ScanCopy) }
         '/api/open-folder' { return New-JsonResponse (Open-ReportFolder ([string]$payload.path)) }
+        '/api/ticks' { return New-JsonResponse (Set-Ticks $payload) }
+        '/api/photo-ticks' { return New-JsonResponse (Set-Ticks $payload) }
+        '/api/photo-open' { return (Invoke-PhotoOpen $payload) }
         '/api/testing-data' {
             # The zip is made first; its copy in the Downloads folder is a second step that cannot fail the first.
             $zip = New-TestingDataZip $payload.browser
@@ -157,7 +184,8 @@ function Test-SelfStop {
         $script:LastHeartbeat = $now
         Write-Log "The server was held up for $([Math]::Round($gap)) seconds (the PC slept, or one step took that long); the page has five minutes again to give a sign."
     }
-    if ($null -ne $script:ClosingAt -and ((Get-Date) - $script:ClosingAt).TotalSeconds -gt 15) { $why = 'No browser request followed page close; stopping the local server.' }
+    # A photo review tab still open keeps the server: closing the Duplicates tab alone does not stop it.
+    if ($null -ne $script:ClosingAt -and ((Get-Date) - $script:ClosingAt).TotalSeconds -gt 15 -and -not (Test-ReviewOpen)) { $why = 'No browser request followed page close; stopping the local server.' }
     elseif (((Get-Date) - $script:LastHeartbeat).TotalSeconds -gt 300) { $why = 'No browser heartbeat for five minutes; stopping the local server.' }
     if (-not $why -or (Test-ApplyRunning)) { return $false }
     Write-StopReason $why
@@ -224,10 +252,13 @@ function Read-HttpRequest($Client) {
     return [pscustomobject]@{ Stream = $stream; Method = $requestLine[0].ToUpperInvariant(); Target = $requestLine[1]; Body = [Text.Encoding]::UTF8.GetString($bodyBytes) }
 }
 
-function Write-HttpResponse($Stream, [int]$Status, [string]$Type, [string]$Body) {
-    $reason = switch ($Status) { 200 { 'OK' } 400 { 'Bad Request' } 404 { 'Not Found' } 409 { 'Conflict' } default { 'Internal Server Error' } }
-    $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes($Body)
-    $headers = "HTTP/1.1 $Status $reason`r`nContent-Type: $Type`r`nContent-Length: $($bytes.Length)`r`nConnection: close`r`nCache-Control: no-store`r`nX-Content-Type-Options: nosniff`r`nReferrer-Policy: no-referrer`r`nContent-Security-Policy: default-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'`r`n`r`n"
+# The body is text, or bytes (a picture of the photo review, which also gets its own, stricter Content-Security-Policy).
+function Write-HttpResponse($Stream, [int]$Status, [string]$Type, [object]$Body, [string]$Policy = '') {
+    $reason = switch ($Status) { 200 { 'OK' } 400 { 'Bad Request' } 404 { 'Not Found' } 409 { 'Conflict' } 422 { 'Unprocessable Entity' } 503 { 'Service Unavailable' } default { 'Internal Server Error' } }
+    # (Assigned inside the branches: an if statement's output would hand the bytes on one by one.)
+    if ($Body -is [byte[]]) { $bytes = $Body } else { $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes([string]$Body) }
+    if (-not $Policy) { $Policy = "default-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" }
+    $headers = "HTTP/1.1 $Status $reason`r`nContent-Type: $Type`r`nContent-Length: $($bytes.Length)`r`nConnection: close`r`nCache-Control: no-store`r`nX-Content-Type-Options: nosniff`r`nReferrer-Policy: no-referrer`r`nContent-Security-Policy: $Policy`r`n`r`n"
     $headerBytes = [Text.Encoding]::ASCII.GetBytes($headers)
     $Stream.Write($headerBytes, 0, $headerBytes.Length)
     if ($bytes.Length -gt 0) { $Stream.Write($bytes, 0, $bytes.Length) }
@@ -235,3 +266,5 @@ function Write-HttpResponse($Stream, [int]$Status, [string]$Type, [string]$Body)
 }
 
 $script:Html = [IO.File]::ReadAllText((Join-Path $script:AppRoot 'web\index.html'), (New-Object System.Text.UTF8Encoding($false)))
+# The photo review's page (src\Photos.ps1), opened in a tab of its own.
+$script:ReviewHtml = [IO.File]::ReadAllText((Join-Path $script:AppRoot 'web\review.html'), (New-Object System.Text.UTF8Encoding($false)))

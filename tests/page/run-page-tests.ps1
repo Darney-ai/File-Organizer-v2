@@ -30,18 +30,22 @@ foreach ($file in $scripts) {
 }
 "Parsed: $($scripts.Count) .ps1 files, problems: $failed"
 
-# 2. The page tests. Each line of page-test.js starts with PASS or FAIL.
+# 2. The page tests: page-test.js for web\index.html, review-test.js for web\review.html (the photo review). Each line
+# they print starts with PASS or FAIL.
 $env:PAGE_FILE = $page
-$lines = @(& $node.Source (Join-Path $PSScriptRoot 'page-test.js') 2>&1 | ForEach-Object { "$_" })
-$nodeExit = $LASTEXITCODE
-Remove-Item Env:PAGE_FILE
-$pass = @($lines | Where-Object { $_ -like 'PASS  *' }).Count
-$fail = @($lines | Where-Object { $_ -like 'FAIL  *' })
-$other = @($lines | Where-Object { $_ -notlike 'PASS  *' -and $_ -notlike 'FAIL  *' -and $_.Trim() })
-foreach ($line in $fail) { $line }
-foreach ($line in $other) { "      $line" }
-"Page tests: $pass passed, $($fail.Count) failed (node exit code $nodeExit)"
-if ($fail.Count -or $nodeExit -or $pass -eq 0) { $failed++ }
+$env:REVIEW_FILE = Join-Path $Root 'web\review.html'
+foreach ($test in 'page-test.js', 'review-test.js') {
+    $lines = @(& $node.Source (Join-Path $PSScriptRoot $test) 2>&1 | ForEach-Object { "$_" })
+    $nodeExit = $LASTEXITCODE
+    $pass = @($lines | Where-Object { $_ -like 'PASS  *' }).Count
+    $fail = @($lines | Where-Object { $_ -like 'FAIL  *' })
+    $other = @($lines | Where-Object { $_ -notlike 'PASS  *' -and $_ -notlike 'FAIL  *' -and $_.Trim() })
+    foreach ($line in $fail) { $line }
+    foreach ($line in $other) { "      $line" }
+    "Page tests ($test): $pass passed, $($fail.Count) failed (node exit code $nodeExit)"
+    if ($fail.Count -or $nodeExit -or $pass -eq 0) { $failed++ }
+}
+Remove-Item Env:PAGE_FILE, Env:REVIEW_FILE
 if ($failed) { 'RESULT: FAILED'; exit 1 }
 'RESULT: all passed'
 exit 0
