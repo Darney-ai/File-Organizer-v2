@@ -690,8 +690,18 @@ function Get-RecycleBinEligibility([string]$Path, [long]$Size) {
     return $there
 }
 
+# Windows' Recycle Bin call (the VisualBasic one) does not use the Recycle Bin when the process is not interactive (no
+# desktop: a service or a scheduled task): it deletes for good. So nothing is sent to the Recycle Bin then. The tests stand
+# in for the answer with a script block here.
+$script:InteractiveReader = $null
+function Test-BinSessionInteractive {
+    try { return [bool]$(if ($script:InteractiveReader) { & $script:InteractiveReader } else { [Environment]::UserInteractive }) } catch { return $false }
+}
+$script:BinNotInteractiveReason = 'This session has no desktop, where Windows would delete it for good instead of using the Recycle Bin'
+
 # The check for one drive: the drive (or mounted volume) the path is on, as written.
 function Get-DriveBinEligibility([string]$Path, [long]$Size) {
+    if (-not (Test-BinSessionInteractive)) { return [pscustomobject]@{ Eligible = $false; Reason = $script:BinNotInteractiveReason } }
     $volumeInfo = [pscustomobject]@{ Eligible = $false; Limit = $null; Reason = 'Recycle Bin capacity could not be determined' }
     try {
         $drive = New-Object System.IO.DriveInfo((Get-VolumeRoot $Path))

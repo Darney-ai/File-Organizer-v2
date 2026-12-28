@@ -614,6 +614,19 @@ function Get-GuardHolder([string]$Path) {
     return $null
 }
 
+# A folder that is one of the Windows user folders (the profile, Desktop, Downloads, Documents, Pictures, Music, Videos) or
+# holds one (the Users folder, a drive): never removed as a whole. Read from the folders the scan took, or from Windows when
+# no scan has run yet (results saved before a restart).
+function Get-UserFolderReason([string]$Path) {
+    $trimmed = $Path.TrimEnd('\')
+    $folders = @($script:UserFolders | Where-Object { $_ })
+    if (-not $folders.Count) { $broad = Get-BroadFolders; $folders = @($broad | Where-Object { $_ }) }
+    foreach ($folder in $folders) {
+        if ($folder -and (Test-Under ([string]$folder).TrimEnd('\') $trimmed)) { return 'a Windows user folder (or holds one): never removed as a whole' }
+    }
+    return $null
+}
+
 # Why an item must not be moved (or, with $ForRemoval, removed), or $null. Moves go by what a scan leaves out
 # (Get-ScanSkip); removal is stricter: a protected name anywhere in the path, even on a folder that only has it.
 # Nothing on a boot or recovery partition is moved or removed, though the scan reads it (Get-BootPartitionOf). Nor is
@@ -624,6 +637,7 @@ function Get-ProtectionReason([string]$Path, [bool]$IsDirectory, $Roots, [bool]$
     $system = Get-SystemPathReason $normalized $IsDirectory
     if ($system) { return $system }
     if (Get-BootPartitionOf $normalized) { return $script:BootPartitionReason }
+    if ($ForRemoval -and $IsDirectory) { $userFolder = Get-UserFolderReason $normalized; if ($userFolder) { return "Is $userFolder" } }
     if (Test-OrganizerPath $normalized) { return 'Is or contains this organizer' }
     foreach ($root in $Roots) {
         if (Test-Under $normalized $root) { return "Belongs to a running program or installed app ($root)" }

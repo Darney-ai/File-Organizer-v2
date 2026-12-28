@@ -43,7 +43,7 @@ function Invoke-Dedupe($Payload) {
         # Results saved before a lock rule existed carry no lock for it: asked again (step 21).
         foreach ($pick in $selected) {
             $freshLock = Get-LockReason ([string]$pick.Path) ($group.Kind -ne 'files')
-            if ($freshLock -and $freshLock -match '^(inside the (game|program|project|photo set|unit) \(|inside a running program|holds a running program)') { throw "'$($pick.Path)' cannot be removed: $freshLock." }
+            if ($freshLock -and $freshLock -match '^(inside the (game|program|project|photo set|unit) \(|inside a running program|holds a running program|a Windows user folder)') { throw "'$($pick.Path)' cannot be removed: $freshLock." }
             # Whatever the results say (results saved before carry no such lock): an item a cloud provider keeps in sync,
             # or one that is online-only now, is never removed. Read on the disk now, with every folder above it.
             $synced = Get-SyncReason ([string]$pick.Path) ($group.Kind -ne 'files') $true
@@ -241,6 +241,28 @@ function Get-ToDeletePath([string]$Path, [string]$Stamp) {
     return $target
 }
 
+# The last look at an item right before it goes to the Recycle Bin or _to_delete, read on the disk now (nothing is taken
+# from the scan or from an earlier check): it is still a plain file or folder (not a link, a junction, a synced or an
+# online-only item); it is still the item that was checked, when the caller kept its identity from then
+# (Get-PhysicalId: volume and file ID, which a replaced file or a swapped folder above it does not keep); and it is not
+# the same item on disk as a copy that stays (Get-AliasReason, as when the removal was checked). Throws with the reason.
+# An identity that could not be read when kept is not compared (Get-PhysicalId answers for no path then, and the Recycle
+# Bin check refuses every item), and Get-AliasReason, as before, passes a path whose identity it cannot read.
+function Assert-ItemUnchanged([string]$Path, $ExpectedId, [string[]]$KeptPaths = @()) {
+    $kind = Get-PathKind $Path
+    if ($kind -eq 'link') { throw "Is a link or junction (not followed): $Path" }
+    if ($kind) { throw "Is not a plain file or folder any more ($kind): $Path" }
+    if ($ExpectedId) {
+        $now = Get-PhysicalId $Path
+        if (-not $now) { throw "where it really is on disk could not be found again: $Path" }
+        if ($now.Id -ne $ExpectedId.Id) { throw "It is not the item that was checked any more (replaced or moved since): $Path" }
+    }
+    if ($KeptPaths.Count) {
+        $alias = Get-AliasReason (@($Path) + $KeptPaths)
+        if ($alias) { throw $alias }
+    }
+}
+
 # Removes an item the one way the organizer removes anything: to the Recycle Bin, or, when the Recycle Bin cannot
 # take it and UseToDeleteFolder is on, to <drive>:\_to_delete\<time>\... on its own drive. Used by removing
 # duplicates and by moving to another drive. Returns How ('bin', 'parked', or $null when neither could take it,
@@ -248,11 +270,14 @@ function Get-ToDeletePath([string]$Path, [string]$Stamp) {
 # Throws, too, for an item a cloud provider keeps in sync, a folder that holds a sync root and an online-only item,
 # read on the disk now with every folder above it. Every caller checks that before; this is the last check, here
 # where items are removed, so that no caller can send one past it.
-function Send-ToBinOrParked([string]$Path, [bool]$IsFolder, [long]$Size, [string]$Stamp) {
+function Send-ToBinOrParked([string]$Path, [bool]$IsFolder, [long]$Size, [string]$Stamp, $ExpectedId = $null, [string[]]$KeptPaths = @()) {
     $synced = Get-SyncReason $Path $IsFolder $true
     if ($synced) { throw ($synced.Substring(0, 1).ToUpperInvariant() + $synced.Substring(1)) }
     $bin = Get-RecycleBinEligibility $Path $Size
+    # Right before the item goes (to the Recycle Bin or to _to_delete), after the reads above.
+    Assert-ItemUnchanged $Path $ExpectedId $KeptPaths
     if ($bin.Eligible) {
+        if (-not (Test-BinSessionInteractive)) { throw $script:BinNotInteractiveReason }
         if ($IsFolder) {
             [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($Path, [Microsoft.VisualBasic.FileIO.UIOption]::AllDialogs, [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin)
         } else {
@@ -301,6 +326,8 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 # A link, or a reparse point whose tag cannot be read, is never removed: the scan read a plain file or
                 # folder there (a folder's own list of files says the same, below).
                 if ((Get-PathKind $path) -eq 'link') { throw "Is a link or junction (not followed): $path" }
+                # What it is on disk now, before anything is listed or hashed: the item that goes at the end must be this one.
+                $itemId = Get-PhysicalId $path
                 $tasks = New-Object 'System.Collections.Generic.List[object]'
                 if ($isFolder) {
                     if (-not $member.Snapshot) { throw 'no list of its files was kept: scan again first' }
@@ -314,7 +341,7 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 }
                 # The copy that stays is hashed once per group.
                 if (-not $plan.Hashed) { $tasks.AddRange($plan.Tasks) }
-                $job.Item = @{ Tasks = $tasks; I = 0 }
+                $job.Item = @{ Tasks = $tasks; I = 0; Id = $itemId }
             }
             # Hash again, one file at a time.
             $item = $job.Item
@@ -341,7 +368,7 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             # never relied on, and nothing more in its row goes.
             $link = Get-KeptLink $plan
             if ($link) { $job.Kept[$group.Id] = @{ Ok = $false; Reason = (Get-KeptLinkReason $link $plan.Path) }; throw $job.Kept[$group.Id].Reason }
-            $sent = Send-ToBinOrParked $path $isFolder $member.Size $job.Stamp
+            $sent = Send-ToBinOrParked $path $isFolder $member.Size $job.Stamp $item.Id @($plan.Path)
             if (-not $sent.How) { throw $sent.Reason }
             $undo = $sent.Undo
             if ($sent.How -eq 'bin') {
@@ -419,8 +446,8 @@ function Stop-DedupeJob([string]$Why) {
 function Test-FolderHasNothing([string]$Path, [int]$Depth = 0) {
     if ($Depth -gt 30) { return $false }
     # The folder itself first (the folders in it are read by their entries below): an online-only one is not listed, as
-    # listing it would ask the provider for it, and it is not empty. A link is read through, as before: where it really
-    # is decides whether the Recycle Bin can take it (Get-RecycleBinEligibility).
+    # listing it would ask the provider for it, and it is not empty. A link in it makes it not empty; the folder itself
+    # is read through here, and Move-ToRecycleBin refuses it at the call when it is a link.
     if ($Depth -eq 0 -and (Get-PathKind $Path) -eq 'online') { return $false }
     try { $info = [IO.DirectoryInfo]$Path; if (-not $info.Exists) { return $false }; $entries = $info.GetFileSystemInfos() } catch { return $false }
     foreach ($entry in $entries) {
@@ -473,9 +500,11 @@ function Get-FoldersEmptiedBy($RemovedPaths) {
 # deletes for good without a word. Alone in a function so the tests can stand in for it and never fill the real one.
 # It refuses, as Send-ToBinOrParked does, an item a cloud provider keeps in sync, a folder that holds a sync root and an
 # online-only item: the last check, whichever caller sends one (each caller checks before).
-function Move-ToRecycleBin([string]$Path, [bool]$IsFolder) {
+function Move-ToRecycleBin([string]$Path, [bool]$IsFolder, $ExpectedId = $null, [string[]]$KeptPaths = @()) {
     $synced = Get-SyncReason $Path $IsFolder $true
     if ($synced) { throw ($synced.Substring(0, 1).ToUpperInvariant() + $synced.Substring(1)) }
+    Assert-ItemUnchanged $Path $ExpectedId $KeptPaths
+    if (-not (Test-BinSessionInteractive)) { throw $script:BinNotInteractiveReason }
     if ($IsFolder) {
         [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($Path, [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs, [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin)
     } else {
@@ -516,12 +545,13 @@ function Remove-EmptyFolders($Payload) {
             if ($duringStep4 -and -not ($null -ne $job.LiveEmptied -and $job.LiveEmptied.Contains($path))) { throw 'it was not left empty by removing duplicates during this scan' }
             $block = Get-EmptyFolderBlock $path
             if ($block) { throw "it is $block" }
+            $folderId = Get-PhysicalId $path
             if (-not (Test-FolderHasNothing $path)) { throw 'it is not empty any more' }
             $junk = Get-FolderJunk $path
             # A folder the Recycle Bin cannot take stays where it is.
             $bin = Get-RecycleBinEligibility $path $junk.Bytes
             if (-not $bin.Eligible) { throw "$($bin.Reason), so it could not go to the Recycle Bin" }
-            Move-ToRecycleBin $path $true
+            Move-ToRecycleBin $path $true $folderId
             Add-Report "Empty folder moved to Recycle Bin: $path"
             foreach ($file in $junk.Files) { Add-Report "Junk file moved to the Recycle Bin with its folder: $file" }
             $removed++
@@ -764,6 +794,7 @@ function Remove-LiveDuplicates($Payload) {
                 # the scan): the scan read a plain file there.
                 if ((Get-PathKind $file.Path) -eq 'link') { throw "Is a link or junction (not followed): $($file.Path)" }
                 if (Test-FileInUse $file.Path) { throw 'file is in use' }
+                $fileId = Get-PhysicalId $file.Path
                 if ((Get-WholeFileHash $file.Path) -ne $file.Hash) { throw 'file changed since the scan' }
                 $bin = Get-RecycleBinEligibility $file.Path $file.Size
                 if (-not $bin.Eligible) { throw "$($bin.Reason), so it could not go to the Recycle Bin" }
@@ -772,7 +803,7 @@ function Remove-LiveDuplicates($Payload) {
                     $stopped = if ($link) { Get-KeptLinkReason $link '' 'so nothing more in this group is removed' } else { "the kept copy '$($keeperOk.Path)' is missing or changed, so nothing more in this group is removed" }
                     throw $stopped
                 }
-                Move-ToRecycleBin $file.Path $false
+                Move-ToRecycleBin $file.Path $false $fileId @($keeperOk.Path)
                 # It is in the Recycle Bin now: said and counted first, so nothing below can make it look left alone.
                 Add-Report "Moved to Recycle Bin: $($file.Path)  | undo: restore '$($file.Name)' from the Recycle Bin (it goes back to $($file.Path))"
                 $recycled++
