@@ -37,7 +37,7 @@ For the test, scanning is enough. You don't need to move or remove anything.
 5. A terminal window opens and shows the organizer's output. **Keep it open while you test.**
 6. The organizer's page opens in your browser. If it doesn't, copy the address after `Organizer page:` from the terminal window into your browser.
 
-**Keep the extracted folder intact:** don't move single files out of it. When extracted, it holds only the organizer and its README (this guide is on GitHub only); as it runs, the organizer adds its settings file and the folders `Data` and `Reports`.
+**Keep the extracted folder intact:** don't move single files out of it. When extracted, it holds only the organizer, its README and the user guide (this testers' guide is on GitHub only); as it runs, the organizer adds its settings file and the folders `Data` and `Reports`.
 
 ### What Windows may show
 
