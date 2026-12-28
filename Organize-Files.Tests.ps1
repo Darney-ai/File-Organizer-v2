@@ -6024,9 +6024,10 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             }
         }
         It 'gives the page five minutes again after the PC slept or one step held up the server' {
-            $gapSaved = @{ Closing = $script:ClosingAt; Beat = $script:LastHeartbeat; Check = $script:LastStopCheck; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob; Reason = $script:StopReason }
+            $gapSaved = @{ Closing = $script:ClosingAt; Beat = $script:LastHeartbeat; Check = $script:LastStopCheck; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob; Reason = $script:StopReason; Tabs = [Collections.Generic.Dictionary[string, datetime]]::new($script:ReviewTabs) }
             try {
-                $script:ApplyJob = $null; $script:DedupeJob = $null; $script:ClosingAt = $null
+                # No review tab: one left from another test would move on with the gap and keep the server.
+                $script:ApplyJob = $null; $script:DedupeJob = $null; $script:ClosingAt = $null; $script:ReviewTabs.Clear()
                 # Seven hours without a check or a sign of the page: the PC slept.
                 $script:LastStopCheck = (Get-Date).AddHours(-7); $script:LastHeartbeat = (Get-Date).AddHours(-7)
                 $from = & $whyLogLength
@@ -6040,6 +6041,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 $script:LastStopCheck = (Get-Date).AddHours(-7); $script:LastHeartbeat = (Get-Date).AddHours(-7); $script:ClosingAt = (Get-Date).AddHours(-7)
                 Test-SelfStop | Should Be $true
             } finally {
+                $script:ReviewTabs.Clear(); foreach ($tab in $gapSaved.Tabs.Keys) { $script:ReviewTabs[$tab] = $gapSaved.Tabs[$tab] }
                 $script:ClosingAt = $gapSaved.Closing; $script:LastHeartbeat = $gapSaved.Beat; $script:LastStopCheck = $gapSaved.Check
                 $script:ApplyJob = $gapSaved.Apply; $script:DedupeJob = $gapSaved.Dedupe; $script:StopReason = $gapSaved.Reason
             }

@@ -174,8 +174,8 @@ function Write-StopReason([string]$Text, [switch]$LogOnly) {
 # minutes without any sign of the page; never while moving or removing (or while a move is paused). $true when it
 # stops; the reason is then on the console and in the log.
 # The page can give no sign while the PC sleeps or one long step (a very big file) holds up the server, and its requests
-# wait until this has run: after such a gap, the five minutes start again, and a photo review tab open before it is
-# still open after it.
+# wait until this has run: after such a gap, the five minutes start again, and a photo review tab keeps the time it had
+# left before it.
 function Test-SelfStop {
     $why = $null
     $now = Get-Date
