@@ -9,8 +9,9 @@ function Test-UnderAny([string]$Path, $Folders) {
 # folder does not hold up the server. For every item, right before it is touched: the item and the copy
 # that stays must be separate items on disk (ALIAS), both are hashed again and compared with the scan, and
 # then the item goes to the Recycle Bin, or, when the Recycle Bin cannot take it and UseToDeleteFolder is
-# on, is moved to <drive>:\_to_delete\<time>\... on its own drive. The copy that stays is checked again
-# after each action. Every action is logged with how to undo it.
+# on, is moved to <drive>:\_to_delete\<time>\... on its own drive. The item and the copy that stays are checked
+# for changes (size and time) right before it goes, and the copy that stays again after each action. Every action is
+# logged with how to undo it.
 
 function Test-DedupeRunning { return [bool]($script:DedupeJob -and $script:DedupeJob.Phase -eq 'running') }
 
@@ -216,7 +217,14 @@ function Get-KeptCopyPlan($Group, $SelectedPaths, $SelectedFolders) {
     return @{ Ok = $false; Reason = 'the copy you keep is missing, changed, or also being removed' }
 }
 
-# After a removal: the copy that stays is still there with the same files (size and time), and is no link now.
+# "size|ticks" of a file as it is on the disk now, or '' when it is gone.
+function Get-FileStamp([string]$Path) {
+    $info = New-Object IO.FileInfo($Path)
+    if (-not $info.Exists) { return '' }
+    return '{0}|{1}' -f $info.Length, $info.LastWriteTimeUtc.Ticks
+}
+
+# Before and after a removal: the copy that stays is still there with the same files (size and time), and is no link now.
 function Test-KeptStill($Plan) {
     try {
         if (Get-KeptLink $Plan) { return $false }
@@ -329,6 +337,7 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 # What it is on disk now, before anything is listed or hashed: the item that goes at the end must be this one.
                 $itemId = Get-PhysicalId $path
                 $tasks = New-Object 'System.Collections.Generic.List[object]'
+                $stamp = $null
                 if ($isFolder) {
                     if (-not $member.Snapshot) { throw 'no list of its files was kept: scan again first' }
                     if (-not (Test-SameSnapshot $member.Snapshot (Get-LiveSnapshot $path))) { throw 'folder changed since the scan' }
@@ -337,11 +346,13 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                     $tasks.AddRange($own)
                 } else {
                     if (Test-FileInUse $path) { throw 'file is in use' }
+                    # Its size and time before it is hashed, compared again right before it goes.
+                    $stamp = Get-FileStamp $path
                     [void]$tasks.Add([pscustomobject]@{ Path = $path; Hash = $group.Hash; Kept = $false; Inner = (Test-ZippedMember $group $path) })
                 }
                 # The copy that stays is hashed once per group.
                 if (-not $plan.Hashed) { $tasks.AddRange($plan.Tasks) }
-                $job.Item = @{ Tasks = $tasks; I = 0; Id = $itemId }
+                $job.Item = @{ Tasks = $tasks; I = 0; Id = $itemId; Stamp = $stamp }
             }
             # Hash again, one file at a time.
             $item = $job.Item
@@ -368,6 +379,15 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             # never relied on, and nothing more in its row goes.
             $link = Get-KeptLink $plan
             if ($link) { $job.Kept[$group.Id] = @{ Ok = $false; Reason = (Get-KeptLinkReason $link $plan.Path) }; throw $job.Kept[$group.Id].Reason }
+            # Hashing can take minutes: the item (a file added to a folder, say) and the copy that stays must still be as
+            # they were checked. When the copy that stays is not, nothing more in its row goes. Send-ToBinOrParked then
+            # looks at the item once more, as the last check.
+            if ($isFolder) { if (-not (Test-SameSnapshot $member.Snapshot (Get-LiveSnapshot $path))) { throw 'folder changed since the scan' } }
+            elseif ((Get-FileStamp $path) -ne $item.Stamp) { throw "'$path' changed since the scan" }
+            if (-not (Test-KeptStill $plan)) {
+                $job.Kept[$group.Id] = @{ Ok = $false; Reason = "the kept copy '$($plan.Path)' is missing or changed, so nothing more in this group is removed" }
+                throw $job.Kept[$group.Id].Reason
+            }
             $sent = Send-ToBinOrParked $path $isFolder $member.Size $job.Stamp $item.Id @($plan.Path)
             if (-not $sent.How) { throw $sent.Reason }
             $undo = $sent.Undo

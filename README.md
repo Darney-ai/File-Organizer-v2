@@ -78,7 +78,7 @@ Every step runs in short slices, so the page keeps answering. **⏸ Pause** and 
 ### Removing
 
 - Duplicates are removed only after a list of every item and a confirm: with **🗑 Move selected to Recycle Bin…** on the Duplicates page, or with **🗑 Move ticked to Recycle Bin…** in **Duplicates found so far** while step 4 runs.
-- Right before each item, the organizer checks again: the item and the copy that stays are still there and are separate items on disk; the protection rules still allow it; the item is not a link and not in use; the item is hashed again and must still match the scan, and so is the copy that stays, once per row.
+- Right before each item, the organizer checks again: the item and the copy that stays are still there and are separate items on disk; the protection rules still allow it; the item is not a link and not in use; the item is hashed again and must still match the scan, and so is the copy that stays, once per row. If either one changed while they were hashed, the item stays.
 - Then the item goes to the Recycle Bin. When the Recycle Bin can't take it (that drive has none, or the item is too big for it), removing after the scan moves it to `<drive>:\_to_delete\<time>\…` on the same drive, which is a rename (setting `UseToDeleteFolder`). During step 4, or when that isn't possible either, it stays.
 - The copy that stays is checked again after each item, and removing stops if it changed.
 - Removals and moves are logged. Removing after the scan and moving also write a decisions CSV, with how to undo each action. Afterwards the organizer offers the folders the removal left empty, with a confirm of their own; one the Recycle Bin can't take stays.

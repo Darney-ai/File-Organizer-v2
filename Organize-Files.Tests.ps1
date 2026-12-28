@@ -5647,7 +5647,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
         # Folder B (a copy of A) and the file B\x.txt from its own row are removed; the file comes after the folder. A scan
         # folds the files of a copied folder into the folder's row, but the removal takes a file inside a folder it
         # removes as well (it goes with the folder): a row for the file alone stands in for that here.
-        # Test-KeptStill stands in after each removal: it waits longer than the slice, so the slice ends right after
+        # Test-KeptStill stands in: right before the folder goes it finds the kept copy unchanged; after that it waits longer than the slice, so the slice ends right after
         # the folder, and gives the answer the test sets.
         $psFolderAndChild = {
             Remove-Fixture22
@@ -5671,7 +5671,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
         $psChildRow = { param($Case) @(Import-Csv -LiteralPath $script:DedupeJob.Result.CsvPath | Where-Object { $_.Path -eq $Case.Child })[0].Result }
         It 'reports an item inside a folder the removal took as removed with it, also when the removal stopped after the folder' {
             $psStamps = New-Object 'System.Collections.Generic.List[string]'
-            function Test-KeptStill($Plan) { Start-Sleep -Milliseconds 300; return $keptStill }
+            function Test-KeptStill($Plan) { if (Test-Path -LiteralPath $drop) { return $true }; Start-Sleep -Milliseconds 300; return $keptStill }
             try {
                 # Quit right after the folder went.
                 $keptStill = $true
@@ -6791,6 +6791,50 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 if (Test-Path -LiteralPath "$cloudDrive\Окрема") { Remove-Item -LiteralPath "$cloudDrive\Окрема" -Recurse -Force }
             }
         }
+        It 'removes nothing when the item or the copy that stays changed while they were hashed again' {
+            & $useCloud
+            $binned = New-Object 'System.Collections.Generic.List[string]'
+            . $useBin
+            $base = "$cloudDrive\Зміни під час перевірки"
+            # What happens once, right after a file was hashed again.
+            $after = @{}
+            $realHash = ${function:Get-WholeFileHash}
+            function Get-WholeFileHash([string]$Path) {
+                $hash = & $realHash $Path
+                if ($after.ContainsKey($Path)) { $then = $after[$Path]; $after.Remove($Path); & $then }
+                return $hash
+            }
+            try {
+                New-TreeFile $base 'a.txt' 6621; New-TreeFile $base 'b.txt' 6621
+                foreach ($name in 'c1.txt', 'c2.txt', 'c3.txt') { New-TreeFile $base $name 6622 }
+                foreach ($folder in 'Папка 1', 'Папка 2') { New-TreeFile "$base\$folder" 'x.txt' 6623; New-TreeFile "$base\$folder" 'y.txt' 6624 }
+                Invoke-TestScan @($base)
+                # A new file saved in the folder that would go.
+                $group = @(& $groupOf "$base\Папка 1")[0]
+                $goes = @($group.Members | Where-Object { -not $_.Keep })[0].Path
+                $after["$goes\x.txt"] = { [IO.File]::WriteAllText("$goes\новий.txt", 'new') }
+                & $removeNow $group @($goes) | Should BeExactly 'Left alone: folder changed since the scan'
+                "$($after.Count) $($binned.Count) $(Test-Path -LiteralPath "$goes\новий.txt")" | Should Be '0 0 True'
+                # The file that would go was changed after it was read.
+                $group = @(& $groupOf "$base\a.txt")[0]
+                $goes = @($group.Members | Where-Object { -not $_.Keep })[0].Path
+                $after[$goes] = { [IO.File]::AppendAllText($goes, 'more') }
+                & $removeNow $group @($goes) | Should BeExactly "Left alone: '$goes' changed since the scan"
+                "$($after.Count) $($binned.Count) $(Test-Path -LiteralPath $goes)" | Should Be '0 0 True'
+                # The copy that stays was changed after it was read: nothing in its row goes.
+                $group = @(& $groupOf "$base\c1.txt")[0]
+                $stays = @($group.Members | Where-Object { $_.Keep })[0].Path
+                $goes = @($group.Members | Where-Object { -not $_.Keep } | ForEach-Object { $_.Path })
+                $after[$stays] = { [IO.File]::AppendAllText($stays, 'more') }
+                $why = "Left alone: the kept copy '$stays' is missing or changed, so nothing more in this group is removed"
+                & $removeNow $group $goes | Should BeExactly $why
+                $script:DedupeJob.Results["$($group.Id)|$($goes[1])"] | Should BeExactly $why
+                "$($after.Count) $($binned.Count) $(Test-Path -LiteralPath $goes[0]) $(Test-Path -LiteralPath $goes[1])" | Should Be '0 0 True True'
+            } finally {
+                & $dropCloud
+                if (Test-Path -LiteralPath $base) { Remove-Item -LiteralPath $base -Recurse -Force }
+            }
+        }
         [void](& subst.exe $cloudDrive /d)
         $script:CloudTestDrive = $null
     }
@@ -7766,7 +7810,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
         }
         It 'hands what was checked to the call on every way to the Recycle Bin, and checks it before Windows is asked' {
             $text = Get-OrganizerSourceText $projectRoot -ScriptsOnly
-            $text | Should Match ([regex]::Escape('$job.Item = @{ Tasks = $tasks; I = 0; Id = $itemId }'))
+            $text | Should Match ([regex]::Escape('Id = $itemId'))
             $text | Should Match ([regex]::Escape('Send-ToBinOrParked $path $isFolder $member.Size $job.Stamp $item.Id @($plan.Path)'))
             $text | Should Match ([regex]::Escape('Move-ToRecycleBin $file.Path $false $fileId @($keeperOk.Path)'))
             $text | Should Match ([regex]::Escape('Move-ToRecycleBin $path $true $folderId'))
