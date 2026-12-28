@@ -5816,6 +5816,10 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 $script:QuitPressed = $true
                 Stop-OrganizerWork
                 "$($job.Phase) $($job.Moved) $($job.Copied) $($job.LeftAlone)" | Should Be 'done 1 0 1'
+                # Nothing of ours stays open: the job holds no copy, and the original and what was copied of it can each be
+                # opened by one reader alone, which a stream still open (reading the one, writing the other) would refuse.
+                $job.Copy | Should Be $null
+                foreach ($path in @($under, $part)) { $alone = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None); $alone.Dispose() }
                 # The report: each item once, with its whole path.
                 $script:LastReportPath | Should Match '\\FileOrganizer-Moves-\d{8}-\d{6}\.txt$'
                 $lines = & $qmLines
