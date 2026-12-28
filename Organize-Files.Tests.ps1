@@ -3321,7 +3321,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             $tdProgram = "$tdDrive\Програми Остапа\Ігри Ярини\Ярина's Game"
             $tdProfileApp = Join-Path $env:USERPROFILE "AppData\Local\Programs\Комп'ютер Тараса"
             $tdGone = "$tdDrive\Таємниця Остапа\Лист Олені.txt"
-            $tdSaved = @{ Closing = $script:ClosingAt; Beat = $script:LastHeartbeat; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob; Reason = $script:StopReason; Quit = $script:QuitPressed; Job = $script:Job; Set = $script:LockRootSet }
+            $tdSaved = @{ Closing = $script:ClosingAt; Beat = $script:LastHeartbeat; Check = $script:LastStopCheck; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob; Reason = $script:StopReason; Quit = $script:QuitPressed; Job = $script:Job; Set = $script:LockRootSet }
             try {
                 $script:Job = $null; $script:ApplyJob = $null; $script:DedupeJob = $null; $script:QuitPressed = $false
                 $script:ClosingAt = (Get-Date).AddSeconds(-16); $script:LastHeartbeat = Get-Date
@@ -3345,7 +3345,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 $tdError | Should Not BeNullOrEmpty
                 Write-StopReason "The organizer stopped after an error: $($tdError.Exception.Message)" -LogOnly
             } finally {
-                $script:ClosingAt = $tdSaved.Closing; $script:LastHeartbeat = $tdSaved.Beat; $script:ApplyJob = $tdSaved.Apply; $script:DedupeJob = $tdSaved.Dedupe
+                $script:ClosingAt = $tdSaved.Closing; $script:LastHeartbeat = $tdSaved.Beat; $script:LastStopCheck = $tdSaved.Check; $script:ApplyJob = $tdSaved.Apply; $script:DedupeJob = $tdSaved.Dedupe
                 $script:StopReason = $tdSaved.Reason; $script:QuitPressed = $tdSaved.Quit; $script:Job = $tdSaved.Job; $script:LockRootSet = $tdSaved.Set
                 Sync-PreventSleep
             }
@@ -5975,7 +5975,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
         $whyLogSince = { param([int]$From) [IO.File]::ReadAllText($script:LogPath).Substring($From) }
         $whyLogLength = { if (Test-Path -LiteralPath $script:LogPath) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 } }
         It 'writes why it stops by itself to the log as well as the console, and where it was stopped from otherwise' {
-            $whySaved = @{ Closing = $script:ClosingAt; Beat = $script:LastHeartbeat; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob; Reason = $script:StopReason; Quit = $script:QuitPressed }
+            $whySaved = @{ Closing = $script:ClosingAt; Beat = $script:LastHeartbeat; Check = $script:LastStopCheck; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob; Reason = $script:StopReason; Quit = $script:QuitPressed }
             try {
                 $script:ApplyJob = $null; $script:DedupeJob = $null; $script:QuitPressed = $false
                 $script:ClosingAt = $null; $script:LastHeartbeat = Get-Date
@@ -6010,7 +6010,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 Stop-OrganizerWork
                 & $whyLogSince $from | Should Not Match 'console window'
             } finally {
-                $script:ClosingAt = $whySaved.Closing; $script:LastHeartbeat = $whySaved.Beat; $script:ApplyJob = $whySaved.Apply; $script:DedupeJob = $whySaved.Dedupe
+                $script:ClosingAt = $whySaved.Closing; $script:LastHeartbeat = $whySaved.Beat; $script:LastStopCheck = $whySaved.Check; $script:ApplyJob = $whySaved.Apply; $script:DedupeJob = $whySaved.Dedupe
                 $script:StopReason = $whySaved.Reason; $script:QuitPressed = $whySaved.Quit
                 Sync-PreventSleep
             }
