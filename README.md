@@ -39,7 +39,7 @@ Every step runs in short slices, so the page keeps answering. **⏸ Pause** and 
 - **Copies inside units.** A game, a program, a project or a photo set is one unit ([Categories and moving](#categories-and-moving)), and nothing inside a unit is removed on its own. An ordinary folder of pictures with a descriptive name, such as `Holiday 2019`, is often a photo set. So:
   - **one copy inside a unit and one outside it:** listed; the copy inside the unit stays, and the other can go;
   - **every copy inside one and the same unit:** never compared with each other, so not listed;
-  - **every copy inside a unit, in different units:** nothing can be removed, so a file like that is not listed; the log counts such groups. Some matches between folders inside different units are listed in a section of their own, **🔗 Matches between different games, programs and projects**, for checking only and not counted in the space to free;
+  - **every copy inside a unit, in different units:** nothing can be removed, so most files like that are not listed; the log counts such groups. Some matches between folders inside different units, and photos whose copies all sit in different photo sets, are listed in a section of their own, **🔗 Matches between different games, programs, projects and photo sets**, for checking only and not counted in the space to free;
   - **whole units that match,** such as two copies of the same photo set: compared like other folders and listed; the whole copy can go.
 - **How the copies match,** shown as a badge on each row:
   - `IDENTICAL`: the same files with the same names;
@@ -65,6 +65,7 @@ Every step runs in short slices, so the page keeps answering. **⏸ Pause** and 
   A locked copy has no tier and can't be ticked. When two paths lead to the same item on disk (through a junction, a link, a `subst` drive or a mount point), the row is marked `ALIAS` and blocked.
 - **What you see is what you remove.** **Tick all** and **Untick all** act on the rows the filters show, and the total, **Export selected to CSV** and **🗑 Move selected to Recycle Bin…** count only ticked copies in those rows.
 - The page shows the 1,000 rows with the biggest savings in each category. The CSV next to the scan report lists them all.
+- **🖼 Visual compare.** With the Category filter on **Pictures**, this button opens the groups of identical photos in a new tab, one picture for each copy, marked **KEEP**, **REMOVE** (ticked) or 🔒 with the reason, with its date and folder. Click a picture to see it large or at its own size; **📂 Show in folder** and **🖼 Open in photo app** are on every copy. Ticks there and on the Duplicates page are the same ticks, and the removal is still confirmed on the Duplicates page. Copies in two different photo sets are shown too, view only. The organizer makes the pictures itself with the decoders that are part of Windows (JPEG, PNG, GIF, BMP and TIFF) and keeps them in memory only; HEIC, WebP and RAW photos, and any photo Windows can't read, show **No preview**, and the two buttons still work. The match is still byte for byte: Visual compare shows what was found, and finds nothing new.
 
 ### Categories and moving
 
@@ -93,6 +94,7 @@ Every step runs in short slices, so the page keeps answering. **⏸ Pause** and 
 - **One copy of every duplicate always stays.**
 - **Windows and system folders are never changed.** The Windows folder, Program Files, AppData and the Recycle Bin's own folders are not even scanned. The boot and recovery partitions are searched for duplicates, but nothing on them is moved or removed. Running programs and installed apps are never moved or removed, nor is anything in them.
 - **Games, programs, projects and photo sets are kept whole.** Nothing inside one is moved or removed on its own.
+- **Visual compare only looks.** It never opens a photo that is online-only or reached through a link or junction, never runs a file, and writes nothing to disk.
 - **Nothing is sent anywhere.** The page is served on 127.0.0.1 only, so it is reachable only from your PC. Testing data is a ZIP archive you send yourself ([Testing data](#testing-data)).
 - **No installation and no administrator rights.** It changes no Windows setting.
 

@@ -15,47 +15,19 @@ const end = js.lastIndexOf('})();');
 js = js.slice(0, end) + hook + js.slice(end);
 const state = JSON.parse(fs.readFileSync(path.join(dir, 'fixture-state.json'), 'utf8'));
 
-class El {
-  constructor(tag) { this.tagName = String(tag).toUpperCase(); this.children = []; this.parent = null; this.attrs = {}; this.listeners = {}; this._text = ''; this.className = ''; this.style = {}; this.dataset = {}; this.hidden = false; this.value = ''; this.checked = false; this.disabled = false; this.id = ''; }
-  get childNodes() { return this.children; }
-  get firstChild() { return this.children[0] || null; }
-  get lastChild() { return this.children[this.children.length - 1] || null; }
-  get textContent() { return this._text + this.children.map(c => c.textContent).join(''); }
-  set textContent(v) { this._text = String(v); this.children = []; }
-  get classList() { const el = this; return { toggle(c, on) { const s = new Set(el.className.split(' ').filter(Boolean)); if (on === undefined ? !s.has(c) : on) s.add(c); else s.delete(c); el.className = [...s].join(' '); }, add(c) { this.toggle(c, true); }, remove(c) { this.toggle(c, false); }, contains(c) { return el.className.split(' ').includes(c); } }; }
-  setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'id') this.id = String(v); if (k.startsWith('data-')) this.dataset[k.slice(5)] = String(v); }
-  getAttribute(k) { return this.attrs[k]; }
-  addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
-  dispatch(t, e = {}) { for (const f of this.listeners[t] || []) f(Object.assign({ target: this, preventDefault() {} }, e)); }
-  click() { this.dispatch('click'); }
-  _adopt(n) { if (!(n instanceof El)) { const t = new El('#text'); t._text = String(n); n = t; } if (n.parent) n.parent.children.splice(n.parent.children.indexOf(n), 1); n.parent = this; return n; }
-  append(...ns) { for (const n of ns) this.children.push(this._adopt(n)); }
-  appendChild(n) { this.append(n); return n; }
-  replaceChildren(...ns) { this.children = []; this.append(...ns); }
-  after(...ns) { const p = this.parent; let i = p.children.indexOf(this); for (const n of ns) { const a = p._adopt(n); i = p.children.indexOf(this) + 1 + ns.indexOf(n); p.children.splice(i, 0, a); } }
-  remove() { if (this.parent) { this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; } }
-  replaceWith(...ns) { const p = this.parent; const i = p.children.indexOf(this); this.remove(); const adopted = ns.map(n => p._adopt(n)); p.children.splice(i, 0, ...adopted); }
-  closest(sel) { let e = this; const tag = sel.toUpperCase(); while (e) { if (e.tagName === tag) return e; e = e.parent; } return null; }
-  // Simple selectors ('tag', '.class', 'tag.class'), and several of them for descendants ('.modal-actions button.primary').
-  querySelectorAll(sel) {
-    const out = [];
-    const parts = sel.trim().split(/\s+/).map(p => { const [tag, ...cls] = p.split('.'); return e => (!tag || e.tagName === tag.toUpperCase()) && cls.every(c => e.className.split(' ').includes(c)); });
-    const want = parts[parts.length - 1], above = parts.slice(0, -1);
-    const fits = e => { let i = above.length - 1; for (let a = e.parent; a && i >= 0; a = a.parent) if (above[i](a)) i--; return i < 0; };
-    const walk = e => { for (const c of e.children) { if (want(c) && fits(c)) out.push(c); walk(c); } }; walk(this); return out;
-  }
-  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
-  scrollIntoView() {} focus() {} select() {}
-}
+const { El } = require('./dom.js');
 const byId = {};
 const document = {
   createElement: t => new El(t), createTextNode: t => { const e = new El('#text'); e._text = String(t); return e; },
   getElementById: id => { if (!byId[id]) { byId[id] = new El('div'); byId[id].id = id; } return byId[id]; },
-  body: new El('body'), title: ''
+  body: new El('body'), title: '', visibilityState: 'visible',
+  // Document listeners are recorded too (visibilitychange), and run only by a check.
+  listeners: {}, addEventListener(t, f) { (document.listeners[t] = document.listeners[t] || []).push(f); }
 };
 const sandbox = {
   // Window listeners are recorded (never run by themselves), so a check can raise a page error.
-  document, window: { addEventListener(type, f) { const l = sandbox.__winListeners = sandbox.__winListeners || {}; (l[type] = l[type] || []).push(f); }, location: { href: '' }, scrollTo() {}, close() { sandbox.__winClosed = (sandbox.__winClosed || 0) + 1; } }, navigator: { sendBeacon() {} },
+  document, window: { addEventListener(type, f) { const l = sandbox.__winListeners = sandbox.__winListeners || {}; (l[type] = l[type] || []).push(f); }, location: { href: '' }, scrollTo() {}, close() { sandbox.__winClosed = (sandbox.__winClosed || 0) + 1; },
+    open(url, name) { (sandbox.__winOpened = sandbox.__winOpened || []).push({ url, name }); return sandbox.__popupBlocked ? null : {}; } }, navigator: { sendBeacon() {} },
   // Timers are recorded (and never run by themselves), so a check can see which are set and run one.
   __tid: 0, __intervals: new Map(), __timeouts: new Map(),
   Node: El, setInterval(f, ms) { const id = ++sandbox.__tid; sandbox.__intervals.set(id, { f, ms }); return id; }, clearInterval(id) { sandbox.__intervals.delete(id); },
@@ -63,6 +35,13 @@ const sandbox = {
   confirm: m => { sandbox.__confirmText = m; return sandbox.__confirmAnswer !== false; }, alert() {}, console, Blob: class { constructor(p) { this.parts = p; } },
   URL: { createObjectURL: b => { sandbox.__blobs = (sandbox.__blobs || 0) + 1; return 'blob:test'; }, revokeObjectURL() {} }, location: { href: '' },
   fetch: async (url, opts) => {
+    // The ticks held by the organizer (photo review): every request recorded, answered by the check's own function.
+    if (/\/api\/ticks(\/\d+)?$/.test(url)) {
+      const call = { url: url.replace(/^.*?(\/api\/ticks)/, '$1'), method: (opts && opts.method) || 'GET', body: opts && opts.body ? JSON.parse(opts.body) : null };
+      (sandbox.__tickCalls = sandbox.__tickCalls || []).push(call);
+      const b = sandbox.__ticksReply ? sandbox.__ticksReply(call) : {};
+      return { ok: true, status: 200, json: async () => b, text: async () => JSON.stringify(b) };
+    }
     const route = url.replace(/^.*?(\/api\/[\w-]+)$/, '$1');
     let body = {};
     if (route === '/api/scan' && sandbox.__fatal) return { ok: false, status: 400, json: async () => ({ Error: 'The organizer stopped before scanning: line 2, position 25: a stray comma', Fatal: true }) };
@@ -78,7 +57,7 @@ const sandbox = {
     else if (route === '/api/live-dups') body = sandbox.__live;
     else if (route === '/api/scan') { sandbox.__scanPayload = JSON.parse(opts.body); body = sandbox.__t.getState(); }
     else if (route === '/api/list') body = { Dirs: [], Files: Array.from({ length: 1234 }, (_, i) => ({ Name: 'f' + i, Path: 'Z:\\f' + i, Size: 1, Category: 'Other' })) };
-    else if (route === '/api/ping') { if (sandbox.__pingFail) throw new TypeError('Failed to fetch'); sandbox.__pings = (sandbox.__pings || 0) + 1; body = { ok: true, PreventSleep: sandbox.__pingSleep || null, TestingWorth: sandbox.__pingWorth }; }
+    else if (route === '/api/ping') { if (sandbox.__pingFail) throw new TypeError('Failed to fetch'); sandbox.__pings = (sandbox.__pings || 0) + 1; body = { ok: true, PreventSleep: sandbox.__pingSleep || null, TestingWorth: sandbox.__pingWorth, TicksSeq: sandbox.__pingTicks }; }
     else if (route === '/api/prevent-sleep') { const p = JSON.parse(opts.body); sandbox.__sleepPosted = p; body = { On: !!p.on, Active: !!p.on, Work: 'scan', Paused: false, OnContinue: false, Auto: true, Available: true }; }
     else if (route === '/api/apply-status') body = sandbox.__applyStatus || null;
     else if (route === '/api/removal-check') { const p = JSON.parse(opts.body); (sandbox.__removalChecks = sandbox.__removalChecks || []).push(p);
@@ -195,7 +174,7 @@ setTimeout(async () => {
     const sectionOf = () => content.querySelectorAll('details').find(x => x.attrs.id === 'betweenList');
     let sec = sectionOf();
     const mainTitles = content.querySelectorAll('tr').filter(r => r.className.includes('group-row') && !r.className.includes('child-row') && !(sec && sec.querySelectorAll('tr').includes(r))).length;
-    ok('a row between two games leaves the main list for its own section, closed', !!sec && mainTitles === allTops - 1 && /🔗 Matches between different games, programs and projects \(1\)/.test(sec.textContent) && !sec.querySelectorAll('tr').length && content.children.indexOf(sec) > content.children.findIndex(x => x.className === 'table-wrap'), `${mainTitles} of ${allTops - 1} main rows`);
+    ok('a row between two games leaves the main list for its own section, closed', !!sec && mainTitles === allTops - 1 && /🔗 Matches between different games, programs, projects and photo sets \(1\)/.test(sec.textContent) && !sec.querySelectorAll('tr').length && content.children.indexOf(sec) > content.children.findIndex(x => x.className === 'table-wrap'), `${mainTitles} of ${allTops - 1} main rows`);
     sec.open = true; sec.dispatch('toggle');
     const secRows = sec.querySelectorAll('tr').filter(r => r.className.includes('group-row'));
     ok('opened: its row, each copy saying which game it is in, nothing to tick', secRows.length === 1 && /in game “Half-Life”/.test(sec.textContent) && /in game “Black Mesa”/.test(sec.textContent) && !sec.querySelectorAll('input').length, `${secRows.length} row(s)`);
@@ -515,7 +494,7 @@ setTimeout(async () => {
       ok('Match OVERLAP + Tier Sure with no ticked row shown: Nothing selected, red button disabled, the hidden line has the full count', ev('$("dupSummary").textContent') === 'Nothing selected' && ev('$("recycleBtn").disabled') === true && ev('$("tierSummary").textContent') === '' && new RegExp('^' + fullTotal + ' more ticked copies are in rows the filters hide').test(note()), ev('$("dupSummary").textContent') + ' | ' + note());
       ev('dupRelation = "All"; dupTier = "All"; renderView()');
       ok('back to All: the full total again, no hidden line', total() === fullTotal && ev('$("dupSummary").textContent') === fullText && ev('$("tierSummary").textContent') === fullTiers && note() === '', ev('$("dupSummary").textContent'));
-      ev('dupTier = "B"; renderView()'); ev('confirmRecycle()');
+      ev('dupTier = "B"; renderView()'); await ev('confirmRecycle()');
       const modalB = byId.modalBox.textContent; const listed = (modalB.match(/f\d\.dat/g) || []).length;
       ok('the confirm list holds only the ticked copies of the shown rows (Tier Tie: 2), and its title says 2', listed === 2 && /move 2 items to the Recycle Bin/.test(modalB), `${listed} ${modalB.slice(0, 60)}`);
       sandbox.__exported = null; await t.exportSelected();
@@ -532,7 +511,7 @@ setTimeout(async () => {
       const sbRow = content.querySelectorAll('tr').filter(r => r.className.includes('group-row') && r.textContent.includes('SAME BOOK')).slice(-1)[0];
       ok('same book: the row says that removing the unzipped copy leaves the book only as a zip', !!sbRow && sbRow.textContent.includes('Removing the unzipped copy leaves the book only as a zip.'), '');
       ok('same book: the plain copy is ticked as Sure, the zip stays', ticked('tA1') === 'Book.fb2', ticked('tA1'));
-      ev('confirmRecycle()');
+      await ev('confirmRecycle()');
       const modalText = byId.modalBox ? byId.modalBox.textContent : 'no modalBox';
       ok('same book: the final summary says the book stays only as a zip', /Book\.fb2[^\n]*\(the book stays only as a zip\)/.test(modalText), modalText.slice(-200));
       // Two zips and no unzipped copy: nothing is left only as a zip by a removal, so no sentence.
@@ -542,7 +521,7 @@ setTimeout(async () => {
       const lastZip = twoZip[twoZip.length - 1];
       const tipOf = lastZip.querySelectorAll('span').filter(x => x.textContent === 'SAME BOOK').map(x => x.attrs.title || '')[0] || '';
       ok('same book: a group of two zips has no sentence under it and none in the tip', !!lastZip && !lastZip.textContent.includes('leaves the book only as a zip') && !tipOf.includes('leaves the book only as a zip') && tipOf.includes('checked byte for byte'), tipOf.slice(0, 80));
-      ev('dupTier = "All"'); reset(); press('Tick all'); ev('confirmRecycle()');
+      ev('dupTier = "All"'); reset(); press('Tick all'); await ev('confirmRecycle()');
       ok('same book: two zips in the final summary: no note', !/the book stays only as a zip/.test(byId.modalBox.textContent), '');
       s2.Duplicates = saveDups; reset();
     }
@@ -634,7 +613,7 @@ setTimeout(async () => {
       const second = count(); more().dispatch('click', { target: more() });
       const third = count();
       ok('folder listing: every entry, 500 at a time', first === 500 && second === 1000 && third === 1234 && !more(), `${first} -> ${second} -> ${third}`);
-      testersBar().then(syncedRows).then(sleepAndQuit).catch(e => console.log('FAIL  exception: ' + e.stack));
+      testersBar().then(syncedRows).then(ticksShared).then(sleepAndQuit).catch(e => console.log('FAIL  exception: ' + e.stack));
     });
   } catch (e) { console.log('FAIL  exception: ' + e.stack); }
 }, 50);
@@ -868,4 +847,106 @@ async function syncedRows() {
   ok('synced row: the line under its title says where to delete the extra copies, and only that row has one', rows.length === 1 && rows[0].textContent.includes('☁ ' + sync), String(rows.length));
   delete g.SyncNote;
   st.DupSummary = keep.summary; t.ev('view = ' + JSON.stringify(keep.view) + '; listPages.clear(); renderNav(); renderView()');
+}
+
+// ---------- Ticks held by the organizer, shared with the photo review tab (Visual compare) ----------
+async function ticksShared() {
+  const settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
+  const st = t.getState(), content = byId.content, ev = s => t.ev(s);
+  const keep = { view: ev('view'), filter: ev('dupFilter') };
+  const scanId = String(st.ScanId);
+  ok('ticks: the page knows the results its ticks belong to, and asked the organizer for its ticks when they loaded', ev('tickSync.scanId') === scanId && ev('tickSync.send') === true && (sandbox.__tickCalls || []).some(c => c.method === 'GET' && c.url === '/api/ticks/0'), JSON.stringify((sandbox.__tickCalls || [])[0]));
+  // A tick on this page is sent: the key and whether it is on, with the results it belongs to.
+  const g = st.Duplicates.find(x => !x.ParentId && !x.Between && ['files', 'folders'].includes(x.Kind) && x.Members.length >= 2 && x.Members.every(m => !m.Locked));
+  const k0 = g.Id + '|' + g.Members[0].Path, k1 = g.Id + '|' + g.Members[1].Path;
+  ev('tickSync.queue.length = 0; dupChecks.clear()');
+  for (const x of st.Duplicates) for (const m of x.Members) ev('tickSync.send = false; dupChecks.set(' + JSON.stringify(x.Id + '|' + m.Path) + ', false); tickSync.send = true');
+  sandbox.__tickCalls = []; let seq = 40;
+  sandbox.__ticksReply = c => c.method === 'POST' ? { Seq: ++seq, ScanId: scanId, Keys: c.body.changes.filter(x => x.on).map(x => x.key), Refused: [] } : { Seq: seq, ScanId: scanId, Same: true };
+  ev('dupChecks.set(' + JSON.stringify(k1) + ', true)');
+  const queued = ev('tickSync.queue.length');
+  await ev('syncTicks(false)'); await settle();
+  const post = sandbox.__tickCalls.find(c => c.method === 'POST');
+  ok('ticks: a tick here is sent to the organizer with the results it belongs to', queued === 1 && !!post && post.url === '/api/ticks' && post.body.scanId === scanId && JSON.stringify(post.body.changes) === JSON.stringify([{ key: k1, on: true }]) && ev('tickSync.seq') === 41, JSON.stringify(post));
+  // Setting a tick to what it already is sends nothing.
+  sandbox.__tickCalls = []; ev('dupChecks.set(' + JSON.stringify(k1) + ', true)');
+  ok('ticks: a tick set to what it already was is not sent', ev('tickSync.queue.length') === 0, '');
+  // Ticks changed in the photo review: read when this tab comes back, and the list shows them.
+  ev('view = "dups"; dupFilter = "All"; listPages.clear(); renderView()');
+  sandbox.__ticksReply = c => ({ Seq: 50, ScanId: scanId, Keys: [k0] });
+  (sandbox.__winListeners.focus || []).forEach(f => f()); await settle();
+  const boxFor = m => content.querySelectorAll('input').find(x => x.attrs['aria-label'] === 'Remove ' + m.Name && x.parent && x.parent.parent && x.parent.parent.textContent.includes(m.Location));
+  ok('ticks: back in this tab, the ticks of the photo review replace this page\'s, and the list shows them', ev('dupChecks.get(' + JSON.stringify(k0) + ')') === true && ev('dupChecks.get(' + JSON.stringify(k1) + ')') === false && ev('tickSync.seq') === 50 && boxFor(g.Members[0]) && boxFor(g.Members[0]).checked === true, String(sandbox.__tickCalls.map(c => c.url)));
+  sandbox.__tickCalls = [];
+  (document.listeners.visibilitychange || []).forEach(f => f()); await settle();
+  ok('ticks: the tab coming into view asks whether they changed since (its number)', sandbox.__tickCalls.length === 1 && sandbox.__tickCalls[0].url === '/api/ticks/50', JSON.stringify(sandbox.__tickCalls));
+  // Ticks for other results (a scan since) are never taken.
+  sandbox.__ticksReply = c => ({ Seq: 60, ScanId: 'other', Keys: [k1] }); await ev('syncTicks(true)'); await settle();
+  ok('ticks: ticks of other results are not taken', ev('dupChecks.get(' + JSON.stringify(k1) + ')') === false && ev('tickSync.seq') === 50, '');
+  // A change of this page waiting to be sent is sent before anything is read, and a read never undoes it.
+  sandbox.__tickCalls = []; ev('dupChecks.set(' + JSON.stringify(k1) + ', true)');
+  sandbox.__ticksReply = c => c.method === 'POST' ? { Seq: 70, ScanId: scanId, Keys: [k0, k1], Refused: [] } : { Seq: 70, ScanId: scanId, Keys: [] };
+  await ev('syncTicks(true)'); await settle();
+  ok('ticks: a change waiting is sent first; the read waits for it', sandbox.__tickCalls.length === 1 && sandbox.__tickCalls[0].method === 'POST' && ev('dupChecks.get(' + JSON.stringify(k1) + ')') === true, JSON.stringify(sandbox.__tickCalls.map(c => c.method)));
+  // A tick the organizer refused (the review ticked the other copies meanwhile): this page shows its ticks, and says so.
+  sandbox.__tickCalls = []; byId.notice.hidden = true;
+  sandbox.__ticksReply = c => ({ Seq: 71, ScanId: scanId, Keys: [k1], Refused: [k0] });
+  ev('dupChecks.set(' + JSON.stringify(k0) + ', false)'); await ev('syncTicks(false)'); await settle();
+  ok('ticks: a refused change: the organizer\'s ticks are shown, with a warning', ev('dupChecks.get(' + JSON.stringify(k1) + ')') === true && !byId.notice.hidden && /could not be kept/.test(byId.notice.textContent), byId.notice.textContent);
+  // Not taken while a scan runs: said, and this page keeps its tick until the results come.
+  sandbox.__tickCalls = []; byId.notice.hidden = true;
+  sandbox.__ticksReply = c => c.method === 'POST' ? { Error: 'A scan is running: ticks wait until it finishes.' } : { Seq: 71, ScanId: scanId, Same: true };
+  ev('dupChecks.set(' + JSON.stringify(k0) + ', true)'); await ev('syncTicks(false)'); await settle();
+  ok('ticks: not taken while a scan runs: said, and this page keeps its tick', !byId.notice.hidden && /A scan is running/.test(byId.notice.textContent) && ev('dupChecks.get(' + JSON.stringify(k0) + ')') === true, byId.notice.textContent);
+  ev('tickSync.send = false; dupChecks.set(' + JSON.stringify(k0) + ', false); tickSync.send = true');
+  // The ping says the ticks changed: they are read again.
+  sandbox.__tickCalls = []; sandbox.__ticksReply = c => ({ Seq: 71, ScanId: scanId, Same: true });
+  const ping = [...sandbox.__intervals.values()].find(x => x.ms === 10000);
+  sandbox.__pingTicks = 72; await ping.f(); await settle();
+  ok('ticks: a ping with another number for the ticks reads them again', sandbox.__tickCalls.some(c => c.method === 'GET' && c.url === '/api/ticks/71'), JSON.stringify(sandbox.__tickCalls));
+  sandbox.__tickCalls = []; sandbox.__pingTicks = 71; await ping.f(); await settle();
+  ok('ticks: a ping with the same number reads nothing', sandbox.__tickCalls.length === 0, JSON.stringify(sandbox.__tickCalls));
+  sandbox.__pingTicks = undefined;
+  // The final summary of a removal lists exactly what is ticked now, read from the organizer first.
+  sandbox.__tickCalls = []; sandbox.__ticksReply = c => ({ Seq: 80, ScanId: scanId, Keys: [k0] });
+  ev('view = "dups"; dupFilter = "All"; dupRelation = "All"; dupDrive = "All"; dupTier = "All"; dupUnit = "All"; listPages.clear(); renderView()');
+  await ev('confirmRecycle()'); await settle();
+  const modal = byId.modalBox.textContent;
+  ok('ticks: the final summary reads the ticks first and lists exactly those (1 item, the copy ticked in the review)', sandbox.__tickCalls[0] && sandbox.__tickCalls[0].method === 'GET' && /move 1 item to the Recycle Bin/.test(modal) && modal.includes(g.Members[0].Path) && !modal.includes(g.Members[1].Path), modal.slice(0, 120));
+  // On Confirm they are read once more: changed in the photo review while the summary was open, a new summary is shown
+  // and nothing is removed; unchanged, exactly the list shown is removed.
+  ev('globalThis.__realDoRecycle = doRecycle; doRecycle = function (sel) { globalThis.__recycled = sel.map(s => s.members.map(m => m.Path).join(",")).join(";"); }; globalThis.__recycled = null');
+  const confirmButton = () => byId.modalBox.querySelectorAll('button').find(b => /^Confirm: move to Recycle Bin/.test(b.textContent));
+  sandbox.__ticksReply = c => ({ Seq: 81, ScanId: scanId, Keys: [k1] });
+  confirmButton().click(); await settle(); await settle();
+  const again = byId.modalBox.textContent;
+  ok('ticks: on Confirm the ticks are read once more; changed in the photo review meanwhile, a new summary is shown and nothing is removed', ev('globalThis.__recycled') === null && /The ticks changed in the photo review/.test(again) && /move 1 item to the Recycle Bin/.test(again) && again.includes(g.Members[1].Path) && !again.includes(g.Members[0].Path), again.slice(0, 160));
+  confirmButton().click(); await settle(); await settle();
+  ok('ticks: unchanged on Confirm, exactly the list shown is removed', ev('globalThis.__recycled') === g.Members[1].Path, String(ev('globalThis.__recycled')));
+  // Ticked copies in rows the filters hide are not removed: the summary says how many.
+  const g2 = st.Duplicates.find(x => !x.ParentId && !x.Between && x.Category !== g.Category && x.Members.length >= 2 && x.Members.every(m => !m.Locked));
+  if (!g2) ok('the final summary: a row of another category to hide', false, 'no such row in the made-up results');
+  else {
+    sandbox.__ticksReply = c => ({ Seq: 82, ScanId: scanId, Keys: [k0, g2.Id + '|' + g2.Members[0].Path] });
+    ev('dupFilter = ' + JSON.stringify(g.Category) + '; listPages.clear(); renderView()');
+    await ev('confirmRecycle()'); await settle();
+    const hiddenModal = byId.modalBox.textContent;
+    ok('the final summary says how many ticked copies are in rows the filters hide, and that they are not removed now', /move 1 item to the Recycle Bin/.test(hiddenModal) && hiddenModal.includes('1 more ticked copy is in rows the filters hide, and is not removed now.') && !hiddenModal.includes(g2.Members[0].Path), hiddenModal.slice(0, 200));
+  }
+  ev('closeModal(); doRecycle = globalThis.__realDoRecycle; dupFilter = "All"; listPages.clear(); renderView()');
+  // Visual compare: shown with the Category filter on Pictures only; it opens the review in a tab of its own.
+  ev('dupFilter = "All"; renderView()');
+  const noButton = !content.querySelectorAll('button').some(b => b.attrs.id === 'visualBtn');
+  ev('dupFilter = "Pictures"; renderView()');
+  const vb = content.querySelectorAll('button').find(b => b.attrs.id === 'visualBtn');
+  sandbox.__winOpened = []; if (vb) vb.click();
+  ok('Visual compare: a button with the Category filter on Pictures only, opening the review in a new tab under the same key', noButton && !!vb && vb.textContent === '🖼 Visual compare' && sandbox.__winOpened.length === 1 && sandbox.__winOpened[0].url === '/__SESSION__/photos' && sandbox.__winOpened[0].name === 'organizer-photo-review', JSON.stringify(sandbox.__winOpened));
+  sandbox.__popupBlocked = true; byId.notice.hidden = true; vb.click(); sandbox.__popupBlocked = false;
+  ok('Visual compare: a blocked new tab is said, with what to do', !byId.notice.hidden && /blocked the new tab/.test(byId.notice.textContent), byId.notice.textContent);
+  // New results: the ticks start from the suggested copies, then the organizer's ticks for them are read.
+  sandbox.__tickCalls = []; sandbox.__ticksReply = c => ({ Seq: 3, ScanId: '2', Keys: [] });
+  st.ScanId = 2; ev('render()'); await settle();
+  ok('ticks: new results: the suggested ticks first, then the organizer\'s are read for those results', ev('tickSync.scanId') === '2' && sandbox.__tickCalls.length === 1 && sandbox.__tickCalls[0].url === '/api/ticks/0' && ev('tickSync.seq') === 3, JSON.stringify(sandbox.__tickCalls));
+  sandbox.__ticksReply = null;
+  ev('dupFilter = ' + JSON.stringify(keep.filter) + '; view = ' + JSON.stringify(keep.view) + '; listPages.clear(); renderNav(); renderView()');
 }

@@ -761,7 +761,7 @@ function Save-ScanReport {
     $null = $sb.Append('<ul class="muted" style="margin:4px 0;padding-left:20px">' +
         '<li><b>Files found</b>, <b>Size of files</b>: every file in the scanned folders, counted one by one by its own type, so a game&rsquo;s .dll and .pak files count as Other.</li>' +
         '<li><b>Items to sort (top level)</b>: the items right inside the scanned folders, each judged as a whole: a game folder is one Games item. These are what Review &amp; move sorts.</li>' +
-        '<li><b>Rows in the duplicates list</b>: the rows of the main duplicates list, on the page and below. Duplicate files listed under a pair of folders count with that pair. Matches between different games, programs and projects are not counted; they have a section of their own.</li>' +
+        '<li><b>Rows in the duplicates list</b>: the rows of the main duplicates list, on the page and below. Duplicate files listed under a pair of folders count with that pair. Matches between different games, programs, projects and photo sets are not counted; they have a section of their own.</li>' +
         '<li><b>Extra copies</b>: the copies beyond the one that stays, in those rows. A duplicate folder counts as one copy, however many files it holds; a pair of folders that only partly match counts through the duplicate files listed under it. The Categories list on the page shows the same number.</li>' +
         '<li><b>Space to free (up to)</b>: the space those extra copies take; for a folder inside another, only the part also found elsewhere. The total is the page&rsquo;s &ldquo;up to &hellip; to free&rdquo;. Locked copies are counted too, so removing what can be removed may free less. Rows whose copies are all in cloud sync roots are not: their space is shown under this table.</li>' +
         '<li>While a scan runs, the progress card on the page counts duplicate files one by one, before folders are compared, so its numbers are bigger.</li></ul>')
@@ -884,10 +884,10 @@ function Save-ScanReport {
         }
         $null = $sb.Append('</details>')
     }
-    # Matches between different games, programs and projects: nothing in them can be removed on its own.
+    # Matches between different games, programs, projects and photo sets: nothing in them can be removed on its own.
     if ($betweenGroups.Count) {
         $note = if ($betweenGroups.Count -gt $limit) { " &middot; the $(Format-Count $limit) biggest are listed here, all of them in the CSV" } else { '' }
-        $null = $sb.Append("<h2>Matches between different games, programs and projects</h2><p class='muted'>Every copy in these rows sits inside a game, program, project or photo set, and those are only ever removed as a whole, so nothing here can be removed on its own. What is inside one and the same game is never compared; these are matches between different ones, listed for checking. They are not counted as space to free.</p>")
+        $null = $sb.Append("<h2>Matches between different games, programs, projects and photo sets</h2><p class='muted'>Every copy in these rows sits inside a game, program, project or photo set, and those are only ever removed as a whole, so nothing here can be removed on its own. What is inside one and the same game is never compared; these are matches between different ones, listed for checking. They are not counted as space to free.</p>")
         $null = $sb.Append("<details><summary>$(Format-Count $betweenGroups.Count) $(if ($betweenGroups.Count -eq 1) { 'row' } else { 'rows' })$note</summary>")
         $shown = 0
         foreach ($group in $betweenGroups) {
