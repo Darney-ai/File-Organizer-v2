@@ -1083,6 +1083,30 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
                 $csvDates = @([regex]::Matches($csvText, '\d{4}-\d\d-\d\d \d\d.\d\d') | ForEach-Object { $_.Value })
                 $csvDates.Count | Should BeGreaterThan 3
                 @($csvDates | Where-Object { $_ -notmatch '^20\d\d-\d\d-\d\d \d\d:\d\d$' }).Count | Should Be 0
+                # The times only shown, each in the fixed form and within the minutes it was written in (the form sorts as text).
+                $shownBetween = { param([string]$Text, [string]$From, [string]$To)
+                    $Text -cmatch '^\d{4}-\d\d-\d\d \d\d:\d\d$' -and [string]::CompareOrdinal($Text, $From) -ge 0 -and [string]::CompareOrdinal($Text, $To) -le 0 }
+                # The scan report's "Created".
+                $created = [regex]::Match([IO.File]::ReadAllText($script:ScanReportPath), "<p class='muted'>Created ([^&]*) &middot;").Groups[1].Value
+                "Created $created`: $(& $shownBetween $created $dateBefore $dateAfter)" | Should Be "Created $created`: True"
+                # When an unfinished scan's progress was saved ("(saved …)" on the first screen), and "Progress saved at" on the
+                # page, which has the hour and minute alone.
+                try {
+                    $stateBefore = (Get-Date).ToString($dateForm, $fixed)
+                    Save-ScanState $false
+                    $stateAfter = (Get-Date).ToString($dateForm, $fixed)
+                    $stateSaved = [string](ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $script:ScanStatePath 'summary.json')))).SavedAt
+                    "saved $stateSaved`: $(& $shownBetween $stateSaved $stateBefore $stateAfter)" | Should Be "saved $stateSaved`: True"
+                    $progressSaved = (Get-ScanProgress).SavedAt
+                    $progressSaved | Should BeExactly $script:Job.SavedAt.ToString('HH:mm', $fixed)
+                    $progressSaved | Should Not Be $script:Job.SavedAt.ToString('HH:mm', $thai)
+                } finally { Remove-ScanState }
+                # A saved copy's "this copy saved".
+                $copyBefore = (Get-Date).ToString($dateForm, $fixed)
+                $thaiCopy = Save-ScanCopy
+                $copyAfter = (Get-Date).ToString($dateForm, $fixed)
+                $copySaved = [regex]::Match([IO.File]::ReadAllText((Join-Path $thaiCopy.Path 'README.txt')), 'this copy saved ([^\r\n]*)').Groups[1].Value
+                "copy saved $copySaved`: $(& $shownBetween $copySaved $copyBefore $copyAfter)" | Should Be "copy saved $copySaved`: True"
                 # The duplicates listed while a scan runs.
                 $savedLive = @{ Job = $script:Job; Files = $script:Files; Keep = $script:ScanKeepFolders }
                 try {
