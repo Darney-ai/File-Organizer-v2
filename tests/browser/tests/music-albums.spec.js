@@ -36,19 +36,19 @@ test.describe('music albums @pending', () => {
 
   // A game is never a music album, even when its disc folders hold music; songs outnumbered by other files are no album.
   // (The made-up Old games\Quest has CD1\{setup.exe, x.dll, intro.wav} and CD2\{data2.cab, theme.wav}; Old floppies has two
-  // .mid files among ten documents.) Units are what the page lists under "Games and programs found".
-  test('a game with music in its disc folders is never an album, and a few songs among many documents are no album', async ({ request, page }) => {
+  // .mid files among ten documents.) Only what S18 promises is asserted: no row and no lock of theirs says "music album".
+  // Whether the organizer files Quest as a program is program detection, not this step.
+  test('a game with music in its disc folders and a few songs among many documents are never a music album', async ({ request, page }) => {
+    await openDuplicates(page);
+    await showAllRows(page);
+    await expect(page.locator('#content tbody tr', { hasText: 'Quest' }).first()).toBeVisible();
+    const rows = await dupRows(page);
+    const mine = rows.filter(r => /^(Quest|Old floppies)/.test(r.name));
+    expect(mine.length, 'rows for Quest and for Old floppies').toBeGreaterThanOrEqual(2);
+    for (const r of mine) expect(r.text, r.name + ' is not marked as a music album').not.toMatch(/album/i);
     const state = await (await request.get('/api/state')).json();
-    const units = state.Units || [];
-    const quests = units.filter(u => /[\\/]Quest$/.test(u.Path));
-    expect(quests.length, 'Quest is listed, in both copies').toBe(2);
-    for (const q of quests) expect(q.Kind, q.Path + ' is a game or a program, never an album').not.toBe('Album');
-    expect(units.filter(u => /Old floppies/.test(u.Path) && u.Kind === 'Album'), 'no album among the floppies').toEqual([]);
-    const dups = JSON.stringify(state.Duplicates);
-    expect(dups, 'Quest\'s files are not locked as inside a music album').not.toMatch(/Quest[^"]*inside the music album|inside the music album[^"]*Quest/);
-    await page.goto('/');
-    await expect(page.locator('#results')).toBeVisible();
-    await page.locator('#nav .nav-item', { hasText: 'Duplicates' }).first().click();
-    await expect(page.locator('#unitList summary')).toContainText('Games and programs found');
+    const dups = JSON.stringify(state.Duplicates.filter(g => /Quest|Old floppies/.test(JSON.stringify(g))));
+    expect(dups, 'nothing of Quest or the floppies is locked as inside a music album').not.toMatch(/music album/i);
+    expect((state.Units || []).filter(u => /Quest|Old floppies/.test(u.Path) && u.Kind === 'Album'), 'no unit of kind Album').toEqual([]);
   });
 });
