@@ -8691,6 +8691,56 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
         [void](& subst.exe $photoDrive /d)
         $script:PhotoTestDrive = $null
     }
+    Describe 'The registry keys the protected-roots reading opens are closed right away' {
+        $uninstallPaths = @(
+            'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+            'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
+            'Registry::HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall')
+        It 'reads the same three values per application as the registry provider does' {
+            $checked = 0
+            foreach ($path in $uninstallPaths) {
+                $entries = Read-UninstallEntries $path
+                if ($null -eq $entries) { Test-Path -LiteralPath $path | Should Be $false; continue }
+                $providerKeys = @(Get-ChildItem -LiteralPath $path -ErrorAction Stop)
+                try {
+                    $entries.Count | Should Be $providerKeys.Count
+                    for ($i = 0; $i -lt $providerKeys.Count; $i++) {
+                        $app = Get-ItemProperty -LiteralPath $providerKeys[$i].PSPath -ErrorAction Stop
+                        [string]$entries[$i].InstallLocation | Should BeExactly ([string]$app.InstallLocation)
+                        [string]$entries[$i].DisplayIcon | Should BeExactly ([string]$app.DisplayIcon)
+                        [string]$entries[$i].UninstallString | Should BeExactly ([string]$app.UninstallString)
+                        $checked++
+                    }
+                } finally { foreach ($key in $providerKeys) { $key.Dispose() } }
+            }
+            $checked | Should BeGreaterThan 0
+        }
+        It 'answers $null for a key that does not exist and refuses a path it does not know' {
+            (Read-UninstallEntries 'Registry::HKEY_CURRENT_USER\SOFTWARE\Organizer-no-such-key-for-the-test') | Should BeNullOrEmpty
+            $threw = $false; try { [void](Read-UninstallEntries 'C:\Windows') } catch { $threw = $true }
+            $threw | Should Be $true
+        }
+        It 'leaves no registry key open behind it, without a garbage collection' {
+            [void](Read-UninstallEntries $uninstallPaths[0])
+            $me = [Diagnostics.Process]::GetCurrentProcess(); $me.Refresh(); $before = $me.HandleCount
+            for ($round = 0; $round -lt 3; $round++) { foreach ($path in $uninstallPaths) { [void](Read-UninstallEntries $path) } }
+            $me.Refresh(); $after = $me.HandleCount
+            # About 300 per call before: the provider kept one key open per application until a garbage collection.
+            ($after - $before) | Should BeLessThan 40
+        }
+        It 'Get-ProtectedRoots uses it, and a reading that fails still stops with the same message' {
+            $source = ${function:Get-ProtectedRoots}.ToString()
+            $source | Should Match 'Read-UninstallEntries'
+            $source | Should Not Match 'Get-ChildItem'
+            $source | Should Not Match 'Get-ItemProperty'
+            $saved = ${function:Read-UninstallEntries}
+            try {
+                function Read-UninstallEntries([string]$RegistryPath) { throw 'access denied (stand-in)' }
+                $message = ''; try { [void](Get-ProtectedRoots) } catch { $message = $_.Exception.Message }
+                $message | Should Match "^Cannot inspect installed-application registry data safely at 'Registry::HKEY_LOCAL_MACHINE.*Uninstall': access denied \(stand-in\)$"
+            } finally { Set-Item -Path function:Read-UninstallEntries -Value $saved }
+        }
+    }
 } finally {
     if (Test-ScanRunning) { Stop-ScanJob }
     [void](& subst.exe "$($fixtureLetter):" /d)
