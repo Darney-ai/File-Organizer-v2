@@ -1394,10 +1394,11 @@ async function forgetMove() {
   const which = drives.length > 1 ? 'Its drives ' + drives.join(' and ') + ' are' : 'Its drive ' + drives[0] + ' is';
   if (!confirm('Forget the move to another drive that was cut off? ' + which + ' not connected, so the organizer cannot tell what is where.\n\n' +
     'Forgetting drops only the organizer\'s record of that move: no file is touched, on any drive, and the log keeps what the record said. Moves to another drive can start again.\n\nForget this move?')) return;
-  // A drive connected again by now is read instead (the note then says what is where), and nothing is forgotten.
+  // A drive connected again by now is read instead (the note then says what is where, or that its record could not be
+  // read just now), and nothing is forgotten.
   try {
     state = await api('/api/forget-move', 'POST', {}); render();
-    notify(state.MoveNote ? 'The drive is connected again, so the move was not forgotten: its note now says what is where.' : 'The cut-off move was forgotten. No file was touched.');
+    notify(state.MoveNote ? 'The drive is connected again, so the move was not forgotten: see its note.' : 'The cut-off move was forgotten. No file was touched.');
   } catch (e) { notify(e.message, 'error'); }
 }
 // Nothing has been moved yet: no move has started (running, paused or finished), and these are not the results a move

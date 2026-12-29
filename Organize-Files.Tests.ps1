@@ -2115,17 +2115,32 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 if ($Stage -eq 'placing') { [void]$ids.Add("$($Copy.TempId)|$((Get-PhysicalId $Copy.Temp).Id)|$((ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath))).TempId)") }
                 $done
             }
+            $fatWritten = $null
             try {
                 & $runUntil $copy { param($c) $c.Stage -eq 'place' }
                 # The name was taken meanwhile: the copy gets a new one, and the record names that one before.
                 [void][IO.Directory]::CreateDirectory("$moveDst\Placing")
                 [void](& $runCopy $copy)
+                # On a drive where the rename changes the copy's file ID (FAT, exFAT; a stand-in here), the record's ID no
+                # longer finds the copy, so 'placed' is written too.
+                $fatSource = & $newItem 'Placing on FAT'
+                $fat = New-CopyMove $fatSource $true "$moveDst\Placing on FAT" (Get-FolderSize $fatSource) 'T9F'
+                function Test-ItemId { return $false }
+                try {
+                    $from = $written.Count
+                    [void](& $runCopy $fat)
+                    $fatWritten = @($written | Select-Object -Skip ($from + 1)) -join "`n"
+                } finally { Remove-Item Function:\Test-ItemId }
             } finally { Remove-Item Function:\Write-MoveJournal }
             $copy.Outcome | Should Be 'moved'
             $copy.Target | Should Not Be "$moveDst\Placing"
-            @($written | Select-Object -Skip 1) -join "`n" | Should Be (@("placing|$($copy.Target)|True|False", "placed|$($copy.Target)|False|True", 'end') -join "`n")
+            # Here (NTFS) the rename keeps the copy's file ID, which the record has: a start reads 'placing' as placed, so
+            # 'placed' is not written, a record write fewer.
+            @($written[1..2]) -join "`n" | Should Be (@("placing|$($copy.Target)|True|False", 'end') -join "`n")
+            $fat.Outcome | Should Be 'moved'
+            $fatWritten | Should Be (@("placing|$($fat.Target)|True|False", "placed|$($fat.Target)|False|True", 'end') -join "`n")
             $written[0] | Should Match '^copying\|'
-            $ids.Count | Should Be 1
+            $ids.Count | Should Be 2
             $id = $ids[0].Split('|')
             $id[0] | Should Not BeNullOrEmpty
             "$($id[1]) $($id[2])" | Should Be "$($id[0]) $($id[0])"
@@ -2271,7 +2286,11 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 }
             } finally {
                 Remove-Item Function:\Write-MoveJournalFile
+                # Nothing of this case is left in the destination, also when a check failed halfway: later cases count the
+                # dot items there.
                 foreach ($left in "$moveDst\Unrecorded", "$moveDst\Unnamed") { if ([IO.Directory]::Exists($left)) { Remove-Item -LiteralPath $left -Recurse -Force } }
+                foreach ($filter in '.organizer-moving-T12-*', '.organizer-moving-T13-*') { Get-ChildItem -LiteralPath "$moveDst\" -Force -Filter $filter | Remove-Item -Recurse -Force }
+                if ([IO.File]::Exists($script:MoveJournalPath)) { [IO.File]::Delete($script:MoveJournalPath) }
             }
         }
         It 'moves a chosen folder whole to another drive and the scan list follows it; a folder sorted item by item stays, with pause and resume on the way' {
@@ -7004,6 +7023,8 @@ public static class OrganizerTestPageLabel {
         $mvFolder = Join-Path $runRoot ('one-move-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
         [void][IO.Directory]::CreateDirectory($mvFolder)
         $mvSource = Join-Path $mvFolder 'Films\Trip'; $mvTarget = Join-Path $mvFolder 'Other drive\Films\Trip'
+        # The original of these records is where it was, as a start finds it after a move cut off before anything was copied.
+        [void][IO.Directory]::CreateDirectory($mvSource)
         $mvRecord = {
             param([object]$Id, [string]$Since)
             $fields = [ordered]@{ Stage = 'copying'; Source = $mvSource; Target = $mvTarget; Temp = (Join-Path $mvFolder 'Other drive\Films\.organizer-moving-T3-Trip'); Started = 'then' }
@@ -7128,18 +7149,24 @@ public static class OrganizerTestPageLabel {
                 $script:MoveKeptDrives = $two
                 Get-MoveRecordBlock | Should Be "a move to another drive that was cut off is not finished, and its record waits until the drives $($two[0]) and $($two[1]) are connected again; connect them, or use ""Forget this move"" by its note in Review & move"
                 # The drive is connected again (a drive that is there stands in for it), but a program holds the record
-                # just now, not shared for reading or deleting: it is not read, a move to another drive stays held back,
-                # and "Forget this move" forgets nothing.
-                $here = [IO.Path]::GetPathRoot($mvFolder)
-                $script:MoveKeptDrives = @($here)
-                $held = New-Object IO.FileStream($script:MoveJournalPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+                # just now, shared for deleting but not for reading: "Forget this move" reads it first, cannot, and
+                # forgets nothing; the record stays, its note says why, and moves to another drive wait for it.
+                $script:MoveKeptDrives = @([IO.Path]::GetPathRoot($mvFolder))
+                $held = New-Object IO.FileStream($script:MoveJournalPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Delete)
                 try {
-                    Get-MoveRecordBlock | Should Be 'a move to another drive that was cut off is not finished, and its record could not be read just now (the log says why); try again in a moment, or use "Forget this move" by its note in Review & move'
-                    "$($script:MoveKeptDrives)|$($script:MoveNoteScanId)" | Should Be "$here|-7"
-                    { Clear-KeptMoveRecord } | Should Throw 'The record of the cut-off move could not be removed'
-                    "$($script:MoveKeptDrives)" | Should Be $here
-                } finally { $held.Dispose(); $script:MoveKeptDrives = @($gone[0]) }
+                    $from = & $mvLogLength
+                    Clear-KeptMoveRecord | Should Be 'unread'
+                    [IO.File]::Exists($script:MoveJournalPath) | Should Be $true
+                    "$($script:MoveKeptDrives)|$($script:MoveRecordUnread)|$($script:MoveNoteScanId)" | Should Be '|True|-7'
+                    $script:MoveNote | Should Be "A record of a move to another drive that was cut off is in the organizer's Data folder, but it could not be read just now (the log says why), so no move to another drive starts until it can be: its own record would take this one's place. Close the program that holds it, or start the organizer again later. The record: $($script:MoveJournalPath)"
+                    [IO.File]::ReadAllText($script:LogPath).Substring($from) | Should Not Match 'was forgotten'
+                    Get-MoveRecordBlock | Should Be 'a move to another drive that was cut off is not finished, and its record could not be read just now (the log says why); close the program that holds it, or try again later'
+                } finally { $held.Dispose() }
                 [IO.File]::ReadAllText($script:MoveJournalPath) | Should Be $kept
+                # Readable again, and tried again (at most every ten seconds): the hold waits for the drive once more.
+                $script:MoveReadAt = [DateTime]::MinValue
+                [void](Get-MoveRecordBlock)
+                "$($script:MoveRecordUnread)|$($script:MoveKeptDrives)|$($script:MoveNoteScanId)" | Should Be "False|$($gone[0])|-7"
                 # Quit with the removal ticked names the drive and the way out.
                 ((Get-OrganizerRemovalOffer $true).Reasons -join ' ') | Should Match ([regex]::Escape("cut off on a drive that is not connected now ($($gone[0]))") + '.+' + [regex]::Escape('use "Forget this move" by its note'))
                 # Forgotten, as the page asks: the record and the note go, the log keeps the record, and no file is touched.
@@ -7149,7 +7176,8 @@ public static class OrganizerTestPageLabel {
                 "$(($response.Body | ConvertFrom-Json).MoveNote)" | Should Be ''
                 [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
                 "$($script:MoveNote)|$($script:MoveKeptDrives)" | Should Be '|'
-                [IO.File]::ReadAllText($script:LogPath).Substring($from) | Should Match ([regex]::Escape("($($gone[0])) was forgotten, as asked on the page. No file was touched. The record was: $kept"))
+                # What the record said, in plain words like the rest of the log (which the testing data codes), not as JSON.
+                [IO.File]::ReadAllText($script:LogPath).Substring($from) | Should Match ([regex]::Escape("($($gone[0])) was forgotten, as asked on the page. No file was touched. The record said: stage copying; the original, then where it goes: $original | $($record.Target); what was copied: $($record.Temp)"))
                 [IO.File]::ReadAllText((Join-Path $original 'a.txt')) | Should Be $originalBefore
                 "$(Get-MoveRecordBlock)" | Should Be ''
                 @((Get-StateJson | ConvertFrom-Json).MoveKeptDrives).Count | Should Be 0
@@ -7172,6 +7200,69 @@ public static class OrganizerTestPageLabel {
             } finally {
                 if ([IO.File]::Exists($script:MoveJournalPath)) { [IO.File]::Delete($script:MoveJournalPath) }
                 $script:MoveJournalPath = $mvSaved.Path; $script:MoveNote = $mvSaved.Note; $script:MoveNoteScanId = $mvSaved.Scan; $script:MoveKeptDrives = $mvSaved.Kept
+                $script:MoveRecordUnread = $false; $script:MoveReadAt = [DateTime]::MinValue
+            }
+        }
+        It 'holds back moves to another drive while the record of a cut-off move cannot be read at a start, and sets a damaged one aside with a note on where to look' {
+            $mvSaved = @{ Path = $script:MoveJournalPath; Note = $script:MoveNote; Scan = $script:MoveNoteScanId; Kept = $script:MoveKeptDrives }
+            $script:MoveJournalPath = Join-Path $mvFolder 'moving.json'
+            try {
+                $original = Join-Path $mvFolder 'Here\Unread'
+                New-TreeFile $original 'a.txt' 2611
+                $record = @{ Source = $original; Target = (Join-Path $mvFolder 'There\Unread'); Temp = (Join-Path $mvFolder 'There\.organizer-moving-T4-Unread'); Started = 'then' }
+                [void](Write-MoveJournal $record 'copying')
+                $kept = [IO.File]::ReadAllText($script:MoveJournalPath)
+                # A program holds the record at the start, shared for deleting but not for reading: tried a few times, then
+                # kept, with a note that says so, and every move to another drive waits for it.
+                $held = New-Object IO.FileStream($script:MoveJournalPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Delete)
+                try {
+                    $from = & $mvLogLength
+                    $script:MoveNote = $null
+                    Read-InterruptedMove
+                    "$($script:MoveRecordUnread)|$(@($script:MoveKeptDrives | Where-Object { $_ }).Count)" | Should Be 'True|0'
+                    $script:MoveNote | Should Match '^A record of a move to another drive that was cut off is in the organizer''s Data folder, but it could not be read just now'
+                    [IO.File]::ReadAllText($script:LogPath).Substring($from) | Should Match 'The record of an interrupted move could not be read \(.+\), so it stays and moves to another drive wait for it'
+                    Get-MoveRecordBlock | Should Be 'a move to another drive that was cut off is not finished, and its record could not be read just now (the log says why); close the program that holds it, or try again later'
+                    # Within ten seconds of the last try, an item held back does not try again: nothing more in the log.
+                    $from = & $mvLogLength
+                    [void](Get-MoveRecordBlock)
+                    [IO.File]::ReadAllText($script:LogPath).Substring($from) | Should Be ''
+                    # The page offers no "Forget this move" for it: no drive is waited for.
+                    @((Get-StateJson | ConvertFrom-Json).MoveKeptDrives).Count | Should Be 0
+                } finally { $held.Dispose() }
+                [IO.File]::ReadAllText($script:MoveJournalPath) | Should Be $kept
+                # Readable again: the next try (ten seconds on) reads it as at a start, and the hold goes.
+                $script:MoveReadAt = [DateTime]::MinValue
+                "$(Get-MoveRecordBlock)" | Should Be ''
+                $script:MoveRecordUnread | Should Be $false
+                $script:MoveNote | Should Be "A move to another drive was cut off before anything was copied. The original was not touched: $original"
+                [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
+                # Nothing copied is left, and the original is no longer where it was: it is not called untouched in place.
+                [IO.Directory]::Move($original, "$original (moved)")
+                try {
+                    [void](Write-MoveJournal $record 'copying')
+                    Read-InterruptedMove
+                    $script:MoveNote | Should Be "A move to another drive was cut off, and nothing it copied is where it would be. The original is no longer where it was (the organizer did not touch it); it was: $original"
+                } finally { [IO.Directory]::Move("$original (moved)", $original) }
+                # A damaged record (cut short, as a power cut may leave one): set aside in Data, kept, with a note on where
+                # to look; moves to another drive go on. What it held is not written to the log, which the testing data
+                # codes only for whole records.
+                [IO.File]::WriteAllText($script:MoveJournalPath, $kept.Substring(0, 40))
+                $from = & $mvLogLength
+                Read-InterruptedMove
+                $aside = @(Get-ChildItem -LiteralPath $mvFolder -Filter 'moving.json.damaged-*' -File)
+                $aside.Count | Should Be 1
+                [IO.File]::ReadAllText($aside[0].FullName) | Should Be $kept.Substring(0, 40)
+                [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
+                $script:MoveNote | Should Be "A record of a move to another drive was found damaged, so what is where cannot be told. It was set aside, kept for a look: $($aside[0].FullName). If a move to another drive was cut off, look in the folder it was moving to for an item whose name starts with .organizer-moving-: that is what was copied, and its original was not removed."
+                "$($script:MoveRecordUnread)|$(Get-MoveRecordBlock)" | Should Be 'False|'
+                $log = [IO.File]::ReadAllText($script:LogPath).Substring($from)
+                $log | Should Match ([regex]::Escape("The record of an interrupted move is damaged (40 characters that are not a whole record), so it was set aside: $($aside[0].FullName)"))
+                $log | Should Not Match ([regex]::Escape($kept.Substring(0, 40)))
+            } finally {
+                foreach ($file in @(Get-ChildItem -LiteralPath $mvFolder -Filter 'moving.json*' -File)) { $file.Delete() }
+                $script:MoveJournalPath = $mvSaved.Path; $script:MoveNote = $mvSaved.Note; $script:MoveNoteScanId = $mvSaved.Scan; $script:MoveKeptDrives = $mvSaved.Kept
+                $script:MoveRecordUnread = $false; $script:MoveReadAt = [DateTime]::MinValue
             }
         }
         It 'leaves a move to another drive alone while a record waits for a drive that is not connected, and says why on its row' {
@@ -7512,11 +7603,15 @@ Read-InterruptedMove
                 [IO.File]::WriteAllText($temporary, '{"Stage":"cop')
                 Read-InterruptedMove
                 [IO.File]::Exists($temporary) | Should Be $true
-                # Nor is it removed, however old, while the record cannot be read: the .tmp may be the newer of the two.
+                # Nor is it removed, however old, beside a damaged record: the .tmp may be the newer of the two. The damaged
+                # record is set aside, kept (Read-InterruptedMove).
                 [IO.File]::WriteAllText($script:MoveJournalPath, '{"Stage":')
                 & $leave
                 Read-InterruptedMove
-                [IO.File]::ReadAllText($script:MoveJournalPath) | Should Be '{"Stage":'
+                [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
+                $aside = @(Get-ChildItem -LiteralPath $mvFolder -Filter 'moving.json.damaged-*' -File)
+                @($aside | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join ',' | Should Be '{"Stage":'
+                foreach ($file in $aside) { $file.Delete() }
                 [IO.File]::Exists($temporary) | Should Be $true
                 # While another organizer's move is under way, its .tmp stays, however old: that organizer may be writing it.
                 $other = & $mvSleeper 60
@@ -7530,6 +7625,7 @@ Read-InterruptedMove
                 if ($holder) { $holder.Dispose() }
                 if ($other -and -not $other.HasExited) { $other.Kill() }
                 foreach ($file in @($script:MoveJournalPath, $temporary, "$temporary.renamed")) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
+                foreach ($file in @(Get-ChildItem -LiteralPath $mvFolder -Filter 'moving.json.damaged-*' -File)) { $file.Delete() }
                 # A junction left at the .tmp name by a check that failed: the link itself (RemoveDirectory, not recursive).
                 if ([IO.Directory]::Exists($temporary)) { [IO.Directory]::Delete($temporary) }
                 $script:MoveJournalPath = $mvSaved.Path; $script:MoveNote = $mvSaved.Note; $script:MoveNoteScanId = $mvSaved.Scan; $script:MoveUnderWay = $mvSaved.UnderWay; $script:MoveJournalWaysLogged = $mvSaved.Ways
