@@ -4795,6 +4795,10 @@ Initialize-NameCoder
             New-TreeFile $albumRoot "$copy\rip.log" 9112 300
             foreach ($k in 1..3) { New-TreeFile $albumRoot "$copy\0$k song.mp3" (9112 + $k) 8192 }
         }
+        # The folders above the two copies hold more of their own: the same two folders would be the highest match.
+        New-TreeFile $albumRoot 'Albums\Alice\2019 - Detroit Stories\folder.jpg' 9116 1024
+        New-TreeFile $albumRoot 'Albums\Alice\2019 - Detroit Stories\01 rock.mp3' 9117 8192; New-TreeFile $albumRoot 'Albums\Alice\2019 - Detroit Stories\02 roll.mp3' 9118 8192
+        New-TreeFile $albumRoot 'Backup\contacts.vcf' 9119
         New-TreeFile $albumRoot 'Albums\Epica\2009 - Design\front.jpg' 9120 1024
         New-TreeFile $albumRoot 'Albums\Epica\2009 - Design\01 x.mp3' 9121 8192
         New-TreeFile $albumRoot 'Albums\Epica\2009 - Design\02 y.mp3' 9122 8192
@@ -4841,10 +4845,12 @@ Initialize-NameCoder
         # The rows with a copy in that folder or below it.
         $rowsWith = { param([string]$Folder) @($script:DupGroups | Where-Object { @($_.Members | Where-Object { [string]$_.Path -eq $Folder -or ([string]$_.Path).StartsWith($Folder + '\', [StringComparison]::OrdinalIgnoreCase) }).Count }) }
         $albumLock = { param([string]$Why, [string]$Album) "inside the music album ($Why) at $($Album): only the whole music album can be removed" }
+        # The log so far: none yet when this Describe runs alone.
+        $logLength = { if (Test-Path -LiteralPath $script:LogPath) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 } }
         $logFrom = { param([int]$Start) [IO.File]::ReadAllText($script:LogPath).Substring($Start) }
 
         It 'never lists the cover of each disc against the others: the album is one unit, and the log counts the match' {
-            $start = [IO.File]::ReadAllText($script:LogPath).Length
+            $start = & $logLength
             Invoke-TestScan @("$albumDrive\")
             @(& $rowsWith $endless).Count | Should Be 0
             Get-LockReason "$endless\CD 2\folder.jpg" $false | Should BeExactly (& $albumLock 'music in 3 disc folders' $endless)
@@ -4898,11 +4904,12 @@ Initialize-NameCoder
             # The album and its whole copy, next to the artist's songs: one folder row, each copy one album of its own.
             $shadows = @(& $rowsWith "$tarja\2016 - Shadows")
             $shadows.Count | Should Be 1
-            (@($shadows[0].Members | ForEach-Object { "$($_.Path)|$($_.Unit)|$($_.UnitPath -eq $_.Path)|$([bool]$_.Locked)" } | Sort-Object) -join ', ') | Should Be "$tarja\2016 - Shadows|Album|True|False, $tarja\2016 - Shadows (2)|Album|True|False"
+            # Sorted the same way on both sides: " (2)|" and "|" do not sort as they look.
+            (@($shadows[0].Members | ForEach-Object { "$($_.Path)|$($_.Unit)|$($_.UnitPath -eq $_.Path)|$([bool]$_.Locked)" } | Sort-Object) -join ', ') | Should Be ((@("$tarja\2016 - Shadows|Album|True|False", "$tarja\2016 - Shadows (2)|Album|True|False") | Sort-Object) -join ', ')
             # The two photo folders next to the songs: one folder row of plain folders, one copy ticked.
             $photos = @(& $rowsWith "$laptop\Photos")
             $photos.Count | Should Be 1
-            (@($photos[0].Members | ForEach-Object { "$($_.Path)|$($_.Unit)|$([bool]$_.Locked)" } | Sort-Object) -join ', ') | Should Be "$laptop\Photos||False, $laptop\Photos (2)||False"
+            (@($photos[0].Members | ForEach-Object { "$($_.Path)|$($_.Unit)|$([bool]$_.Locked)" } | Sort-Object) -join ', ') | Should Be ((@("$laptop\Photos||False", "$laptop\Photos (2)||False") | Sort-Object) -join ', ')
             @($photos[0].Members | Where-Object { $_.Delete }).Count | Should Be 1
         }
         It 'keeps the albums after the results are read again, and Visual compare shows no row of an album''s own covers' {
@@ -4953,7 +4960,7 @@ Initialize-NameCoder
             }
         }
         It 'keeps a chosen disc folder of an album where it is, and the testing data hides the names in that log line' {
-            $start = [IO.File]::ReadAllText($script:LogPath).Length
+            $start = & $logLength
             Invoke-TestScan @("$endless\CD 2")
             $line = "The chosen folder $endless\CD 2 is inside the music album (music in 3 disc folders) at $($endless): it is searched for duplicates, but nothing in it is moved or removed."
             (& $logFrom $start).Contains($line) | Should Be $true
