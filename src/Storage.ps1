@@ -1033,7 +1033,7 @@ function Save-ScanState([bool]$Complete) {
             SyncRoots = @(Get-SavedSyncRoots $script:ScanSyncRoots.ToArray()); OnlineOnly = [int]$job.OnlineOnly; OnlineFolders = [int]$job.OnlineFolders
         }
         [IO.File]::WriteAllText((Join-Path $temporary 'meta.json'), (ConvertTo-Json -InputObject $meta -Depth 6 -Compress), $encoding)
-        $summary = [pscustomobject]@{ Version = $script:SavedFormatVersion; FilesFound = $job.FilesFound; Complete = $Complete; SavedAt = (Get-Date -Format 'yyyy-MM-dd HH:mm') }
+        $summary = [pscustomobject]@{ Version = $script:SavedFormatVersion; FilesFound = $job.FilesFound; Complete = $Complete; SavedAt = (Get-OrganizerStamp) }
         [IO.File]::WriteAllText((Join-Path $temporary 'summary.json'), (ConvertTo-Json -InputObject $summary -Compress), $encoding)
         if (Test-Path -LiteralPath $script:ScanStatePath) { Remove-Item -LiteralPath $script:ScanStatePath -Recurse -Force }
         Rename-Item -LiteralPath $temporary -NewName (Split-Path $script:ScanStatePath -Leaf)

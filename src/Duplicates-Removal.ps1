@@ -786,7 +786,7 @@ function Get-LiveDuplicates($Payload) {
                 $note = Get-PaperNote $_.File.Path $null
                 if ($syncNote -and $_.File.Path -ne $keeperPath -and -not $_.Lock) { $note = if ($note) { $note + '; ' + $syncNote } else { $syncNote } }
                 [pscustomobject]@{ Path = $_.File.Path; Name = $_.File.Name; Location = $_.File.Dir; Size = $_.File.Size
-                    Modified = ([DateTime]::new($_.File.Ticks, [DateTimeKind]::Utc)).ToLocalTime().ToString('yyyy-MM-dd HH:mm'); Keep = ($_.File.Path -eq $keeperPath)
+                    Modified = ([DateTime]::new($_.File.Ticks, [DateTimeKind]::Utc)).ToLocalTime().ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture); Keep = ($_.File.Path -eq $keeperPath)
                     LockReason = $_.Lock; KeptIn = $_.KeptIn; Note = $note }
             })
         })
