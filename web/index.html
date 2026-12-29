@@ -87,6 +87,7 @@ tr.child-member td.name-cell{padding-left:34px}
 .ok-box{background:var(--green-soft);color:var(--green);border-radius:6px;padding:7px 10px;margin-top:8px}
 .status-move{color:var(--green)}.status-blocked{color:var(--red)}.status-ask{color:var(--amber);font-weight:600}.status-skip,.status-nodest,.status-sorted{color:var(--muted)}
 .status-stay{color:var(--muted)}.keep-block{margin-top:18px;border-top:1px solid var(--line);padding-top:12px}.keep-block h3{margin:0 0 2px;font-size:15px}.jobs-note{margin:-6px 0 12px!important}
+.cat-part{margin-top:18px}.cat-part>h3{margin:0 0 6px;font-size:16px}.cat-part+.cat-part{border-top:1px solid var(--line);padding-top:14px}
 .detected b{font-weight:600}.reasons{font-size:11.5px;color:var(--muted)}
 .empty{padding:40px;text-align:center;color:var(--muted)}
 .pager{padding:4px 0 8px}.pager button{padding:3px 10px;font-size:12.5px}.page-note{margin:-4px 0 8px}
@@ -186,6 +187,8 @@ let dupFilter = 'All', pollTimer = null, applyTimer = null, closed = false, noti
 let browserTarget = null, browserState = null;
 // Step 11: "Only look for duplicates in this scan" is for the next scan from this page only, never remembered.
 let dupOnly = false;
+// The category page a removal was started from: the "Scan again" after it opens that page again (set by startScan).
+let reopenView = null;
 const browserSel = new Map();
 // The list of folders not to move as it was when the dialog opened: what its ticks started from (step 11).
 let browserBase = [];
@@ -249,7 +252,8 @@ function adoptTicks(r) {
   try { for (const [k, v] of dupChecks) if (!!v !== on.has(k)) { dupChecks.set(k, on.has(k)); changed = true; } } finally { tickSync.send = true; }
   if (r.Error) notify('⚠ ' + r.Error, 'warn');
   else if (r.Refused && r.Refused.length) notify('⚠ ' + plural(r.Refused.length, 'tick') + ' could not be kept: at least one copy in every group must stay, and a locked copy is never ticked.', 'warn');
-  if (changed && state && view === 'dups' && !$('results').hidden) renderDups();
+  // The Duplicates page and the category pages (their duplicates on top) show the ticks.
+  if (changed && state && (view === 'dups' || String(view).startsWith('cat:')) && !$('results').hidden) renderView();
 }
 
 function h(tag, props, ...kids) {
@@ -436,7 +440,9 @@ function render() {
     return;
   }
   if (state.ScanId !== lastScanId) {
-    lastScanId = state.ScanId; tickSync.send = false; dupChecks.clear(); dupFilter = 'All'; view = null; listPages.clear();
+    lastScanId = state.ScanId; tickSync.send = false; dupChecks.clear(); dupFilter = 'All'; listPages.clear();
+    // After a removal from a category page, its "Scan again" opens that page again; other scans open the first page.
+    view = reopenView && state.Categories.some(c => 'cat:' + c.Name === reopenView) ? reopenView : null; reopenView = null;
     for (const g of state.Duplicates) for (const m of g.Members) dupChecks.set(g.Id + '|' + m.Path, !!m.Delete);
     // Then the organizer's ticks for these results: the same unless the photo review tab, or this page before it was
     // loaded again, changed them.
@@ -478,8 +484,9 @@ function renderSetup() {
   renderKeepBlock($('keepSetup'), 'setup');
   if (state.KeepInPlaceError) $('startScan').disabled = true;
 }
-async function startScan(paths, resume = false) {
-  clearNotice();
+// reopen: the category page to open when the results of this scan come (after a removal from that page).
+async function startScan(paths, resume = false, reopen = null) {
+  clearNotice(); reopenView = null;
   // A drive or folder that holds Windows, or a boot or recovery partition: asked once before its scan starts (New scan,
   // Scan again and Continue alike).
   try {
@@ -496,7 +503,7 @@ async function startScan(paths, resume = false) {
     if (part.length) told.push(part.join(', ') + ' ' + (part.length > 1 ? 'are on boot or recovery partitions, which hold' : 'is on a boot or recovery partition, which holds') + ' the files that start Windows.\n\nBoot, EFI, Recovery, bootmgr and the other boot files are left out of the scan. Everything else in ' + part.join(', ') + ' is searched for duplicates, but nothing on ' + (part.length > 1 ? 'these partitions' : 'the partition') + ' is moved or removed.');
     if (told.length && !confirm(told.join('\n\n') + '\n\nStart the scan?')) return;
   } catch (_) { /* /api/scan says what is wrong with the list */ }
-  try { state = await api('/api/scan', 'POST', { paths, resume, duplicatesOnly: dupOnly }); dupOnly = false; setupMode = false; render(); }
+  try { state = await api('/api/scan', 'POST', { paths, resume, duplicatesOnly: dupOnly }); reopenView = reopen; dupOnly = false; setupMode = false; render(); }
   catch (e) {
     notify(e.message, 'error');
     // The settings file may have been read again: show its warning (or the stop) without a reload.
@@ -767,7 +774,17 @@ const key = (g, m) => g.Id + '|' + m.Path;
 // The ticked copies in the rows the filters show, on every page: what the total, the CSV and the red button cover.
 // Ticks in rows the filters hide stay remembered but are not counted, exported or removed while hidden.
 // hiddenOnly: the ticked copies of the hidden rows instead.
-function dupFiltersOn() { return dupFilter !== 'All' || dupRelation !== 'All' || dupDrive !== 'All' || dupTier !== 'All' || dupUnit !== 'All'; }
+// The duplicates are drawn on the Duplicates page (dupPage null) or on top of a category page (dupPage is its name).
+// The rows shown, the ticks counted, Tick all, Untick all, the CSV and the removal all take the category from
+// dupCategory(): a category page never counts, exports or removes the ticked copies of another category.
+let dupPage = null;
+function dupCategory() { return dupPage === null ? dupFilter : dupPage; }
+function dupList() { return dupPage === null ? 'dups' : 'dups:' + dupPage; }
+// Draws again the page the duplicates are on.
+function redrawDups() { if (dupPage === null) renderDups(); else renderCategory(dupPage); }
+// Where the ticked copies that are not counted are, for the line under the totals and the final summary.
+function hiddenPlace() { return dupPage === null ? 'in rows the filters hide' : 'in other categories or in rows the filters hide'; }
+function dupFiltersOn() { return dupCategory() !== 'All' || dupRelation !== 'All' || dupDrive !== 'All' || dupTier !== 'All' || dupUnit !== 'All'; }
 function selectedDups(hiddenOnly, rowFilter) {
   const out = [];
   const f = dupFiltersOn() ? (rowFilter || dupRowFilter()) : null;
@@ -793,7 +810,7 @@ function updateDupSummary() {
   if (hn) {
     let hidden = 0; if (dupFiltersOn()) for (const s of selectedDups(true, rowFilter)) hidden += s.members.length;
     hn.hidden = !hidden;
-    hn.textContent = hidden ? num(hidden) + ' more ticked ' + (hidden === 1 ? 'copy is' : 'copies are') + ' in rows the filters hide. ' + (hidden === 1 ? 'It is' : 'They are') + ' not counted and won\'t be removed while hidden.' : '';
+    hn.textContent = hidden ? num(hidden) + ' more ticked ' + (hidden === 1 ? 'copy is' : 'copies are') + ' ' + hiddenPlace() + '. ' + (hidden === 1 ? 'It is' : 'They are') + ' not counted and won\'t be removed ' + (dupPage === null ? 'while hidden.' : 'from this page.') : '';
   }
   // Under the page controls: the buttons and totals above cover every page, not only the one shown.
   const note = dupPageIds && $('dupPageNote');
@@ -861,15 +878,16 @@ const UNIT_WORD = { Game: 'game', App: 'program' };
 function hasApp(g) { return g.Members.some(m => m.Unit === 'Game' || m.Unit === 'App'); }
 // The filters on the Duplicates page, in one place: the table, "Tick all" and "Untick all" use the same rows.
 // shown(g) is true for a row the table shows on some page: its category, match, drive, tier and games filters
-// pass, and for a row under a pair, the pair or the row passes.
+// pass, and for a row under a pair, the pair or the row passes. On a category page its category is the filter.
 function dupRowFilter() {
+  const cat = dupCategory();
   const childrenOf = new Map(), byId = new Map();
   for (const g of state.Duplicates) { byId.set(g.Id, g); if (g.ParentId) { if (!childrenOf.has(g.ParentId)) childrenOf.set(g.ParentId, []); childrenOf.get(g.ParentId).push(g); } }
   const passes = g => (dupRelation === 'All' || badgesOf(g).includes(dupRelation)) && (dupDrive === 'All' || groupDrives(g).includes(dupDrive))
     && (dupTier === 'All' || tierMatches(g)) && (dupUnit === 'All' || (dupUnit === 'with') === hasApp(g));
   // A row under a pair is shown with it; with a filter on, only the ones that pass, unless the pair itself passes.
   const showChild = (p, c) => passes(p) || passes(c);
-  const topShown = g => !g.Between && (dupFilter === 'All' || g.Category === dupFilter) && (passes(g) || (childrenOf.get(g.Id) || []).some(passes));
+  const topShown = g => !g.Between && (cat === 'All' || g.Category === cat) && (passes(g) || (childrenOf.get(g.Id) || []).some(passes));
   const shown = g => { if (g.Between) return false; if (!g.ParentId) return topShown(g); const p = byId.get(g.ParentId); return !!p && topShown(p) && showChild(p, g); };
   return { passes, childrenOf, showChild, shown };
 }
@@ -887,13 +905,14 @@ function tickAll() {
       dupChecks.set(key(g, m), true);
     }
   }
-  renderDups();
+  redrawDups();
 }
-// Untick all: every copy of the rows the filters show, on every page; with every filter on All, everything.
+// Untick all: every copy of the rows the filters show, on every page; with every filter on All, everything (on a
+// category page, every row of that category).
 function untickAll() {
-  if (dupFilter === 'All' && dupRelation === 'All' && dupDrive === 'All' && dupTier === 'All' && dupUnit === 'All') { for (const k of dupChecks.keys()) dupChecks.set(k, false); }
+  if (dupCategory() === 'All' && dupRelation === 'All' && dupDrive === 'All' && dupTier === 'All' && dupUnit === 'All') { for (const k of dupChecks.keys()) dupChecks.set(k, false); }
   else { const { shown } = dupRowFilter(); for (const g of state.Duplicates) if (shown(g)) for (const m of g.Members) dupChecks.set(key(g, m), false); }
-  renderDups();
+  redrawDups();
 }
 function tierMatches(g) { return g.Members.some(m => !m.Locked && !['container', 'pairA', 'pairB'].includes(m.Role) && tierOf(g, m) === dupTier); }
 const SAME_BOOK_NOTE = 'Removing the unzipped copy leaves the book only as a zip.';
@@ -987,6 +1006,103 @@ async function exportSelected() {
     notify('Exported ' + plural(r.Count, 'row') + ' to ' + r.Path, 'info', { text: '📂 Open folder', onclick: () => openReportFolder('') });
   } catch (e) { notify(e.message, 'error'); }
 }
+// A filter or a new sort order starts the lists of duplicates again from their first page. The filters and the sort
+// are shared by the Duplicates page and the category pages, so that is every list of them.
+function refilter() {
+  for (const k of [...listPages.keys()]) if (k === 'dups' || k.startsWith('dups:')) listPages.set(k, 0);
+  listPages.set(dupList(), 0); listPages.set('between', 0);
+  redrawDups();
+}
+function dupHead() { return h('thead', null, h('tr', null, h('th', { class: 'check-cell', text: 'Remove' }), sortHeader('Tier', 'tier', dupSort, refilter, 'tier-cell'), sortHeader('Name', 'name', dupSort, refilter, 'name-head'), sortHeader('Location', 'location', dupSort, refilter), sortHeader('Category', 'category', dupSort, refilter), sortHeader('Size', 'size', dupSort, refilter, 'num'), sortHeader('Modified', 'modified', dupSort, refilter))); }
+// Pictures: the groups of identical photos can be looked at as pictures, in a tab of their own.
+function visualButton() {
+  return h('button', { type: 'button', id: 'visualBtn', text: '🖼 Visual compare', title: 'Opens the groups of identical photos in a new tab as pictures: which copy stays, which are ticked for removal, and which are locked and why. Ticks there and here are the same; the removal is confirmed here.', onclick: openPhotoReview });
+}
+// The tools and the table of the duplicates: the filters, Tick all, Untick all, the totals, Export, the red button, the
+// pages and the rows. On the Duplicates page with its Category filter; on top of a category page, that category's rows
+// only, without it. The filters, the sort and the ticks are the same on every page. mainDups: every row but the
+// matches between different games and programs.
+function dupTools(host, mainDups) {
+  const cat = dupCategory(), onCat = dupPage !== null;
+  dupPageIds = null;
+  // A category page: its rows, and the rows under them. Its dropdowns offer what those rows have, and keep a choice
+  // made on another page (the filters are shared).
+  const catTops = onCat ? new Set(mainDups.filter(g => !g.ParentId && g.Category === cat).map(g => g.Id)) : null;
+  const rowsHere = onCat ? mainDups.filter(g => catTops.has(g.ParentId || g.Id)) : mainDups;
+  // The three filter groups are bubbles side by side (they wrap on a narrow window), each with its own labels.
+  const bubbles = h('div', { class: 'filter-bubbles' });
+  host.append(bubbles);
+  if (!onCat) {
+    const present = CATS.filter(c => mainDups.some(g => g.Category === c));
+    const filter = h('select', { 'aria-label': 'Filter by category', onchange: e => { dupFilter = e.target.value; refilter(); } },
+      h('option', { value: 'All', text: 'All categories' }), ...present.map(c => h('option', { value: c, text: ICON[c] + ' ' + c })));
+    filter.value = dupFilter;
+    bubbles.append(h('div', { class: 'toolbar fields bubble' }, field('Category', 'what kind of files', filter), dupFilter === 'Pictures' ? visualButton() : null));
+  } else if (cat === 'Pictures') bubbles.append(h('div', { class: 'toolbar fields bubble' }, visualButton()));
+  const ds = state.DupSummary || {};
+  // On a category page: its own count, from the same totals per category the scan report has.
+  const catTotal = onCat ? Number((ds.TotalsByCategory || {})[cat] || 0) : 0;
+  if (onCat && catTotal > catTops.size) host.append(h('div', { id: 'catDupLimit', class: 'amber-box', style: 'margin:8px 0', text: 'Showing the ' + num(catTops.size) + ' biggest of ' + num(catTotal) + ' duplicate groups in ' + cat + ' (biggest savings first). After you remove these, scan again to see the next ones; the scan report CSV lists all of them.' }));
+  if (!onCat && ds.Groups > ds.Shown) host.append(h('div', { class: 'amber-box', style: 'margin:8px 0', text: 'Showing the ' + num(ds.Shown) + ' biggest of ' + num(ds.Groups) + ' duplicate groups (up to ' + num(ds.PerCategoryLimit) + ' per category, biggest savings first). After you remove these, scan again to see the next ones; the scan report CSV lists all of them.' }));
+  // Relation and drive filters, export and the selected bytes per tier (under the toolbar above).
+  const relations = ['IDENTICAL', 'SAME BOOK', 'SAME CONTENT', 'A INSIDE B', 'SAME FILES', 'OVERLAP', 'TIE', 'REVIEW', 'ALIAS'].filter(t => rowsHere.some(g => badgesOf(g).includes(t)));
+  const drives = [...new Set(rowsHere.flatMap(groupDrives))].sort();
+  if (onCat) { if (dupRelation !== 'All' && !relations.includes(dupRelation)) relations.push(dupRelation); if (dupDrive !== 'All' && !drives.includes(dupDrive)) drives.push(dupDrive); }
+  else { if (!relations.includes(dupRelation)) dupRelation = 'All'; if (!drives.includes(dupDrive)) dupDrive = 'All'; }
+  const relSel = h('select', { 'aria-label': 'Filter by relation', onchange: e => { dupRelation = e.target.value; refilter(); } },
+    h('option', { value: 'All', text: 'All relations' }), ...relations.map(t => h('option', { value: t, text: t })));
+  const driveSel = h('select', { 'aria-label': 'Filter by drive', onchange: e => { dupDrive = e.target.value; refilter(); } },
+    h('option', { value: 'All', text: 'All drives' }), ...drives.map(d => h('option', { value: d, text: d })));
+  relSel.value = dupRelation; driveSel.value = dupDrive;
+  bubbles.append(h('div', { class: 'toolbar fields bubble' }, field('Match', 'how the copies match', relSel), field('Drive', 'rows with a copy on it', driveSel)));
+  // Tier and game/program filters, with what the chosen tier means (under the toolbars above).
+  if (!TIER_HELP[dupTier]) dupTier = 'All';
+  const tierSel = h('select', { id: 'dupTierSel', 'aria-label': 'Filter by tier', onchange: e => { dupTier = e.target.value; refilter(); } },
+    ...TIERS.map(t => h('option', { value: t.v, text: t.label })));
+  const unitSel = h('select', { id: 'dupUnitSel', 'aria-label': 'Filter by games and programs', onchange: e => { dupUnit = e.target.value; refilter(); } },
+    h('option', { value: 'All', text: 'All rows' }), h('option', { value: 'with', text: '🎮 Only rows with a game or program' }), h('option', { value: 'without', text: 'Only rows without games or programs' }));
+  tierSel.value = dupTier; unitSel.value = dupUnit;
+  // Every explanation sits in the same place and only the chosen one is visible, so the box is always as
+  // tall as the longest one and nothing under it moves when the choice changes.
+  bubbles.append(h('div', { class: 'toolbar fields bubble' }, field('Tier', 'how sure the removal is', tierSel), field('Games and programs', 'rows that have them or not', unitSel)));
+  host.append(h('div', { id: 'tierHelp', class: 'muted small tier-help', 'aria-live': 'polite' },
+    ...TIERS.map(t => h('div', { class: t.v === dupTier ? 'on' : null, 'data-tier': t.v, text: TIER_HELP[t.v] }))));
+  // Under the last filter: the two buttons act on the rows all the filters show together, on every page.
+  host.append(h('div', { class: 'toolbar fields' }, h('div', { class: 'field' },
+    h('span', { style: 'display:inline-flex;gap:8px' },
+      h('button', { type: 'button', id: 'tickAllBtn', text: 'Tick all', title: 'Ticks the suggested copies in every row the filters show, on every page (with a Tier chosen: only copies of that tier)', onclick: tickAll }),
+      h('button', { type: 'button', id: 'untickAllBtn', text: 'Untick all', title: onCat ? 'Unticks every copy in the rows the filters show here, on every page (the ticks in other categories stay)' : 'Unticks every copy in the rows the filters show, on every page (with every filter on All: everything)', onclick: untickAll }))),
+    h('span', { class: 'spacer' }), h('span', { id: 'dupSummary', class: 'summary' }),
+    h('button', { type: 'button', text: '⬇ Export selected to CSV', onclick: exportSelected }),
+    h('button', { type: 'button', id: 'recycleBtn', class: 'danger-solid', text: '🗑 Move selected to Recycle Bin…', onclick: () => confirmRecycle() })),
+    h('p', { id: 'tierSummary', class: 'summary muted small' }), h('p', { id: 'dupHiddenNote', class: 'muted small', hidden: true }));
+  const { passes, childrenOf, showChild } = dupRowFilter();
+  const tbody = h('tbody');
+  const tops = mainDups.filter(g => !g.ParentId && (cat === 'All' || g.Category === cat) && (passes(g) || (childrenOf.get(g.Id) || []).some(passes)));
+  // Pages of top-level rows, cut after filtering and sorting all of them; rows under a pair stay with it. A category
+  // page has its own page number.
+  const sortedTops = sortGroups(tops, dupSort), list = dupList(), label = onCat ? 'Pages of duplicates in ' + cat : 'Pages of duplicates';
+  const pagerTop = pager(list, sortedTops.length, pageSize, redrawDups, { sizes: true, label });
+  if (pagerTop) { dupPageIds = new Set(); host.append(pagerTop, h('div', { id: 'dupPageNote', class: 'muted small page-note' })); }
+  for (const g of pageSlice(list, sortedTops, pageSize)) {
+    appendGroup(tbody, g, false);
+    // Rows under a pair or an overlap: the first 20, then the rest on request.
+    const kids = sortGroups((childrenOf.get(g.Id) || []).filter(c => showChild(g, c)), dupSort);
+    if (dupPageIds) { dupPageIds.add(g.Id); for (const c of kids) dupPageIds.add(c.Id); }
+    for (const c of kids.slice(0, 20)) appendGroup(tbody, c, true);
+    if (kids.length > 20) {
+      const more = h('tr', { class: 'child-member' }, h('td'), h('td', { colspan: String(DUP_COLS - 1) }));
+      more.lastChild.append(h('button', { type: 'button', class: 'link small', text: '▸ show ' + plural(kids.length - 20, 'more duplicate file') + ' under this row', onclick: () => {
+        const t = document.createElement('tbody'); for (const c of kids.slice(20)) appendGroup(t, c, true); more.replaceWith(...Array.from(t.childNodes));
+      } }));
+      tbody.append(more);
+    }
+  }
+  host.append(h('div', { class: 'table-wrap' }, h('table', null, dupHead(), tbody)));
+  // Every row filtered out: said, since a filter chosen on another page holds here too.
+  if (!sortedTops.length) host.append(h('p', { id: 'dupNoRows', class: 'muted', text: 'No rows match the filters.' }));
+  if (pagerTop) host.append(pager(list, sortedTops.length, pageSize, redrawDups, { sizes: true, bottom: true, label }));
+}
 function renderDups() {
   const host = $('content'); host.replaceChildren();
   host.append(h('div', { class: 'view-head' }, h('h2', null, '🗂️ Duplicates ', h('span', { class: 'dry', text: 'DRY RUN · nothing changed yet' })),
@@ -994,79 +1110,10 @@ function renderDups() {
     h('p', { id: 'jobsNoteDups', class: 'muted small jobs-note', text: jobsNote('dups') })));
   // Rows where every copy is inside a different game, program or project have their own section below.
   const mainDups = state.Duplicates.filter(g => !g.Between);
-  // A filter or a new sort order starts again from the first page.
-  const refilter = () => { listPages.set('dups', 0); listPages.set('between', 0); renderDups(); };
-  const dupHead = () => h('thead', null, h('tr', null, h('th', { class: 'check-cell', text: 'Remove' }), sortHeader('Tier', 'tier', dupSort, refilter, 'tier-cell'), sortHeader('Name', 'name', dupSort, refilter, 'name-head'), sortHeader('Location', 'location', dupSort, refilter), sortHeader('Category', 'category', dupSort, refilter), sortHeader('Size', 'size', dupSort, refilter, 'num'), sortHeader('Modified', 'modified', dupSort, refilter)));
-  dupPageIds = null;
+  dupPage = null; dupPageIds = null;
   if (!mainDups.length) host.append(h('div', { class: 'empty', text: 'No duplicates found. 🎉' }));
   else {
-    const present = CATS.filter(c => mainDups.some(g => g.Category === c));
-    const filter = h('select', { 'aria-label': 'Filter by category', onchange: e => { dupFilter = e.target.value; refilter(); } },
-      h('option', { value: 'All', text: 'All categories' }), ...present.map(c => h('option', { value: c, text: ICON[c] + ' ' + c })));
-    filter.value = dupFilter;
-    // The three filter groups are bubbles side by side (they wrap on a narrow window), each with its own labels.
-    const bubbles = h('div', { class: 'filter-bubbles' });
-    host.append(bubbles);
-    bubbles.append(h('div', { class: 'toolbar fields bubble' }, field('Category', 'what kind of files', filter),
-      // Pictures: the groups of identical photos can be looked at as pictures, in a tab of their own.
-      dupFilter === 'Pictures' ? h('button', { type: 'button', id: 'visualBtn', text: '🖼 Visual compare', title: 'Opens the groups of identical photos in a new tab as pictures: which copy stays, which are ticked for removal, and which are locked and why. Ticks there and here are the same; the removal is confirmed here.', onclick: openPhotoReview }) : null));
-    const ds = state.DupSummary || {};
-    if (ds.Groups > ds.Shown) host.append(h('div', { class: 'amber-box', style: 'margin:8px 0', text: 'Showing the ' + num(ds.Shown) + ' biggest of ' + num(ds.Groups) + ' duplicate groups (up to ' + num(ds.PerCategoryLimit) + ' per category, biggest savings first). After you remove these, scan again to see the next ones; the scan report CSV lists all of them.' }));
-    // Relation and drive filters, export and the selected bytes per tier (under the toolbar above).
-    const relations = ['IDENTICAL', 'SAME BOOK', 'SAME CONTENT', 'A INSIDE B', 'SAME FILES', 'OVERLAP', 'TIE', 'REVIEW', 'ALIAS'].filter(t => mainDups.some(g => badgesOf(g).includes(t)));
-    const drives = [...new Set(mainDups.flatMap(groupDrives))].sort();
-    if (!relations.includes(dupRelation)) dupRelation = 'All';
-    if (!drives.includes(dupDrive)) dupDrive = 'All';
-    const relSel = h('select', { 'aria-label': 'Filter by relation', onchange: e => { dupRelation = e.target.value; refilter(); } },
-      h('option', { value: 'All', text: 'All relations' }), ...relations.map(t => h('option', { value: t, text: t })));
-    const driveSel = h('select', { 'aria-label': 'Filter by drive', onchange: e => { dupDrive = e.target.value; refilter(); } },
-      h('option', { value: 'All', text: 'All drives' }), ...drives.map(d => h('option', { value: d, text: d })));
-    relSel.value = dupRelation; driveSel.value = dupDrive;
-    bubbles.append(h('div', { class: 'toolbar fields bubble' }, field('Match', 'how the copies match', relSel), field('Drive', 'rows with a copy on it', driveSel)));
-    // Tier and game/program filters, with what the chosen tier means (under the toolbars above).
-    if (!TIER_HELP[dupTier]) dupTier = 'All';
-    const tierSel = h('select', { id: 'dupTierSel', 'aria-label': 'Filter by tier', onchange: e => { dupTier = e.target.value; refilter(); } },
-      ...TIERS.map(t => h('option', { value: t.v, text: t.label })));
-    const unitSel = h('select', { id: 'dupUnitSel', 'aria-label': 'Filter by games and programs', onchange: e => { dupUnit = e.target.value; refilter(); } },
-      h('option', { value: 'All', text: 'All rows' }), h('option', { value: 'with', text: '🎮 Only rows with a game or program' }), h('option', { value: 'without', text: 'Only rows without games or programs' }));
-    tierSel.value = dupTier; unitSel.value = dupUnit;
-    // Every explanation sits in the same place and only the chosen one is visible, so the box is always as
-    // tall as the longest one and nothing under it moves when the choice changes.
-    bubbles.append(h('div', { class: 'toolbar fields bubble' }, field('Tier', 'how sure the removal is', tierSel), field('Games and programs', 'rows that have them or not', unitSel)));
-    host.append(h('div', { id: 'tierHelp', class: 'muted small tier-help', 'aria-live': 'polite' },
-      ...TIERS.map(t => h('div', { class: t.v === dupTier ? 'on' : null, 'data-tier': t.v, text: TIER_HELP[t.v] }))));
-    // Under the last filter: the two buttons act on the rows all the filters show together, on every page.
-    host.append(h('div', { class: 'toolbar fields' }, h('div', { class: 'field' },
-      h('span', { style: 'display:inline-flex;gap:8px' },
-        h('button', { type: 'button', id: 'tickAllBtn', text: 'Tick all', title: 'Ticks the suggested copies in every row the filters show, on every page (with a Tier chosen: only copies of that tier)', onclick: tickAll }),
-        h('button', { type: 'button', id: 'untickAllBtn', text: 'Untick all', title: 'Unticks every copy in the rows the filters show, on every page (with every filter on All: everything)', onclick: untickAll }))),
-      h('span', { class: 'spacer' }), h('span', { id: 'dupSummary', class: 'summary' }),
-      h('button', { type: 'button', text: '⬇ Export selected to CSV', onclick: exportSelected }),
-      h('button', { type: 'button', id: 'recycleBtn', class: 'danger-solid', text: '🗑 Move selected to Recycle Bin…', onclick: () => confirmRecycle() })),
-      h('p', { id: 'tierSummary', class: 'summary muted small' }), h('p', { id: 'dupHiddenNote', class: 'muted small', hidden: true }));
-    const { passes, childrenOf, showChild } = dupRowFilter();
-    const tbody = h('tbody');
-    const tops = mainDups.filter(g => !g.ParentId && (dupFilter === 'All' || g.Category === dupFilter) && (passes(g) || (childrenOf.get(g.Id) || []).some(passes)));
-    // Pages of top-level rows, cut after filtering and sorting all of them; rows under a pair stay with it.
-    const sortedTops = sortGroups(tops, dupSort);
-    const pagerTop = pager('dups', sortedTops.length, pageSize, renderDups, { sizes: true, label: 'Pages of duplicates' });
-    if (pagerTop) { dupPageIds = new Set(); host.append(pagerTop, h('div', { id: 'dupPageNote', class: 'muted small page-note' })); }
-    for (const g of pageSlice('dups', sortedTops, pageSize)) {
-      appendGroup(tbody, g, false);
-      // Rows under a pair or an overlap: the first 20, then the rest on request.
-      const kids = sortGroups((childrenOf.get(g.Id) || []).filter(c => showChild(g, c)), dupSort);
-      if (dupPageIds) { dupPageIds.add(g.Id); for (const c of kids) dupPageIds.add(c.Id); }
-      for (const c of kids.slice(0, 20)) appendGroup(tbody, c, true);
-      if (kids.length > 20) {
-        const more = h('tr', { class: 'child-member' }, h('td'), h('td', { colspan: String(DUP_COLS - 1) }));
-        more.lastChild.append(h('button', { type: 'button', class: 'link small', text: '▸ show ' + plural(kids.length - 20, 'more duplicate file') + ' under this row', onclick: () => {
-          const t = document.createElement('tbody'); for (const c of kids.slice(20)) appendGroup(t, c, true); more.replaceWith(...Array.from(t.childNodes));
-        } }));
-        tbody.append(more);
-      }
-    }
-    host.append(h('div', { class: 'table-wrap' }, h('table', null, dupHead(), tbody)));
-    if (pagerTop) host.append(pager('dups', sortedTops.length, pageSize, renderDups, { sizes: true, bottom: true, label: 'Pages of duplicates' }));
+    dupTools(host, mainDups);
     updateDupSummary();
   }
   // Matches between different games, programs, projects and photo sets: every copy is inside one of them, so nothing here
@@ -1116,7 +1163,10 @@ function openPhotoReview() {
 // again on Confirm: if they changed meanwhile (in the photo review), a new summary is shown instead of removing.
 function selectionText(sel) { return sel.map(s => s.group.Id + '\u0001' + s.members.map(m => m.Path).join('\u0001')).join('\u0002'); }
 async function confirmRecycle(changed) {
+  // Another page opened while the ticks were read: no summary, since it would be that page's.
+  const page = dupPage;
   await syncTicks(true);
+  if (dupPage !== page) return;
   const sel = selectedDups(); if (!sel.length) { updateDupSummary(); if (changed) notify('The ticks changed in the photo review: nothing is ticked now.', 'warn'); return; }
   const shownText = selectionText(sel);
   let hidden = 0; if (dupFiltersOn()) for (const s of selectedDups(true)) hidden += s.members.length;
@@ -1137,7 +1187,7 @@ async function confirmRecycle(changed) {
     h('p', { text: 'This frees about ' + bytes(size) + '. Items go to the Recycle Bin, so you can restore them' + (state.Settings.UseToDeleteFolder ? ' (an item the Recycle Bin cannot take is moved to _to_delete on its own drive instead)' : '') + '. Each one and the copy that stays are hashed again first; anything that changed, is in use, is the same place on disk as its kept copy, or whose kept copy is missing is left alone. A log with how to undo each step and a CSV of every decision are saved in the Reports folder.' }),
     changed ? h('div', { class: 'amber-box', text: '⚠ The ticks changed in the photo review since the last summary. This is the new list.' }) : null,
     lost ? h('div', { class: 'amber-box', text: '⚠ ' + bytes(lost) + ' of files that exist only in the selected “mostly duplicate” folders will go to the Recycle Bin with them.' }) : null,
-    hidden ? h('p', { class: 'muted small', text: num(hidden) + ' more ticked ' + (hidden === 1 ? 'copy is' : 'copies are') + ' in rows the filters hide, and ' + (hidden === 1 ? 'is' : 'are') + ' not removed now.' }) : null, list],
+    hidden ? h('p', { class: 'muted small', text: num(hidden) + ' more ticked ' + (hidden === 1 ? 'copy is' : 'copies are') + ' ' + hiddenPlace() + ', and ' + (hidden === 1 ? 'is' : 'are') + ' not removed now.' }) : null, list],
     [{ label: 'Cancel' }, { label: 'Confirm: move to Recycle Bin', cls: 'danger-solid', action: async () => {
       await syncTicks(true);
       if (selectionText(selectedDups()) !== shownText) return confirmRecycle(true);
@@ -1146,6 +1196,8 @@ async function confirmRecycle(changed) {
 }
 // The list the user confirmed is the list that is removed: it is passed on from the dialog.
 async function doRecycle(sel) {
+  // Removed from a category page: the scan after it opens that page again.
+  const from = dupPage === null ? null : 'cat:' + dupPage, again = () => startScan(state.ScanRoots, false, from);
   const payload = { groups: sel.map(s => ({ id: s.group.Id, delete: s.members.map(m => m.Path) })) };
   const progress = h('p', { class: 'muted small path' });
   openModal('Removing duplicates…', [h('p', { text: 'Each item and the copy that stays are hashed again and checked to be separate items on disk, then the item goes to the Recycle Bin. Large folders can take a while.' }), h('div', { class: 'bar indeterminate' }, h('div')), progress, sleepSwitch()], []);
@@ -1169,11 +1221,11 @@ async function doRecycle(sel) {
       h('div', { class: 'modal-list', style: 'margin-top:6px' }, ...empties.map((p, i) => h('label', { class: 'path', style: 'display:flex;gap:6px' }, ticks[i], h('span', { text: p }))))) : null;
     const removeEmpty = async () => {
       const paths = ticks.filter(t => t.checked).map(t => t.dataset.path);
-      if (!paths.length) return startScan(state.ScanRoots);
+      if (!paths.length) return again();
       try {
         const e = await api('/api/remove-empty', 'POST', { paths });
         openModal('Empty folders', [h('p', { text: e.Removed + ' moved to the Recycle Bin, ' + e.LeftAlone + ' left alone.' }), h('div', { class: 'modal-list' }, ...e.Lines.map(l => h('div', { text: l })))],
-          [{ label: 'Scan again', cls: 'primary', action: () => startScan(state.ScanRoots) }]);
+          [{ label: 'Scan again', cls: 'primary', action: () => again() }]);
       } catch (err) { notify(err.message, 'error'); }
     };
     openModal('Done', [h('p', { text: r.Recycled + ' moved to the Recycle Bin, ' + (r.Parked ? r.Parked + ' moved to _to_delete on their own drive, ' : '') + r.LeftAlone + ' left alone.' + (empties.length ? '' : ' The folders are scanned again so the lists are up to date.') }),
@@ -1182,8 +1234,8 @@ async function doRecycle(sel) {
       h('p', { class: 'muted small', text: [r.ReportPath && 'Report: ' + r.ReportPath, r.CsvPath && 'Decisions CSV: ' + r.CsvPath].filter(Boolean).join(' · ') }),
       h('div', { class: 'modal-list' }, ...r.Lines.map(l => h('div', { text: l })))],
       empties.length
-        ? [{ label: 'Keep them and scan again', action: () => startScan(state.ScanRoots) }, { label: 'Move ticked empty folders to Recycle Bin', cls: 'danger-solid', action: removeEmpty }]
-        : [{ label: 'Scan again', cls: 'primary', action: () => startScan(state.ScanRoots) }]);
+        ? [{ label: 'Keep them and scan again', action: () => again() }, { label: 'Move ticked empty folders to Recycle Bin', cls: 'danger-solid', action: removeEmpty }]
+        : [{ label: 'Scan again', cls: 'primary', action: () => again() }]);
   } catch (e) { closeModal(); notify(e.message, 'error'); }
 }
 
@@ -1250,9 +1302,22 @@ function renderCategory(name) {
   const host = $('content'); host.replaceChildren();
   const c = state.Categories.find(x => x.Name === name); const items = state.Items.filter(i => i.Category === name);
   const head = h('div', { class: 'view-head' }, h('h2', { text: ICON[name] + ' ' + name }));
-  const info = h('p', { class: 'muted' }, plural(c.ItemCount, 'item') + ' · ' + bytes(c.TotalSize) + ' · every folder moves as one unit');
-  if (c.DupCount) info.append(' · ', h('button', { type: 'button', class: 'link', text: extraCopies(c.DupCount) + ' in this category', onclick: () => { dupFilter = name; listPages.set('dups', 0); view = 'dups'; renderNav(); renderView(); } }));
-  head.append(info); host.append(head);
+  head.append(h('p', { class: 'muted', text: plural(c.ItemCount, 'item') + ' · ' + bytes(c.TotalSize) + ' · every folder moves as one unit' + (c.DupCount ? ' · ' + extraCopies(c.DupCount) + ' in this category' : '') }));
+  host.append(head);
+
+  // On top, this category's duplicates with the Duplicates page's own tools; under them, the items to sort.
+  dupPage = name; dupPageIds = null;
+  const dupPart = h('div', { id: 'catDups', class: 'cat-part' }, h('h3', null, 'Duplicates in ' + name + ' ', h('span', { class: 'dry', text: 'DRY RUN · nothing changed yet' })));
+  host.append(dupPart);
+  const mainDups = state.Duplicates.filter(g => !g.Between);
+  if (!mainDups.some(g => !g.ParentId && g.Category === name)) dupPart.append(h('p', { id: 'catNoDups', class: 'muted', text: 'No duplicates in ' + name + '.' }));
+  else {
+    dupPart.append(h('p', { class: 'muted small', text: 'The same rows, ticks, filters and sort as on the Duplicates page, for ' + name + ' only. Removing copies here moves nothing; moving is under “Items to sort” below.' }));
+    dupTools(dupPart, mainDups);
+    updateDupSummary();
+  }
+  const move = h('div', { id: 'catMove', class: 'cat-part' }, h('h3', { text: 'Items to sort' }));
+  host.append(move);
 
   const dest = h('div', { class: 'dest' }, h('div', { class: 'row' }, h('strong', { text: 'Move ' + name + ' to' }),
     h('div', { class: 'chosen', text: c.Destination || 'No folder chosen — items stay where they are' }),
@@ -1262,12 +1327,12 @@ function renderCategory(name) {
   if (c.DestinationDrive) dest.append(h('div', { class: 'muted small', style: 'margin-top:6px', text: 'Drive ' + c.DestinationDrive + ' · ' + (c.Free === null ? 'free space unknown' : bytes(c.Free) + ' free') + (c.Required ? ' · ' + bytes(c.Required) + ' comes from other drives' : '') }));
   if (c.Missing > 0) dest.append(h('div', { class: 'warn-box', text: 'This drive looks too full: about ' + bytes(c.Missing) + ' short (incl. a safety margin). Moving will pause there and ask you, instead of skipping.' }));
   if (c.Error) dest.append(h('div', { class: 'warn-box', text: 'Free space could not be checked: ' + c.Error }));
-  host.append(dest);
+  move.append(dest);
 
-  if (!items.length) { host.append(h('div', { class: 'empty', text: 'Nothing in this category.' })); return; }
+  if (!items.length) { move.append(h('div', { class: 'empty', text: 'Nothing in this category.' })); return; }
   const pg = 'cat:' + name, redraw = () => renderCategory(name), pages = { sizes: true, noun: 'items', label: 'Pages of ' + name };
   const top = pager(pg, items.length, pageSize, redraw, pages);
-  if (top) host.append(top);
+  if (top) move.append(top);
   const tbody = h('tbody');
   for (const i of pageSlice(pg, items, pageSize)) {
     const row = h('tr');
@@ -1286,9 +1351,9 @@ function renderCategory(name) {
     row.append(h('td', { class: 'check-cell' }, cb), nameCell, h('td', { class: 'path', text: i.Location }), h('td', { class: 'num', text: bytes(i.Size) }), detectedCell(i), h('td', null, select), status);
     tbody.append(row);
   }
-  host.append(h('div', { class: 'table-wrap' }, h('table', null,
+  move.append(h('div', { class: 'table-wrap' }, h('table', { id: 'moveTable' },
     h('thead', null, h('tr', null, h('th', { class: 'check-cell', text: 'Move' }), h('th', { text: 'Name' }), h('th', { text: 'Location' }), h('th', { class: 'num', text: 'Size' }), h('th', { text: 'Detected (score · reasons)' }), h('th', { text: 'Category' }), h('th', { text: 'What happens' }))), tbody)));
-  if (top) host.append(pager(pg, items.length, pageSize, redraw, Object.assign({ bottom: true }, pages)));
+  if (top) move.append(pager(pg, items.length, pageSize, redraw, Object.assign({ bottom: true }, pages)));
 }
 
 /* ---------- not touched ---------- */
