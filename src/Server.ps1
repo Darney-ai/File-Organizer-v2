@@ -270,6 +270,12 @@ function Exit-OrganizerInstance {
     $script:InstanceMutex = $null; $script:InstanceName = $null
     if ($mutex) { try { $mutex.ReleaseMutex() } catch {}; $mutex.Dispose() }
 }
+# Whether this copy is being removed, or was: the remover holds the folder's mutex while it removes the folder, and marks
+# the folder before it removes anything (src\Remover.ps1). Asked once the mutex was tried, as the mark may have come while
+# this start was loading (the check at the top of Organize-Files.ps1 was before), or the files may be gone.
+function Test-OrganizerRemoved {
+    return ((Test-Path -LiteralPath (Join-Path $script:AppRoot $script:RemovalMarkerName) -PathType Leaf) -or -not [IO.File]::Exists($script:AppScript))
+}
 # What a second start from the folder says when it does not run.
 function Get-InstanceHeldText($Instance) {
     if ($Instance.Denied) { return 'The File Organizer is already running from this folder, as administrator or for another Windows account, so it does not start a second time. Use that one, or close it first.' }

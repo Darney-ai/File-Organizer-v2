@@ -219,10 +219,11 @@ function Remove-RemovalItem([string]$Path, [bool]$IsFolder, [int]$Retries, [int]
 }
 
 # The script's whole job, run after the organizer has quit. $PlanPath is the JSON the organizer wrote next to it:
-# Folder, ExpectedReal, Extra, NoData, Copy, WaitPids, TimeoutSeconds, Retries, RetryDelayMs, DryRun, MessageFile and
-# ResultFile (tests: where the message and the result go instead of a message box and nothing).
+# Folder, ExpectedReal, Extra, NoData, Copy, WaitPids, MutexName, TimeoutSeconds, Retries, RetryDelayMs, DryRun, MessageFile
+# and ResultFile (tests: where the message and the result go instead of a message box and nothing).
 function Invoke-OrganizerRemoval([string]$PlanPath) {
     $plan = [pscustomobject]@{}
+    $mutex = $null; $owned = $false
     $scriptFolder = $PSScriptRoot
     $retries = 10; $delay = 1000; $timeout = 120
     $result = [ordered]@{ Outcome = $null; Text = $null; Kept = @(); Left = @() }
@@ -250,6 +251,24 @@ function Invoke-OrganizerRemoval([string]$PlanPath) {
                 $left = [int][Math]::Max(1, ($deadline - (Get-Date)).TotalMilliseconds)
                 if (-not $process.WaitForExit($left)) { & $finish 'still-running' "The organizer was not removed: a program that was running it (process $waitPid) did not end within $timeout seconds. Nothing was changed. Delete the folder $($plan.Folder) yourself if you want it gone." $true; return }
             }
+        }
+        # One organizer per folder (src\Server.ps1): from here to its end the remover holds the folder's mutex, so the organizer
+        # does not start in the folder while it is removed. When another holds it, the organizer was started again from this
+        # folder after it quit: nothing is removed. Windows lets go of the mutex when this process ends.
+        if ($plan.MutexName) {
+            try {
+                $created = $false
+                $mutex = New-Object System.Threading.Mutex($false, [string]$plan.MutexName, [ref]$created)
+                try { $owned = $mutex.WaitOne(0) }
+                catch {
+                    $inner = $_.Exception; while ($inner.InnerException) { $inner = $inner.InnerException }
+                    if ($inner -is [System.Threading.AbandonedMutexException]) { $owned = $true } else { throw }
+                }
+            } catch {
+                $inner = $_.Exception; while ($inner.InnerException) { $inner = $inner.InnerException }
+                & $finish 'refused' "The organizer was not removed: whether it was started again from this folder could not be checked ($($inner.Message)). Nothing was changed." $true; return
+            }
+            if (-not $owned) { & $finish 'refused' 'The organizer was not removed: it was started again from this folder. Nothing was changed.' $true; return }
         }
         $extra = @($plan.Extra | Where-Object { $_ })
         $found = Get-RemovalPlan ([string]$plan.Folder) ([string]$plan.ExpectedReal) $extra $(if ($null -ne $plan.OneDriveRoots) { @($plan.OneDriveRoots) } else { $null })
@@ -324,6 +343,7 @@ function Invoke-OrganizerRemoval([string]$PlanPath) {
     } catch {
         & $finish 'failed' "The organizer could not be removed: $($_.Exception.Message)" $true
     } finally {
+        if ($mutex) { if ($owned) { try { $mutex.ReleaseMutex() } catch {} }; $mutex.Dispose() }
         # Nothing of the remover stays: this script and its folder go, from a command that outlives it.
         if ($scriptFolder -and [IO.Path]::GetFileName($scriptFolder).StartsWith('FileOrganizer-removal-') -and [IO.Directory]::Exists($scriptFolder)) {
             Start-Process -FilePath ([Environment]::GetEnvironmentVariable('ComSpec')) -ArgumentList ('/c ping -n 3 127.0.0.1 >nul & rd /s /q "' + $scriptFolder + '"') -WorkingDirectory ([IO.Path]::GetDirectoryName($scriptFolder)) -WindowStyle Hidden

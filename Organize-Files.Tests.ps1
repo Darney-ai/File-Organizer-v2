@@ -6328,6 +6328,19 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             $script:InstanceName | Should Be $null
             Get-InstanceHeldText ([pscustomobject]@{ Denied = $true }) | Should Match 'already running from this folder, as administrator or for another Windows account'
         }
+        It 'does not run, once the mutex was tried, when the folder was marked for removal meanwhile or its script is gone' {
+            $saved = @{ Root = $script:AppRoot; Script = $script:AppScript }
+            $folder = Join-Path $ooRoot 'Organizer 3'; [void][IO.Directory]::CreateDirectory($folder)
+            try {
+                $script:AppRoot = $folder; $script:AppScript = Join-Path $folder 'Organize-Files.ps1'
+                [IO.File]::WriteAllText($script:AppScript, '# a stand-in')
+                Test-OrganizerRemoved | Should Be $false
+                [IO.File]::WriteAllText((Join-Path $folder $script:RemovalMarkerName), $script:RemovalMarkerText)
+                Test-OrganizerRemoved | Should Be $true
+                [IO.File]::Delete((Join-Path $folder $script:RemovalMarkerName)); [IO.File]::Delete($script:AppScript)
+                Test-OrganizerRemoved | Should Be $true
+            } finally { $script:AppRoot = $saved.Root; $script:AppScript = $saved.Script }
+        }
     }
     # The second guard (src\Moving.ps1): a record of a move to another drive names the organizer it belongs to.
     Describe 'One organizer per folder: the record of a move under way in another organizer stays' {
@@ -8168,6 +8181,28 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "' + $entry + '" -TestMode') -Wait -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $m.Root 'out.txt') -RedirectStandardError (Join-Path $m.Root 'err.txt')
             $process.ExitCode | Should Be 1
             [IO.File]::ReadAllText((Join-Path $m.Root 'out.txt')) | Should Match 'marked for removal and does not start'
+        }
+        It 'holds the folder''s mutex (one organizer per folder), and removes nothing when the organizer was started again from the folder after it quit' {
+            $m = & $cNew
+            # Another process holds the mutex named for this stand-in folder, as an organizer started again from it would.
+            $ready = Join-Path $m.Root 'ready.txt'
+            $code = '$m = New-Object System.Threading.Mutex($false, ''' + (Get-OrganizerInstanceName $m.Folder) + '''); [void]$m.WaitOne(0); [IO.File]::WriteAllText(''' + $ready + ''', ''x''); Start-Sleep -Seconds 60'
+            $holder = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))) -PassThru -WindowStyle Hidden
+            try {
+                for ($i = 0; $i -lt 150 -and -not [IO.File]::Exists($ready); $i++) { Start-Sleep -Milliseconds 100 }
+                [IO.File]::Exists($ready) | Should Be $true
+                $before = & $cCount $m.Folder
+                [void](& $cRun $m $false)
+                (& $cResult $m).Outcome | Should Be 'refused'
+                [IO.File]::ReadAllText($m.Message) | Should Be 'The organizer was not removed: it was started again from this folder. Nothing was changed.'
+                (& $cCount $m.Folder) | Should Be $before
+                Test-Path -LiteralPath (Join-Path $m.Folder 'THIS COPY WAS MARKED FOR REMOVAL.txt') | Should Be $false
+            } finally { if (-not $holder.HasExited) { $holder.Kill(); [void]$holder.WaitForExit(10000) } }
+            # Free again: the same folder is removed, and the remover lets go of the mutex when it ends.
+            [void](& $cRun $m $false)
+            (& $cResult $m).Outcome | Should Be 'removed'
+            $code = '$m = New-Object System.Threading.Mutex($false, ''' + (Get-OrganizerInstanceName $m.Folder) + '''); if ($m.WaitOne(0)) { exit 0 }; exit 3'
+            (Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))) -Wait -PassThru -WindowStyle Hidden).ExitCode | Should Be 0
         }
         It 'waits for the window that ran the organizer to end, and removes nothing when it does not end in time' {
             $m = & $cNew

@@ -48,8 +48,8 @@ function Get-OrganizerRemovalOffer([bool]$NoData = $false) {
 }
 
 # Starts the remover, detached, and logs that before the server stops. $Options (tests): Folder, WaitPids, TempRoot,
-# MessageFile, ResultFile, DryRun, Retries, RetryDelayMs, TimeoutSeconds. Throws when it cannot start: the caller must
-# not quit then.
+# MessageFile, ResultFile, DryRun, Retries, RetryDelayMs, TimeoutSeconds, MutexName. Throws when it cannot start: the caller
+# must not quit then. MutexName: the folder's mutex (src\Server.ps1), which the remover holds while it removes the folder.
 function Start-OrganizerRemoval([bool]$NoData = $false, [hashtable]$Options = @{}) {
     $folder = if ($Options.Folder) { [string]$Options.Folder } else { Get-RemovalFolder }
     $remover = Join-Path $script:AppRoot 'src\Remover.ps1'
@@ -76,6 +76,7 @@ function Start-OrganizerRemoval([bool]$NoData = $false, [hashtable]$Options = @{
     [void][IO.Directory]::CreateDirectory($work)
     try {
     $plan = [ordered]@{ Folder = $folder; ExpectedReal = $real; Extra = @(Get-RemovalExtraNever); OneDriveRoots = @(Get-RemovalOneDriveRoots); NoData = $NoData; Copy = $copy; WaitPids = @($waitPids)
+        MutexName = $(if ($Options.ContainsKey('MutexName')) { [string]$Options.MutexName } else { Get-OrganizerInstanceName $folder })
         TimeoutSeconds = $(if ($Options.TimeoutSeconds) { [int]$Options.TimeoutSeconds } else { 120 }); Retries = $(if ($Options.Retries) { [int]$Options.Retries } else { 10 })
         RetryDelayMs = $(if ($Options.RetryDelayMs) { [int]$Options.RetryDelayMs } else { 1000 }); DryRun = [bool]$Options.DryRun; MessageFile = $Options.MessageFile; ResultFile = $Options.ResultFile }
     $utf8 = New-Object Text.UTF8Encoding($true)

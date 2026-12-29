@@ -203,6 +203,7 @@ if ($TestMode) { return }
 # One organizer per folder (src\Server.ps1): a second start from this folder does not run next to the one that runs. A
 # copy loaded with -TestMode never takes the folder's mutex.
 $script:Instance = Enter-OrganizerInstance (Get-OrganizerInstanceName $script:AppRoot)
+if (Test-OrganizerRemoved) { Exit-OrganizerInstance; Write-Host $script:RemovalMarkerText -ForegroundColor Red; exit 1 }
 if (-not $script:Instance.Runs) { Write-Host (Get-InstanceHeldText $script:Instance) -ForegroundColor Yellow; exit 1 }
 
 $script:Listener = $null
