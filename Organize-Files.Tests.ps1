@@ -656,6 +656,25 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             } finally { [IO.File]::SetLastWriteTimeUtc($kept, $time) }
             [IO.File]::GetLastWriteTimeUtc($kept) | Should Be $time
         }
+        It 'never removes an inside folder when nothing was listed to check in the folder that keeps its files' {
+            # Results saved without the list of matching files, or with an empty one: the plan had nothing to check, and the
+            # check right before the removal then found nothing wrong, so the inside folder could go unchecked.
+            $real = @($script:DupGroups | Where-Object { $_.Kind -eq 'contained' -and $_.Relation -eq 'INSIDE' })[0]
+            $withEmpty = [pscustomobject]@{ Id = $real.Id; Kind = 'contained'; Relation = 'INSIDE'; Members = $real.Members; Matches = (New-Object 'System.Collections.Generic.List[object]') }
+            $withNull = [pscustomobject]@{ Id = $real.Id; Kind = 'contained'; Relation = 'INSIDE'; Members = $real.Members; Matches = $null }
+            $without = [pscustomobject]@{ Id = $real.Id; Kind = 'contained'; Relation = 'INSIDE'; Members = $real.Members }
+            foreach ($made in $withEmpty, $withNull, $without) {
+                $plan = Get-KeptCopyPlan $made @() @()
+                "$($plan.Ok) $($plan.Reason)" | Should Be 'False no list of its files in the folder that keeps them was kept: scan again first'
+            }
+            # The check right before and after each removal: a plan with nothing to check is never taken as the copy still there.
+            $outer = @($real.Members | Where-Object { $_.Role -eq 'container' })[0].Path
+            Test-KeptStill @{ Path = $outer; Checks = (New-Object 'System.Collections.Generic.List[object]') } | Should Be $false
+            Test-KeptStill @{ Path = $outer } | Should Be $false
+            # The real row, with its one file to check, still passes both.
+            $plan = Get-KeptCopyPlan $real @() @()
+            "$($plan.Ok) $($plan.Checks.Count) $(Test-KeptStill $plan)" | Should Be 'True 1 True'
+        }
         It 'with a lower MostlyDuplicatePercent: the overlap row is shown, its folder is locked and removal is refused' {
             $Settings.MostlyDuplicatePercent = 60
             Invoke-TestScan @($fixtureDrive)
@@ -1135,7 +1154,7 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             $response.Status | Should Be 200
             ($response.Body | ConvertFrom-Json).Path | Should Be ($first.Path + '-3')
         }
-        It 'writes the dates the results show in one form on a PC with another calendar and time separator; the usual settings write the same text as before' {
+        It 'writes every date it shows or saves in one form on a PC with another calendar and time separator: the results, the CSV, the scan report, the saved progress, a saved copy and the duplicates found so far; the usual settings write the same text as before' {
             $dateCulture = [Threading.Thread]::CurrentThread.CurrentCulture
             $dateForm = 'yyyy-MM-dd HH:mm'; $fixed = [Globalization.CultureInfo]::InvariantCulture
             try {
@@ -1191,6 +1210,9 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
                 $copyAfter = (Get-Date).ToString($dateForm, $fixed)
                 $copySaved = [regex]::Match([IO.File]::ReadAllText((Join-Path $thaiCopy.Path 'README.txt')), 'this copy saved ([^\r\n]*)').Groups[1].Value
                 "copy saved $copySaved`: $(& $shownBetween $copySaved $copyBefore $copyAfter)" | Should Be "copy saved $copySaved`: True"
+                # In the same README, when the organizer's script last changed.
+                $scriptChanged = [regex]::Match([IO.File]::ReadAllText((Join-Path $thaiCopy.Path 'README.txt')), 'Organizer script: last changed ([^\r\n]*)').Groups[1].Value
+                $scriptChanged | Should BeExactly ((Get-Item -LiteralPath $script:OrganizerFiles[0]).LastWriteTime.ToString($dateForm, $fixed))
                 # The duplicates listed while a scan runs.
                 $savedLive = @{ Job = $script:Job; Files = $script:Files; Keep = $script:ScanKeepFolders }
                 try {
@@ -1380,6 +1402,34 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             $tdResponse.Status | Should Be 200
             ($tdResponse.Body | ConvertFrom-Json).Path | Should Match '\\Testing-data-\d{8}-\d{6}(-\d+)?\.zip$'
             (Get-OrganizerState).TestingZip.Path | Should Be ($tdResponse.Body | ConvertFrom-Json).Path
+        }
+        It 'writes the times of the testing data in one form on a PC with another calendar and time separator' {
+            $tdCulture = [Threading.Thread]::CurrentThread.CurrentCulture
+            $tdFixed = [Globalization.CultureInfo]::InvariantCulture
+            $tdNow = [datetime]'2026-12-22 01:10:00'
+            try {
+                # Thai: the Buddhist calendar (2026 is 2569), here with "." between hours and minutes, as Finnish has.
+                $tdThai = New-Object Globalization.CultureInfo 'th-TH'
+                $tdThai.DateTimeFormat.TimeSeparator = '.'
+                [Threading.Thread]::CurrentThread.CurrentCulture = $tdThai
+                $tdThaiZip = New-TestingDataZip $null $tdNow
+            } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $tdCulture }
+            $tdThaiTexts = Read-ZipTexts $tdThaiZip.Path
+            $tdThaiInfo = $tdThaiTexts['run-info.json'] | ConvertFrom-Json
+            # When it was collected, in the facts and in the README.
+            $tdThaiInfo.Collected | Should BeExactly '2026-12-22 01:10:00'
+            $tdThaiTexts['README.txt'] | Should Match 'Collected 2026-12-22 01:10:00\. Send this zip to us as it is\.'
+            # When the organizer's files last changed, and since when it runs.
+            $tdThaiInfo.Organizer.Changed | Should Match '^20\d\d-\d\d-\d\d \d\d:\d\d:\d\d$'
+            $tdThaiInfo.System.OrganizerProcess.RunningSince | Should BeExactly ((Get-Process -Id $PID).StartTime.ToString('yyyy-MM-dd HH:mm:ss', $tdFixed))
+            # When each scan whose report or list of duplicates is taken finished, as the README lists them: the time in that
+            # report's name, in the fixed form. The name keeps the form of the PC that wrote it (the Thai scan of an earlier It
+            # names its report 2569…), so the README says 2569 there too; through the Thai calendar it said 3112, and 2569 for
+            # a report named 2026, each with ".".
+            $tdFinished = @([regex]::Matches($tdThaiTexts['README.txt'], 'reports/Scan-Report-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)\S*\s+[^\r\n]*?the scan finished at (.+?)(?: \(open it|, one line each)') |
+                    ForEach-Object { "$($_.Groups[6].Value) = $($_.Groups[1].Value)-$($_.Groups[2].Value)-$($_.Groups[3].Value) $($_.Groups[4].Value):$($_.Groups[5].Value)" })
+            $tdFinished.Count | Should BeGreaterThan 0
+            @($tdFinished | Where-Object { $_ -cnotmatch '^(.+) = \1$' }) -join ' | ' | Should Be ''
         }
         It 'works when no scan has finished: nothing scanned yet, then a scan that stopped' {
             $tdProbe = @'
@@ -2213,6 +2263,27 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             # What the page lists first is what frees the most.
             $pageState = Get-OrganizerState
             (@($pageState.Duplicates | Where-Object { -not $_.ParentId } | ForEach-Object { $_.Size }) -join ',') | Should Be '40000,15000,5000'
+        }
+        It 'sorts names and folders the way File Explorer does in Duplicates found so far: "IMG_2" before "IMG_10"' {
+            # Before, the comparer never loaded (its Add-Type failed with "String cannot have zero length"), so names sorted
+            # letter by letter: "IMG_10" before "IMG_2", and "Trip 10" before "trip 1".
+            "$($script:NaturalComparer.GetType().Name)|$script:NaturalComparerError" | Should Be 'OrganizerNaturalComparer|'
+            $savedLive = @{ Job = $script:Job; Files = $script:Files }
+            try {
+                # Three groups of two identical copies each, as the list is built while folders are being compared.
+                $script:Files = New-Object 'System.Collections.Generic.List[object]'
+                $hashCount = @{}
+                $n = 0
+                foreach ($pair in @(@('IMG_10.jpg', 'Q:\Фото\Trip 9'), @('IMG_2.jpg', 'Q:\Фото\Trip 10'), @('img_1.jpg', 'Q:\Фото\trip 1'))) {
+                    $n++
+                    foreach ($copy in 'a', 'b') { [void]$script:Files.Add([pscustomobject]@{ Name = $pair[0]; Dir = "$($pair[1])\$copy"; Size = 1000 * $n; Hash = "H$n"; Ticks = 0 }) }
+                    $hashCount["H$n"] = 2
+                }
+                $script:Job = @{ Phase = 'folders'; HashCount = $hashCount }
+                # foreach, not a pipeline: Get-LiveOrder returns the list as one object (a pipeline would get it whole).
+                (@(foreach ($group in (Get-LiveOrder 'name')) { $group[0].Name }) -join ',') | Should Be 'img_1.jpg,IMG_2.jpg,IMG_10.jpg'
+                (@(foreach ($group in (Get-LiveOrder 'location')) { $group[0].Dir }) -join ',') | Should Be 'Q:\Фото\trip 1\a,Q:\Фото\Trip 9\a,Q:\Фото\Trip 10\a'
+            } finally { $script:Job = $savedLive.Job; $script:Files = $savedLive.Files }
         }
     }
 
@@ -8480,6 +8551,26 @@ Read-InterruptedMove
                 [IO.File]::ReadAllText($script:LogPath) | Should Match 'Testing data copy verified \(SHA-256 [0-9a-f]{64}, .*\): .*File Organizer testing data'
                 (Get-OrganizerState).TestingCopy.Zip | Should Be $copy.Zip
             } finally { $script:TestingZip = $saved }
+        }
+        It 'records when the copy was saved in one form on a PC with another calendar and time separator' {
+            . $bStand; . $bReset
+            $m = & $bNew; $script:BDownloads = $m.Downloads
+            $saved = $script:TestingZip
+            $culture = [Threading.Thread]::CurrentThread.CurrentCulture
+            $form = 'yyyy-MM-dd HH:mm:ss'; $fixed = [Globalization.CultureInfo]::InvariantCulture
+            try {
+                # Thai: the Buddhist calendar (2026 is 2569), here with "." between hours and minutes, as Finnish has.
+                $thai = New-Object Globalization.CultureInfo 'th-TH'
+                $thai.DateTimeFormat.TimeSeparator = '.'
+                [Threading.Thread]::CurrentThread.CurrentCulture = $thai
+                $script:TestingZip = [pscustomobject]@{ Path = $m.Zip; KeyPath = $m.Key }
+                $before = (Get-Date).ToString($form, $fixed)
+                $copy = Copy-TestingDataToDownloads $script:TestingZip
+                $after = (Get-Date).ToString($form, $fixed)
+            } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $culture; $script:TestingZip = $saved }
+            $copy.Verified | Should Be $true
+            $inForm = $copy.SavedAt -cmatch '^20\d\d-\d\d-\d\d \d\d:\d\d:\d\d$' -and [string]::CompareOrdinal($copy.SavedAt, $before) -ge 0 -and [string]::CompareOrdinal($copy.SavedAt, $after) -le 0
+            "saved $($copy.SavedAt): $inForm" | Should Be "saved $($copy.SavedAt): True"
         }
         It 'never writes over a file: a taken name gives the pair -2, then -3, and a foreign file stays' {
             . $bStand; . $bReset

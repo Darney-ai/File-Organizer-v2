@@ -460,7 +460,7 @@ function Get-TestingEnvironment {
             FreeMemoryBytes = if ($os) { [long]$os.FreePhysicalMemory * 1024 } else { $null }
             Administrator = $admin
         }
-        OrganizerProcess = [ordered]@{ MemoryBytes = $process.WorkingSet64; PeakMemoryBytes = $process.PeakWorkingSet64; RunningSince = $process.StartTime.ToString('yyyy-MM-dd HH:mm:ss') }
+        OrganizerProcess = [ordered]@{ MemoryBytes = $process.WorkingSet64; PeakMemoryBytes = $process.PeakWorkingSet64; RunningSince = $process.StartTime.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture) }
     }
 }
 
@@ -471,7 +471,7 @@ function Get-OrganizerVersion {
     # Last changed: the newest of all its files (since step 19 the entry script alone says little), and which one.
     $newest = @(@($item) + @($script:PartFiles | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | ForEach-Object { Get-Item -LiteralPath $_ }) | Sort-Object LastWriteTimeUtc -Descending)[0]
     $newestName = if ($newest.FullName -eq $item.FullName) { $item.Name } else { (Split-Path -Leaf $newest.DirectoryName) + '\' + $newest.Name }
-    return [ordered]@{ Script = $item.Name; Changed = $newest.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'); ChangedFile = $newestName; Bytes = $item.Length; Sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash; PartsSha256 = (Get-OrganizerPartsHash) }
+    return [ordered]@{ Script = $item.Name; Changed = $newest.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture); ChangedFile = $newestName; Bytes = $item.Length; Sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash; PartsSha256 = (Get-OrganizerPartsHash) }
 }
 
 # Seconds spent in each step of the last scan: from the scan in memory, else the scan report, else the saved state of
@@ -584,7 +584,7 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
             $stamp = $Matches[1]
             $dated = [datetime]::TryParseExact($stamp, 'yyyyMMdd-HHmm', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$made)
             if ($dated -and $made -lt $oldestMinute) { continue }
-            $when = if ($dated) { $made.ToString('yyyy-MM-dd HH:mm') } else { $stamp }
+            $when = if ($dated) { $made.ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) } else { $stamp }
             if ($file.Extension -eq '.html') {
                 $isLast = $script:ScanReportPath -and [IO.Path]::GetFullPath($script:ScanReportPath).Equals($file.FullName, [StringComparison]::OrdinalIgnoreCase)
                 $head = ''
@@ -688,7 +688,7 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
     if (-not $roots.Count) { $unfinished = Get-UnfinishedScan; if ($unfinished) { $roots = @($unfinished.Roots) } }
     $steps = Get-TestingStepTimes
     $info = [ordered]@{
-        Collected = $Now.ToString('yyyy-MM-dd HH:mm:ss')
+        Collected = $Now.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
         Organizer = Get-OrganizerVersion
         Scan = [ordered]@{ Status = Get-TestingScanStatus; Finished = $script:ScanFinished; FoldersChosen = @($roots); StepTimes = $steps; Progress = Get-ScanProgress; Unfinished = Get-UnfinishedScan; Summary = $(if ($script:Scanned) { (Get-OrganizerState).DupSummary } else { $null }) }
         Settings = [ordered]@{ Origin = $script:SettingsOrigin; Note = $script:SettingsNote; UnknownNames = @($script:UnknownSettings | ForEach-Object { $_.Name }); Acknowledged = [bool]$script:SettingsAcknowledged }
@@ -741,7 +741,7 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
             $lines = @(
                 'Testing data from the Local File Organizer'
                 '=========================================='
-                "Collected $($Now.ToString('yyyy-MM-dd HH:mm:ss')). Send this zip to us as it is."
+                "Collected $($Now.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)). Send this zip to us as it is."
                 ''
                 'WHAT IS HIDDEN'
                 '  Every name of your folders and files is replaced by a code such as N12, in every file here: the logs, the'
@@ -972,7 +972,7 @@ function Copy-TestingDataToDownloads($Zip) {
         }
         $record.Folder = $target; $record.Zip = $finals[0]; $record.Key = $finals[1]
         $record.Bytes = (Get-Item -LiteralPath $finals[0]).Length; $record.KeyBytes = (Get-Item -LiteralPath $finals[1]).Length
-        $record.Sha256 = $hashes[0]; $record.KeySha256 = $hashes[1]; $record.SavedAt = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'); $record.Verified = $true
+        $record.Sha256 = $hashes[0]; $record.KeySha256 = $hashes[1]; $record.SavedAt = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture); $record.Verified = $true
         $script:TestingCopy = [pscustomobject]$record
         foreach ($note in $record.Notes) { Write-Log "Note on the testing data copy: $note" }
         Write-Log "Testing data copy verified (SHA-256 $($hashes[0]), $(Format-Bytes $record.Bytes)): $($finals[0])"
