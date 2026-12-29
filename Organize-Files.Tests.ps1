@@ -5032,6 +5032,25 @@ Initialize-NameCoder
         New-TreeFile $albumRoot 'Albums\Pairs\2014 - Pair\01 a.mp3' 9360 16384; New-TreeFile $albumRoot 'Albums\Pairs\2014 - Pair\02 b.mp3' 9361 16384
         foreach ($k in 1..3) { $picture = @('cover', 'inlay', 'back')[$k - 1]; New-TreeFile $albumRoot "Albums\Pairs\2014 - Pair\$picture.jpg" (9361 + $k); New-TreeFile $albumRoot "Desk\Stuff\$picture.jpg" (9361 + $k) }
         New-TreeFile $albumRoot 'Desk\Stuff\note.txt' 9365
+        # Windows Media Player's pictures (folder.jpg, AlbumArtSmall.jpg, AlbumArt_..._Large.jpg) make an album only next
+        # to songs named as an album's are: most begin with a track number, and most of those numbers differ. Road trip's
+        # songs have none; Fifty's all begin with the same one (an artist's name); Half has one numbered song of two. Sides
+        # is numbered by disc and track; Small art has the Player's two small pictures and a bonus song with no number.
+        # A cover.jpg makes an album as before, numbers or not (Plain).
+        $player = 'Albums\Player'
+        New-TreeFile $albumRoot "$player\Road trip\folder.jpg" 9380 1024; New-TreeFile $albumRoot "$player\Road trip\Highway.mp3" 9381 8192; New-TreeFile $albumRoot "$player\Road trip\Night drive.mp3" 9382 8192
+        New-TreeFile $albumRoot "$player\Fifty\folder.jpg" 9383 1024; New-TreeFile $albumRoot "$player\Fifty\50 Cent - Candy shop.mp3" 9384 8192; New-TreeFile $albumRoot "$player\Fifty\50 Cent - In da club.mp3" 9385 8192
+        New-TreeFile $albumRoot "$player\Half\folder.jpg" 9386 1024; New-TreeFile $albumRoot "$player\Half\01 a.mp3" 9387 8192; New-TreeFile $albumRoot "$player\Half\b.mp3" 9388 8192
+        New-TreeFile $albumRoot "$player\Sides\folder.jpg" 9389 1024
+        foreach ($k in 1..3) { New-TreeFile $albumRoot "$player\Sides\$(@('1-01 a', '1-02 b', '2-01 c')[$k - 1]).mp3" (9389 + $k) 8192 }
+        New-TreeFile $albumRoot "$player\Small art\AlbumArtSmall.jpg" 9393 1024; New-TreeFile $albumRoot "$player\Small art\AlbumArt_{0D1E2F30-4A5B-6C7D-8E9F-A0B1C2D3E4F5}_Large.jpg" 9394 1024
+        New-TreeFile $albumRoot "$player\Small art\01 a.mp3" 9395 8192; New-TreeFile $albumRoot "$player\Small art\02 b.mp3" 9396 8192; New-TreeFile $albumRoot "$player\Small art\bonus.mp3" 9397 8192
+        New-TreeFile $albumRoot "$player\Plain\cover.jpg" 9398 1024; New-TreeFile $albumRoot "$player\Plain\Intro.mp3" 9399 8192; New-TreeFile $albumRoot "$player\Plain\Outro.mp3" 9400 8192
+        # Years are no track numbers; nor are digits of another script (fullwidth, as in some Japanese rips), which must
+        # not stop the scan either. Numbers in brackets are.
+        New-TreeFile $albumRoot "$player\Years\folder.jpg" 9401 1024; New-TreeFile $albumRoot "$player\Years\1999 - a.mp3" 9402 8192; New-TreeFile $albumRoot "$player\Years\2001 - b.mp3" 9403 8192
+        New-TreeFile $albumRoot "$player\Wide\folder.jpg" 9404 1024; New-TreeFile $albumRoot "$player\Wide\$([char]0xFF10)$([char]0xFF11) a.mp3" 9405 8192; New-TreeFile $albumRoot "$player\Wide\$([char]0xFF10)$([char]0xFF12) b.mp3" 9406 8192
+        New-TreeFile $albumRoot "$player\Brackets\folder.jpg" 9407 1024; New-TreeFile $albumRoot "$player\Brackets\(01) a.mp3" 9408 8192; New-TreeFile $albumRoot "$player\Brackets\[02] b.mp3" 9409 8192
         # Its drive letter is taken only while this Describe runs (as for the photo review's).
         $albumDrive = "$(Get-FreeDriveLetter):"
         [void](& subst.exe $albumDrive $albumRoot)
@@ -5157,6 +5176,30 @@ Initialize-NameCoder
                 "$part $((Get-OutermostUnit "$albumDrive\$part").Path)" | Should Be "$part $albumDrive\$([IO.Path]::GetDirectoryName($part))"
             }
             "Mixed $((Get-OutermostUnit "$albumDrive\Mixed").Kind)" | Should Not Be 'Mixed Album'
+        }
+        It 'takes Windows Media Player''s pictures for a sign of an album only next to songs numbered as an album''s are, and a cover.jpg as before' {
+            $signs = [ordered]@{
+                'Albums\Player\Road trip' = ''
+                'Albums\Player\Fifty' = ''
+                'Albums\Player\Half' = ''
+                'Albums\Player\Sides' = 'music album (has folder.jpg)'
+                'Albums\Player\Small art' = 'music album (has AlbumArtSmall.jpg)'
+                'Albums\Player\Plain' = 'music album (has cover.jpg)'
+                'Albums\Player\Years' = ''
+                'Albums\Player\Wide' = ''
+                'Albums\Player\Brackets' = 'music album (has folder.jpg)'
+                'Albums\Alice\2019 - Detroit Stories' = 'music album (has folder.jpg)'
+            }
+            foreach ($rel in $signs.Keys) {
+                $unit = Get-OutermostUnit "$albumDrive\$rel"
+                $said = if ($unit) { "$($unit.Path -eq "$albumDrive\$rel") $($unit.Reason)" } else { '' }
+                "$rel|$said" | Should Be "$rel|$(if ($signs[$rel]) { "True $($signs[$rel])" })"
+            }
+            # The same from the disk, as for a folder above a chosen one (New-ProbeRecord).
+            foreach ($rel in $signs.Keys) {
+                $sign = Get-AlbumSign (New-ProbeRecord "$albumDrive\$rel").Record
+                "$rel|$sign" | Should Be "$rel|$(if ($signs[$rel]) { $signs[$rel] -replace '^music album \((.+)\)$', '$1' })"
+            }
         }
         It 'files a row with an album under Music when its scans weigh more than its songs, whichever copy comes first, so Visual compare shows no row of it; a pair with an album copy is Music too' {
             $plates = "$albumDrive\Albums\Heavy scans\2010 - Plates"

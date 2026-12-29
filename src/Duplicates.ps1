@@ -62,10 +62,18 @@ function Get-PathScore([string]$Path, [bool]$IsFolder) {
 $script:ProgramHelperNames = New-RuleSet @('redist', 'redists', '_commonredist', 'commonredist', 'redistributables', 'directx', 'dxsetup', 'dotnet', 'vcredist', 'vc_redist', 'support', 'installer', 'installers', '__installer', 'prerequisites', 'prereqs', 'physx', 'easyanticheat', 'battleye', 'tools', 'launcher', 'engine', 'crashreporter', 'docs', 'manual', 'extras', 'bonus', 'dlc', 'mods', 'addins', 'addons', 'plugins', 'data', 'utils')
 
 # Music albums (Get-AlbumSign). A cover picture: folder.jpg, cover.jpg, front.jpg and the AlbumArt... pictures Windows
-# Media Player writes (hidden ones count too); the Music score of the categories uses it as well (Scan.ps1). A folder of
-# covers or scans, and a disc folder (CD 1, CD2, Disc 2, Диск 3, with any separator, or a name that ends in "(CD 1)" or
-# "[Disc 2]"; not "Vol. 1": volumes are often albums of their own). Whole names, any case.
+# Media Player writes (hidden ones count too); the Music score of the categories uses it as well (Scan.ps1). Of these,
+# cover.jpg and front.jpg are a cover; folder.jpg and AlbumArt... are the Player's, which it leaves in any folder it
+# played, so they count only next to songs numbered as an album's are (TrackNumberRegex). A folder of covers or scans,
+# and a disc folder (CD 1, CD2, Disc 2, Диск 3, with any separator, or a name that ends in "(CD 1)" or "[Disc 2]"; not
+# "Vol. 1": volumes are often albums of their own). Whole names, any case.
 $script:AlbumArtRegex = New-Object regex '^(?:folder|cover|front|albumart[^.]*)\.(?:jpe?g|png)$', 'IgnoreCase, CultureInvariant'
+$script:AlbumCoverRegex = New-Object regex '^(?:cover|front)\.(?:jpe?g|png)$', 'IgnoreCase, CultureInvariant'
+$script:PlayerArtRegex = New-Object regex '^(?:folder|albumart[^.]*)\.(?:jpe?g|png)$', 'IgnoreCase, CultureInvariant'
+# A song's name that begins with its track number, as a ripped or bought album's do: "01 Song", "1. Song", "01 - Song",
+# "10_Song", "(01) Song", "[01] Song", and with its disc first, "1-01 Song". A year ("2015 - Song") is not one: at most
+# three digits. Only the digits 0 to 9: .NET's \d takes other scripts' digits too (fullwidth ０１), which [int] can't read.
+$script:TrackNumberRegex = New-Object regex '^[(\[]?(?:(?<disc>[0-9]{1,2})[-.](?=[0-9]{2}(?:[^0-9]|$)))?(?<track>[0-9]{1,3})(?=$|[\s._\-)\]])', 'CultureInvariant'
 $script:AlbumArtFolderRegex = New-Object regex '^(?:covers?|scans?|artworks?|art|booklet|буклет|обкладинк[аи]|обложк[аи]|скани|сканы)$', 'IgnoreCase, CultureInvariant'
 $script:DiscFolderRegex = New-Object regex '^(?:cd|dis[ck]|диск)[\s._`\-]*\d{1,2}(?!\d)|[(\[](?:cd|dis[ck]|диск)[\s._`\-]*\d{1,2}[)\]]$', 'IgnoreCase, CultureInvariant'
 # Next to its music and pictures, an album holds only the small files that come with one: the .cue and .log of a rip,
@@ -211,8 +219,11 @@ function Get-MusicShare([string]$Path) {
 # - Music in two or more disc folders right inside it (CD 1, Disc 2...): music is most of each disc folder's own bytes,
 #   and of the album's (its own files and its disc folders; its folders of covers or scans left out). A disc folder holds
 #   only what the album may hold itself (Get-MusicShare);
-# - or music files of its own (at least two, most of its own bytes) with a sign of an album: a cover picture
-#   (AlbumArtRegex), a .cue file, or a folder of covers or scans.
+# - or music files of its own (at least two, most of its own bytes) with a sign of an album: a cover.jpg or front.jpg
+#   (AlbumCoverRegex), a .cue file, a folder of covers or scans, or Windows Media Player's folder.jpg or AlbumArt...
+#   (PlayerArtRegex) when most of its songs begin with a track number (TrackNumberRegex) and most of those numbers
+#   differ: the Player leaves its pictures in any folder it played, a folder of downloads or a mix too, and an artist's
+#   name that begins with a number (50 Cent) is the same on every song.
 # Its own files are music, pictures and the small files that come with an album (AlbumExtraExtensions). It holds no other
 # folders than its disc folders and folders of covers or scans (which hold only pictures and those small files, at any
 # depth: Test-AlbumArtFolder), nor what the scan does not list (a junction, an online-only or dot folder: Unlisted; a
@@ -224,13 +235,23 @@ function Get-MusicShare([string]$Path) {
 # the album.
 function Get-AlbumSign($Record) {
     if ($Record.Exe -gt 0 -or $Record.Dll -gt 0 -or $Record.Unlisted -gt 0 -or $Record.Links) { return $null }
-    $music = 0; [long]$musicBytes = 0; [long]$bytes = 0; $cover = $null; $cue = $false; $artFolder = $null
+    $music = 0; [long]$musicBytes = 0; [long]$bytes = 0; $cover = $null; $playerArt = $null; $cue = $false; $artFolder = $null
+    # Songs whose names begin with a track number, and the numbers (disc and track) among them.
+    $numbered = 0; $tracks = New-Object 'System.Collections.Generic.HashSet[string]'
     foreach ($file in $Record.Files) {
         $size = [long]$file.Size
         $bytes += $size
-        if ($file.Category -eq 'Music') { $music++; $musicBytes += $size; continue }
+        $name = [string]$file.Name
+        if ($file.Category -eq 'Music') {
+            $music++; $musicBytes += $size
+            $number = $script:TrackNumberRegex.Match([IO.Path]::GetFileNameWithoutExtension($name))
+            if ($number.Success) { $numbered++; [void]$tracks.Add("$([int]('0' + $number.Groups['disc'].Value))-$([int]$number.Groups['track'].Value)") }
+            continue
+        }
         if (-not (Test-AlbumExtraFile $file.Category ([string]$file.Extension))) { return $null }
-        if (-not $cover -and $script:AlbumArtRegex.IsMatch($file.Name)) { $cover = $file.Name }
+        # The first name in order, so that the reason is the same whatever order the files were listed in.
+        if ($script:AlbumCoverRegex.IsMatch($name)) { if (-not $cover -or [string]::Compare($name, $cover, [StringComparison]::OrdinalIgnoreCase) -lt 0) { $cover = $name } }
+        elseif ($script:PlayerArtRegex.IsMatch($name)) { if (-not $playerArt -or [string]::Compare($name, $playerArt, [StringComparison]::OrdinalIgnoreCase) -lt 0) { $playerArt = $name } }
         elseif ($file.Extension -eq '.cue') { $cue = $true }
     }
     $discs = 0; [long]$discMusic = 0; [long]$discBytes = 0
@@ -255,8 +276,10 @@ function Get-AlbumSign($Record) {
         return $null
     }
     if ($music -lt 2 -or 2 * $musicBytes -le $bytes) { return $null }
-    # The same words whatever order the files were listed in: a cover picture first, then a .cue, then a folder.
+    # The same words whatever order the files were listed in: a cover picture first, then the Player's picture next to
+    # numbered songs, then a .cue, then a folder.
     if ($cover) { return "has $cover" }
+    if ($playerArt -and 2 * $numbered -gt $music -and 2 * $tracks.Count -gt $numbered) { return "has $playerArt" }
     if ($cue) { return 'has a .cue file' }
     if ($artFolder) { return "has a $artFolder folder" }
     return $null
