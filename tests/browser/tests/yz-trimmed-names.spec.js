@@ -42,7 +42,7 @@ test.describe('names ending in a dot or a space @pending', () => {
     const oddItems = (state.Items || []).filter(i => i.Path === root + 'Odd' || i.Path.startsWith(root + 'Odd\\'));
     for (const i of oddItems) {
       expect(['blocked', 'stay'], 'Odd cannot be moved: ' + i.Path + ' is ' + i.Status).toContain(i.Status);
-      expect(i.Reason, 'and says why').toContain('Holds a name ending in a dot or a space');
+      expect(i.Reason, 'and says why').toMatch(/^(Its path h|H)olds a name ending in a dot or a space \(not compared\): /);
     }
     testInfo.annotations.push({ type: 'Odd items', description: oddItems.map(i => `${i.Path}: ${i.Status}: ${i.Reason}`).join(' | ') || 'none (Odd is not an item of this scan)' });
 
@@ -101,5 +101,42 @@ test.describe('names ending in a dot or a space @pending', () => {
     const all = fs.existsSync(REMOVED_FILE) ? JSON.parse(fs.readFileSync(REMOVED_FILE, 'utf8')) : [];
     all.push({ browser: testInfo.project.name, rel });
     fs.writeFileSync(REMOVED_FILE, JSON.stringify(all, null, 2));
+  });
+
+  // Typed paths, and the folder lists (S24 fixes, 8aac97c): the lists leave such names out with no text; a typed path with one is
+  // refused with these words ('X' is the path as typed). Nothing is ticked, removed or saved here.
+  test('the folder lists leave them out, and a typed path with one is refused, word for word', async ({ request }, testInfo) => {
+    const info = readInfo(), root = info.scanRoot;
+    const post = async (url, data) => { const r = await request.post(url, { data }); return { ok: r.ok(), body: await r.json().catch(() => ({})) }; };
+    const typed = root + 'Dot.';
+    const REFUSE = {
+      scan: `A name in '${typed}' ends in a dot or a space, which Windows drops, so another folder could be scanned in its place.`,
+      keep: `Folder not to move: a name in '${typed}' ends in a dot or a space, which Windows drops, so another folder could be opened in its place.`,
+      destination: `A name in '${typed}' ends in a dot or a space, which Windows drops, so files could go to another folder: it cannot be used as a destination.`,
+    };
+    // The refusals first: on a build that does not refuse, this stops before anything is saved.
+    for (const purpose of ['scan', 'keep', 'destination']) {
+      const v = (await post('/api/validate', { purpose, paths: [typed] })).body;
+      expect(v.Results && v.Results[0] && v.Results[0].Error, purpose + ': refused, word for word').toBe(REFUSE[purpose]);
+      expect(v.Results[0].Path, purpose + ': no folder is chosen in its place').toBeFalsy();
+      testInfo.annotations.push({ type: 'refused ' + purpose, description: v.Results[0].Error });
+    }
+    // Folders not to move: saving it is refused too, and the list stays as it was.
+    const keepBefore = await (await request.get('/api/keep-in-place')).json();
+    const saved = await post('/api/keep-in-place', { folders: [...keepBefore.Folders, typed], base: keepBefore.Folders });
+    expect(JSON.stringify(saved.body), 'saving it is refused with the same words').toContain(JSON.stringify(REFUSE.keep).slice(1, -1));
+    expect((await (await request.get('/api/keep-in-place')).json()).Folders, 'the list of folders not to move is unchanged').toEqual(keepBefore.Folders);
+
+    // The browse list and the folder tree: the names ending in a dot are not there, their plain twins are.
+    const browse = (await post('/api/browse', { path: root })).body;
+    const top = (browse.Folders || []).map(f => f.Name);
+    expect(top, 'browse offers the plain folders').toEqual(expect.arrayContaining(['Odd', 'Dot']));
+    expect(top.filter(n => /[. ]$/.test(n)), 'browse leaves out Dot. and Lone.').toEqual([]);
+    const tree = (await post('/api/list', { path: root })).body;
+    expect((tree.Dirs || []).map(d => d.Name), 'the tree has Dot, not Dot. or Lone.').toEqual(expect.arrayContaining(['Dot']));
+    expect((tree.Dirs || []).filter(d => /[. ]$/.test(d.Name)), 'the tree leaves out Dot. and Lone.').toEqual([]);
+    const odd = (await post('/api/list', { path: root + 'Odd' })).body;
+    expect((odd.Files || []).map(f => f.Name), 'the tree lists a.jpg, not a.jpg.').toEqual(['a.jpg']);
+    testInfo.annotations.push({ type: 'browse', description: top.join(' | ') });
   });
 });
