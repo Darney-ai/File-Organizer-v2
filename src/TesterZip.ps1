@@ -774,7 +774,7 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
                 "  Browser: $browserText"
                 "  Scan: $($coder.Code($info.Scan.Status))$(if ($script:ScanDuplicatesOnly) { ' (for duplicates only)' })"
                 "  Folders not to move: $(@($script:KeepInPlace).Count)$(if ($script:KeepInPlaceError) { "; the list file could not be read: $($coder.Code($script:KeepInPlaceError))" })"
-            ) + $(if ($script:ResultsNote) { @("  Saved results: $($coder.Code($script:ResultsNote))") } else { @() }) + $(if ($script:MoveNote) { @("  Move cut off: $($coder.Code($script:MoveNote))") } else { @() }) + $(if ($script:PhysicalLookupError) { @("  Real-path lookup is not available: $($coder.Code($script:PhysicalLookupError))") } else { @() }) + @(
+            ) + $(if ($script:ResultsNote) { @("  Saved results: $($coder.Code($script:ResultsNote))") } else { @() }) + $(if ($script:MoveNote) { @("  $(if ($script:MoveUnderWay) { 'Move under way in another window' } else { 'Move cut off' }): $($coder.Code($script:MoveNote))") } else { @() }) + $(if ($script:PhysicalLookupError) { @("  Real-path lookup is not available: $($coder.Code($script:PhysicalLookupError))") } else { @() }) + @(
                 "  Folders chosen ($($roots.Count)):"
             ) + @($roots | ForEach-Object { "    $($coder.Code([string]$_))" }) + @(
                 "  Time per step: $($steps.Text)$(if ($steps.Source) { " (from $($steps.Source))" })"

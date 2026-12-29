@@ -692,9 +692,22 @@ function Write-MoveJournal($Copy, [string]$Stage) {
         [IO.File]::WriteAllText($script:MoveJournalPath, (ConvertTo-Json -InputObject $record -Compress), (New-Object System.Text.UTF8Encoding($false)))
     } catch { Write-Log "The record of the move under way could not be written: $($_.Exception.Message)" }
 }
+# When the organizer stops (Stop-OrganizerWork, before it lets go of the folder's mutex): its own record of a move that is
+# left is a move cut off, also when its process lives on (a console the script was run in by hand). Without Pid and
+# ProcessStarted, the next start reads it as cut off at once. The record of another organizer is left as it is.
+function Set-MoveJournalCutOff {
+    if (-not [IO.File]::Exists($script:MoveJournalPath)) { return }
+    $record = ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath))
+    if ([string]$record.Pid -ne [string]$PID) { return }
+    $left = [ordered]@{}
+    foreach ($property in $record.PSObject.Properties) { if ($property.Name -notin 'Pid', 'ProcessStarted') { $left[$property.Name] = $property.Value } }
+    [IO.File]::WriteAllText($script:MoveJournalPath, (ConvertTo-Json -InputObject ([pscustomobject]$left) -Compress), (New-Object System.Text.UTF8Encoding($false)))
+}
 
 # How long a start that holds the folder's mutex gives the process a record of a move names to end (Read-InterruptedMove).
 $script:MoveOwnerWaitMs = 10000
+# Whether $script:MoveNote is about a move under way in another organizer, not one cut off (the testing data says which).
+$script:MoveUnderWay = $false
 # At start: a move to another drive that a crash or a closed window cut off. The log and the page say what is where.
 function Read-InterruptedMove {
     if (-not [IO.File]::Exists($script:MoveJournalPath)) { return }
@@ -720,8 +733,8 @@ function Read-InterruptedMove {
             }
             if ($since -and ($since -eq 'unreadable' -or $since -eq [string]$record.ProcessStarted)) {
                 $script:MoveNote = "A move to another drive is under way in another window of the organizer from this folder (process $owner), so its record was left as it is. Use that window, or wait until the move has finished. The original, then where it goes: $source | $target"
-                $script:MoveNoteScanId = $script:ScanId
-                Write-Log "WARNING: A move to another drive is under way in another organizer from this folder (process $owner; the move started $($record.Started)), so its record was left as it is: $($script:MoveJournalPath)"
+                $script:MoveNoteScanId = $script:ScanId; $script:MoveUnderWay = $true
+                Write-Log "WARNING: A move to another drive is under way in another organizer from this folder (process $owner; the move started $($record.Started)), so its record was left as it is: $($script:MoveJournalPath). The original: $source. Where it goes: $target. What is copied so far: $temp"
                 return
             }
         }
@@ -733,7 +746,7 @@ function Read-InterruptedMove {
             $script:MoveNote = "A move to another drive was cut off before anything was copied. The original was not touched: $source"
         }
         # Read after the saved results (Organize-Files.ps1): the note belongs to them. A new scan has another ScanId.
-        $script:MoveNoteScanId = $script:ScanId
+        $script:MoveNoteScanId = $script:ScanId; $script:MoveUnderWay = $false
         Write-Log "Interrupted move found (started $($record.Started)). $($script:MoveNote)"
         [IO.File]::Delete($script:MoveJournalPath)
     } catch { Write-Log "The record of an interrupted move could not be read ($($_.Exception.Message)): $($script:MoveJournalPath)" }

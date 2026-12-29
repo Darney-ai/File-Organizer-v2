@@ -6406,7 +6406,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             }
         }
         It 'while this organizer holds the folder''s mutex: the owner of a record gets a few seconds to end, and one whose start cannot be read counts as ended' {
-            $mvSaved = @{ Path = $script:MoveJournalPath; Note = $script:MoveNote; Scan = $script:MoveNoteScanId; Wait = $script:MoveOwnerWaitMs }
+            $mvSaved = @{ Path = $script:MoveJournalPath; Note = $script:MoveNote; Scan = $script:MoveNoteScanId; Wait = $script:MoveOwnerWaitMs; UnderWay = $script:MoveUnderWay }
             $script:MoveJournalPath = Join-Path $mvFolder 'moving.json'
             $staying = $null
             try {
@@ -6450,7 +6450,63 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             } finally {
                 Exit-OrganizerInstance
                 if ($staying -and -not $staying.HasExited) { $staying.Kill() }
-                $script:MoveJournalPath = $mvSaved.Path; $script:MoveNote = $mvSaved.Note; $script:MoveNoteScanId = $mvSaved.Scan; $script:MoveOwnerWaitMs = $mvSaved.Wait
+                $script:MoveJournalPath = $mvSaved.Path; $script:MoveNote = $mvSaved.Note; $script:MoveNoteScanId = $mvSaved.Scan; $script:MoveOwnerWaitMs = $mvSaved.Wait; $script:MoveUnderWay = $mvSaved.UnderWay
+            }
+        }
+        It 'a stop marks its own record as cut off, so the next start reports it at once while that process lives on; the record of another organizer (another mutex name) stays' {
+            $mvSaved = @{ Path = $script:MoveJournalPath; Note = $script:MoveNote; Scan = $script:MoveNoteScanId; Wait = $script:MoveOwnerWaitMs; Quit = $script:QuitPressed; UnderWay = $script:MoveUnderWay }
+            $script:MoveJournalPath = Join-Path $mvFolder 'moving.json'
+            $other = $null
+            try {
+                # Its own record, as a move under way writes it; the stop (Quit) leaves it without Pid and ProcessStarted.
+                $part = Join-Path $mvFolder 'Other drive\Films\.organizer-moving-T3-Trip'
+                Write-MoveJournal @{ Source = $mvSource; Target = $mvTarget; Temp = $part; Started = 'then' } 'copying'
+                [string](ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath))).Pid | Should Be ([string]$PID)
+                $script:QuitPressed = $true
+                Stop-OrganizerWork
+                $record = ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath))
+                (@($record.PSObject.Properties | ForEach-Object Name) -join ',') | Should Be 'Stage,Source,Target,Temp,Started'
+                "$($record.Stage)|$($record.Source)|$($record.Target)|$($record.Temp)|$($record.Started)" | Should Be "copying|$mvSource|$mvTarget|$part|then"
+                # The next start, in a process of its own that holds the folder's mutex, while this process (which wrote the
+                # record, as a console it was run in by hand would) lives on: cut off, at once.
+                $probe = @"
+`$script:MoveJournalPath = '$($script:MoveJournalPath.Replace("'", "''"))'
+[void](Enter-OrganizerInstance (Get-OrganizerInstanceName '$($mvFolder.Replace("'", "''"))'))
+`$script:MoveOwnerWaitMs = 20000
+`$watch = [Diagnostics.Stopwatch]::StartNew()
+Read-InterruptedMove
+'MS=' + `$watch.ElapsedMilliseconds
+'LEFT=' + [IO.File]::Exists(`$script:MoveJournalPath)
+'UNDERWAY=' + `$script:MoveUnderWay
+'NOTE=' + `$script:MoveNote
+"@
+                $next = Invoke-SettingsCase $null $probe
+                $next.ExitCode | Should Be 0
+                [int]([regex]::Match($next.Output, 'MS=(\d+)').Groups[1].Value) | Should BeLessThan 5000
+                $next.Output | Should Match 'LEFT=False'
+                $next.Output | Should Match 'UNDERWAY=False'
+                $next.Output.Contains("NOTE=$mvCutOff") | Should Be $true
+                [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
+                [void](Enter-OrganizerInstance (Get-OrganizerInstanceName $mvFolder))
+                # The record of another organizer that runs from this folder under another mutex name (through a link, when
+                # the real path cannot be read): the stop leaves it as it is, and a start keeps it, the paths in the log.
+                $other = & $mvSleeper 60
+                & $mvRecord $other.Id ([string]$other.StartTime.ToUniversalTime().Ticks)
+                $written = [IO.File]::ReadAllText($script:MoveJournalPath)
+                Set-MoveJournalCutOff
+                [IO.File]::ReadAllText($script:MoveJournalPath) | Should Be $written
+                $script:MoveOwnerWaitMs = 300
+                $logFrom = & $mvLogLength
+                Read-InterruptedMove
+                [IO.File]::ReadAllText($script:MoveJournalPath) | Should Be $written
+                $script:MoveNote | Should Be (& $mvUnderWay $other.Id)
+                $script:MoveUnderWay | Should Be $true
+                [IO.File]::ReadAllText($script:LogPath).Substring($logFrom) | Should Match ([regex]::Escape("so its record was left as it is: $($script:MoveJournalPath). The original: $mvSource. Where it goes: $mvTarget. What is copied so far: $(Join-Path $mvFolder 'Other drive\Films\.organizer-moving-T3-Trip')"))
+            } finally {
+                Exit-OrganizerInstance
+                if ($other -and -not $other.HasExited) { $other.Kill() }
+                if ([IO.File]::Exists((Join-Path $mvFolder 'moving.json'))) { [IO.File]::Delete((Join-Path $mvFolder 'moving.json')) }
+                $script:MoveJournalPath = $mvSaved.Path; $script:MoveNote = $mvSaved.Note; $script:MoveNoteScanId = $mvSaved.Scan; $script:MoveOwnerWaitMs = $mvSaved.Wait; $script:QuitPressed = $mvSaved.Quit; $script:MoveUnderWay = $mvSaved.UnderWay
             }
         }
     }

@@ -218,6 +218,8 @@ function Stop-OrganizerWork {
         try { Stop-DedupeJob $(if ($script:QuitPressed) { 'Quit' } else { 'the organizer stopping' }) }
         catch { Write-Log "Removing duplicates stopped; its report could not be written: $($_.Exception.Message)" }
     }
+    # Its own record of a move that is left is one cut off now (src\Moving.ps1), before the folder's mutex is let go.
+    Invoke-StopPart 'marking the record of the move as cut off' { Set-MoveJournalCutOff }
     Invoke-StopPart 'letting the PC sleep again' { Stop-PreventSleep }
     Write-Log 'Server stopped.'
 }
