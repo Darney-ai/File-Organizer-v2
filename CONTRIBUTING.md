@@ -4,7 +4,7 @@ This guide is for friends who test the File Organizer: how to download and start
 
 You got this link from a friend who is building it. Thank you for testing it. No programming, installation or setting changes are needed.
 
-**This is test version 2.0-beta.9.** What is new in it is [at the end of this page](#8-new-in-this-version).
+**This is test version 2.0-beta.10.** What is new in it is [at the end of this page](#8-new-in-this-version).
 
 **The short version**
 
@@ -156,6 +156,10 @@ When you send the archive, a few words help:
 - **If you moved or removed anything,** those items are in the Windows Recycle Bin. A folder named `_to_delete` may also be on a drive. Delete these yourself when you no longer need them.
 
 ## 8. New in this version
+
+**2.0-beta.10:**
+
+- **Visual compare shows the pictures again.** In 2.0-beta.9 every picture stayed an empty grey box. Now they load, also on the next page and in **🔗 Copies in different photo sets**.
 
 **2.0-beta.9:**
 
