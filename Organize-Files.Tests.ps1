@@ -4846,6 +4846,9 @@ Initialize-NameCoder
         if (-not (Test-Path -LiteralPath $laptopLink)) { [void](New-Item -ItemType Junction -Path $laptopLink -Target (Join-Path $albumRoot 'Old laptop\Photos')) }
         New-TreeFile $albumRoot 'Albums\Signs\Cue only\01 x.mp3' 9261 8192; New-TreeFile $albumRoot 'Albums\Signs\Cue only\02 y.mp3' 9262 8192; New-TreeFile $albumRoot 'Albums\Signs\Cue only\rip.cue' 9263 300
         New-TreeFile $albumRoot 'Albums\Signs\Scanned\01 x.ogg' 9264 8192; New-TreeFile $albumRoot 'Albums\Signs\Scanned\02 y.ogg' 9265 8192; New-TreeFile $albumRoot 'Albums\Signs\Scanned\Scans\front.png' 9266 1024
+        # A booklet in .djvu, as a .pdf one, is one of the small files of an album: its Scans folder is still one.
+        New-TreeFile $albumRoot 'Albums\Signs\Booklet\01 x.mp3' 9370 8192; New-TreeFile $albumRoot 'Albums\Signs\Booklet\02 y.mp3' 9371 8192
+        New-TreeFile $albumRoot 'Albums\Signs\Booklet\Scans\front.jpg' 9372 1024; New-TreeFile $albumRoot 'Albums\Signs\Booklet\Scans\booklet.djvu' 9373 2048
         New-TreeFile $albumRoot 'Albums\Сонях\2003 - Мандри\folder.jpg' 9267 1024; New-TreeFile $albumRoot 'Albums\Сонях\2003 - Мандри\Буклет\p1.jpg' 9268 1024
         New-TreeFile $albumRoot 'Albums\Сонях\2003 - Мандри\Диск 1\01 шлях.flac' 9269 8192; New-TreeFile $albumRoot 'Albums\Сонях\2003 - Мандри\Диск 1\02 дім.flac' 9270 8192
         New-TreeFile $albumRoot 'Albums\Сонях\2003 - Мандри\Диск 2\01 вітер.flac' 9271 8192; New-TreeFile $albumRoot 'Albums\Сонях\2003 - Мандри\Диск 2\02 зоря.flac' 9272 8192
@@ -5003,10 +5006,11 @@ Initialize-NameCoder
                 "$copy $($rows.Count) $(@($rows | ForEach-Object { $_.Members } | Where-Object { $_.Unit -eq 'Album' }).Count)" | Should Be "$copy 1 0"
             }
         }
-        It 'knows an album by a .cue, a Scans folder, Cyrillic disc and art folders and "(CD 1)" disc names, with junk and dot files in it; not songs outnumbered by pictures' {
+        It 'knows an album by a .cue, a Scans folder (a .djvu booklet in it too), Cyrillic disc and art folders and "(CD 1)" disc names, with junk and dot files in it; not songs outnumbered by pictures' {
             $reasons = [ordered]@{
                 'Albums\Signs\Cue only' = 'music album (has a .cue file)'
                 'Albums\Signs\Scanned' = 'music album (has a Scans folder)'
+                'Albums\Signs\Booklet' = 'music album (has a Scans folder)'
                 'Albums\Сонях\2003 - Мандри' = 'music album (music in 2 disc folders)'
                 'Albums\Сонях\2005 - Зорі' = 'music album (has a Обкладинка folder)'
                 'Albums\Live\1999 - Live' = 'music album (music in 2 disc folders)'

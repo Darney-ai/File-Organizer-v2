@@ -71,7 +71,7 @@ $script:DiscFolderRegex = New-Object regex '^(?:cd|dis[ck]|диск)[\s._`\-]*\d
 # Next to its music and pictures, an album holds only the small files that come with one: the .cue and .log of a rip,
 # notes, playlists, checksums, lyrics, a booklet, a link to the band's site, and what Windows leaves (desktop.ini,
 # Thumbs.db). A document, a program or a movie next to the songs means the folder is something else.
-$script:AlbumExtraExtensions = New-RuleSet @('.cue', '.log', '.txt', '.nfo', '.m3u', '.m3u8', '.pls', '.wpl', '.sfv', '.md5', '.ffp', '.accurip', '.lrc', '.pdf', '.url', '.ini', '.db')
+$script:AlbumExtraExtensions = New-RuleSet @('.cue', '.log', '.txt', '.nfo', '.m3u', '.m3u8', '.pls', '.wpl', '.sfv', '.md5', '.ffp', '.accurip', '.lrc', '.pdf', '.djvu', '.url', '.ini', '.db')
 # How much of a folder's own files is music (music bytes, all bytes), as the last look at the disk found it
 # (New-ProbeRecord), for the folders that hold music: for a folder above a chosen folder, which the scan holds no record of.
 $script:ProbeMusic = New-Object 'System.Collections.Generic.Dictionary[string,long[]]' ([StringComparer]::OrdinalIgnoreCase)
