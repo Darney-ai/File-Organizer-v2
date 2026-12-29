@@ -6329,6 +6329,68 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             Get-InstanceHeldText ([pscustomobject]@{ Denied = $true }) | Should Match 'already running from this folder, as administrator or for another Windows account'
         }
     }
+    # The second guard (src\Moving.ps1): a record of a move to another drive names the organizer it belongs to.
+    Describe 'One organizer per folder: the record of a move under way in another organizer stays' {
+        It 'writes which organizer the record belongs to; leaves it while that one runs; reads it as before when that one has ended, its ID was given to another process, it is its own, or it is from before' {
+            $mvFolder = Join-Path $runRoot ('one-move-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            [void][IO.Directory]::CreateDirectory($mvFolder)
+            $mvSaved = @{ Path = $script:MoveJournalPath; Note = $script:MoveNote; Scan = $script:MoveNoteScanId }
+            $mvSource = Join-Path $mvFolder 'Films\Trip'; $mvTarget = Join-Path $mvFolder 'Other drive\Films\Trip'
+            $mvRecord = {
+                param([object]$Id, [string]$Since)
+                $fields = [ordered]@{ Stage = 'copying'; Source = $mvSource; Target = $mvTarget; Temp = (Join-Path $mvFolder 'Other drive\Films\.organizer-moving-T3-Trip'); Started = 'then' }
+                if ($null -ne $Id) { $fields.Pid = $Id; $fields.ProcessStarted = $Since }
+                [IO.File]::WriteAllText($script:MoveJournalPath, (ConvertTo-Json -InputObject ([pscustomobject]$fields) -Compress))
+            }
+            $mvLogLength = { if (Test-Path -LiteralPath $script:LogPath) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 } }
+            $mvCutOff = "A move to another drive was cut off before anything was copied. The original was not touched: $mvSource"
+            $script:MoveJournalPath = Join-Path $mvFolder 'moving.json'
+            $other = $null
+            try {
+                Write-MoveJournal @{ Source = $mvSource; Target = $mvTarget; Temp = 'unused'; Started = 'then' } 'copying'
+                $written = [IO.File]::ReadAllText($script:MoveJournalPath) | ConvertFrom-Json
+                "$($written.Pid) $($written.ProcessStarted)" | Should Be "$PID $([Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().Ticks)"
+                # This process's own record: read as cut off, as always.
+                $script:MoveNote = $null
+                Read-InterruptedMove
+                [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
+                $script:MoveNote | Should Match '^A move to another drive was cut off before anything was copied'
+                # Another organizer that still runs, standing in: a process of its own.
+                $other = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile -Command Start-Sleep -Seconds 60' -PassThru -WindowStyle Hidden
+                $otherSince = [string]$other.StartTime.ToUniversalTime().Ticks
+                & $mvRecord $other.Id $otherSince
+                $record = [IO.File]::ReadAllText($script:MoveJournalPath)
+                $script:MoveNote = $null; $script:MoveNoteScanId = $null
+                $from = & $mvLogLength
+                Read-InterruptedMove
+                [IO.File]::ReadAllText($script:MoveJournalPath) | Should Be $record
+                $script:MoveNote | Should Be "A move to another drive is under way in another window of the organizer from this folder (process $($other.Id)), so its record was left as it is. Use that window, or wait until the move has finished. The original, then where it goes: $mvSource | $mvTarget"
+                "$($script:MoveNoteScanId)" | Should Be "$($script:ScanId)"
+                [IO.File]::ReadAllText($script:LogPath).Substring($from) | Should Match ('WARNING: A move to another drive is under way in another organizer from this folder \(process ' + $other.Id + '; the move started then\), so its record was left as it is')
+                # The same ID with another start: Windows gave the ID to another process, so the move was cut off.
+                & $mvRecord $other.Id '630000000000000000'
+                Read-InterruptedMove
+                [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
+                $script:MoveNote | Should Be $mvCutOff
+                # The organizer it belongs to has ended.
+                $other.Kill(); $other.WaitForExit()
+                & $mvRecord $other.Id $otherSince
+                $script:MoveNote = $null
+                Read-InterruptedMove
+                [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
+                $script:MoveNote | Should Be $mvCutOff
+                # A record from before records named their organizer.
+                & $mvRecord $null ''
+                $script:MoveNote = $null
+                Read-InterruptedMove
+                [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
+                $script:MoveNote | Should Be $mvCutOff
+            } finally {
+                if ($other -and -not $other.HasExited) { $other.Kill() }
+                $script:MoveJournalPath = $mvSaved.Path; $script:MoveNote = $mvSaved.Note; $script:MoveNoteScanId = $mvSaved.Scan
+            }
+        }
+    }
     # Real organizers, each started from a copy in this run's test folder with -NoBrowser, as in the test of why the server stops.
     Describe 'One organizer per folder: real organizers in processes of their own' {
         $ooCase = { $root = Join-Path $runRoot ('case-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)); [void](New-Item -ItemType Directory -Path $root); Copy-OrganizerTree $root; $root }

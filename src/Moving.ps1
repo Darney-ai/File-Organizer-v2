@@ -676,11 +676,19 @@ function New-CopyMove([string]$Source, [bool]$IsDirectory, [string]$Target, [lon
     }
 }
 
-# What is under way, in Data\moving.json; $null when nothing is.
+# When a process started, as UTC ticks in text: with its ID, it names the organizer a record of a move belongs to (Windows
+# gives an ID to another process later). $null when no process has that ID now; 'unreadable' when one has, but Windows does
+# not say when it started (one that runs as administrator or for another account).
+function Get-ProcessStartText([int]$Id) {
+    try { $process = [Diagnostics.Process]::GetProcessById($Id) } catch { return $null }
+    try { return [string]$process.StartTime.ToUniversalTime().Ticks } catch { return 'unreadable' } finally { $process.Dispose() }
+}
+
+# What is under way, in Data\moving.json; $null when nothing is. Pid and ProcessStarted: the organizer it belongs to.
 function Write-MoveJournal($Copy, [string]$Stage) {
     try {
         if (-not $Copy) { if ([IO.File]::Exists($script:MoveJournalPath)) { [IO.File]::Delete($script:MoveJournalPath) }; return }
-        $record = [pscustomobject]@{ Stage = $Stage; Source = $Copy.Source; Target = $Copy.Target; Temp = $Copy.Temp; Started = $Copy.Started }
+        $record = [pscustomobject]@{ Stage = $Stage; Source = $Copy.Source; Target = $Copy.Target; Temp = $Copy.Temp; Started = $Copy.Started; Pid = $PID; ProcessStarted = (Get-ProcessStartText $PID) }
         [IO.File]::WriteAllText($script:MoveJournalPath, (ConvertTo-Json -InputObject $record -Compress), (New-Object System.Text.UTF8Encoding($false)))
     } catch { Write-Log "The record of the move under way could not be written: $($_.Exception.Message)" }
 }
@@ -691,6 +699,19 @@ function Read-InterruptedMove {
     try {
         $record = ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath))
         $source = [string]$record.Source; $target = [string]$record.Target; $temp = [string]$record.Temp
+        # The second guard behind one organizer per folder (src\Server.ps1): the record of another organizer that still runs
+        # (the same process ID, started at the same time) is its move under way, not one cut off. It stays as it is, and the
+        # page says so. A record of this process, or one from before records named their organizer, is read as always.
+        $owner = 0; [void][int]::TryParse([string]$record.Pid, [ref]$owner)
+        if ($owner -and $owner -ne $PID -and [string]$record.ProcessStarted) {
+            $since = Get-ProcessStartText $owner
+            if ($since -and ($since -eq 'unreadable' -or $since -eq [string]$record.ProcessStarted)) {
+                $script:MoveNote = "A move to another drive is under way in another window of the organizer from this folder (process $owner), so its record was left as it is. Use that window, or wait until the move has finished. The original, then where it goes: $source | $target"
+                $script:MoveNoteScanId = $script:ScanId
+                Write-Log "WARNING: A move to another drive is under way in another organizer from this folder (process $owner; the move started $($record.Started)), so its record was left as it is: $($script:MoveJournalPath)"
+                return
+            }
+        }
         if ($record.Stage -eq 'placed') {
             $script:MoveNote = "A move to another drive was cut off after its copy was complete and checked. The original was not removed$(if (Test-Path -LiteralPath $source) { ' and is still where it was' }). Check both and remove one yourself. The copy, then the original: $target | $source"
         } elseif (Test-Path -LiteralPath $temp) {
