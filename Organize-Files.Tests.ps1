@@ -6671,6 +6671,22 @@ Read-InterruptedMove
                 & $leave
                 Read-InterruptedMove
                 [IO.File]::Exists($temporary) | Should Be $false
+                # One that a program holds without delete sharing stays, and the log says it could not be removed, not that it
+                # was; one held with delete sharing goes as that program lets go of it.
+                & $leave
+                $holder = New-Object IO.FileStream($temporary, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+                $logFrom = & $mvLogLength
+                Read-InterruptedMove
+                $holder.Dispose(); $holder = $null
+                [IO.File]::Exists($temporary) | Should Be $true
+                $said = [IO.File]::ReadAllText($script:LogPath).Substring($logFrom)
+                $said | Should Match ([regex]::Escape('A record of a move left half written could not be removed (') + '.+' + [regex]::Escape("): $temporary"))
+                $said | Should Not Match 'was removed'
+                & $leave
+                $holder = New-Object IO.FileStream($temporary, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+                Read-InterruptedMove
+                $holder.Dispose(); $holder = $null
+                [IO.File]::Exists($temporary) | Should Be $false
                 # A younger one stays for a later start: another organizer from this folder may be writing its record just now.
                 [IO.File]::WriteAllText($temporary, '{"Stage":"cop')
                 Read-InterruptedMove

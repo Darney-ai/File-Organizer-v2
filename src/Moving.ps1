@@ -755,10 +755,19 @@ $script:MoveUnderWay = $false
 # another mutex name) may be writing its own record just now. A younger one stays for a later start; it holds up nothing.
 function Remove-MoveJournalTemporary {
     $temporary = $script:MoveJournalPath + '.tmp'
-    if (-not [IO.File]::Exists($temporary)) { return }
-    if (([DateTime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($temporary)).TotalSeconds -lt 60) { return }
-    try { [IO.File]::Delete($temporary); Write-Log "A record of a move left half written by an organizer that was stopped while it wrote it was removed: $temporary" }
-    catch { Write-Log "A record of a move left half written could not be removed ($($_.Exception.Message)): $temporary" }
+    # Whether it is there and its date, read together: one gone in between would have the date 1601, which counts as old.
+    $info = New-Object IO.FileInfo($temporary)
+    if (-not $info.Exists -or ([DateTime]::UtcNow - $info.LastWriteTimeUtc).TotalSeconds -lt 60) { return }
+    # Opened to be removed as it closes, so that only a .tmp still there is removed, and said to be (one that a program
+    # holds with delete sharing goes when that program lets go of it). The options typed: a string would pick the overload
+    # with useAsync instead.
+    try { (New-Object IO.FileStream($temporary, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete), 1, [IO.FileOptions]::DeleteOnClose)).Dispose() }
+    catch {
+        $inner = Get-InnerException $_.Exception
+        if ($inner -isnot [IO.FileNotFoundException] -and $inner -isnot [IO.DirectoryNotFoundException]) { Write-Log "A record of a move left half written could not be removed ($($inner.Message)): $temporary" }
+        return
+    }
+    Write-Log "A record of a move left half written by an organizer that was stopped while it wrote it was removed: $temporary"
 }
 # At start: a move to another drive that a crash or a closed window cut off. The log and the page say what is where.
 function Read-InterruptedMove {
