@@ -662,7 +662,10 @@ function Test-LiveReady($Job) {
 
 function Get-LiveGroupList {
     $job = $script:Job
-    if (-not $job -or $job.Phase -ne 'folders') { throw 'Duplicates can be reviewed here once step 3 has finished.' }
+    # A click that reaches the organizer just after a short scan has finished: the page shows the results at its next look.
+    if ($job -and $job.Phase -eq 'done') { throw 'The scan has finished: its duplicates are in the results.' }
+    # The same words as the button's tooltip on the page.
+    if (-not $job -or $job.Phase -ne 'folders') { throw 'Duplicates can be reviewed here shortly after step 4 (Compare folders) begins.' }
     if (-not (Test-LiveReady $job)) { throw 'Comparing folders has only just begun: duplicates can be reviewed in a moment.' }
     if (-not $job.LiveGroups) {
         $byHash = New-Object 'System.Collections.Generic.Dictionary[string,object]'
@@ -783,7 +786,7 @@ function Get-LiveDuplicates($Payload) {
                 $note = Get-PaperNote $_.File.Path $null
                 if ($syncNote -and $_.File.Path -ne $keeperPath -and -not $_.Lock) { $note = if ($note) { $note + '; ' + $syncNote } else { $syncNote } }
                 [pscustomobject]@{ Path = $_.File.Path; Name = $_.File.Name; Location = $_.File.Dir; Size = $_.File.Size
-                    Modified = ([DateTime]::new($_.File.Ticks, [DateTimeKind]::Utc)).ToLocalTime().ToString('yyyy-MM-dd HH:mm'); Keep = ($_.File.Path -eq $keeperPath)
+                    Modified = ([DateTime]::new($_.File.Ticks, [DateTimeKind]::Utc)).ToLocalTime().ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture); Keep = ($_.File.Path -eq $keeperPath)
                     LockReason = $_.Lock; KeptIn = $_.KeptIn; Note = $note }
             })
         })

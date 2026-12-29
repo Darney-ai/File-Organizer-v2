@@ -730,7 +730,7 @@ function Save-ScanReport {
     $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
     $sb = New-Object Text.StringBuilder
     $null = $sb.Append('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="organizer-report-format" content="2"><title>Scan report</title><style>body{font:14px/1.45 "Segoe UI",Arial,sans-serif;color:#18222d;background:#eef2f5;margin:0;padding:24px}main{max-width:1200px;margin:0 auto;background:#fff;border:1px solid #dfe5eb;border-radius:10px;padding:24px}h1{margin:0 0 4px;font-size:22px}h2{font-size:18px;margin:28px 0 8px;border-bottom:2px solid #dfe5eb;padding-bottom:4px}.muted{color:#5d6b79}table{border-collapse:collapse;width:100%;margin:8px 0}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #dfe5eb;vertical-align:top}th{background:#f5f7f9;font-size:12.5px;color:#5d6b79}.num{text-align:right;white-space:nowrap}tfoot td{font-weight:700;border-top:2px solid #b8c4cf}.path{font:12.5px Consolas,monospace;overflow-wrap:anywhere}.hot{color:#b42318;font-weight:700}details{border:1px solid #dfe5eb;border-radius:8px;padding:6px 12px;margin:8px 0}summary{cursor:pointer;font-weight:600}.group{margin:6px 0 10px;padding:6px 10px;background:#f5f7f9;border-radius:6px}.group b{font-size:12.5px}.keep{color:#1b7a45;font-size:11.5px;font-weight:700}.lock{color:#b54708;font-size:11.5px;font-weight:600}.badge{display:inline-block;font-size:11px;font-weight:700;border-radius:99px;padding:0 7px;background:#e7f0fb;color:#1662b8}.group.child{margin:6px 0 6px 24px;background:#fff;border:1px dashed #dfe5eb}</style></head><body><main>')
-    $null = $sb.Append("<h1>Scan report</h1><p class='muted'>Created $(Get-Date -Format 'yyyy-MM-dd HH:mm') &middot; Scanned: $(Get-HtmlText ($script:ScanRoots -join ', ')) &middot; $(Format-Count $job.FilesFound) files in $(Format-Count $job.DirsScanned) folders &middot; $(Format-Bytes $job.BytesFound) &middot; scan time $([int]((Get-ScanElapsed) / 60)) min &middot; $(Format-Count $job.CacheHits) files reused from earlier checks &middot; $(Format-Count $job.HashFailed) files and $(Format-Count $job.UnreadableFolders) folders unreadable &middot; $(Format-Count $script:DotItems.Count) names starting with a dot skipped</p>")
+    $null = $sb.Append("<h1>Scan report</h1><p class='muted'>Created $(Get-OrganizerStamp) &middot; Scanned: $(Get-HtmlText ($script:ScanRoots -join ', ')) &middot; $(Format-Count $job.FilesFound) files in $(Format-Count $job.DirsScanned) folders &middot; $(Format-Bytes $job.BytesFound) &middot; scan time $([int]((Get-ScanElapsed) / 60)) min &middot; $(Format-Count $job.CacheHits) files reused from earlier checks &middot; $(Format-Count $job.HashFailed) files and $(Format-Count $job.UnreadableFolders) folders unreadable &middot; $(Format-Count $script:DotItems.Count) names starting with a dot skipped</p>")
 
     $stepSeconds = Get-StepSeconds
     $stepLabels = [ordered]@{ enumerate = '1 Find files'; partial = '2 Same size &rarr; quick check'; hash = '3 Byte-for-byte check (SHA-256)'; folders = '4 Compare folders' }
@@ -974,7 +974,7 @@ function Get-ScanProgress {
         CacheHits = $job.CacheHits
         UnreadableFiles = $job.HashFailed; UnreadableFolders = [int]$job.UnreadableFolders; DotNames = $script:DotItems.Count
         Paused = [bool]$job.Paused
-        SavedAt = if ($job.SavedAt) { $job.SavedAt.ToString('HH:mm') } else { $null }
+        SavedAt = if ($job.SavedAt) { $job.SavedAt.ToString('HH:mm', [Globalization.CultureInfo]::InvariantCulture) } else { $null }
         Elapsed = [int](Get-ScanElapsed)
         RestoreTotal = $job.RestoreTotal
         FoldStage = $job.FoldStage; FoldDone = $job.FoldDone; FoldTotal = $job.FoldTotal
@@ -1259,6 +1259,9 @@ function Get-PlanSignature($Entries) {
 # whatever this PC's calendar is (the page shows them with English month names). Versions before 2.0-beta.4 wrote this
 # PC's own calendar, so results saved on a PC set to another one (fa-IR writes its own year, month and day) may hold a
 # day no Gregorian date has: such a text is read both ways and the time nearer to now is taken; $null when neither reads.
+# When a scan started is written the same way (up to 2.0-beta.9 in this PC's own form), and so are the times only shown:
+# the scan report's "Created", a saved copy's "this copy saved", and when an unfinished scan's progress was saved (the
+# page's "Progress saved at" has the hour and minute alone, with ":"). None of them is ever read back.
 function Get-OrganizerStamp { return (Get-Date).ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) }
 function ConvertFrom-OrganizerStamp([string]$Text) {
     $best = $null
@@ -1320,7 +1323,7 @@ function Save-ScanCopy {
     $lines = @(
         'Saved scan, for later testing and comparing'
         '============================================'
-        "Scan finished: $($script:ScanFinished); this copy saved $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
+        "Scan finished: $($script:ScanFinished); this copy saved $(Get-OrganizerStamp)"
         $(if ($script:OrganizerFiles.Count -and (Test-Path -LiteralPath $script:OrganizerFiles[0])) { "Organizer script: last changed $((Get-Item -LiteralPath $script:OrganizerFiles[0]).LastWriteTime.ToString('yyyy-MM-dd HH:mm'))" })
         ''
         "Folders scanned ($(@($script:ScanRoots).Count)):"

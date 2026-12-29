@@ -36,8 +36,8 @@ for (const g of groups) for (const m of g.Members) if (m.Delete && !m.Locked) st
 const byId = {};
 const document = {
   createElement: t => new El(t), createTextNode: t => { const e = new El('#text'); e._text = String(t); return e; },
-  getElementById: id => { if (!byId[id]) { byId[id] = new El('div'); byId[id].id = id; } return byId[id]; },
-  body: new El('body'), title: '', visibilityState: 'visible',
+  getElementById: id => { if (!byId[id]) { byId[id] = new El('div'); byId[id].id = id; byId[id].inPage = true; } return byId[id]; },
+  body: Object.assign(new El('body'), { inPage: true }), title: '', visibilityState: 'visible',
   listeners: {}, addEventListener(t, f) { (document.listeners[t] = document.listeners[t] || []).push(f); }
 };
 const calls = [];
@@ -101,6 +101,9 @@ const posts = () => calls.filter(c => c.method === 'POST' && c.route === '/api/p
     ok('summary: what is ticked and what it frees, counting the main list only; the removal is confirmed on the Duplicates tab', byId.summary.textContent.includes('40 groups of identical photos · 81 copies') && byId.summary.textContent.includes('40 ticked for removal · frees') && byId.summary.textContent.includes('Confirm the removal on the Duplicates tab.'), byId.summary.textContent);
     // 3. Pictures two at a time, by number and version, never by path.
     const started = () => imgs().filter(i => i.src);
+    // The stand-in's isConnected is false until a tile is appended to the page (as in a browser): a picture asked for
+    // while its tile was still being built would be dropped, and none would ever load.
+    ok('pictures: asked for once their tile is in the page', started().length > 0 && started().every(i => i.isConnected), started().map(i => i.src).join(' ') || 'none asked for');
     ok('pictures: two are asked for at a time', started().length === 2 && started()[0].src === '/__SESSION__/photo/7/0/thumb' && started()[1].src === '/__SESSION__/photo/7/1/thumb', started().map(i => i.src).join(' '));
     started()[0].dispatch('load'); await settle();
     ok('pictures: one done, the next one is asked for', started().length === 3 && started()[2].src === '/__SESSION__/photo/7/2/thumb', started().map(i => i.src).join(' '));
@@ -169,6 +172,8 @@ const posts = () => calls.filter(c => c.method === 'POST' && c.route === '/api/p
     bb.open = true; bb.dispatch('toggle'); await settle();
     const tb = tileOf(81);
     ok('between photo sets: view only: locked marks with the reason, no tick box, no Keep this one, both actions there', !!tb && markText(81) === '🔒 LOCKED' && all(byId.betweenList, 'input').length === 0 && !byId.betweenList.textContent.includes('Keep this one') && tb.textContent.includes('📂 Show in folder'), tb ? tb.textContent.slice(0, 120) : 'no tile');
+    const setImgs = all(byId.betweenList, 'img'), waiting = ev('queue').map(item => item.img);
+    ok('between photo sets: opening it asks for its pictures, after the ones of the page above', setImgs.length === 2 && setImgs.every(i => i.isConnected && waiting.includes(i)) && waiting.indexOf(setImgs[0]) === waiting.length - 2, `${setImgs.filter(i => waiting.includes(i)).length} of ${setImgs.length} waiting, ${waiting.length} in all`);
     ok('between photo sets: not counted as copies or space to free', byId.summary.textContent.includes('40 groups of identical photos · 81 copies'), byId.summary.textContent);
     // 9. Ticks changed on the Duplicates tab: the ping says so, the review reads them.
     calls.length = 0; sandbox.__serverKeys = ['g1|Z:\\Backup\\Phone\\IMG_0001.jpg']; seq = 50; sandbox.__tseq = 50;
@@ -178,8 +183,33 @@ const posts = () => calls.filter(c => c.method === 'POST' && c.route === '/api/p
     ok('ticks: back in this tab, it asks whether they changed since its number', calls.some(c => c.route === '/api/photo-ticks/50'), calls.map(c => c.route).join(' '));
     // 10. Paging: the next page, its pictures only.
     calls.length = 0;
-    all(byId.pagerTop, 'button').find(b => b.textContent === 'Next ▶').click(); await settle();
+    // A picture that fails just as the page changes, which the organizer made this time (so it would be loaded once
+    // more): its tile has left the page by then, so it is not asked for again. Page 1's pictures still loading finish.
+    const retried = started().find(i => i.src === '/__SESSION__/photo/7/3/thumb');
+    let retriedAgain = 0;
+    Object.defineProperty(retried, 'src', { get() { return '/__SESSION__/photo/7/3/thumb'; }, set() { retriedAgain++; }, configurable: true });
+    sandbox.__photoReply = () => reply(200);
+    retried.dispatch('error');
+    const page1Loading = started().filter(i => i !== retried && i.src !== '/__SESSION__/photo/7/0/thumb'), page1Waiting = imgs().filter(i => !i.src);
+    all(byId.pagerTop, 'button').find(b => b.textContent === 'Next ▶').click();
+    for (const i of page1Loading) i.dispatch('load');
+    await settle();
+    sandbox.__photoReply = null;
     ok('pages: the next page has the last 10 groups', all(byId.groups, 'section').length === 10 && /Page 2 of 2/.test(byId.pagerTop.textContent), '');
+    // Every picture of the page shown is asked for, two at a time as the ones before load; the photo sets below too.
+    const page2 = imgs(), shown = page2.concat(all(byId.betweenList, 'img')), loaded = new Set();
+    let most = 0;
+    for (let round = 0; round < 50; round++) {
+      const loading = shown.filter(i => i.src && !loaded.has(i));
+      most = Math.max(most, loading.length);
+      if (!loading.length) break;
+      for (const i of loading) { loaded.add(i); i.dispatch('load'); }
+      await settle();
+    }
+    ok('pages: every picture on the page shown is asked for, two at a time', page2.length === 20 && shown.length === 22 && shown.every(i => i.src) && most === 2 && page2[0].src === '/__SESSION__/photo/7/61/thumb', `${shown.filter(i => i.src).length} of ${shown.length}, at most ${most} at a time, first ${page2[0] && page2[0].src}`);
+    ok('pages: a picture whose tile left the page is never asked for', page1Loading.length === 2 && page1Waiting.length > 50 && page1Waiting.every(i => !i.src) && retriedAgain === 0, `${page1Waiting.filter(i => i.src).length} of page 1's waiting ones asked for; the failed one asked for again ${retriedAgain} times`);
+    // Back to page 1 for what follows.
+    all(byId.pagerTop, 'button').find(b => b.textContent === '◀ Previous').click(); await settle();
     // 11. Busy: a scan, a move or a removal: the pictures wait; when it ends, the results are checked first.
     sandbox.__busy = 'Duplicates are being removed: the photo review waits until that finishes.';
     await sandbox.__intervals.find(i => i.ms === 10000).f(); await settle();

@@ -4,10 +4,14 @@
 class El {
   constructor(tag) { this.tagName = String(tag).toUpperCase(); this.children = []; this.parent = null; this.attrs = {}; this.listeners = {}; this._text = ''; this.className = ''; this.style = {}; this.dataset = {}; this.hidden = false; this.value = ''; this.checked = false; this.disabled = false; this.id = ''; }
   get childNodes() { return this.children; }
+  // In the page: inside one of the page's own elements (marked inPage by the test's document: those getElementById
+  // gives, and the body). An element the page's code has just made is not, until it is appended there.
+  get isConnected() { let e = this; while (e.parent) e = e.parent; return e.inPage === true; }
   get firstChild() { return this.children[0] || null; }
   get lastChild() { return this.children[this.children.length - 1] || null; }
   get textContent() { return this._text + this.children.map(c => c.textContent).join(''); }
-  set textContent(v) { this._text = String(v); this.children = []; }
+  set textContent(v) { this._detachAll(); this._text = String(v); }
+  _detachAll() { for (const c of this.children) c.parent = null; this.children = []; }
   get classList() { const el = this; return { toggle(c, on) { const s = new Set(el.className.split(' ').filter(Boolean)); if (on === undefined ? !s.has(c) : on) s.add(c); else s.delete(c); el.className = [...s].join(' '); }, add(c) { this.toggle(c, true); }, remove(c) { this.toggle(c, false); }, contains(c) { return el.className.split(' ').includes(c); } }; }
   setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'id') this.id = String(v); if (k.startsWith('data-')) this.dataset[k.slice(5)] = String(v); }
   getAttribute(k) { return this.attrs[k]; }
@@ -17,7 +21,7 @@ class El {
   _adopt(n) { if (!(n instanceof El)) { const t = new El('#text'); t._text = String(n); n = t; } if (n.parent) n.parent.children.splice(n.parent.children.indexOf(n), 1); n.parent = this; return n; }
   append(...ns) { for (const n of ns) this.children.push(this._adopt(n)); }
   appendChild(n) { this.append(n); return n; }
-  replaceChildren(...ns) { this.children = []; this.append(...ns); }
+  replaceChildren(...ns) { this._detachAll(); this.append(...ns); }
   after(...ns) { const p = this.parent; let i = p.children.indexOf(this); for (const n of ns) { const a = p._adopt(n); i = p.children.indexOf(this) + 1 + ns.indexOf(n); p.children.splice(i, 0, a); } }
   remove() { if (this.parent) { this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; } }
   replaceWith(...ns) { const p = this.parent; const i = p.children.indexOf(this); this.remove(); const adopted = ns.map(n => p._adopt(n)); p.children.splice(i, 0, ...adopted); }
