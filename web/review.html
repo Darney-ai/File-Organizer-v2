@@ -135,9 +135,11 @@ function markOf(g, m) {
 const photoUrl = (m, kind) => base + '/photo/' + data.Rv + '/' + m.Pid + '/' + kind;
 
 /* ---------- the small pictures: two at a time (the organizer answers one request at a time) ---------- */
+// A tile's picture waits in `built` until the tile is in the page: showTiles() runs after the tiles are appended. pump()
+// skips a picture whose tile has left the page since (another page shown), so the organizer reads nothing for it.
 const queue = [];
-let inFlight = 0;
-function enqueue(item) { queue.push(item); pump(); }
+let inFlight = 0, built = [];
+function showTiles() { for (const item of built) queue.push(item); built = []; pump(); }
 function pump() {
   while (!busy && !stale && !closed && inFlight < 2 && queue.length) {
     const item = queue.shift();
@@ -179,7 +181,7 @@ async function load() {
 const mainGroups = () => data.Groups.filter(g => !g.Between);
 const betweenGroups = () => data.Groups.filter(g => g.Between);
 function render() {
-  tiles.clear(); queue.length = 0;
+  tiles.clear(); queue.length = 0; built = [];
   const groups = mainGroups(), pages = Math.max(1, Math.ceil(groups.length / PER_PAGE));
   page = Math.min(page, pages - 1);
   renderSummary();
@@ -198,8 +200,9 @@ function render() {
   $('betweenTitle').textContent = '🔗 Copies in different photo sets (' + num(between.length) + ') — view only: a photo set is only removed as a whole, so none of these can be ticked here, and they are not counted as space to free';
   $('betweenList').replaceChildren();
   if (box.open) fillBetween();
+  showTiles();
 }
-function fillBetween() { const list = $('betweenList'); if (list.children.length) return; for (const g of betweenGroups()) list.append(groupBox(g, true)); }
+function fillBetween() { const list = $('betweenList'); if (list.children.length) return; for (const g of betweenGroups()) list.append(groupBox(g, true)); showTiles(); }
 function goPage(p) { page = p; render(); window.scrollTo(0, 0); }
 function renderSummary() {
   let n = 0, size = 0, copies = 0;
@@ -239,7 +242,7 @@ function tile(g, m, viewOnly) {
     cb ? h('div', { class: 'row' }, h('label', null, cb, ' Remove'), h('button', { type: 'button', class: 'link small', text: 'Keep this one', title: 'Ticks every other copy of this group for removal and unticks this one', onclick: () => keepOnly(g, m) })) : null,
     h('div', { class: 'acts' }, h('button', { type: 'button', text: '📂 Show in folder', onclick: () => openPhoto(m, 'folder') }), h('button', { type: 'button', text: '🖼 Open in photo app', onclick: () => openPhoto(m, 'app') })));
   tiles.set(m.Pid, { el, mark, cb, g, m });
-  enqueue(item);
+  built.push(item);
   return el;
 }
 // The marks and ticks shown, after the ticks changed (here or in the Duplicates tab).
