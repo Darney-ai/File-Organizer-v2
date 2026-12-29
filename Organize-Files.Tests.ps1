@@ -572,6 +572,29 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             $refused = Get-ErrorText { Invoke-Dedupe ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $pair[0].Id; delete = @($pair[0].Members[0].Path) }) }) }
             $refused | Should Match 'never removed'
         }
+        It 'reads the matches of an inside folder back from saved results, so the copy that stays is still checked before a removal' {
+            # The results the scan above saved, read again (as after a restart). From 2.0-beta.1 the matches were read back
+            # as an empty list (an empty list counts as false in Windows PowerShell), so the check of the folder that stays
+            # had nothing to check: the inside folder could go even when its copies there had changed.
+            $id = @($script:DupGroups | Where-Object { $_.Kind -eq 'contained' -and $_.Relation -eq 'INSIDE' })[0].Id
+            Import-ScanResults
+            $group = @($script:DupGroups | Where-Object { $_.Id -eq $id })[0]
+            $kept = "$($fixtureDrive)Inside\Big\p1.dat"
+            (@(foreach ($match in $group.Matches) { "$($match.Path)|$($match.Size)|$([bool]$match.Hash)" }) -join ',') | Should Be "$kept|4096|True"
+            # foreach and .Count, not @(): Checks is a List[object], and @() around one can throw "Argument types do not match"
+            # in Windows PowerShell 5.1.
+            $plan = Get-KeptCopyPlan $group @() @()
+            "$($plan.Ok) $($plan.Checks.Count) $($plan.Path)" | Should Be "True 1 $($fixtureDrive)Inside\Big"
+            # The copy that stays changed since the scan (its time here, put back after): refused, as right after a scan.
+            # (Only the check is asked: nothing is removed here, whatever it answers.)
+            $time = [IO.File]::GetLastWriteTimeUtc($kept)
+            try {
+                [IO.File]::SetLastWriteTimeUtc($kept, $time.AddMinutes(-5))
+                $changed = Get-KeptCopyPlan $group @() @()
+                "$($changed.Ok) $($changed.Reason)" | Should Be "False the kept copy '$kept' is missing or changed"
+            } finally { [IO.File]::SetLastWriteTimeUtc($kept, $time) }
+            [IO.File]::GetLastWriteTimeUtc($kept) | Should Be $time
+        }
         It 'with a lower MostlyDuplicatePercent: the overlap row is shown, its folder is locked and removal is refused' {
             $Settings.MostlyDuplicatePercent = 60
             Invoke-TestScan @($fixtureDrive)
