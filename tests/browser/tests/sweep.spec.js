@@ -40,7 +40,7 @@ test.describe('every button', () => {
     await page.goto('/');
     await expect(page.locator('#results')).toBeVisible();
     const all = await page.locator('#nav .nav-item .nav-label').allInnerTexts();
-    const views = ['Duplicates', 'Needs your choice', 'Pictures', 'Not touched', 'Review & move'].filter(v => all.includes(v));
+    const views = ['Duplicates', 'Needs your choice', 'Pictures', 'Documents', 'Movies', 'Not touched', 'Review & move'].filter(v => all.includes(v));
     expect(views).toContain('Duplicates');
     for (const view of views) {
       await sweep(page, problems, {

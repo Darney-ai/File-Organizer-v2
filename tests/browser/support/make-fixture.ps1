@@ -116,5 +116,7 @@ $n = 0
 foreach ($name in 'file1.txt', 'file2.txt', 'file10.txt', 'File11.txt') { $n++; $b = Text ("Ordered file $n" + [Environment]::NewLine + ('sit amet ' * (40 + $n))); Put "Documents\Order A\$name" $b; Put "Documents\Order B\$name" $b }
 Put 'Documents\Order A\only-a.txt' (Text 'made-up file only in the first folder')
 Put 'Documents\Order B\only-b.txt' (Text 'made-up file only in the second folder, a bit different')
+# Movies: one clip with no copy, so the Movies page has items and no duplicates ("No duplicates in Movies.").
+Put 'Movies\Short film\clip.mp4' (Text ('made-up stand-in for a video ' * 40))
 $files = Get-ChildItem -LiteralPath $Root -Recurse -File
 "fixture: $($files.Count) files at $Root"
