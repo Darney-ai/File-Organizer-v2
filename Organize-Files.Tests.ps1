@@ -4811,6 +4811,23 @@ Initialize-NameCoder
         New-TreeFile $albumRoot 'Old laptop\Folder.jpg' 9177 1024; New-TreeFile $albumRoot 'Old laptop\AlbumArtSmall.jpg' 9178 1024
         foreach ($copy in 'Photos', 'Photos (2)') { New-TreeFile $albumRoot "Old laptop\$copy\sea.jpg" 9179; New-TreeFile $albumRoot "Old laptop\$copy\hills.jpg" 9180 }
         New-TreeFile $albumRoot 'Old laptop\Documents\cv.docx' 9181
+        # Two shapes of real albums (made-up names). One image rip per disc (CD-1, CD-2) with its .cue, .log and the
+        # cover, next to the same Cover.jpg and a Scans folder; and a Cover folder next to CD`1, CD`2 and CD`3, each
+        # with ten songs and the same folder.jpg.
+        $glassRel = 'Albums\Northwind\2011 - Glass Harbor'
+        New-TreeFile $albumRoot "$glassRel\Cover.jpg" 9200 1024; New-TreeFile $albumRoot "$glassRel\Scans\Front.jpg" 9200 1024; New-TreeFile $albumRoot "$glassRel\Scans\Back.jpg" 9201 1024
+        $seed = 9201
+        foreach ($disc in 'CD-1', 'CD-2') {
+            New-TreeFile $albumRoot "$glassRel\$disc\Cover.jpg" 9200 1024
+            foreach ($name in 'Northwind - Glass Harbor.flac', 'Northwind - Glass Harbor.cue', 'Northwind - Glass Harbor.log') { $seed++; New-TreeFile $albumRoot "$glassRel\$disc\$name" $seed $(if ($name -like '*.flac') { 16384 } else { 300 }) }
+        }
+        $lanternsRel = 'Albums\Pale Orchard\2019 - Lanterns'
+        New-TreeFile $albumRoot "$lanternsRel\Cover\front.jpg" 9210 1024; New-TreeFile $albumRoot "$lanternsRel\Cover\back.jpg" 9211 1024
+        $seed = 9219
+        foreach ($disc in 'CD`1', 'CD`2', 'CD`3') {
+            New-TreeFile $albumRoot "$lanternsRel\$disc\folder.jpg" 9210 1024
+            foreach ($k in 1..10) { $seed++; New-TreeFile $albumRoot "$lanternsRel\$disc\$k song.mp3" $seed }
+        }
         # Its drive letter is taken only while this Describe runs (as for the photo review's).
         $albumDrive = "$(Get-FreeDriveLetter):"
         [void](& subst.exe $albumDrive $albumRoot)
@@ -4820,6 +4837,7 @@ Initialize-NameCoder
         $paranormal = "$albumDrive\Albums\Alice\2017 - Paranormal (Deluxe Version)"
         $paranormalCopy = "$albumDrive\Backup\2017 - Paranormal (Deluxe Version)"
         $design = "$albumDrive\Albums\Epica\2009 - Design"
+        $glass = "$albumDrive\$glassRel"; $lanterns = "$albumDrive\$lanternsRel"
         # The rows with a copy in that folder or below it.
         $rowsWith = { param([string]$Folder) @($script:DupGroups | Where-Object { @($_.Members | Where-Object { [string]$_.Path -eq $Folder -or ([string]$_.Path).StartsWith($Folder + '\', [StringComparison]::OrdinalIgnoreCase) }).Count }) }
         $albumLock = { param([string]$Why, [string]$Album) "inside the music album ($Why) at $($Album): only the whole music album can be removed" }
@@ -4830,7 +4848,15 @@ Initialize-NameCoder
             Invoke-TestScan @("$albumDrive\")
             @(& $rowsWith $endless).Count | Should Be 0
             Get-LockReason "$endless\CD 2\folder.jpg" $false | Should BeExactly (& $albumLock 'music in 3 disc folders' $endless)
-            (& $logFrom $start) | Should Match '\b1 matches were not listed because every copy sits inside one and the same game, program, project, photo set or music album'
+            # One match in each of the three albums with a cover on every disc: this one, Glass Harbor and Lanterns.
+            (& $logFrom $start) | Should Match '\b3 matches were not listed because every copy sits inside one and the same game, program, project, photo set or music album'
+        }
+        It 'takes two real shapes for albums: one image rip per disc with its .cue, and a Cover folder next to CD`1 to CD`3' {
+            @(& $rowsWith $glass).Count | Should Be 0
+            @(& $rowsWith $lanterns).Count | Should Be 0
+            foreach ($part in "$glass\CD-2", "$glass\Scans", "$lanterns\CD``1", "$lanterns\Cover") { "$part $((Get-OutermostUnit $part).Path)" | Should Be "$part $(if ($part.StartsWith($glass)) { $glass } else { $lanterns })" }
+            Get-LockReason "$glass\CD-2\Cover.jpg" $false | Should BeExactly (& $albumLock 'music in 2 disc folders' $glass)
+            Get-LockReason "$lanterns\CD``2\folder.jpg" $false | Should BeExactly (& $albumLock 'music in 3 disc folders' $lanterns)
         }
         It 'finds two copies of a whole album as one folder row, and lists nothing inside them on its own' {
             $whole = @($script:DupGroups | Where-Object { $_.Kind -eq 'folders' -and @($_.Members | Where-Object { $_.Path -eq $paranormal }).Count })
@@ -4884,7 +4910,9 @@ Initialize-NameCoder
             Import-ScanResults
             (@($script:DupGroups | ForEach-Object { $_.Members | ForEach-Object { "$($_.Path)|$($_.Unit)|$($_.UnitPath)|$([bool]$_.Locked)" } }) -join "`n") | Should Be $before
             $photoGroups = @((Get-PhotoTable).Groups)
-            @($photoGroups | Where-Object { @($_.Members | Where-Object { ([string]$_.Path).StartsWith($endless + '\', [StringComparison]::OrdinalIgnoreCase) }).Count }).Count | Should Be 0
+            foreach ($album in $endless, $glass, $lanterns) {
+                "$album $(@($photoGroups | Where-Object { @($_.Members | Where-Object { ([string]$_.Path).StartsWith($album + '\', [StringComparison]::OrdinalIgnoreCase) }).Count }).Count)" | Should Be "$album 0"
+            }
             $front = @($photoGroups | Where-Object { @($_.Members | Where-Object { $_.Path -eq "$albumDrive\Downloads\front.jpg" }).Count })
             $front.Count | Should Be 1
             [bool]@($front[0].Members | Where-Object { $_.Path -eq "$design\front.jpg" })[0].Locked | Should Be $true
