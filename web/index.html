@@ -1390,9 +1390,13 @@ function moveNote(host) {
   host.append(box);
 }
 async function forgetMove() {
+  // The drives as they were when the record was read: one of them may be back by now, and all of them back means the
+  // record is read instead.
   const drives = state.MoveKeptDrives || [];
-  const which = drives.length > 1 ? 'Its drives ' + drives.join(' and ') + ' are' : 'Its drive ' + drives[0] + ' is';
-  if (!confirm('Forget the move to another drive that was cut off? ' + which + ' not connected, so the organizer cannot tell what is where.\n\n' +
+  const many = drives.length > 1;
+  const which = many ? 'Its drives ' + drives.join(' and ') + ' were' : 'Its drive ' + drives[0] + ' was';
+  if (!confirm('Forget the move to another drive that was cut off? ' + which + ' not connected when the organizer read its record, so it could not tell what is where. ' +
+    (many ? 'If they are all connected now' : 'If it is connected now') + ', the record is read instead, and nothing is forgotten.\n\n' +
     'Forgetting drops only the organizer\'s record of that move: no file is touched, on any drive, and the log keeps what the record said. Moves to another drive can start again.\n\nForget this move?')) return;
   // A drive connected again by now is read instead (the note then says what is where, or that its record could not be
   // read just now), and nothing is forgotten.

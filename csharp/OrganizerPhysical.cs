@@ -153,6 +153,17 @@ public static class OrganizerPhysical {
         return "movefileex:" + unsupported;
     }
 
+    // How many names (hard links) the file at a path has; a link at that name is not followed. -1 when it cannot be
+    // opened or read. FILE_READ_ATTRIBUTES only, so a program that holds the file without sharing does not stop it.
+    public static int Links(string path) {
+        using (SafeFileHandle handle = CreateFileW(LongPath(path), 0x80, 7, IntPtr.Zero, 3, 0x02000000 | 0x00200000, IntPtr.Zero)) {
+            if (handle.IsInvalid) return -1;
+            Info info;
+            if (!GetFileInformationByHandle(handle, out info)) return -1;
+            return (int)info.Links;
+        }
+    }
+
     // The photo review: a file opened for reading only when that handle leads to the path given. FILE_FLAG_OPEN_NO_RECALL
     // (0x00100000) keeps a file that a cloud provider holds online only where it is: it fails instead of downloading. The
     // final path of the open handle must be the path given (with a subst drive read as the folder it stands for), so a

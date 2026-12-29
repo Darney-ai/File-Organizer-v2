@@ -578,11 +578,11 @@ setTimeout(async () => {
       ok('review & move: "Forget this move" by the note of a record that waits for a drive', !!forgetBtn(), '');
       sandbox.__forgot = 0; sandbox.__confirmAnswer = false;
       forgetBtn().click(); await settleForget();
-      ok('forget this move: the confirmation names the drive and says no file is touched', /Its drive E:\\ is not connected/.test(sandbox.__confirmText || '') && /no file is touched, on any drive/.test(sandbox.__confirmText || ''), sandbox.__confirmText);
+      ok('forget this move: the confirmation names the drive as it was when the record was read, says no file is touched, and that a drive back means the record is read instead', /Its drive E:\\ was not connected when the organizer read its record/.test(sandbox.__confirmText || '') && /If it is connected now, the record is read instead, and nothing is forgotten\./.test(sandbox.__confirmText || '') && /no file is touched, on any drive/.test(sandbox.__confirmText || ''), sandbox.__confirmText);
       ok('forget this move, declined: the organizer is asked nothing and the note stays', sandbox.__forgot === 0 && !!forgetBtn(), '');
       s2.MoveKeptDrives = ['E:\\', 'F:\\']; t.ev('renderView()');
       forgetBtn().click(); await settleForget();
-      ok('forget this move: two drives are named', /Its drives E:\\ and F:\\ are not connected/.test(sandbox.__confirmText || ''), sandbox.__confirmText);
+      ok('forget this move: two drives are named, and neither is called not connected now', /Its drives E:\\ and F:\\ were not connected when the organizer read its record/.test(sandbox.__confirmText || '') && /If they are all connected now/.test(sandbox.__confirmText || '') && !/are not connected/.test(sandbox.__confirmText || ''), sandbox.__confirmText);
       sandbox.__confirmAnswer = true;
       forgetBtn().click(); await settleForget();
       ok('forget this move, confirmed: asked once, and the note and the button go', sandbox.__forgot === 1 && !noteBox() && /was forgotten\. No file was touched\./.test(byId.notice.textContent), byId.notice.textContent);
