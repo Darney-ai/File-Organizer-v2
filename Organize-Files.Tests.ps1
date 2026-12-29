@@ -6446,7 +6446,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 # A page that is not there yet when the reading starts (a start that has just won the mutex leaves it a
                 # moment later) is found on a later try.
                 $script:ooOpens = 0
-                function Open-OrganizerPage { param([string]$Name) $script:ooOpens++; if ($script:ooOpens -le 2) { throw 'not there yet' }; [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting((Get-InstancePageName $Name), 'Read') }
+                function Open-OrganizerPage { param([string]$Name) $script:ooOpens++; if ($script:ooOpens -le 2) { throw 'not there yet' }; [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting((Get-InstancePageName $Name), 'Read, ReadPermissions') }
                 (Read-OrganizerPage $name).State | Should Be 'stopping'
                 $script:ooOpens | Should Be 3
                 Exit-OrganizerInstance
@@ -6468,8 +6468,12 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             $wanted = 'Get-InstancePageName', 'Open-OrganizerPage', 'Read-OrganizerPage', 'Get-SecondStart', 'Get-InstanceHeldText'
             $functions = @([Management.Automation.Language.Parser]::ParseFile((Join-Path $copyRoot 'src\Server.ps1'), [ref]$null, [ref]$null).FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $n.Name }, $false))
             $functions.Count | Should Be 5
+            # With the check of whose the page is (the C# part; at Low it cannot be compiled, and is not needed there) and a log
+            # that writes nothing.
             $probe = (@($functions | ForEach-Object { $_.Extent.Text }) -join "`n") + @"
 
+function Write-Log { param([string]`$Text) }
+try { Add-Type -LiteralPath '$((Join-Path $copyRoot 'csharp\OrganizerPhysical.cs').Replace("'", "''"))' } catch {}
 'LEVEL=' + (@(whoami /groups /fo csv /nh) -match '"S-1-16-[0-9]+"' -replace '^.*"(S-1-16-[0-9]+)".*`$', '`$1')
 try { `$m = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting('$pageName', 'Read'); `$m.Dispose(); 'OPEN=yes' } catch { 'OPEN=' + `$_.Exception.InnerException.GetType().Name }
 `$s = Get-SecondStart ([pscustomobject]@{ Name = '$name'; Denied = `$false })
@@ -6536,6 +6540,55 @@ try { `$m = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting('$pageName', '
                 for ($try = 0; $try -lt 20 -and [IO.Directory]::Exists($low); $try++) { try { [IO.Directory]::Delete($low, $true) } catch { Start-Sleep -Milliseconds 100 } }
             }
             [IO.Directory]::Exists($low) | Should Be $false
+        }
+        It 'a second start reads only a page an organizer of this account left at its level: memory of that name another program made first is not read, its address not opened, its "stopping" not waited for' {
+            $folder = Join-Path $ooRoot 'Organizer 8'; [void][IO.Directory]::CreateDirectory($folder)
+            $name = Get-OrganizerInstanceName $folder
+            $pageName = Get-InstancePageName $name
+            $pageUrl = 'http://127.0.0.1:50123/0123456789abcdef0123456789abcdef/'
+            $instance = [pscustomobject]@{ Name = $name; Denied = $false }
+            $heldText = Get-InstanceHeldText $instance
+            # Memory of the page's name made first by another program, as any program in the session can: default security
+            # (no integrity label), and a page as the organizer writes it.
+            $forge = {
+                param([string]$State)
+                $map = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateOrOpen($pageName, 4096)
+                $bytes = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject ([pscustomobject]@{ State = $State; Url = $pageUrl; Pid = $PID }) -Compress))
+                $view = $map.CreateViewAccessor()
+                try { $view.Write(0, [int]0); $view.WriteArray(4, $bytes, 0, $bytes.Length); $view.Write(0, [int]$bytes.Length) } finally { $view.Dispose() }
+                $map
+            }
+            $forged = $null; $holder = $null
+            try {
+                $forged = & $forge 'running'
+                $logFrom = & { if ([IO.File]::Exists($script:LogPath)) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 } }
+                Read-OrganizerPage $name | Should Be $null
+                # No label; or, when the tests run as administrator, first of all another owner (the Administrators group).
+                [IO.File]::ReadAllText($script:LogPath).Substring($logFrom) | Should Match 'A page for a second start from this folder was found but not read: (it has no integrity label, so no organizer left it|it does not belong to this Windows account)\.'
+                $second = Get-SecondStart $instance
+                "$($second.Code)|$($second.Url)|$($second.Text)" | Should Be "1||$heldText"
+                $forged.Dispose()
+                # "stopping" so, while another process holds the mutex: no wait for it, the same text at once.
+                $forged = & $forge 'stopping'
+                $holder = & $ooHolder $name 60
+                $watch = [Diagnostics.Stopwatch]::StartNew()
+                $second = Get-SecondStart $instance -StoppingWaitMs 5000
+                $watch.ElapsedMilliseconds | Should BeLessThan 4000
+                "$($second.Code)|$($second.Url)|$($second.Text)" | Should Be "1||$heldText"
+                $script:InstanceMutex | Should Be $null
+                $holder.Kill(); [void]$holder.WaitForExit(10000); $holder = $null
+                $forged.Dispose(); $forged = $null
+                # The page an organizer leaves itself is read and opened.
+                [void](Enter-OrganizerInstance $name)
+                Publish-OrganizerPage 'running' $pageUrl
+                (Read-OrganizerPage $name).Url | Should Be $pageUrl
+                $second = Get-SecondStart $instance
+                "$($second.Code)|$($second.Url)" | Should Be "0|$pageUrl"
+            } finally {
+                Exit-OrganizerInstance
+                if ($forged) { $forged.Dispose() }
+                if ($holder -and -not $holder.HasExited) { $holder.Kill(); [void]$holder.WaitForExit(10000) }
+            }
         }
         It 'a second start opens the page of the one that runs, waits for one that stops, and says so when it starts, has no page, or left an address that is not its page' {
             $folder = Join-Path $ooRoot 'Organizer 5'; [void][IO.Directory]::CreateDirectory($folder)

@@ -245,7 +245,9 @@ public static class OrganizerPhysical {
     public static SectionHandle CreatePageSection(string name, int size) {
         string sddl;
         using (System.Security.Principal.WindowsIdentity identity = System.Security.Principal.WindowsIdentity.GetCurrent()) {
-            sddl = "D:P(A;;GA;;;" + identity.User.Value + ")S:(ML;;NWNR;;;" + IntegrityLevel(identity.Token) + ")";
+            // The owner is the account itself, also when the organizer runs as administrator (whose objects the
+            // Administrators group would own otherwise): PageSectionProblem checks it.
+            sddl = "O:" + identity.User.Value + "D:P(A;;GA;;;" + identity.User.Value + ")S:(ML;;NWNR;;;" + IntegrityLevel(identity.Token) + ")";
         }
         IntPtr descriptor; uint descriptorSize;
         if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, out descriptor, out descriptorSize)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
@@ -261,4 +263,40 @@ public static class OrganizerPhysical {
             return section;
         } finally { LocalFree(descriptor); }
     }
+
+    // What a second start checks before it reads a page (Read-OrganizerPage): that the section is one an organizer of this
+    // Windows account left, owned by the account and labelled at a level not below this process's own. A program that made
+    // a section of that name first, of another account, at Low integrity or with default security (no label), does not
+    // pass, so its page is not opened and its "stopping" is not waited for. Null when it passes, otherwise why not. The
+    // handle needs the right to read the section's security (MemoryMappedFileRights.ReadPermissions).
+    [DllImport("advapi32.dll")]
+    static extern uint GetSecurityInfo(SafeHandle handle, int objectType, uint information, out IntPtr owner, IntPtr group, IntPtr dacl, out IntPtr sacl, out IntPtr descriptor);
+    public static string PageSectionProblem(SafeHandle section) {
+        IntPtr owner, sacl, descriptor;
+        // SE_KERNEL_OBJECT; OWNER_SECURITY_INFORMATION and LABEL_SECURITY_INFORMATION.
+        uint result = GetSecurityInfo(section, 6, 0x1 | 0x10, out owner, IntPtr.Zero, IntPtr.Zero, out sacl, out descriptor);
+        if (result != 0) return "its security could not be read (" + new System.ComponentModel.Win32Exception((int)result).Message + ")";
+        try {
+            using (System.Security.Principal.WindowsIdentity identity = System.Security.Principal.WindowsIdentity.GetCurrent()) {
+                if (owner == IntPtr.Zero || !new System.Security.Principal.SecurityIdentifier(owner).Equals(identity.User)) return "it does not belong to this Windows account";
+                int own = LevelOf(IntegrityLevel(identity.Token));
+                int level = -1;
+                if (sacl != IntPtr.Zero) {
+                    // ACL: AceCount at offset 4, the entries from offset 8. Each entry: its type (byte 0) and size (bytes 2-3);
+                    // a mandatory label (type 0x11) has its level's SID at offset 8.
+                    int count = Marshal.ReadInt16(sacl, 4);
+                    IntPtr ace = IntPtr.Add(sacl, 8);
+                    for (int i = 0; i < count; i++) {
+                        if (Marshal.ReadByte(ace, 0) == 0x11) { level = LevelOf(new System.Security.Principal.SecurityIdentifier(IntPtr.Add(ace, 8)).Value); break; }
+                        ace = IntPtr.Add(ace, (ushort)Marshal.ReadInt16(ace, 2));
+                    }
+                }
+                if (level < 0) return "it has no integrity label, so no organizer left it";
+                if (level < own) return "its integrity label is lower than this start's";
+                return null;
+            }
+        } finally { LocalFree(descriptor); }
+    }
+    // The level of an integrity level's SID (S-1-16-<level>).
+    static int LevelOf(string sid) { return int.Parse(sid.Substring(sid.LastIndexOf('-') + 1), System.Globalization.CultureInfo.InvariantCulture); }
 }

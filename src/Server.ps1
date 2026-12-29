@@ -299,16 +299,22 @@ function Publish-OrganizerPage([string]$State, [string]$Url = '') {
         try { $view.Write(0, [int]0); $view.WriteArray(4, $bytes, 0, $bytes.Length); $view.Write(0, [int]$bytes.Length) } finally { $view.Dispose() }
     } catch { Write-Log "The page of this organizer could not be left for a second start from this folder: $($_.Exception.Message)" }
 }
-function Open-OrganizerPage([string]$Name) { return [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting((Get-InstancePageName $Name), [IO.MemoryMappedFiles.MemoryMappedFileRights]::Read) }
+# Read, with the right to read the memory's security: whose it is is checked before the page is read (Read-OrganizerPage).
+function Open-OrganizerPage([string]$Name) { return [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting((Get-InstancePageName $Name), ([IO.MemoryMappedFiles.MemoryMappedFileRights]::Read -bor [IO.MemoryMappedFiles.MemoryMappedFileRights]::ReadPermissions)) }
 # The page the organizer that holds the mutex left; $null when there is none (it runs as administrator or for another
-# Windows account, it is the remover, or its page could not be left), or when this start may not read it (it runs at a
-# lower integrity level). Tried a few times: a start that has just won the mutex leaves its page a moment
-# later, and a page being written reads as empty.
+# Windows account, it is the remover, or its page could not be left), when this start may not read it (it runs at a
+# lower integrity level), or when that memory is not one an organizer of this account left at this start's level or
+# higher (another program made memory of that name first: the log says why). Tried a few times: a start that has just won
+# the mutex leaves its page a moment later, and a page being written reads as empty.
 function Read-OrganizerPage([string]$Name) {
     for ($try = 0; $try -lt 5; $try++) {
         if ($try) { Start-Sleep -Milliseconds 100 }
         try { $map = Open-OrganizerPage $Name } catch { continue }
         try {
+            # Whose it is first (csharp\OrganizerPhysical.cs): what another program left is not read, so its address is not
+            # opened and its "stopping" not waited for.
+            $problem = [OrganizerPhysical]::PageSectionProblem($map.SafeMemoryMappedFileHandle)
+            if ($problem) { Write-Log "A page for a second start from this folder was found but not read: $problem."; return $null }
             $view = $map.CreateViewAccessor(0, 0, [IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
             try {
                 $length = $view.ReadInt32(0)
