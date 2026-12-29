@@ -5124,8 +5124,10 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             if (Test-Path -LiteralPath $s21) { Remove-Item -LiteralPath $s21 -Recurse -Force }
             try {
                 # Two identical folders; a loose copy of one of their photos, next to a file of its own; and two copies
-                # outside such folders, each next to a file of its own.
+                # outside such folders, each next to a file of its own. Backup holds a file of its own too: with only the
+                # copy in it, Backup would be the same files as Trip 2019, and that row would stand for the two folders.
                 foreach ($copy in 'Trip 2019', 'Backup\Trip 2019') { New-TreeFile $s21 "$copy\sea.jpg" 9310; New-TreeFile $s21 "$copy\hills.jpg" 9311 }
+                New-TreeFile $s21 'Backup\list.txt' 9316
                 New-TreeFile $s21 'Loose\sea.jpg' 9310; New-TreeFile $s21 'Loose\notes.txt' 9312
                 New-TreeFile $s21 'Docs\a.txt' 9313; New-TreeFile $s21 'Docs\b.txt' 9314; New-TreeFile $s21 'Mail\a.txt' 9313; New-TreeFile $s21 'Mail\c.txt' 9315
                 $relative = { param($Group) (@($Group.Members | ForEach-Object { ([string]$_.Path).Substring($s21.Length + 1) }) | Sort-Object) -join ',' }

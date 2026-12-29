@@ -143,7 +143,7 @@ What it shows:
 A card that lists the identical files found by step 3, while step 4 still compares folders. You can remove copies from here without waiting for the end.
 
 - **Its header**: "N groups · X in extra copies", then "· N removed so far (X)" once you removed some. A group is a set of identical files; the extra copies are all but one of each group. With a category chosen, the groups and extra copies count that category; "removed so far" always counts all of them.
-- **Its text**: the files are identical by SHA-256; folder matches appear only in the final results, so files inside two identical folders are not listed here (the final results show the two folders as one row); one copy of every group always stays.
+- **Its text**: the files are identical by SHA-256; folder matches appear only in the final results, so files inside two identical folders are not listed here (they are compared as whole folders, in the final results); one copy of every group always stays.
 - **Category** · what kind of files: **All categories** or one category.
 - **The table**: **Remove**, **Name**, **Location**, **Size**, **Modified**; each group starts with a line "📄 Identical files · N copies · X each · " and its category.
   - The copies other than the suggested keeper are ticked already, except a locked copy, a copy with a note and a copy in a folder you keep in place.

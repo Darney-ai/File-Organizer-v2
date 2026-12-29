@@ -668,10 +668,10 @@ function Get-LiveGroupList {
     if (-not $job -or $job.Phase -ne 'folders') { throw 'Duplicates can be reviewed here shortly after step 4 (Compare folders) begins.' }
     if (-not (Test-LiveReady $job)) { throw 'Comparing folders has only just begun: duplicates can be reviewed in a moment.' }
     if (-not $job.LiveGroups) {
-        # A file inside a folder that has an identical twin is not offered: in the final list the two folders are one
-        # row and nothing inside them is listed on its own, so a copy removed here would break that match. Its other
+        # A file inside a folder that has an identical twin is not offered: the final list compares such folders as
+        # folders and lists nothing inside them on its own, so a copy removed here would break that match. Its other
         # copies are listed only when two are left outside such folders. Step 4 knows these folders before this list
-        # opens (Test-LiveReady); a job without them (the tests build their own) leaves nothing out.
+        # opens (Test-LiveReady, TwinDirs); a job without them (the tests build their own) leaves nothing out.
         $twins = if ($job.Fold) { $job.Fold.TwinDirs } else { $null }
         $inTwin = New-Object 'System.Collections.Generic.Dictionary[string,bool]' ([StringComparer]::OrdinalIgnoreCase)
         $leftOut = 0

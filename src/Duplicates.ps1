@@ -1083,9 +1083,12 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 [void]$list.Add($record)
             }
             $f.Clusters = @($byKey.Values | Where-Object { $_.Count -ge 2 } | Sort-Object @{ Expression = { $_[0].Size }; Descending = $true }, @{ Expression = { $_[0].Depth }; Descending = $false })
-            # The folders of those matches, the ones inside them too: what is inside one is never offered on its own in
-            # "Duplicates found so far" either, which opens only after this (Get-LiveGroupList), as the final list leaves
-            # it out (FileExclude) and shows the folders as one row.
+            # Every folder of those matches, the ones inside them too: what is inside one is never offered on its own in
+            # "Duplicates found so far", which opens only after this (Get-LiveGroupList). All of them, not only those
+            # the rows will list (Covered): a folder with identical twins can also sit inside a folder matched later (an
+            # "inside" row), and a copy removed from it early would break that match. The final list (FileExclude) can
+            # still list a few of their files, next to a copy outside, when no row takes their folder: those wait for
+            # the end.
             $f.TwinDirs = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
             foreach ($list in $f.Clusters) { foreach ($record in $list) { [void]$f.TwinDirs.Add($record.Path) } }
             $f.Order = $null
