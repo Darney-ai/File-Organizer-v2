@@ -685,28 +685,34 @@ function Get-ProcessStartText([int]$Id) {
 }
 
 # Writes the record whole: to moving.json.tmp first, onto the disk itself (not only into Windows' cache, so a power cut
-# does not empty it either), which then takes the record's place; so a process killed meanwhile (a window closed, a logoff
-# or a shutdown during a move) leaves the record as it was, never empty or half written. A program that holds the record or
-# a .tmp left before without letting it be replaced (some backup, antivirus or sync tools do) gets a few tries; after them
-# the record is written in place, as before. A .tmp left by a kill is the organizer's own, and a later start removes it
-# (Read-InterruptedMove).
+# does not empty it either), which then takes the record's place in one rename (csharp\OrganizerPhysical.cs); so a process
+# killed meanwhile (a window closed, a logoff or a shutdown during a move) leaves the record as it was, never missing,
+# empty or half written. A program that holds the record or a .tmp left before without delete sharing (some backup,
+# antivirus or sync tools do) gets a few tries; after them the record is written in place, as before. A .tmp left by a
+# kill is the organizer's own, and a later start removes it (Read-InterruptedMove). The log says once per run when the
+# record was not written with the rename that replaces a record being read (a network or FAT drive, say).
 function Write-MoveJournalFile($Record) {
     $temporary = $script:MoveJournalPath + '.tmp'
     $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes((ConvertTo-Json -InputObject $Record -Compress))
-    for ($try = 1; $true; $try++) {
+    $last = $null
+    for ($try = 1; $try -le 5; $try++) {
+        if ($try -gt 1) { Start-Sleep -Milliseconds 100 }
         try {
-            Write-FlushedFile $temporary $bytes ([IO.FileShare]::None)
-            # A failed Replace can leave the record gone and the .tmp under its own name: the next try moves it.
-            if ([IO.File]::Exists($script:MoveJournalPath)) { [IO.File]::Replace($temporary, $script:MoveJournalPath, [NullString]::Value) } else { [IO.File]::Move($temporary, $script:MoveJournalPath) }
+            if ([OrganizerPhysical]::WriteReplacing($script:MoveJournalPath, $temporary, $bytes) -ne 'posix') { Write-MoveJournalWay 'MoveFileEx' 'with a plain rename (MoveFileEx), as this drive does not take the rename that replaces a record being read' }
             return
-        } catch {
-            if ($try -lt 5) { Start-Sleep -Milliseconds 100; continue }
-        }
-        # Shared for reading, as File.WriteAllBytes does, so a holder that lets others write does not stop it either.
-        Write-FlushedFile $script:MoveJournalPath $bytes ([IO.FileShare]::Read)
-        try { [IO.File]::Delete($temporary) } catch {}
-        return
+        } catch { $last = Get-InnerException $_.Exception }
     }
+    # Shared for reading, as File.WriteAllBytes does, so a holder that lets others write does not stop it either.
+    Write-FlushedFile $script:MoveJournalPath $bytes ([IO.FileShare]::Read)
+    try { [IO.File]::Delete($temporary) } catch {}
+    Write-MoveJournalWay 'InPlace' "in place, not whole, as it could not take the record's place after 5 tries ($($last.Message))"
+}
+# Each way of writing the record other than the rename that replaces it whole, logged once per run.
+$script:MoveJournalWaysLogged = @{}
+function Write-MoveJournalWay([string]$Way, [string]$How) {
+    if ($script:MoveJournalWaysLogged.ContainsKey($Way)) { return }
+    $script:MoveJournalWaysLogged[$Way] = $true
+    Write-Log "The record of a move to another drive was written $How. This is logged once per run: $($script:MoveJournalPath)"
 }
 # Writes a file whole and onto the disk itself, not only into Windows' cache.
 function Write-FlushedFile([string]$Path, [byte[]]$Bytes, [IO.FileShare]$Share) {

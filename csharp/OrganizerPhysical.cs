@@ -76,6 +76,59 @@ public static class OrganizerPhysical {
         return (data.Attributes & 0x400) != 0 ? data.Reserved0 : 0;
     }
 
+    // The record of a move to another drive (Write-MoveJournalFile, src\Moving.ps1), written whole. A temporary file next
+    // to it is made and opened with no sharing, so that no other program opens it until it has taken the record's place;
+    // it is written, flushed to the disk itself, and renamed over the record with POSIX semantics (FileRenameInfoEx:
+    // REPLACE_IF_EXISTS | POSIX_SEMANTICS), which replaces the record in one step also while a program reads it with delete
+    // sharing (that program goes on reading the record it opened); then flushed again. Only where this Windows or the file
+    // system has no such rename (FAT, some network drives), the plain rename once the file is closed (MoveFileEx:
+    // REPLACE_EXISTING | WRITE_THROUGH). Either way the record is the old one or the new one at every moment, never
+    // missing. Returns "posix" or "movefileex". Throws an IOException with Windows' reason when it cannot, as when a program
+    // holds the record or the temporary file without delete sharing; the temporary file may then be left, whole.
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool WriteFile(SafeFileHandle file, byte[] buffer, int count, out int written, IntPtr overlapped);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool FlushFileBuffers(SafeFileHandle file);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetFileInformationByHandle(SafeFileHandle file, int infoClass, IntPtr info, uint size);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool MoveFileExW(string existing, string replacement, uint flags);
+    // FILE_RENAME_INFO up to its name: Flags (FileRenameInfoEx), RootDirectory, FileNameLength.
+    [StructLayout(LayoutKind.Sequential)]
+    struct RenameHeader { public uint Flags; public IntPtr Root; public uint Length; }
+    static System.IO.IOException Failure(int error) { return new System.IO.IOException(new System.ComponentModel.Win32Exception(error).Message, unchecked((int)0x80070000) | error); }
+    public static string WriteReplacing(string path, string temporary, byte[] bytes) {
+        string target = LongPath(path), source = LongPath(temporary);
+        // GENERIC_WRITE and DELETE (for the rename), no sharing, CREATE_ALWAYS.
+        using (SafeFileHandle file = CreateFileW(source, 0x40000000 | 0x00010000, 0, IntPtr.Zero, 2, 0x80, IntPtr.Zero)) {
+            if (file.IsInvalid) throw Failure(Marshal.GetLastWin32Error());
+            int written;
+            if (!WriteFile(file, bytes, bytes.Length, out written, IntPtr.Zero)) throw Failure(Marshal.GetLastWin32Error());
+            if (written != bytes.Length) throw new System.IO.IOException("the record was written only in part (" + written + " of " + bytes.Length + " bytes)");
+            if (!FlushFileBuffers(file)) throw Failure(Marshal.GetLastWin32Error());
+            byte[] name = Encoding.Unicode.GetBytes(target);
+            int offset = (int)Marshal.OffsetOf(typeof(RenameHeader), "Length") + 4;
+            int size = offset + name.Length + 2;
+            IntPtr info = Marshal.AllocHGlobal(size);
+            try {
+                RenameHeader header = new RenameHeader();
+                header.Flags = 0x1 | 0x2;
+                header.Root = IntPtr.Zero;
+                header.Length = (uint)name.Length;
+                Marshal.StructureToPtr(header, info, false);
+                Marshal.Copy(name, 0, IntPtr.Add(info, offset), name.Length);
+                Marshal.WriteInt16(info, offset + name.Length, 0);
+                if (SetFileInformationByHandle(file, 22, info, (uint)size)) { FlushFileBuffers(file); return "posix"; }
+                int error = Marshal.GetLastWin32Error();
+                // Not supported here (ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_INVALID_PARAMETER,
+                // ERROR_INVALID_LEVEL); any other error, such as access denied or a sharing violation, is the caller's.
+                if (error != 1 && error != 50 && error != 87 && error != 124) throw Failure(error);
+            } finally { Marshal.FreeHGlobal(info); }
+        }
+        if (!MoveFileExW(source, target, 0x1 | 0x8)) throw Failure(Marshal.GetLastWin32Error());
+        return "movefileex";
+    }
+
     // The photo review: a file opened for reading only when that handle leads to the path given. FILE_FLAG_OPEN_NO_RECALL
     // (0x00100000) keeps a file that a cloud provider holds online only where it is: it fails instead of downloading. The
     // final path of the open handle must be the path given (with a subst drive read as the folder it stands for), so a

@@ -6535,8 +6535,9 @@ Read-InterruptedMove
             }
         }
         It 'writes the record whole, never in place, so a process killed meanwhile leaves it as it was; a .tmp left so is removed at a later start once a minute old, unless another organizer''s move is under way or the record cannot be read' {
-            $mvSaved = @{ Path = $script:MoveJournalPath; Note = $script:MoveNote; Scan = $script:MoveNoteScanId; UnderWay = $script:MoveUnderWay }
+            $mvSaved = @{ Path = $script:MoveJournalPath; Note = $script:MoveNote; Scan = $script:MoveNoteScanId; UnderWay = $script:MoveUnderWay; Ways = $script:MoveJournalWaysLogged }
             $script:MoveJournalPath = Join-Path $mvFolder 'moving.json'
+            $script:MoveJournalWaysLogged = @{}
             $temporary = $script:MoveJournalPath + '.tmp'
             $reader = $null; $other = $null
             # A reader that had the record open before a rewrite (sharing it, so the rewrite may go on): what it reads then.
@@ -6564,12 +6565,16 @@ Read-InterruptedMove
                 $reader.Dispose(); $reader = $null
                 # A program that holds the record open without letting it be replaced (no delete sharing, as some backup,
                 # antivirus or sync tools do): after a few tries the record is written in place, as before; no .tmp is left.
+                # The log says so once per run, with why.
+                $logFrom = & $mvLogLength
                 $reader = New-Object IO.FileStream($script:MoveJournalPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
                 Write-MoveJournal $copy 'placed'
                 $reader.Dispose(); $reader = $null
                 $record = ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath))
                 "$($record.Stage) $($record.Pid)" | Should Be "placed $PID"
                 [IO.File]::Exists($temporary) | Should Be $false
+                $inPlace = [regex]::Escape("The record of a move to another drive was written in place, not whole, as it could not take the record's place after 5 tries (") + '.+' + [regex]::Escape("). This is logged once per run: $($script:MoveJournalPath)")
+                [IO.File]::ReadAllText($script:LogPath).Substring($logFrom) | Should Match $inPlace
                 # A .tmp left before and held so by such a program: the record is written in place too; the .tmp stays as it is.
                 [IO.File]::WriteAllText($temporary, 'left')
                 $reader = New-Object IO.FileStream($temporary, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
@@ -6577,6 +6582,7 @@ Read-InterruptedMove
                 $reader.Dispose(); $reader = $null
                 (@((ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath))).PSObject.Properties | ForEach-Object Name) -join ',') | Should Be 'Stage,Source,Target,Temp,Started'
                 [IO.File]::ReadAllText($temporary) | Should Be 'left'
+                [regex]::Matches([IO.File]::ReadAllText($script:LogPath).Substring($logFrom), 'was written in place, not whole').Count | Should Be 1
                 # A .tmp left half written by an organizer stopped while it wrote the record, a minute old or more: the next
                 # start reads the record as it was, removes the .tmp and says so in the log; also when there is no record.
                 $leave = { [IO.File]::WriteAllText($temporary, '{"Stage":"cop'); [IO.File]::SetLastWriteTimeUtc($temporary, [DateTime]::UtcNow.AddMinutes(-2)) }
@@ -6612,7 +6618,7 @@ Read-InterruptedMove
                 if ($reader) { $reader.Dispose() }
                 if ($other -and -not $other.HasExited) { $other.Kill() }
                 foreach ($file in @($script:MoveJournalPath, $temporary)) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
-                $script:MoveJournalPath = $mvSaved.Path; $script:MoveNote = $mvSaved.Note; $script:MoveNoteScanId = $mvSaved.Scan; $script:MoveUnderWay = $mvSaved.UnderWay
+                $script:MoveJournalPath = $mvSaved.Path; $script:MoveNote = $mvSaved.Note; $script:MoveNoteScanId = $mvSaved.Scan; $script:MoveUnderWay = $mvSaved.UnderWay; $script:MoveJournalWaysLogged = $mvSaved.Ways
             }
         }
     }
