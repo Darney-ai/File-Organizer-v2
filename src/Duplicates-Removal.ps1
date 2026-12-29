@@ -25,6 +25,7 @@ function Invoke-Dedupe($Payload) {
     foreach ($group in $script:DupGroups) { $groupById[$group.Id] = $group }
     $work = New-Object 'System.Collections.Generic.List[object]'
     $chosenGroups = New-Object 'System.Collections.Generic.List[object]'
+    $trimmedRows = @{}
     foreach ($entry in @($Payload.groups)) {
         if ($null -eq $entry) { continue }
         $group = $groupById[[string]$entry.id]
@@ -41,8 +42,13 @@ function Invoke-Dedupe($Payload) {
         }
         $lockedPick = @($selected | Where-Object Locked) | Select-Object -First 1
         if ($lockedPick) { throw "'$($lockedPick.Path)' cannot be removed: $(if ($lockedPick.LockReason) { $lockedPick.LockReason } else { 'it keeps the files of the other folder' })." }
+        # A row found through a name Windows would trim (results saved before such names were left out): nothing of it is
+        # read now, as Get-SyncReason would read the item Windows opens in its place. The removal leaves it alone and says
+        # why (Invoke-DedupeStep).
+        $trimmedRows[$group.Id] = [string](Get-TrimmedGroupReason $group)
         # Results saved before a lock rule existed carry no lock for it: asked again (step 21).
         foreach ($pick in $selected) {
+            if ($trimmedRows[$group.Id]) { break }
             $freshLock = Get-LockReason ([string]$pick.Path) ($group.Kind -ne 'files')
             if ($freshLock -and $freshLock -match '^(inside the (game|program|project|photo set|unit) \(|inside a running program|holds a running program|a Windows user folder)') { throw "'$($pick.Path)' cannot be removed: $freshLock." }
             # Whatever the results say (results saved before carry no such lock): an item a cloud provider keeps in sync,
@@ -66,7 +72,7 @@ function Invoke-Dedupe($Payload) {
     $script:OpLog = New-Object 'System.Collections.Generic.List[string]'
     Write-Log "Removing duplicates confirmed: $($work.Count) item(s)."
     $script:DedupeJob = @{
-        Phase = 'running'; Work = $work; Index = 0; Chosen = $chosenGroups; Item = $null; Kept = @{}
+        Phase = 'running'; Work = $work; Index = 0; Chosen = $chosenGroups; Item = $null; Kept = @{}; Trimmed = $trimmedRows
         Results = @{}; Undo = @{}; UndoByPath = @{}; Recycled = 0; Parked = 0; LeftAlone = 0; Hashed = 0; Halted = $null
         Removed = (New-Object 'System.Collections.Generic.List[string]'); Roots = (Get-GuardRoots (Get-ProtectedRoots))
         SelectedPaths = @($work | ForEach-Object { $_.Member.Path })
@@ -220,6 +226,51 @@ function Get-KeptCopyPlan($Group, $SelectedPaths, $SelectedFolders) {
     return @{ Ok = $false; Reason = 'the copy you keep is missing, changed, or also being removed' }
 }
 
+# Every path a row holds, as the scan listed it: its members, the files of a folder member (its snapshot) and the
+# matching files of a container folder.
+function Get-RowPaths($Group) {
+    $paths = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($member in $Group.Members) {
+        [void]$paths.Add([string]$member.Path)
+        if ($member.Snapshot) { foreach ($key in $member.Snapshot.Keys) { [void]$paths.Add(([string]$member.Path).TrimEnd('\') + '\' + $key) } }
+    }
+    foreach ($match in $Group.Matches) { if ($match) { [void]$paths.Add([string]$match.Path) } }
+    return ,$paths.ToArray()
+}
+
+# A row with a name Windows would trim in it (Test-TrimmedPath) was found by a scan that could have read that name through
+# another item Windows opened in its place: results saved before such names were left out. The row cannot be trusted, so
+# nothing in it goes. The reason for the first such path, or $null. The quick look (TrimmedHint) first, at all the paths
+# of the row joined one to a line: loading saved results checks every row, and most hold no such name.
+function Get-TrimmedRowReason($Paths) {
+    if (-not $Paths) { return $null }
+    $all = [string[]]$Paths
+    if (-not $script:TrimmedHint.IsMatch([string]::Join("`n", $all))) { return $null }
+    foreach ($candidate in $all) {
+        if ($script:TrimmedHint.IsMatch($candidate) -and (Test-TrimmedPath $candidate)) { return "a name in '$candidate' ends in a dot or a space, which Windows drops, so the scan that found this row could have read another item in its place: the row cannot be trusted, and nothing in it is removed. Scan again" }
+    }
+    return $null
+}
+
+# The same for a row (Get-RowPaths), with the quick look at the row as it is kept, before the list of its paths is built
+# (that costs a call for each file): its members, the names in each folder member's snapshot (joined, by .NET) and its
+# matching files. Loading saved results and removing what is ticked check every row; most hold no such name.
+function Get-TrimmedGroupReason($Group) {
+    $look = $false
+    foreach ($member in $Group.Members) {
+        if ($script:TrimmedHint.IsMatch([string]$member.Path)) { $look = $true; break }
+        if ($member.Snapshot -and $member.Snapshot.Count) {
+            $keys = New-Object string[] $member.Snapshot.Count
+            $member.Snapshot.Keys.CopyTo($keys, 0)
+            if ($script:TrimmedHint.IsMatch([string]::Join("`n", $keys))) { $look = $true; break }
+        }
+    }
+    # @(): one match, or none with a path (a saved line changed by hand), still gives a list to join.
+    if (-not $look -and $Group.Matches) { $look = $script:TrimmedHint.IsMatch([string]::Join("`n", [string[]]@($Group.Matches.Path))) }
+    if (-not $look) { return $null }
+    return Get-TrimmedRowReason (Get-RowPaths $Group)
+}
+
 # "size|ticks" of a file as it is on the disk now, or '' when it is gone.
 function Get-FileStamp([string]$Path) {
     $info = New-Object IO.FileInfo($Path)
@@ -361,6 +412,13 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             }
             if ($job.Halted) { throw "not removed: $($job.Halted)" }
             if (-not $job.Item) {
+                # A row found through a name Windows would trim (in results saved before such names were left out): every
+                # path of the row is looked at, the copies that stay and the files inside folders too, before anything is
+                # opened. Once per row, for all its items.
+                if ($null -eq $job.Trimmed) { $job.Trimmed = @{} }
+                if (-not $job.Trimmed.ContainsKey($group.Id)) { $job.Trimmed[$group.Id] = [string](Get-TrimmedGroupReason $group) }
+                $trimmedRow = $job.Trimmed[$group.Id]
+                if ($trimmedRow) { throw $trimmedRow }
                 # Checks that need no hashing, then the list of files to hash again.
                 if (-not (Test-Path -LiteralPath $path)) { throw 'no longer exists' }
                 if (-not $job.Kept.ContainsKey($group.Id)) { $job.Kept[$group.Id] = Get-KeptCopyPlan $group $job.SelectedPaths $job.SelectedFolders }
@@ -514,6 +572,9 @@ function Test-FolderHasNothing([string]$Path, [int]$Depth = 0) {
     if ($Depth -eq 0 -and (Get-PathKind $Path) -eq 'online') { return $false }
     try { $info = [IO.DirectoryInfo]$Path; if (-not $info.Exists) { return $false }; $entries = $info.GetFileSystemInfos() } catch { return $false }
     foreach ($entry in $entries) {
+        # A name Windows would trim (Test-TrimmedName) is never opened: read by its name, "sub." would be "sub". The
+        # folder is not empty.
+        if (Test-TrimmedName $entry.Name) { return $false }
         # A link, a synced item or an online-only one: the folder is not empty.
         if ((Get-EntryAttributes $entry) -band $script:KindBits) { return $false }
         if ($entry -is [IO.DirectoryInfo]) { if (-not (Test-FolderHasNothing $entry.FullName ($Depth + 1))) { return $false } }
@@ -601,6 +662,9 @@ function Remove-EmptyFolders($Payload) {
     $removed = 0; $leftAlone = 0
     foreach ($path in @(@($Payload.paths) | Where-Object { $_ } | ForEach-Object { [string]$_ } | Sort-Object -Unique)) {
         try {
+            # A folder Windows would reach under another name (Test-TrimmedPath): listed by a scan saved before such names
+            # were left out. Nothing is opened.
+            if (Test-TrimmedPath $path) { throw 'a name in its path ends in a dot or a space, which Windows drops, so another folder could go in its place: scan again' }
             $block = Get-EmptyFolderBlock $path
             if ($block) { throw "it is $block" }
             $folderId = Get-PhysicalId $path

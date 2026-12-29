@@ -595,7 +595,7 @@ function Complete-Scan {
     $kindCounts = @{}
     foreach ($group in $script:DupGroups) { $label = "$($group.Kind) $($group.Relation)".ToLowerInvariant(); $kindCounts[$label] = [int]$kindCounts[$label] + 1 }
     $byKind = $kindCounts.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Value) $($_.Key)" }
-    Write-Log ("Scan finished in {0:N0} s: {1} files, {2} cache hits, {3} files and {4} folders unreadable, {5} names starting with a dot skipped, {8} online-only files and {9} online-only folders left out (not downloaded); duplicate groups: {6}; empty folders: {7}." -f $job.Watch.Elapsed.TotalSeconds, $job.FilesFound, $job.CacheHits, $job.HashFailed, $job.UnreadableFolders, $script:DotItems.Count, ($(if ($byKind) { $byKind -join ', ' } else { 'none' })), $script:EmptyFolders.Count, [int]$job.OnlineOnly, [int]$job.OnlineFolders)
+    Write-Log ("Scan finished in {0:N0} s: {1} files, {2} cache hits, {3} files and {4} folders unreadable, {5} names starting with a dot skipped, {10} names ending in a dot or a space left out (never opened), {8} online-only files and {9} online-only folders left out (not downloaded); duplicate groups: {6}; empty folders: {7}." -f $job.Watch.Elapsed.TotalSeconds, $job.FilesFound, $job.CacheHits, $job.HashFailed, $job.UnreadableFolders, $script:DotItems.Count, ($(if ($byKind) { $byKind -join ', ' } else { 'none' })), $script:EmptyFolders.Count, [int]$job.OnlineOnly, [int]$job.OnlineFolders, @($script:Skipped | Where-Object { $_.Reason -eq $script:TrimmedNameReason }).Count)
     try {
         $script:ScanReportPath = Save-ScanReport
         Write-Log "Scan report saved: $($script:ScanReportPath)"
@@ -655,6 +655,9 @@ function Get-DupTotalsByCategory($BetweenIds, $Groups = $script:DupGroups) {
         $entry = $totals[$category]; if ($null -eq $entry) { $entry = $totals['Other'] }
         if (-not $group.ParentId) { $entry.Rows++ }
         $entry.Copies += Get-ExtraCopies $group
+        # A row of saved results found through a name ending in a dot or a space (Import-ScanResults) counts as a row with
+        # its copies, but nothing in it is removed: its space is counted neither as space to free nor as synced.
+        if ($group.Trimmed) { continue }
         $synced = $false
         if ($rootPaths.Count) {
             $first = ''
@@ -1039,7 +1042,11 @@ function Read-KeepInPlaceFile([string]$Path) {
     for ($i = 0; $i -lt $items.Length; $i++) {
         $item = $items[$i]
         if ($item -isnot [string] -or $item -notmatch '^[A-Za-z]:\\') { $result.Error = "$lead`: item $($i + 1) of `"Folders`" must be a full path in double quotes, such as `"D:\\Photos`" or `"C:\\`""; return $result }
+        # Read as written: normalized, a name ending in a dot or a space would lose it, and another folder be kept in its place.
+        if (Test-TrimmedPath $item) { $result.Error = "$lead`: item $($i + 1) of `"Folders`" has a name ending in a dot or a space, which Windows drops, so another folder could be kept in its place: $item"; return $result }
         try { $normalized = Normalize-Path $item } catch { $result.Error = "$lead`: item $($i + 1) of `"Folders`" is not a valid path: $item"; return $result }
+        # And as it resolves: a short name (such as HOLIDA~1 for "Holiday Photos.") comes back with the dot.
+        if (Test-TrimmedPath $normalized) { $result.Error = "$lead`: item $($i + 1) of `"Folders`" leads to '$normalized', where a name ends in a dot or a space, which Windows drops, so another folder could be kept in its place: $item"; return $result }
         if ($seen.Add($normalized)) { [void]$folders.Add($normalized) }
     }
     $result.Folders = $folders.ToArray()

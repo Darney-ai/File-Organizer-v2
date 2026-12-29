@@ -206,6 +206,61 @@ function Get-OnlineFilesReason([int]$Count) {
     return "Holds $what (not stored on this PC): not downloaded, so not compared"
 }
 
+# Names Windows would trim: it drops a trailing dot or space from a name it opens, so "a.jpg." opens "a.jpg" and
+# "Dot.\b.jpg" opens "Dot\b.jpg", another item or none. Such a file or folder is never opened: not compared, moved or
+# removed, nor anything inside it, and the item that holds one is never moved (a copy would copy through the names).
+# "." and ".." are a folder itself and the one above, not names.
+$script:TrimmedNameReason = "Name ends in a dot or a space, which Windows drops: opening it could reach another item (such as 'a.jpg' for 'a.jpg.'), so it is not compared, moved or removed"
+# The last character itself (EndsWith with a string compares by culture, and would take "a." with an invisible soft
+# hyphen after the dot for one); "." and ".." compared ordinally too.
+function Test-TrimmedName([string]$Name) {
+    if ($Name.Length -eq 0 -or $Name.Equals('.') -or $Name.Equals('..')) { return $false }
+    $last = $Name[$Name.Length - 1]
+    return ($last -eq [char]'.' -or $last -eq [char]' ')
+}
+# Every path Test-TrimmedPath finds has a dot or a space before a separator or at its end, and so at the end of a line
+# when paths are joined one to a line (Multiline): a quick look before the full check, which costs a call for each name.
+# Most paths have no such name: loading saved results looks at each copy of each row, and a row can hold hundreds of
+# paths in thousands of rows (Get-TrimmedGroupReason, Get-TrimmedRowReason).
+$script:TrimmedHint = New-Object regex '[. ](?:[\\/]|$)', ([Text.RegularExpressions.RegexOptions]'Compiled, Multiline')
+# The same for each name in a path (as typed, or as a scan saved it); a drive, a share and \\?\ have no such names.
+function Test-TrimmedPath([string]$Path) {
+    if (-not $script:TrimmedHint.IsMatch($Path)) { return $false }
+    foreach ($name in $Path.Split([char[]]@('\', '/'))) { if (Test-TrimmedName $name) { return $true } }
+    return $false
+}
+# The path as far as the first such name in it: 'Z\In\Gone.' for 'Z\In\Gone.\b.jpg', the path itself for 'X\a.jpg.';
+# $null when it holds none.
+function Get-TrimmedPart([string]$Path) {
+    if (-not $script:TrimmedHint.IsMatch($Path)) { return $null }
+    $start = 0
+    while ($start -le $Path.Length) {
+        $end = $Path.IndexOfAny([char[]]@('\', '/'), $start)
+        if ($end -lt 0) { $end = $Path.Length }
+        if (Test-TrimmedName $Path.Substring($start, $end - $start)) { return $Path.Substring(0, $end) }
+        $start = $end + 1
+    }
+    return $null
+}
+# Lists such a name under "Not touched": the file or folder of that name (Get-TrimmedPart), not what is inside it, and
+# once a scan, though saved progress can lead to it more than once (a file line, a folder still to look through, a
+# listing). Returns the path listed.
+function Add-TrimmedEntry([string]$Path) {
+    $part = Get-TrimmedPart $Path
+    if (-not $part) { $part = $Path }
+    $job = $script:Job
+    if ($job) {
+        if ($null -eq $job.TrimmedNamed) {
+            $job.TrimmedNamed = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+            foreach ($entry in $script:Skipped) { if ([string]$entry.Reason -ceq $script:TrimmedNameReason) { [void]$job.TrimmedNamed.Add([string]$entry.Path) } }
+        }
+        if (-not $job.TrimmedNamed.Add($part)) { return $part }
+    }
+    # Its name cut from the text (GetFileName refuses a name with a character such as '|', which Linux can write).
+    Add-SkippedEntry $part.Substring($part.LastIndexOfAny([char[]]@('\', '/')) + 1) $part $script:TrimmedNameReason
+    return $part
+}
+
 function New-TopStats {
     return @{
         CategoryBytes = @{}; AssetBytes = [long]0; ExeDllCount = 0; ExeDllBytes = [long]0; HasExe = $false
@@ -249,6 +304,8 @@ function Add-TopLevelEntries([string]$Root) {
         $kind = if ($kinds.Count) { $kinds[$entry.Name] } else { $null }
         if ($kind -eq 'link') { Add-SkippedEntry $entry.Name $path 'Link or junction (not followed)'; continue }
         if (($entry.Attributes -band [IO.FileAttributes]::Hidden) -and ($entry.Attributes -band [IO.FileAttributes]::System)) { continue }
+        # A name Windows would trim is never opened: it is not an item of this scan (Test-TrimmedName).
+        if (Test-TrimmedName $entry.Name) { [void](Add-TrimmedEntry $path); continue }
         if ($kind -eq 'online') {
             if ($isDirectory) { $job.OnlineFolders += 1; Add-SkippedEntry $entry.Name $path $script:OnlineFolderReason }
             else { $job.OnlineOnly += 1; $onlineHere++ }
@@ -366,6 +423,19 @@ function Invoke-EnumerateStep {
     $frame = $job.Stack.Pop()
     $top = $frame.Top
     $job.CurrentPath = $frame.Path
+    # A folder with a name ending in a dot or a space (Test-TrimmedPath) waiting to be looked through. Step 1 never saves
+    # one (such a name found in a listing is left out below), and progress saved before such names were left out, or that
+    # holds one, is not continued (Test-SavedFormat, Start-ScanStateRestore): checked all the same. Checked first, before
+    # anything of the folder is read (Get-PathKind would read the attributes of the folder Windows opens in its place), and
+    # never opened. Its record stays, empty and marked, so the folder that holds it is never removed as a whole nor taken
+    # for empty.
+    if (Test-TrimmedPath $frame.Path) {
+        $what = if ($frame.Path.Equals($top.Path, [StringComparison]::OrdinalIgnoreCase)) { 'Its path holds' } else { 'Holds' }
+        if (-not $top.UnsafeReason) { $top.UnsafeReason = "$what a name ending in a dot or a space (not compared): $($frame.Path)" }
+        if (-not $frame.Dir.Trimmed) { $frame.Dir.Trimmed = $frame.Path }
+        [void](Add-TrimmedEntry $frame.Path)
+        return
+    }
     # Made online-only since it was found (a provider freed up space, or step 1 goes on in a later session): not listed, so
     # nothing in it is downloaded. It holds what was not compared, as an online-only folder found in a listing does.
     if ((Get-PathKind $frame.Path) -eq 'online') {
@@ -409,6 +479,14 @@ function Invoke-EnumerateStep {
             if (-not $frame.Dir.Online) { $frame.Dir.Online = $child.FullName }
             if ($child -is [IO.DirectoryInfo]) { $job.OnlineFolders += 1; Add-SkippedEntry $child.Name $child.FullName $script:OnlineFolderReason }
             else { $job.OnlineOnly += 1; $onlineHere++ }
+            continue
+        }
+        if (Test-TrimmedName $child.Name) {
+            # Never opened (Test-TrimmedName), nor anything inside it: not compared, so this folder is never removed as a
+            # duplicate, and the item that holds it is never moved.
+            if (-not $top.UnsafeReason) { $top.UnsafeReason = "Holds a name ending in a dot or a space (not compared): $($child.FullName)" }
+            if (-not $frame.Dir.Trimmed) { $frame.Dir.Trimmed = $child.FullName }
+            [void](Add-TrimmedEntry $child.FullName)
             continue
         }
         if ($kind -eq 'cloud') {
