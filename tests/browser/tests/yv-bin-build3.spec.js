@@ -107,7 +107,7 @@ test.describe('Recycle Bin safety, build 3: the stop (latch) @pending', () => {
     if (empty) await expect(banner).toContainText('A stop from before is kept, but');
     else {
       await expect(banner).toContainText('made-up-item.txt');
-      await expect(banner).toContainText('_to_delete or stays where it is');
+      await expect(banner).toContainText('the originals of what you move to another drive, go to _to_delete or stay where they are');
     }
     for (const view of ['Duplicates', 'Needs your choice', 'Documents', 'Pictures', 'Review & move', 'Not touched']) {
       const item = page.locator('#nav .nav-item').filter({ has: page.locator('.nav-label', { hasText: new RegExp('^' + view.replace(/[&]/g, '\\&') + '$') }) }).first();
