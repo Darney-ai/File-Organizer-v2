@@ -504,7 +504,10 @@ function Stop-ApplyJobAtExit([string]$Why) {
         } else {
             $part = if ($c.Made -and (Test-Path -LiteralPath $c.Temp)) { $c.Temp } else { $null }
             Add-Report "Left alone ($stopped while it was being copied to another drive; the original was not touched): $($c.Source)"
-            if ($part) { Add-Report "What was copied of it so far stays, under a name that starts with a dot; you can delete it: $part" }
+            # Deleting what was copied is offered only while the original is where it was (it may have been moved while
+            # moving was paused): without it, what was copied may be all that is left.
+            if ($part -and (Test-Path -LiteralPath $c.Source)) { Add-Report "What was copied of it so far stays, under a name that starts with a dot; you can delete it: $part" }
+            elseif ($part) { Add-Report "What was copied of it so far stays, under a name that starts with a dot. The original is no longer where it was (the organizer did not touch it), so check what was copied before you delete it: $part" }
             Add-MoveResult $entry '' "Left alone: $stopped while it was being copied to another drive$(if ($part) { " (what was copied so far stays in $part)" })"
             $job.LeftAlone++
         }
@@ -799,11 +802,13 @@ function Remove-MoveJournalTemporary {
     Write-Log "A record of a move left half written by an organizer that was stopped while it wrote it was removed: $temporary"
 }
 # At start: a move to another drive that a crash or a closed window cut off. The log and the page say what is where.
+# A record that cannot be read just now (a program holds it) leaves the drives a kept record waits for as they were, so
+# a new move to another drive stays held back (Get-MoveRecordBlock) rather than write its own record over this one.
 function Read-InterruptedMove {
-    $script:MoveKeptDrives = $null
-    if (-not [IO.File]::Exists($script:MoveJournalPath)) { Remove-MoveJournalTemporary; return }
+    if (-not [IO.File]::Exists($script:MoveJournalPath)) { $script:MoveKeptDrives = $null; Remove-MoveJournalTemporary; return }
     try {
         $record = ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath))
+        $script:MoveKeptDrives = $null
         $source = [string]$record.Source; $target = [string]$record.Target; $temp = [string]$record.Temp
         # The second guard behind one organizer per folder (src\Server.ps1): the record of another organizer that still runs
         # (the same process ID, started at the same time) is its move under way, not one cut off. It stays as it is, and the
@@ -845,13 +850,16 @@ function Read-InterruptedMove {
             return
         }
         # 'placing': cut off as the checked copy got its name (Step-CopyMove). Read as placed once the item at that name is
-        # the copy: it has the file ID the copy had under its dot name (a rename keeps it). An item another program put at
-        # that name is not taken for the copy.
+        # the copy: it has the file ID the copy had under its dot name (a rename keeps it on NTFS; on FAT or exFAT it may
+        # not, and the copy is then not taken for itself). An item another program put at that name is not taken for the
+        # copy. Whether the original is still there is looked at each time: one the organizer removed after the copy got
+        # its name, while the record could not say 'placed', is no longer there.
         $stage = [string]$record.Stage
         $other = $false
         if ($stage -eq 'placing' -and -not (Test-Path -LiteralPath $temp) -and (Test-Path -LiteralPath $target)) {
             if (Test-ItemId $target ([string]$record.TempId)) { $stage = 'placed' } else { $other = $true }
         }
+        $hasSource = Test-Path -LiteralPath $source
         if ($stage -eq 'placed') {
             # Only what is still there is named: an original no longer in its place was being removed as the move was cut
             # off, or was removed and the record could not be (Write-MoveJournal).
@@ -864,12 +872,16 @@ function Read-InterruptedMove {
         } elseif ($stage -eq 'placing') {
             # Deleting the copy is offered only while the original is where it was: without it, the copy is the only one.
             $script:MoveNote = 'A move to another drive was cut off just as its copy, complete and checked, got its name. ' + $(
-                if ((Test-Path -LiteralPath $temp) -and (Test-Path -LiteralPath $source)) { "The original was not touched. The copy is under a name that starts with a dot: rename it yourself, or delete it. The original, then the copy: $source | $temp" }
+                if ((Test-Path -LiteralPath $temp) -and $hasSource) { "The original was not touched. The copy is under a name that starts with a dot: rename it yourself, or delete it. The original, then the copy: $source | $temp" }
                 elseif (Test-Path -LiteralPath $temp) { "The original is no longer where it was (the organizer did not touch it), so this copy may be the only one: keep it, and give it its name yourself. The copy, then the name to give it: $temp | $target" }
-                elseif ($other) { "The original was not touched. The copy is not where it was put, and what has its name now is not known to be the copy: check it before you remove anything. That name, then the original: $target | $source" }
-                else { "The original was not touched. The copy is not where it was put. The original: $source" })
+                elseif ($other -and $hasSource) { "The original was not touched. The copy is not where it was put, and what has its name now is not known to be the copy: check it before you remove anything. That name, then the original: $target | $source" }
+                elseif ($other) { "The original is no longer where it was: it may be in the Recycle Bin, or in _to_delete on its drive. What has the copy's name now is not known to be the copy (on some drives, FAT or exFAT, the organizer cannot tell it after a rename): check it before you remove anything. That name, then where the original was: $target | $source" }
+                elseif ($hasSource) { "The original was not touched. The copy is not where it was put. The original: $source" }
+                else { "Neither the copy nor the original is where it was any more: the original may be in the Recycle Bin, or in _to_delete on its drive. Where the copy and the original were: $target | $source" })
         } elseif (Test-Path -LiteralPath $temp) {
-            $script:MoveNote = "A move to another drive was cut off while copying. The original was not touched. What was copied is in a folder whose name starts with a dot; you can delete it. The original, then what was copied: $source | $temp"
+            # Deleting what was copied is offered only while the original is where it was.
+            $script:MoveNote = if ($hasSource) { "A move to another drive was cut off while copying. The original was not touched. What was copied is in a folder whose name starts with a dot; you can delete it. The original, then what was copied: $source | $temp" }
+            else { "A move to another drive was cut off while copying. The original is no longer where it was (the organizer did not touch it). What was copied is under a name that starts with a dot and may not be whole: check it, and keep what you need, before you delete it. Where the original was, then what was copied: $source | $temp" }
         } else {
             $script:MoveNote = "A move to another drive was cut off before anything was copied. The original was not touched: $source"
         }
@@ -897,14 +909,24 @@ function Get-MoveDrivesNotConnected([string]$Source, [string]$Target) {
 # The drives that a record kept at this start waits for (Read-InterruptedMove); $null when no record is kept so.
 $script:MoveKeptDrives = $null
 # Why a new move to another drive does not start now, or $null. A record kept for a drive that is not connected would be
-# written over by the new move's own. Once that drive is connected again, the record is read now as at a start (the page
-# then says what is where), and the new move goes on.
+# written over by the new move's own. Once every drive it waits for is connected again, the record is read now as at a
+# start (the page then says what is where, and its note stays with the results it came with), and the new move goes on.
+# Until then it is not read again, so each item held back adds nothing to the log.
 function Get-MoveRecordBlock {
     if (-not $script:MoveKeptDrives) { return $null }
     if (-not [IO.File]::Exists($script:MoveJournalPath)) { $script:MoveKeptDrives = $null; return $null }
-    Read-InterruptedMove
-    if (-not $script:MoveKeptDrives) { return $null }
-    return "a move to another drive that was cut off is not finished, and its record waits until $(if ($script:MoveKeptDrives.Count -gt 1) { "the drives $($script:MoveKeptDrives -join ' and ') are" } else { "the drive $($script:MoveKeptDrives[0]) is" }) connected again; connect it, or use ""Forget this move"" by its note in Review & move"
+    $waiting = @($script:MoveKeptDrives | Where-Object { -not [IO.Directory]::Exists($_) })
+    if (-not $waiting.Count) {
+        $scanId = $script:MoveNoteScanId
+        Read-InterruptedMove
+        $script:MoveNoteScanId = $scanId
+        if (-not $script:MoveKeptDrives) { return $null }
+        $waiting = @($script:MoveKeptDrives | Where-Object { -not [IO.Directory]::Exists($_) })
+        # Its drives are there, but the record could not be read (a program holds it): it stays, and so does the hold.
+        if (-not $waiting.Count) { return 'a move to another drive that was cut off is not finished, and its record could not be read just now (the log says why); try again in a moment, or use "Forget this move" by its note in Review & move' }
+    }
+    $many = $waiting.Count -gt 1
+    return "a move to another drive that was cut off is not finished, and its record waits until $(if ($many) { "the drives $($waiting -join ' and ') are" } else { "the drive $($waiting[0]) is" }) connected again; connect $(if ($many) { 'them' } else { 'it' }), or use ""Forget this move"" by its note in Review & move"
 }
 # "Forget this move" on the page, by the note of a move cut off on a drive that is not connected: its record goes, at the
 # user's word, and no file is touched on any drive. The log keeps the record as it was. A drive connected again since is
@@ -912,7 +934,7 @@ function Get-MoveRecordBlock {
 function Clear-KeptMoveRecord {
     if (-not $script:MoveKeptDrives) { throw 'There is no record of a cut-off move waiting for a drive.' }
     if (-not (Get-MoveRecordBlock)) { return 'read' }
-    $was = if ([IO.File]::Exists($script:MoveJournalPath)) { [IO.File]::ReadAllText($script:MoveJournalPath) } else { '' }
+    $was = try { [IO.File]::ReadAllText($script:MoveJournalPath) } catch { "(it could not be read: $($_.Exception.Message))" }
     try { Remove-MoveJournalFile } catch { throw "The record of the cut-off move could not be removed: $($_.Exception.Message)" }
     Write-Log "The record of a move to another drive that was cut off on a drive that is not connected ($($script:MoveKeptDrives -join ', ')) was forgotten, as asked on the page. No file was touched. The record was: $was"
     $script:MoveKeptDrives = $null; $script:MoveNote = $null; $script:MoveNoteScanId = $null
@@ -986,7 +1008,11 @@ function Set-CopyStamp([string]$Path, $Entry, [bool]$IsDirectory) {
 # hashed, then the whole copy read back and compared.
 function Step-CopyFiles($Copy, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
     $c = $Copy
-    if (-not $c.Made) { [void](Write-MoveJournal $c 'copying'); $c.Made = $true }
+    # Nothing is copied before the record names the move: a stop meanwhile would leave a copy that no record speaks of.
+    if (-not $c.Made) {
+        if (-not (Write-MoveJournal $c 'copying')) { throw 'the record of the move could not be written, so nothing was copied' }
+        $c.Made = $true
+    }
     if ($c.IsDirectory -and -not $c.DirsMade) {
         [void][IO.Directory]::CreateDirectory($c.Temp)
         foreach ($dir in $c.List.Dirs) { [void][IO.Directory]::CreateDirectory($c.Temp + '\' + $dir.Rel) }
@@ -1102,9 +1128,10 @@ function Step-CopyMove($Copy, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds)
             if (Test-Path -LiteralPath $c.Target) { $c.Target = Get-UniqueDestination ([IO.Path]::GetDirectoryName($c.Target)) ([IO.Path]::GetFileName($c.Source.TrimEnd('\'))) $c.Reserved }
             # The record names that name before the copy gets it, and the copy's file ID, which the rename keeps: a stop in
             # between finds the copy under one name or the other, and an item another program put at that name meanwhile is
-            # not taken for it.
+            # not taken for it. A record that cannot say so stops the move here, the original untouched: one that still
+            # said 'copying' would have a later start call the original untouched and nothing copied once it had gone.
             $c.TempId = $(if ($id = Get-PhysicalId $c.Temp) { $id.Id })
-            [void](Write-MoveJournal $c 'placing')
+            if (-not (Write-MoveJournal $c 'placing')) { throw 'the record of the move could not be written, so the checked copy did not get its name' }
             if ($c.IsDirectory) { [IO.Directory]::Move($c.Temp, $c.Target) } else { [IO.File]::Move($c.Temp, $c.Target) }
             $c.Placed = $true
             [void](Write-MoveJournal $c 'placed')
@@ -1153,8 +1180,9 @@ function Stop-CopyMove($Copy, [string]$Reason) {
         $c.Outcome = 'failed'
         # A copy that could not get its name (something else took that name just then): the record, which names that
         # name ('placing'), says 'copying' again before what was copied goes, so that a stop in between does not take
-        # what is at that name for the copy. When the record cannot say so, what was copied stays: the record then still
-        # names it, under its dot name, for a start after a stop.
+        # what is at that name for the copy. When the record cannot say so, what was copied stays: a record that cannot
+        # be written often cannot be removed either, and one left so still names the copy, under its dot name, for the
+        # next start.
         $recorded = if ($c.Stage -eq 'place') { Write-MoveJournal $c 'copying' } else { $true }
         if ($c.Made -and -not $recorded -and (Test-Path -LiteralPath $c.Temp)) {
             $c.LeftoverShort = "what was copied stays in $($c.Temp)"; $c.Leftover = "What was copied of it stays, as the record of the move could not be written; delete it yourself: $($c.Temp)"

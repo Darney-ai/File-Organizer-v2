@@ -81,10 +81,13 @@ public static class OrganizerPhysical {
     // it is opened write-through (FILE_FLAG_WRITE_THROUGH), so that its write returns only once the data is on the disk
     // itself, not only in a cache of Windows or of the drive, and renamed over the record by that handle with POSIX
     // semantics (FileRenameInfoEx: REPLACE_IF_EXISTS | POSIX_SEMANTICS), which replaces the record in one step also while
-    // a program reads it with delete sharing (that program goes on reading the record it opened). Through a write-through
-    // handle the rename too is on the disk before it returns, as with MOVEFILE_WRITE_THROUGH. A power cut so leaves the
-    // old record or the new one, whole, and a move goes on only once its record is on the disk. It costs about a quarter
-    // of two flushes (FlushFileBuffers, which waits for all of the drive's cache) in its place. Only where this Windows or
+    // a program reads it with delete sharing (that program goes on reading the record it opened). NTFS flushes the
+    // changes to its own records that a write-through request causes, "such as a rename" (CreateFile, Caching
+    // Behavior); that the rename by this handle is on the disk when it returns is read from that and from its time
+    // (about 8 ms, against 0.4 ms without), not documented for this call. A power cut so leaves the old record or the
+    // new one, whole, and a move goes on only once its record is on the disk. It costs about a quarter of two flushes
+    // (FlushFileBuffers, which waits for all of the drive's cache) in its place. Those were stronger only on a disk
+    // that ignores write-through while it honours a flush (some USB bridges are said to). Only where this Windows or
     // the file system has no such rename (FAT, some network drives), the plain rename once the file is closed (MoveFileEx:
     // REPLACE_EXISTING | WRITE_THROUGH). Either way the record is the old one or the new one at every moment, never
     // missing. Returns "posix", or "movefileex:" and the Windows error of the rename that was not supported. Throws an
@@ -120,7 +123,7 @@ public static class OrganizerPhysical {
         }
         // GENERIC_WRITE and DELETE (for the rename), no sharing, CREATE_NEW with FILE_FLAG_OPEN_REPARSE_POINT: a file or
         // link made at that name in between is neither followed nor written over (ERROR_FILE_EXISTS, and a later try).
-        // FILE_FLAG_WRITE_THROUGH: the write and the rename are on the disk when they return.
+        // FILE_FLAG_WRITE_THROUGH: the write is on the disk when it returns, and so is the rename (see above).
         int unsupported = 0;
         using (SafeFileHandle file = CreateFileW(source, 0x40000000 | 0x00010000, 0, IntPtr.Zero, 1, 0x80 | 0x00200000 | 0x80000000, IntPtr.Zero)) {
             if (file.IsInvalid) throw Failure(Marshal.GetLastWin32Error());
