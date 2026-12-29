@@ -800,6 +800,19 @@ function Read-InterruptedMove {
                 return
             }
         }
+        # A drive of the move that is not connected now (an external drive, say): what is on it cannot be told, so nothing
+        # is called gone or not copied. The record stays for a start with that drive connected; a move to another drive
+        # in this run writes its own over it (the log keeps this note).
+        $missing = New-Object 'System.Collections.Generic.List[string]'
+        foreach ($path in $source, $target) { $root = Get-DriveNotConnected $path; if ($root -and -not $missing.Contains($root)) { $missing.Add($root) } }
+        if ($missing.Count) {
+            $drives = if ($missing.Count -gt 1) { "the drives $($missing -join ' and ') are" } else { "the drive $($missing[0]) is" }
+            $script:MoveNote = "A move to another drive was cut off, and $drives not connected now, so what is where cannot be told yet. Connect $(if ($missing.Count -gt 1) { 'them' } else { 'it' }) and start the organizer again: this note then says what is where. The original, then where it goes: $source | $target"
+            $script:MoveNoteScanId = $script:ScanId; $script:MoveUnderWay = $false
+            Write-Log "Interrupted move found (started $($record.Started)). $($script:MoveNote) Its record is kept for that start: $($script:MoveJournalPath)"
+            Remove-MoveJournalTemporary
+            return
+        }
         # 'placing': cut off as the checked copy got its name (Step-CopyMove); read as placed once it has that name.
         $stage = [string]$record.Stage
         if ($stage -eq 'placing' -and -not (Test-Path -LiteralPath $temp) -and (Test-Path -LiteralPath $target)) { $stage = 'placed' }
@@ -827,6 +840,14 @@ function Read-InterruptedMove {
         Remove-MoveJournalTemporary
         [IO.File]::Delete($script:MoveJournalPath)
     } catch { Write-Log "The record of an interrupted move could not be read ($($_.Exception.Message)): $($script:MoveJournalPath)" }
+}
+
+# The drive (or network share) of a path when it is not there now, such as E:\ of an external drive that was unplugged;
+# $null when it is there, or when the path has no drive to tell.
+function Get-DriveNotConnected([string]$Path) {
+    try { $root = [IO.Path]::GetPathRoot($Path) } catch { return $null }
+    if ($root -and -not [IO.Directory]::Exists($root)) { return $root }
+    return $null
 }
 
 function Get-InnerException($Exception) {

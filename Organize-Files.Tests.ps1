@@ -6498,6 +6498,42 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 $script:MoveJournalPath = $mvSaved.Path; $script:MoveNote = $mvSaved.Note; $script:MoveNoteScanId = $mvSaved.Scan
             }
         }
+        It 'says a drive of a cut-off move is not connected, rather than that something on it is gone, and keeps the record for a start with that drive' {
+            $mvSaved = @{ Path = $script:MoveJournalPath; Note = $script:MoveNote; Scan = $script:MoveNoteScanId }
+            $script:MoveJournalPath = Join-Path $mvFolder 'moving.json'
+            try {
+                # Two drive letters that are not there now, as external drives that were unplugged.
+                $gone = @([char[]]'ZYXWVUTSRQPONMLKJIHGFEDBA' | Where-Object { -not [IO.Directory]::Exists("$($_):\") } | Select-Object -First 2 | ForEach-Object { "$($_):\" })
+                $gone.Count | Should Be 2
+                $original = Join-Path $mvFolder 'Here\Trip'; $copied = Join-Path $mvFolder 'Also here\Trip'
+                [void][IO.Directory]::CreateDirectory($original); [void][IO.Directory]::CreateDirectory($copied)
+                $cases = @(
+                    @{ Stage = 'placed'; Source = "$($gone[0])Films\Trip"; Target = $copied; Drives = "the drive $($gone[0]) is"; Them = 'it' },
+                    @{ Stage = 'placing'; Source = $original; Target = "$($gone[0])Films\Trip"; Drives = "the drive $($gone[0]) is"; Them = 'it' },
+                    @{ Stage = 'copying'; Source = "$($gone[0])Films\Trip"; Target = "$($gone[1])Films\Trip"; Drives = "the drives $($gone[0]) and $($gone[1]) are"; Them = 'them' })
+                foreach ($case in $cases) {
+                    # The folder by name only: Split-Path and Join-Path would look for the drive.
+                    $record = @{ Source = $case.Source; Target = $case.Target; Temp = ([IO.Path]::GetDirectoryName($case.Target) + '\.organizer-moving-T3-Trip'); Started = 'then' }
+                    Write-MoveJournal $record $case.Stage
+                    $kept = [IO.File]::ReadAllText($script:MoveJournalPath)
+                    $script:MoveNote = $null; $script:MoveNoteScanId = $null
+                    $from = & $mvLogLength
+                    Read-InterruptedMove
+                    $script:MoveNote | Should Be "A move to another drive was cut off, and $($case.Drives) not connected now, so what is where cannot be told yet. Connect $($case.Them) and start the organizer again: this note then says what is where. The original, then where it goes: $($case.Source) | $($case.Target)"
+                    "$($script:MoveNoteScanId)" | Should Be "$($script:ScanId)"
+                    [IO.File]::ReadAllText($script:MoveJournalPath) | Should Be $kept
+                    [IO.File]::ReadAllText($script:LogPath).Substring($from) | Should Match ('Interrupted move found \(started then\)\. A move to another drive was cut off, and .+ Its record is kept for that start: ' + [regex]::Escape($script:MoveJournalPath))
+                }
+                # With both drives there, the start says what is where, and the record goes.
+                Write-MoveJournal @{ Source = $original; Target = $copied; Temp = 'unused'; Started = 'then' } 'placed'
+                Read-InterruptedMove
+                $script:MoveNote | Should Be "A move to another drive was cut off after its copy was complete and checked. The original was not removed and is still where it was. Check both and remove one yourself. The copy, then the original: $copied | $original"
+                [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
+            } finally {
+                if ([IO.File]::Exists($script:MoveJournalPath)) { [IO.File]::Delete($script:MoveJournalPath) }
+                $script:MoveJournalPath = $mvSaved.Path; $script:MoveNote = $mvSaved.Note; $script:MoveNoteScanId = $mvSaved.Scan
+            }
+        }
         It 'while this organizer holds the folder''s mutex: the owner of a record gets a few seconds to end, and one whose start cannot be read counts as ended' {
             $mvSaved = @{ Path = $script:MoveJournalPath; Note = $script:MoveNote; Scan = $script:MoveNoteScanId; Wait = $script:MoveOwnerWaitMs; UnderWay = $script:MoveUnderWay }
             $script:MoveJournalPath = Join-Path $mvFolder 'moving.json'
