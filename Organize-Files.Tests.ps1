@@ -1949,9 +1949,28 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             [IO.File]::ReadAllText($script:LogPath) | Should Match ([regex]::Escape("Interrupted move found (started $($copy.Started)). A move to another drive was cut off while copying."))
             (& $print $source) | Should Be $before
             # Cut off after the copy was in place: both are there.
-            Write-MoveJournal @{ Source = $source; Target = "$moveDst\Cut here\Cut"; Temp = $copy.Temp; Started = 'then' } 'placed'
+            $placedCopy = "$moveDst\Cut here\Cut"
+            [IO.Directory]::Move($copy.Temp, $placedCopy)
+            $placed = @{ Source = $source; Target = $placedCopy; Temp = $copy.Temp; Started = 'then' }
+            Write-MoveJournal $placed 'placed'
             Read-InterruptedMove
-            $script:MoveNote | Should Be "A move to another drive was cut off after its copy was complete and checked. The original was not removed and is still where it was. Check both and remove one yourself. The copy, then the original: $moveDst\Cut here\Cut | $source"
+            $script:MoveNote | Should Be "A move to another drive was cut off after its copy was complete and checked. The original was not removed and is still where it was. Check both and remove one yourself. The copy, then the original: $placedCopy | $source"
+            # Only what is still there is named: an original removed meanwhile (to the Recycle Bin, or _to_delete), a copy
+            # gone, or both.
+            $away = "$source (away)"
+            [IO.Directory]::Move($source, $away)
+            Write-MoveJournal $placed 'placed'
+            Read-InterruptedMove
+            $script:MoveNote | Should Be "A move to another drive was cut off after its copy was complete and checked. The original is no longer where it was: it may be in the Recycle Bin, or in _to_delete on its drive. The copy: $placedCopy"
+            [IO.Directory]::Move($placedCopy, "$placedCopy (away)")
+            Write-MoveJournal $placed 'placed'
+            Read-InterruptedMove
+            $script:MoveNote | Should Be "A move to another drive was cut off after its copy was complete and checked. Neither the copy nor the original is where it was any more: the original may be in the Recycle Bin, or in _to_delete on its drive. Where the copy and the original were: $placedCopy | $source"
+            [IO.Directory]::Move($away, $source)
+            Write-MoveJournal $placed 'placed'
+            Read-InterruptedMove
+            $script:MoveNote | Should Be "A move to another drive was cut off after its copy was complete and checked. The copy is no longer where it was put. The original was not removed and is still where it was: $source"
+            (& $print $source) | Should Be $before
             $script:MoveNote = $null; $script:MoveNoteScanId = $null
         }
         It 'moves a chosen folder whole to another drive and the scan list follows it; a folder sorted item by item stays, with pause and resume on the way' {
@@ -6539,7 +6558,7 @@ Read-InterruptedMove
             $script:MoveJournalPath = Join-Path $mvFolder 'moving.json'
             $script:MoveJournalWaysLogged = @{}
             $temporary = $script:MoveJournalPath + '.tmp'
-            $reader = $null; $other = $null
+            $reader = $null; $other = $null; $holder = $null
             # A reader that had the record open before a rewrite (sharing it, so the rewrite may go on): what it reads then.
             $openRecord = { New-Object IO.FileStream($script:MoveJournalPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)) }
             $readOpen = { param($Stream) $Stream.Position = 0; $text = New-Object IO.StreamReader($Stream, (New-Object Text.UTF8Encoding($false)), $false, 1024, $true); try { $text.ReadToEnd() } finally { $text.Dispose() } }
@@ -6583,6 +6602,26 @@ Read-InterruptedMove
                 (@((ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath))).PSObject.Properties | ForEach-Object Name) -join ',') | Should Be 'Stage,Source,Target,Temp,Started'
                 [IO.File]::ReadAllText($temporary) | Should Be 'left'
                 [regex]::Matches([IO.File]::ReadAllText($script:LogPath).Substring($logFrom), 'was written in place, not whole').Count | Should Be 1
+                [IO.File]::Delete($temporary)
+                # The record of a move that has ended is removed also when such a program lets go of it only after a moment
+                # (here at the second wait); when it keeps it, the log says so.
+                $cutOff = [IO.File]::ReadAllText($script:MoveJournalPath)
+                $holder = New-Object IO.FileStream($script:MoveJournalPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+                $script:mvSleeps = 0
+                & {
+                    function Start-Sleep { param([int]$Milliseconds) $script:mvSleeps++; if ($script:mvSleeps -eq 2) { $holder.Dispose() } }
+                    Write-MoveJournal $null
+                }
+                $holder.Dispose(); $holder = $null
+                $script:mvSleeps | Should Be 2
+                [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
+                [IO.File]::WriteAllText($script:MoveJournalPath, $cutOff)
+                $holder = New-Object IO.FileStream($script:MoveJournalPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+                $logFrom = & $mvLogLength
+                & { function Start-Sleep { param([int]$Milliseconds) }; Write-MoveJournal $null }
+                $holder.Dispose(); $holder = $null
+                [IO.File]::ReadAllText($script:MoveJournalPath) | Should Be $cutOff
+                [IO.File]::ReadAllText($script:LogPath).Substring($logFrom) | Should Match 'The record of the move under way could not be removed: '
                 # A .tmp left half written by an organizer stopped while it wrote the record, a minute old or more: the next
                 # start reads the record as it was, removes the .tmp and says so in the log; also when there is no record.
                 $leave = { [IO.File]::WriteAllText($temporary, '{"Stage":"cop'); [IO.File]::SetLastWriteTimeUtc($temporary, [DateTime]::UtcNow.AddMinutes(-2)) }
@@ -6616,6 +6655,7 @@ Read-InterruptedMove
                 [IO.File]::Exists($temporary) | Should Be $true
             } finally {
                 if ($reader) { $reader.Dispose() }
+                if ($holder) { $holder.Dispose() }
                 if ($other -and -not $other.HasExited) { $other.Kill() }
                 foreach ($file in @($script:MoveJournalPath, $temporary)) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
                 $script:MoveJournalPath = $mvSaved.Path; $script:MoveNote = $mvSaved.Note; $script:MoveNoteScanId = $mvSaved.Scan; $script:MoveUnderWay = $mvSaved.UnderWay; $script:MoveJournalWaysLogged = $mvSaved.Ways

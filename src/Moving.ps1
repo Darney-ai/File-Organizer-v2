@@ -720,11 +720,18 @@ function Write-FlushedFile([string]$Path, [byte[]]$Bytes, [IO.FileShare]$Share) 
     try { $stream.Write($Bytes, 0, $Bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
 }
 # What is under way, in Data\moving.json; $null when nothing is. Pid and ProcessStarted: the organizer it belongs to.
+# The record of a move that has ended is removed with a few tries too, as a program that holds it without delete sharing
+# may let go of it in a moment: a record left would be read at the next start as a move cut off.
 function Write-MoveJournal($Copy, [string]$Stage) {
     try {
-        if (-not $Copy) { if ([IO.File]::Exists($script:MoveJournalPath)) { [IO.File]::Delete($script:MoveJournalPath) }; return }
+        if (-not $Copy) {
+            for ($try = 1; [IO.File]::Exists($script:MoveJournalPath); $try++) {
+                try { [IO.File]::Delete($script:MoveJournalPath); break } catch { if ($try -ge 5) { throw }; Start-Sleep -Milliseconds 100 }
+            }
+            return
+        }
         Write-MoveJournalFile ([pscustomobject]@{ Stage = $Stage; Source = $Copy.Source; Target = $Copy.Target; Temp = $Copy.Temp; Started = $Copy.Started; Pid = $PID; ProcessStarted = (Get-ProcessStartText $PID) })
-    } catch { Write-Log "The record of the move under way could not be written: $($_.Exception.Message)" }
+    } catch { Write-Log "The record of the move under way could not be $(if ($Copy) { 'written' } else { 'removed' }): $($_.Exception.Message)" }
 }
 # When the organizer stops (Stop-OrganizerWork, before it lets go of the folder's mutex): its own record of a move that is
 # left is a move cut off, also when its process lives on (a console the script was run in by hand). Without Pid and
@@ -784,7 +791,14 @@ function Read-InterruptedMove {
             }
         }
         if ($record.Stage -eq 'placed') {
-            $script:MoveNote = "A move to another drive was cut off after its copy was complete and checked. The original was not removed$(if (Test-Path -LiteralPath $source) { ' and is still where it was' }). Check both and remove one yourself. The copy, then the original: $target | $source"
+            # Only what is still there is named: an original no longer in its place was being removed as the move was cut
+            # off, or was removed and the record could not be (Write-MoveJournal).
+            $hasCopy = Test-Path -LiteralPath $target; $hasOriginal = Test-Path -LiteralPath $source
+            $script:MoveNote = 'A move to another drive was cut off after its copy was complete and checked. ' + $(
+                if ($hasCopy -and $hasOriginal) { "The original was not removed and is still where it was. Check both and remove one yourself. The copy, then the original: $target | $source" }
+                elseif ($hasCopy) { "The original is no longer where it was: it may be in the Recycle Bin, or in _to_delete on its drive. The copy: $target" }
+                elseif ($hasOriginal) { "The copy is no longer where it was put. The original was not removed and is still where it was: $source" }
+                else { "Neither the copy nor the original is where it was any more: the original may be in the Recycle Bin, or in _to_delete on its drive. Where the copy and the original were: $target | $source" })
         } elseif (Test-Path -LiteralPath $temp) {
             $script:MoveNote = "A move to another drive was cut off while copying. The original was not touched. What was copied is in a folder whose name starts with a dot; you can delete it. The original, then what was copied: $source | $temp"
         } else {
