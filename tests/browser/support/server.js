@@ -32,7 +32,12 @@ const mapped = spawnSync('subst', [letter + ':', fixtureDir], { encoding: 'utf8'
 if (mapped.status !== 0) { console.error('subst ' + letter + ': failed: ' + mapped.stdout + mapped.stderr); cleanup(); process.exit(1); }
 const scanRoot = letter + ':\\';
 
-const organizer = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(appDir, 'Organize-Files.ps1'), '-NoBrowser'], { cwd: appDir, windowsHide: true });
+// FO_CULTURE (for example th-TH) runs the organizer under that culture: dates, numbers and calendars of a PC set up that way.
+const script = path.join(appDir, 'Organize-Files.ps1');
+const args = process.env.FO_CULTURE
+  ? ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "$c = [Globalization.CultureInfo]'" + process.env.FO_CULTURE + "'; [Globalization.CultureInfo]::DefaultThreadCurrentCulture = $c; [Globalization.CultureInfo]::DefaultThreadCurrentUICulture = $c; [Threading.Thread]::CurrentThread.CurrentCulture = $c; [Threading.Thread]::CurrentThread.CurrentUICulture = $c; & '" + script + "' -NoBrowser"]
+  : ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-NoBrowser'];
+const organizer = spawn('powershell.exe', args, { cwd: appDir, windowsHide: true });
 let out = '';
 const target = new Promise((resolve, reject) => {
   const onData = d => { out += d; const m = /Organizer page: http:\/\/127\.0\.0\.1:(\d+)(\/[0-9a-f]+)\//.exec(out); if (m) resolve({ port: Number(m[1]), token: m[2] }); };

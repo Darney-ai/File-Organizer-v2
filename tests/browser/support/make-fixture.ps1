@@ -107,5 +107,14 @@ foreach ($parent in 'Old floppies', 'Old floppies backup') {
 }
 Put 'Old floppies\label.txt' (Text 'made-up label of the first floppy box')
 Put 'Old floppies backup\label2.txt' (Text 'made-up label of the second floppy box, different')
+# Names in File Explorer order (IMG_2 before IMG_10, "Trip 9" before "Trip 10", whatever the case): a photo folder and its copy
+# (one Visual compare row), and text files shared by two folders that each have a file of their own (file-level groups).
+$orderNames = 'IMG_1.jpg', 'IMG_2.jpg', 'IMG_10.jpg', 'IMG_11.jpg', 'img_20.jpg', 'Trip 9.jpg', 'Trip 10.jpg'
+$seed = 900
+foreach ($name in $orderNames) { $seed++; $b = Photo $seed; Put "Pictures\Order\$name" $b; Put "Pictures\Order copy\$name" $b }
+$n = 0
+foreach ($name in 'file1.txt', 'file2.txt', 'file10.txt', 'File11.txt') { $n++; $b = Text ("Ordered file $n" + [Environment]::NewLine + ('sit amet ' * (40 + $n))); Put "Documents\Order A\$name" $b; Put "Documents\Order B\$name" $b }
+Put 'Documents\Order A\only-a.txt' (Text 'made-up file only in the first folder')
+Put 'Documents\Order B\only-b.txt' (Text 'made-up file only in the second folder, a bit different')
 $files = Get-ChildItem -LiteralPath $Root -Recurse -File
 "fixture: $($files.Count) files at $Root"

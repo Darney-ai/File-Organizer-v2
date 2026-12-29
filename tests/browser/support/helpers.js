@@ -68,3 +68,21 @@ exports.folderName = async el => (await el.locator('.name').first().innerText())
 exports.dupRows = page => page.locator('#content tbody tr').evaluateAll(rows => rows
   .filter(r => r.querySelector('input[type=checkbox]'))
   .map(r => { const cell = r.querySelector('td.name-cell'); const nm = cell && cell.querySelector('.nm'); const text = cell ? cell.innerText.trim() : ''; return { name: nm ? nm.innerText.replace('📁', '').trim() : '', ticked: r.querySelector('input[type=checkbox]').checked, text: text.replace(/\s+/g, ' ') }; }));
+
+// Starts a scan of the made-up folder and holds it (pause) while step 4, Compare folders, runs, so the page can be looked at
+// without a race. Returns a function that lets the scan go on and waits for its results.
+exports.holdStep4 = async request => {
+  const before = (await (await request.get('/api/state')).json()).ScanId;
+  const started = await request.post('/api/scan', { data: { paths: [readInfo().scanRoot], resume: false, duplicatesOnly: false } });
+  expect(started.ok(), 'the scan starts').toBeTruthy();
+  await expect.poll(async () => {
+    const p = await (await request.get('/api/progress')).json();
+    // Phase 'folders' is step 4; LiveReady says the list of duplicates found so far can be asked for.
+    if (p.Phase === 'folders' && p.LiveReady && !p.Paused) await request.post('/api/scan-pause', { data: { paused: true } });
+    return p.Phase === 'folders' && !!p.LiveReady && !!p.Paused;
+  }, { message: 'the scan reaches step 4 and pauses there', timeout: 60000, intervals: [25] }).toBe(true);
+  return async () => {
+    await request.post('/api/scan-pause', { data: { paused: false } });
+    await expect.poll(async () => { const s = await (await request.get('/api/state')).json(); return s.Scanned && s.ScanId !== before; }, { timeout: 90000, intervals: [500] }).toBe(true);
+  };
+};
