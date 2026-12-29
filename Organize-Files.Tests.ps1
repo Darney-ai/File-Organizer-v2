@@ -2016,6 +2016,37 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
             $script:MoveNote = $null; $script:MoveNoteScanId = $null
         }
+        It 'records a checked copy that could not get its name as copying again before what was copied goes, so a start after a stop then does not take what has that name for the copy' {
+            $source = & $newItem 'Taken'
+            $before = & $print $source
+            $copy = New-CopyMove $source $true "$moveDst\Taken" (Get-FolderSize $source) 'T10'
+            # Something else takes the name just as the record names it, so the copy cannot get it. The record's last
+            # removal is left out, as when the organizer is stopped right before it: the record stays for the next start.
+            $realWrite = ${function:Write-MoveJournal}
+            $written = New-Object 'System.Collections.Generic.List[string]'
+            function Write-MoveJournal {
+                param($Copy, [string]$Stage)
+                [void]$written.Add($(if ($Copy) { "$Stage|$(Test-Path -LiteralPath $Copy.Temp)" } else { 'end' }))
+                if ($Stage -eq 'placing') { New-TreeFile $Copy.Target 'theirs.txt' 2501 }
+                if ($Copy) { & $realWrite $Copy $Stage }
+            }
+            try {
+                & $runUntil $copy { param($c) $c.Stage -eq 'place' }
+                $theirs = $copy.Target
+                [void](& $runCopy $copy)
+            } finally { Remove-Item Function:\Write-MoveJournal }
+            $copy.Outcome | Should Be 'failed'
+            @($written | Select-Object -Skip 1) -join ',' | Should Be 'placing|True,copying|True,end'
+            Test-Path -LiteralPath $copy.Temp | Should Be $false
+            (& $print $source) | Should Be $before
+            @(Get-ChildItem -LiteralPath $theirs -Force | ForEach-Object Name) -join ',' | Should Be 'theirs.txt'
+            # The next start: cut off before the copy got its name; the item that has the name is not called the copy.
+            $script:MoveNote = $null; $script:MoveNoteScanId = $null
+            Read-InterruptedMove
+            $script:MoveNote | Should Be "A move to another drive was cut off before anything was copied. The original was not touched: $source"
+            [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
+            $script:MoveNote = $null; $script:MoveNoteScanId = $null
+        }
         It 'moves a chosen folder whole to another drive and the scan list follows it; a folder sorted item by item stays, with pause and resume on the way' {
             New-TreeFile "$moveSrc\Holder" 'Backup\docs\a.docx' 2401; New-TreeFile "$moveSrc\Holder" 'Backup\photos\p.jpg' 2402 200000; New-TreeFile "$moveSrc\Holder" 'Backup\.git\x' 2403 500
             New-TreeFile "$moveSrc\Holder" 'Unsorted\x.pdf' 2404; New-TreeFile "$moveSrc\Holder" 'Unsorted\y.jpg' 2405

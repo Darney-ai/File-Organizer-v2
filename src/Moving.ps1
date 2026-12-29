@@ -1050,6 +1050,10 @@ function Stop-CopyMove($Copy, [string]$Reason) {
         $c.Outcome = 'copied'
     } else {
         $c.Outcome = 'failed'
+        # A copy that could not get its name (something else took that name just then): the record, which names that
+        # name ('placing'), says 'copying' again before what was copied goes, so that a stop in between does not take
+        # what is at that name for the copy.
+        if ($c.Stage -eq 'place') { Write-MoveJournal $c 'copying' }
         if ($c.Made -and (Test-Path -LiteralPath $c.Temp)) {
             try {
                 $sent = Send-ToBinOrParked $c.Temp $c.IsDirectory $c.List.Bytes $c.Stamp
