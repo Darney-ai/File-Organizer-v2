@@ -2,7 +2,7 @@ const { test, expect } = require('@playwright/test');
 const fs = require('fs');
 const path = require('path');
 const { openDuplicates, filterCategory, showAllRows } = require('../support/helpers');
-const { readInfo, listFiles, REMOVED_FILE } = require('../support/common');
+const { readInfo, listFiles, REMOVED_FILE, readBin } = require('../support/common');
 
 // The one real removal of the suite (the Documents category page is a new place to remove from). Only the made-up folder behind
 // the test drive letter: a drive without a Recycle Bin, so the file goes to <letter>:\_to_delete\<time>\<path below the drive>.
@@ -43,10 +43,12 @@ test.describe('one removal from a category page @pending', () => {
     await expect(box).toContainText(fileName);
     await expect(box).toContainText(/more ticked cop(y is|ies are) in other categories or in rows the filters hide/);
     await expect(box).not.toContainText(/\.mp3|\.jpg/);
+    const binBefore = readBin('C:\\');   // read only: the real Recycle Bin of C: must not change
     const stateBefore = (await (await request.get('/api/state')).json()).ScanId;
     await box.getByRole('button', { name: 'Confirm: move to Recycle Bin' }).click();
     await expect(box.getByRole('heading', { name: 'Done' })).toBeVisible({ timeout: 60000 });
     await expect(box).toContainText(/0 moved to the Recycle Bin, 1 moved to _to_delete on their own drive/);
+    expect(readBin('C:\\'), 'C: Recycle Bin before Confirm and after Done: STOP and report both readings if it grew').toEqual(binBefore);
     await box.getByRole('button', { name: 'Scan again' }).click();
     await expect.poll(async () => { const s = await (await request.get('/api/state')).json(); return s.Scanned && s.ScanId !== stateBefore; }, { timeout: 120000, intervals: [500] }).toBe(true);
 

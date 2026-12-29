@@ -41,3 +41,10 @@ exports.removeRunDir = dir => {
 };
 // The files the removal test moved to _to_delete, one entry per browser: {browser, rel}. zz-nothing-removed expects exactly these.
 exports.REMOVED_FILE = path.join(path.dirname(exports.RUN_INFO), 'removed.json');
+// What a drive's Recycle Bin holds now: {items, bytes}. Read only (SHQueryRecycleBinW): nothing is opened, emptied or restored.
+exports.readBin = (root = 'C:\\') => {
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'bin-query.ps1'), '-Root', root], { encoding: 'utf8' });
+  const m = /^(\d+) (\d+)\s*$/.exec(String(r.stdout || '').trim());
+  if (!m) throw new Error('The Recycle Bin of ' + root + ' could not be read: ' + String(r.stdout || r.stderr).trim());
+  return { items: Number(m[1]), bytes: Number(m[2]) };
+};

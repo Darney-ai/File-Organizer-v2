@@ -2,7 +2,7 @@ const { test, expect } = require('@playwright/test');
 const fs = require('fs');
 const path = require('path');
 const { openDuplicates, filterCategory, showAllRows } = require('../support/helpers');
-const { readInfo, listFiles, REMOVED_FILE } = require('../support/common');
+const { readInfo, listFiles, REMOVED_FILE, readBin } = require('../support/common');
 
 // Step S12 build 2: one checked Recycle Bin call, the margin, and a line per drive in both Final summaries and in the log.
 // The made-up folder is behind a subst letter, a drive with no Recycle Bin of its own: every removal and move there must park in
@@ -75,9 +75,14 @@ test.describe('Recycle Bin safety, build 2 @pending', () => {
     const lineText = await lines.innerText();
     expect(lineText, 'the bin line for the made-up drive says _to_delete').toContain(info.letter + ':\\_to_delete');
     expect(lineText, 'and does not promise the Recycle Bin').not.toMatch(NEVER);   // stop here, before confirming, if it did
+    testInfo.annotations.push({ type: 'bin line for the made-up drive', description: lineText.replace(/\s+/g, ' ') });
+    // C: holds the folder behind the made-up drive, so C:'s Recycle Bin is the real one this removal could reach. Read only.
+    const binBefore = readBin('C:\\');
     const scanId = (await (await request.get('/api/state')).json()).ScanId;
     await box.getByRole('button', { name: 'Confirm: move to Recycle Bin' }).click();
     await expect(box.getByRole('heading', { name: 'Done' })).toBeVisible({ timeout: 60000 });
+    const binAfter = readBin('C:\\');
+    expect(binAfter, 'C: Recycle Bin reading before Confirm and after Done: STOP and report both readings if it grew').toEqual(binBefore);
     await expect(box).toContainText(/0 moved to the Recycle Bin, 1 moved to _to_delete on their own drive/);
     await expect(box, 'nothing halted').not.toContainText('Stopped');
     await box.getByRole('button', { name: 'Scan again' }).click();
