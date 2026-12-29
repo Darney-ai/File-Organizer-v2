@@ -1324,7 +1324,7 @@ function Save-ScanCopy {
         'Saved scan, for later testing and comparing'
         '============================================'
         "Scan finished: $($script:ScanFinished); this copy saved $(Get-OrganizerStamp)"
-        $(if ($script:OrganizerFiles.Count -and (Test-Path -LiteralPath $script:OrganizerFiles[0])) { "Organizer script: last changed $((Get-Item -LiteralPath $script:OrganizerFiles[0]).LastWriteTime.ToString('yyyy-MM-dd HH:mm'))" })
+        $(if ($script:OrganizerFiles.Count -and (Test-Path -LiteralPath $script:OrganizerFiles[0])) { "Organizer script: last changed $((Get-Item -LiteralPath $script:OrganizerFiles[0]).LastWriteTime.ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture))" })
         ''
         "Folders scanned ($(@($script:ScanRoots).Count)):"
     ) + @($script:ScanRoots | ForEach-Object { "  $_" }) + @(
