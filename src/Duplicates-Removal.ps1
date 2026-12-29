@@ -45,7 +45,7 @@ function Invoke-Dedupe($Payload) {
         # A row found through a name Windows would trim (results saved before such names were left out): nothing of it is
         # read now, as Get-SyncReason would read the item Windows opens in its place. The removal leaves it alone and says
         # why (Invoke-DedupeStep).
-        $trimmedRows[$group.Id] = [string](Get-TrimmedRowReason (Get-RowPaths $group))
+        $trimmedRows[$group.Id] = [string](Get-TrimmedGroupReason $group)
         # Results saved before a lock rule existed carry no lock for it: asked again (step 21).
         foreach ($pick in $selected) {
             if ($trimmedRows[$group.Id]) { break }
@@ -240,12 +240,35 @@ function Get-RowPaths($Group) {
 
 # A row with a name Windows would trim in it (Test-TrimmedPath) was found by a scan that could have read that name through
 # another item Windows opened in its place: results saved before such names were left out. The row cannot be trusted, so
-# nothing in it goes. The reason for the first such path, or $null.
+# nothing in it goes. The reason for the first such path, or $null. The quick look (TrimmedHint) first, at all the paths
+# of the row joined one to a line: loading saved results checks every row, and most hold no such name.
 function Get-TrimmedRowReason($Paths) {
-    foreach ($candidate in $Paths) {
-        if (Test-TrimmedPath ([string]$candidate)) { return "a name in '$candidate' ends in a dot or a space, which Windows drops, so the scan that found this row could have read another item in its place: the row cannot be trusted, and nothing in it is removed. Scan again" }
+    if (-not $Paths) { return $null }
+    $all = [string[]]$Paths
+    if (-not $script:TrimmedHint.IsMatch([string]::Join("`n", $all))) { return $null }
+    foreach ($candidate in $all) {
+        if ($script:TrimmedHint.IsMatch($candidate) -and (Test-TrimmedPath $candidate)) { return "a name in '$candidate' ends in a dot or a space, which Windows drops, so the scan that found this row could have read another item in its place: the row cannot be trusted, and nothing in it is removed. Scan again" }
     }
     return $null
+}
+
+# The same for a row (Get-RowPaths), with the quick look at the row as it is kept, before the list of its paths is built
+# (that costs a call for each file): its members, the names in each folder member's snapshot (joined, by .NET) and its
+# matching files. Loading saved results and removing what is ticked check every row; most hold no such name.
+function Get-TrimmedGroupReason($Group) {
+    $look = $false
+    foreach ($member in $Group.Members) {
+        if ($script:TrimmedHint.IsMatch([string]$member.Path)) { $look = $true; break }
+        if ($member.Snapshot -and $member.Snapshot.Count) {
+            $keys = New-Object string[] $member.Snapshot.Count
+            $member.Snapshot.Keys.CopyTo($keys, 0)
+            if ($script:TrimmedHint.IsMatch([string]::Join("`n", $keys))) { $look = $true; break }
+        }
+    }
+    # @(): one match, or none with a path (a saved line changed by hand), still gives a list to join.
+    if (-not $look -and $Group.Matches) { $look = $script:TrimmedHint.IsMatch([string]::Join("`n", [string[]]@($Group.Matches.Path))) }
+    if (-not $look) { return $null }
+    return Get-TrimmedRowReason (Get-RowPaths $Group)
 }
 
 # "size|ticks" of a file as it is on the disk now, or '' when it is gone.
@@ -393,7 +416,7 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 # path of the row is looked at, the copies that stay and the files inside folders too, before anything is
                 # opened. Once per row, for all its items.
                 if ($null -eq $job.Trimmed) { $job.Trimmed = @{} }
-                if (-not $job.Trimmed.ContainsKey($group.Id)) { $job.Trimmed[$group.Id] = [string](Get-TrimmedRowReason (Get-RowPaths $group)) }
+                if (-not $job.Trimmed.ContainsKey($group.Id)) { $job.Trimmed[$group.Id] = [string](Get-TrimmedGroupReason $group) }
                 $trimmedRow = $job.Trimmed[$group.Id]
                 if ($trimmedRow) { throw $trimmedRow }
                 # Checks that need no hashing, then the list of files to hash again.

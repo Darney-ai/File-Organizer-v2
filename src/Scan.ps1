@@ -222,10 +222,47 @@ function Test-TrimmedName([string]$Name) {
     $last = $Name[$Name.Length - 1]
     return ($last -eq [char]'.' -or $last -eq [char]' ')
 }
+# Every path Test-TrimmedPath finds has a dot or a space before a separator or at its end, and so at the end of a line
+# when paths are joined one to a line (Multiline): a quick look before the full check, which costs a call for each name.
+# Most paths have no such name: loading saved results looks at each copy of each row, and a row can hold hundreds of
+# paths in thousands of rows (Get-TrimmedGroupReason, Get-TrimmedRowReason).
+$script:TrimmedHint = New-Object regex '[. ](?:[\\/]|$)', ([Text.RegularExpressions.RegexOptions]'Compiled, Multiline')
 # The same for each name in a path (as typed, or as a scan saved it); a drive, a share and \\?\ have no such names.
 function Test-TrimmedPath([string]$Path) {
+    if (-not $script:TrimmedHint.IsMatch($Path)) { return $false }
     foreach ($name in $Path.Split([char[]]@('\', '/'))) { if (Test-TrimmedName $name) { return $true } }
     return $false
+}
+# The path as far as the first such name in it: 'Z\In\Gone.' for 'Z\In\Gone.\b.jpg', the path itself for 'X\a.jpg.';
+# $null when it holds none.
+function Get-TrimmedPart([string]$Path) {
+    if (-not $script:TrimmedHint.IsMatch($Path)) { return $null }
+    $start = 0
+    while ($start -le $Path.Length) {
+        $end = $Path.IndexOfAny([char[]]@('\', '/'), $start)
+        if ($end -lt 0) { $end = $Path.Length }
+        if (Test-TrimmedName $Path.Substring($start, $end - $start)) { return $Path.Substring(0, $end) }
+        $start = $end + 1
+    }
+    return $null
+}
+# Lists such a name under "Not touched": the file or folder of that name (Get-TrimmedPart), not what is inside it, and
+# once a scan, though saved progress can lead to it more than once (a file line, a folder still to look through, a
+# listing). Returns the path listed.
+function Add-TrimmedEntry([string]$Path) {
+    $part = Get-TrimmedPart $Path
+    if (-not $part) { $part = $Path }
+    $job = $script:Job
+    if ($job) {
+        if ($null -eq $job.TrimmedNamed) {
+            $job.TrimmedNamed = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+            foreach ($entry in $script:Skipped) { if ([string]$entry.Reason -ceq $script:TrimmedNameReason) { [void]$job.TrimmedNamed.Add([string]$entry.Path) } }
+        }
+        if (-not $job.TrimmedNamed.Add($part)) { return $part }
+    }
+    # Its name cut from the text (GetFileName refuses a name with a character such as '|', which Linux can write).
+    Add-SkippedEntry $part.Substring($part.LastIndexOfAny([char[]]@('\', '/')) + 1) $part $script:TrimmedNameReason
+    return $part
 }
 
 function New-TopStats {
@@ -272,7 +309,7 @@ function Add-TopLevelEntries([string]$Root) {
         if ($kind -eq 'link') { Add-SkippedEntry $entry.Name $path 'Link or junction (not followed)'; continue }
         if (($entry.Attributes -band [IO.FileAttributes]::Hidden) -and ($entry.Attributes -band [IO.FileAttributes]::System)) { continue }
         # A name Windows would trim is never opened: it is not an item of this scan (Test-TrimmedName).
-        if (Test-TrimmedName $entry.Name) { Add-SkippedEntry $entry.Name $path $script:TrimmedNameReason; continue }
+        if (Test-TrimmedName $entry.Name) { [void](Add-TrimmedEntry $path); continue }
         if ($kind -eq 'online') {
             if ($isDirectory) { $job.OnlineFolders += 1; Add-SkippedEntry $entry.Name $path $script:OnlineFolderReason }
             else { $job.OnlineOnly += 1; $onlineHere++ }
@@ -400,7 +437,7 @@ function Invoke-EnumerateStep {
         $what = if ($frame.Path.Equals($top.Path, [StringComparison]::OrdinalIgnoreCase)) { 'Its path holds' } else { 'Holds' }
         if (-not $top.UnsafeReason) { $top.UnsafeReason = "$what a name ending in a dot or a space (not compared): $($frame.Path)" }
         if (-not $frame.Dir.Trimmed) { $frame.Dir.Trimmed = $frame.Path }
-        Add-SkippedEntry ([IO.Path]::GetFileName($frame.Path)) $frame.Path $script:TrimmedNameReason
+        [void](Add-TrimmedEntry $frame.Path)
         return
     }
     # Made online-only since it was found (a provider freed up space, or step 1 goes on in a later session): not listed, so
@@ -453,7 +490,7 @@ function Invoke-EnumerateStep {
             # duplicate, and the item that holds it is never moved.
             if (-not $top.UnsafeReason) { $top.UnsafeReason = "Holds a name ending in a dot or a space (not compared): $($child.FullName)" }
             if (-not $frame.Dir.Trimmed) { $frame.Dir.Trimmed = $child.FullName }
-            Add-SkippedEntry $child.Name $child.FullName $script:TrimmedNameReason
+            [void](Add-TrimmedEntry $child.FullName)
             continue
         }
         if ($kind -eq 'cloud') {

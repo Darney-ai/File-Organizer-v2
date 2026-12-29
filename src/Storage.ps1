@@ -1292,7 +1292,7 @@ function Import-ScanResults {
             $group.Members = $present
             # A row found through a name Windows would trim: every copy is locked with the reason and none is ticked, and its
             # space is not counted as space to free (Get-DupTotalsByCategory), so the page, the totals and the removal agree.
-            $trimmedRow = Get-TrimmedRowReason (Get-RowPaths $group)
+            $trimmedRow = Get-TrimmedGroupReason $group
             if ($trimmedRow) {
                 foreach ($member in $present) { $member.Locked = $true; $member.Delete = $false; $member.LockReason = $trimmedRow }
                 $group | Add-Member -NotePropertyName Trimmed -NotePropertyValue $trimmedRow -Force
@@ -1506,10 +1506,6 @@ function Start-ScanStateRestore {
     return $true
 }
 
-# Every path Test-TrimmedPath finds has a dot or a space before a separator or at its end: a quick look before the full
-# check, for each file line read back.
-$script:TrimmedHint = New-Object regex '[. ](?:[\\/]|$)', ([Text.RegularExpressions.RegexOptions]::Compiled)
-
 function Invoke-RestoreStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
     $job = $script:Job
     while ($Watch.ElapsedMilliseconds -lt $Milliseconds) {
@@ -1522,11 +1518,12 @@ function Invoke-RestoreStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             return
         }
         $parts = $line.Split("`t")
-        # A file with a name ending in a dot or a space (a save changed by hand): left out as the scan leaves it out, never
-        # hashed, its folder and item marked. A quick look at the text first, the full check only then.
+        # A file whose path holds a name ending in a dot or a space (a save changed by hand): left out as the scan leaves it
+        # out, never hashed, its folder and item marked. "Not touched" names the first such name in the path, once (a folder
+        # of them, not each file in it: Add-TrimmedEntry). A quick look at the text first, the full check only then.
         $path = $parts[0]
         if ($script:TrimmedHint.IsMatch($path) -and (Test-TrimmedPath $path)) {
-            Add-SkippedEntry ([IO.Path]::GetFileName($path)) $path $script:TrimmedNameReason
+            [void](Add-TrimmedEntry $path)
             # Its folder, or the nearest one above it that was listed (a line changed by hand may name one that was not).
             $holderPath = $parts[4]; $holderDir = $null
             while ($holderPath -and -not ($holderDir = $script:Dirs[$holderPath])) { $holderPath = [IO.Path]::GetDirectoryName($holderPath) }
