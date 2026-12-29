@@ -106,6 +106,18 @@ function New-RuleSet([string[]]$Names) {
     foreach ($name in @($Names)) { if ($name) { [void]$set.Add($name) } }
     return ,$set
 }
+# ---- copy marks (built in: the settings file can add marks in CopyNamePatterns, never take these away)
+# The names older Windows and macOS give a copy, in English, Ukrainian and Russian: older Windows puts the mark first
+# ("Copy of X", "Copy (2) of X", "Копия X", "Копия (2) X", "Копія X"), macOS puts it last without a dash ("X copy",
+# "X copy 2", "X копия 2"). Settings files written before these were known hold only some of them ("Copy of X",
+# "X copy") besides the newer Windows marks (" - Copy (2)"), so these are always used: a file with one of these names
+# scores as a copy, and the same file under its plain name is the one kept. A copy's number has at most 3 digits, so
+# "Photos copy 2019" keeps its year and "Downloads copy 0501234567" is no copy of "Downloads".
+$script:StandingCopyMarks = @(
+    '^copy(\s\(\d{1,3}\))?\sof\s', '[\s_-]copy(\s\d{1,3})?$',
+    '^копія(\s\(\d{1,3}\))?\s', '\sкопія(\s\d{1,3})?$',
+    '^копия(\s\(\d{1,3}\))?\s', '\sкопия(\s\d{1,3})?$'
+)
 # How each rule becomes the regular expression in use. The settings check builds the very same expressions,
 # so a pattern that does not compile is named before anything runs.
 $script:RuleRegexBuilders = [ordered]@{
@@ -119,7 +131,12 @@ $script:RuleRegexBuilders = [ordered]@{
     EventWords              = { param($Value) New-RuleRegex (Get-LanguageItems $Value) '(?<!\p{L})' '(?!\p{L})' }
     YearPattern             = { param($Value) New-Object regex($Value) }
     MachineNamePattern      = { param($Value) New-Object regex('(?i)' + $Value) }
-    CopyNamePatterns        = { param($Value) New-RuleRegex (Get-LanguageItems $Value) '' '' }
+    # The marks of the settings file and the built-in ones above, which the file cannot take away. Also the copy mark of
+    # the testing zip's names (New-NameCoder), so both read a name the same way. [string[]], not @(): the items come as
+    # one list, which @() would hold as a single item, and PowerShell would join its patterns with spaces into one.
+    # Each mark in a group of its own: an option a pattern of the file sets, such as (?-i), then holds only inside it
+    # and cannot turn the built-in marks off.
+    CopyNamePatterns        = { param($Value) New-RuleRegex ([string[]](Get-LanguageItems $Value) + $script:StandingCopyMarks | ForEach-Object { "(?:$_)" }) '' '' }
     PersonalPaperPatterns   = { param($Value) New-RuleRegex (Get-LanguageItems $Value) '' '' }
     UnitNamePatterns        = { param($Value) New-RuleRegex (Get-LanguageItems $Value) '' '' }
     ProtectedFolderPatterns = { param($Value) New-RuleRegex $Value '' '' }
