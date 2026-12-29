@@ -289,11 +289,14 @@ function Publish-OrganizerPage([string]$State, [string]$Url = '') {
         try { $view.Write(0, [int]0); $view.WriteArray(4, $bytes, 0, $bytes.Length); $view.Write(0, [int]$bytes.Length) } finally { $view.Dispose() }
     } catch { Write-Log "The page of this organizer could not be left for a second start from this folder: $($_.Exception.Message)" }
 }
+function Open-OrganizerPage([string]$Name) { return [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting((Get-InstancePageName $Name), [IO.MemoryMappedFiles.MemoryMappedFileRights]::Read) }
 # The page the organizer that holds the mutex left; $null when there is none (it runs as administrator or for another
-# Windows account, or it is the remover).
+# Windows account, or it is the remover). Tried a few times: a start that has just won the mutex leaves its page a moment
+# later, and a page being written reads as empty.
 function Read-OrganizerPage([string]$Name) {
     for ($try = 0; $try -lt 5; $try++) {
-        try { $map = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting((Get-InstancePageName $Name), [IO.MemoryMappedFiles.MemoryMappedFileRights]::Read) } catch { return $null }
+        if ($try) { Start-Sleep -Milliseconds 100 }
+        try { $map = Open-OrganizerPage $Name } catch { continue }
         try {
             $view = $map.CreateViewAccessor(0, 0, [IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
             try {
@@ -306,7 +309,6 @@ function Read-OrganizerPage([string]$Name) {
                 }
             } finally { $view.Dispose() }
         } catch {} finally { $map.Dispose() }
-        Start-Sleep -Milliseconds 100
     }
     return $null
 }
@@ -316,10 +318,10 @@ function Read-OrganizerPage([string]$Name) {
 function Get-SecondStart($Instance, [int]$StoppingWaitMs = 60000) {
     $page = if ($Instance.Denied) { $null } else { Read-OrganizerPage $Instance.Name }
     $state = if ($page) { [string]$page.State } else { '' }
-    if ($state -eq 'running' -and [string]$page.Url -cmatch '^http://127\.0\.0\.1:[0-9]{1,5}/[0-9a-f]{32}/$') {
+    if ($state -eq 'running' -and [string]$page.Url -cmatch '^http://127\.0\.0\.1:[0-9]{1,5}/[0-9a-f]{32}/\z') {
         return [pscustomobject]@{ Code = 0; Url = [string]$page.Url; Text = 'The File Organizer is already running from this folder, in another window, so this start opens its page instead of starting a second one.' }
     }
-    if ($state -eq 'starting') { return [pscustomobject]@{ Code = 1; Url = $null; Text = 'The File Organizer is starting from this folder in another window, and its page opens by itself in a moment, so this start does not start a second one.' } }
+    if ($state -eq 'starting') { return [pscustomobject]@{ Code = 1; Url = $null; Text = 'The File Organizer is starting from this folder in another window, and its page opens by itself in a moment, so it is not started a second time.' } }
     if ($state -eq 'stopping') {
         Write-Host 'The File Organizer from this folder is stopping in another window. This start waits for it (up to a minute)...'
         $again = Enter-OrganizerInstance $Instance.Name $StoppingWaitMs
@@ -339,7 +341,7 @@ function Test-OrganizerRemoved {
 # or is an organizer whose page could not be left (Publish-OrganizerPage logged why).
 function Get-InstanceHeldText($Instance) {
     if ($Instance.Denied) { return 'The File Organizer is already running from this folder, as administrator or for another Windows account, so it does not start a second time. Use that one, or close it first.' }
-    return 'The File Organizer is already running from this folder, or this copy of it is being removed, so this start does not start a second one. If it runs in another window, that window shows the address of its page ("Organizer page: ..."). If it runs as administrator or for another Windows account, use it there. Otherwise start it again in a moment.'
+    return 'The File Organizer is already running from this folder, or this copy of it is being removed, so it is not started a second time. If it runs in another window, that window shows the address of its page ("Organizer page: ..."). If it runs as administrator or for another Windows account, use it there. Otherwise start it again in a moment.'
 }
 
 function Read-HttpRequest($Client) {

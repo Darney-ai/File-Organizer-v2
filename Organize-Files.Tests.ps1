@@ -6393,7 +6393,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                     "$($held.Runs) $($held.Owned) $($held.Held) $($held.Denied) $($held.Abandoned)" | Should Be 'False False True False False'
                     $held.Error | Should Be $null
                     $script:InstanceMutex | Should Be $null
-                    Get-InstanceHeldText $held | Should Match '^The File Organizer is already running from this folder, or this copy of it is being removed, so this start does not start a second one\. If it runs in another window'
+                    Get-InstanceHeldText $held | Should Match '^The File Organizer is already running from this folder, or this copy of it is being removed, so it is not started a second time\. If it runs in another window'
                 } finally { $holder.Kill(); $holder.WaitForExit() }
                 $mine = Enter-OrganizerInstance $name
                 "$($mine.Runs) $($mine.Owned) $($mine.Held) $($mine.Abandoned)" | Should Be 'True True False False'
@@ -6443,8 +6443,16 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 "$($page.State)|$($page.Url)" | Should Be 'running|http://127.0.0.1:50123/0123456789abcdef0123456789abcdef/'
                 Publish-OrganizerPage 'stopping'
                 (Read-OrganizerPage $name).State | Should Be 'stopping'
+                # A page that is not there yet when the reading starts (a start that has just won the mutex leaves it a
+                # moment later) is found on a later try.
+                $script:ooOpens = 0
+                function Open-OrganizerPage { param([string]$Name) $script:ooOpens++; if ($script:ooOpens -le 2) { throw 'not there yet' }; [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting((Get-InstancePageName $Name), 'Read') }
+                (Read-OrganizerPage $name).State | Should Be 'stopping'
+                $script:ooOpens | Should Be 3
                 Exit-OrganizerInstance
+                $script:ooOpens = 0
                 Read-OrganizerPage $name | Should Be $null
+                $script:ooOpens | Should Be 5
             } finally { Exit-OrganizerInstance }
         }
         It 'a second start opens the page of the one that runs, waits for one that stops, and says so when it starts, has no page, or left an address that is not its page' {
@@ -6459,7 +6467,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             "$($second.Code) $($second.Url)" | Should Be "0 $pageUrl"
             $second.Text | Should Be 'The File Organizer is already running from this folder, in another window, so this start opens its page instead of starting a second one.'
             # Anything else in the place of the page is never opened.
-            foreach ($other in 'C:\Windows\System32\cmd.exe', 'http://example.com/0123456789abcdef0123456789abcdef/', 'http://127.0.0.1:50123/', ($pageUrl + 'x')) {
+            foreach ($other in 'C:\Windows\System32\cmd.exe', 'http://example.com/0123456789abcdef0123456789abcdef/', 'http://127.0.0.1:50123/', ($pageUrl + 'x'), ($pageUrl + "`n")) {
                 $script:ooPage = [pscustomobject]@{ State = 'running'; Url = $other; Pid = 1 }
                 $second = Get-SecondStart $held
                 "$($second.Code) $($second.Url)" | Should Be '1 '
