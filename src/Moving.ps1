@@ -746,6 +746,8 @@ function Write-MoveJournalFile($Record) {
 # error>' when the drive did not take that rename and a plain one did the same. A function of its own, so a test can stand
 # in for such a drive (a FAT, exFAT or network drive), which a test run does not have at hand.
 function Write-ReplacingFile([string]$Path, [string]$Temporary, [byte[]]$Bytes) { return [OrganizerPhysical]::WriteReplacing($Path, $Temporary, $Bytes) }
+# The same write, but its rename never replaces a file at the path: it throws when one has that name by then.
+function Write-NewFile([string]$Path, [string]$Temporary, [byte[]]$Bytes) { return [OrganizerPhysical]::WriteNew($Path, $Temporary, $Bytes) }
 # Each way of writing the record other than the rename that replaces it whole, logged once per run.
 $script:MoveJournalWaysLogged = @{}
 function Write-MoveJournalWay([string]$Way, [string]$How) {
@@ -884,9 +886,16 @@ function Restore-MoveJournalFromTemporary {
     }
     if (-not $whole) { Remove-MoveJournalTemporary; return $false }
     $mend = $script:MoveJournalPath + '.mend'
-    try { [void](Write-ReplacingFile $script:MoveJournalPath $mend $whole.Bytes) }
+    # Put at the record's name only while nothing has it: another organizer from this folder may have written its own
+    # record meanwhile (on FAT, exFAT or a network drive the plain rename that places it leaves a moment between), and that
+    # one is newer. It is read instead, as at any start.
+    try { [void](Write-NewFile $script:MoveJournalPath $mend $whole.Bytes) }
     catch {
         try { if ([IO.File]::Exists($mend)) { [IO.File]::Delete($mend) } } catch {}
+        if ([IO.File]::Exists($script:MoveJournalPath)) {
+            Write-Log "There was no record of a move to another drive, and its temporary file held one whole, but a record was written meanwhile (another organizer from this folder), so that one is read and the temporary file was not put in its place: $($script:MoveJournalPath)"
+            return $true
+        }
         $script:MoveRecordUnread = $true; $script:MoveUnderWay = $false; $script:MoveNoteScanId = $script:ScanId
         $script:MoveNote = "A record of a move to another drive that was cut off is in the organizer's Data folder only in its temporary file, and it could not take the record's place just now (the log says why), so no move to another drive starts until it can: a new move's record would be written in its place. Close the program that holds it, or start the organizer again later. The file: $temporary"
         Write-Log "There is no record of a move to another drive, and its temporary file holds one whole, but that could not take the record's place ($((Get-InnerException $_.Exception).Message)), so it stays and moves to another drive wait for it: $temporary"
@@ -1316,6 +1325,29 @@ function Step-CopyRecheck($Copy, [Diagnostics.Stopwatch]$Watch, [int]$Millisecon
     return ($c.AgainIndex -ge $c.List.Files.Count)
 }
 
+# Has Windows write a folder or a file onto the disk itself ([OrganizerPhysical]::Flush): 0, or the Windows error. A
+# function of its own, so a test can stand in for a drive that refuses, which a test run does not have at hand.
+function Invoke-PhysicalFlush([string]$Path) { return [OrganizerPhysical]::Flush($Path) }
+# Whether the log has said in this run that a copy's new name could not be written onto the disk itself.
+$script:CopyNameFlushLogged = $false
+# The checked copy's new name, written onto the disk itself before the original goes: the rename alone may stay in
+# Windows' cache, and a power cut then (the original already in the Recycle Bin) would leave the copy under its dot
+# name, or on FAT and exFAT under no name. The folder it is in is flushed: on NTFS that writes out the drive's log, the
+# rename with it; on FAT and exFAT the folder's entries. Where the folder is refused (some network drives refuse it), the
+# copy itself is flushed. Where that is refused too, the move goes on as before the flush was added, and the log says so
+# once per run. Never throws: the copy has its name, and the move is not stopped for this.
+function Save-CopyName($Copy) {
+    $why = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($try in @(@{ Path = [IO.Path]::GetDirectoryName($Copy.Target); What = 'its folder' }, @{ Path = $Copy.Target; What = 'the copy' })) {
+        $code = $null
+        try { $code = [int](Invoke-PhysicalFlush $try.Path) } catch { $why.Add("$($try.What): $((Get-InnerException $_.Exception).Message)"); continue }
+        if ($code -eq 0) { return }
+        $why.Add("$($try.What): Windows error $code, $((New-Object ComponentModel.Win32Exception($code)).Message.TrimEnd('.'))")
+    }
+    if ($script:CopyNameFlushLogged) { return }
+    $script:CopyNameFlushLogged = $true
+    Write-Log "The new name of a copy moved to another drive could not be written onto the disk itself ($($why -join '; ')), so a power cut just after such a move may leave the copy under the name it was copied to; moves go on. This is logged once per run: $($Copy.Target)"
+}
 # Works on a move to another drive for one slice. Throws when it cannot go on (Invoke-CopyMove handles that).
 function Step-CopyMove($Copy, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
     $c = $Copy
@@ -1355,6 +1387,8 @@ function Step-CopyMove($Copy, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds)
             # (Read-InterruptedMove), so 'placed' is written only where the rename changed that ID (FAT, exFAT): on NTFS a
             # record write fewer for each item, with its two flushes.
             if (-not (Test-ItemId $c.Target ([string]$c.TempId))) { [void](Write-MoveJournal $c 'placed') }
+            # The new name onto the disk itself, before the original goes.
+            Save-CopyName $c
             $c.Stage = 'remove'
         } elseif ($c.Stage -eq 'remove') {
             $c.Current = ''

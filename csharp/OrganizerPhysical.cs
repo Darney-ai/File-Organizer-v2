@@ -111,7 +111,12 @@ public static class OrganizerPhysical {
     [StructLayout(LayoutKind.Sequential)]
     struct RenameHeader { public uint Flags; public IntPtr Root; public uint Length; }
     static System.IO.IOException Failure(int error) { return new System.IO.IOException(new System.ComponentModel.Win32Exception(error).Message, unchecked((int)0x80070000) | error); }
-    public static string WriteReplacing(string path, string temporary, byte[] bytes) {
+    public static string WriteReplacing(string path, string temporary, byte[] bytes) { return Write(path, temporary, bytes, true); }
+    // The same, but the rename does not replace anything at the path: when a file has that name by then, it throws
+    // (ERROR_ALREADY_EXISTS or ERROR_FILE_EXISTS), and that file stays as it is. For a record put back from its .tmp
+    // (Restore-MoveJournalFromTemporary), so that it never takes the place of a record written meanwhile.
+    public static string WriteNew(string path, string temporary, byte[] bytes) { return Write(path, temporary, bytes, false); }
+    static string Write(string path, string temporary, byte[] bytes, bool replace) {
         string target = LongPath(path), source = LongPath(temporary);
         // What has that name now, by its name: a file or a link to a file (DeleteFile removes the link itself), or a link
         // to a folder (RemoveDirectory removes the link itself). A real folder of that name stays, and the create fails.
@@ -136,7 +141,7 @@ public static class OrganizerPhysical {
             IntPtr info = Marshal.AllocHGlobal(size);
             try {
                 RenameHeader header = new RenameHeader();
-                header.Flags = 0x1 | 0x2;
+                header.Flags = replace ? 0x1u | 0x2u : 0x2u;
                 header.Root = IntPtr.Zero;
                 header.Length = (uint)name.Length;
                 Marshal.StructureToPtr(header, info, false);
@@ -149,8 +154,20 @@ public static class OrganizerPhysical {
                 if (unsupported != 1 && unsupported != 50 && unsupported != 87 && unsupported != 124) throw Failure(unsupported);
             } finally { Marshal.FreeHGlobal(info); }
         }
-        if (!MoveFileExW(source, target, 0x1 | 0x8)) throw Failure(Marshal.GetLastWin32Error());
+        if (!MoveFileExW(source, target, replace ? 0x1u | 0x8u : 0x8u)) throw Failure(Marshal.GetLastWin32Error());
         return "movefileex:" + unsupported;
+    }
+
+    // Has Windows write what it holds of a folder or a file onto the disk itself (FlushFileBuffers, which has the drive
+    // write out its own cache too), such as a name a rename just gave to something in that folder. GENERIC_WRITE (a
+    // flush needs it), all sharing, FILE_FLAG_BACKUP_SEMANTICS (a folder opens only so) and FILE_FLAG_OPEN_REPARSE_POINT
+    // (a link at that path is not followed). 0, or the Windows error of the open or the flush.
+    public static int Flush(string path) {
+        using (SafeFileHandle handle = CreateFileW(LongPath(path), 0x40000000, 7, IntPtr.Zero, 3, 0x02000000 | 0x00200000, IntPtr.Zero)) {
+            if (handle.IsInvalid) return Marshal.GetLastWin32Error();
+            if (!FlushFileBuffers(handle)) return Marshal.GetLastWin32Error();
+            return 0;
+        }
     }
 
     // How many names (hard links) the file at a path has; a link at that name is not followed. -1 when it cannot be

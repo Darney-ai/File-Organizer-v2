@@ -2199,6 +2199,77 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 $script:MoveNote = $null; $script:MoveNoteScanId = $null
             }
         }
+        It 'writes the checked copy''s new name onto the disk itself before the original goes: its folder, or the copy where the folder is refused; when both are refused the move goes on, and the log says so once per run' {
+            $flLogged = $script:CopyNameFlushLogged
+            # The log since a length of it; there is none yet when this It runs alone.
+            $flLength = { if (Test-Path -LiteralPath $script:LogPath) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 } }
+            $flSaid = { param([int]$From) if (Test-Path -LiteralPath $script:LogPath) { [IO.File]::ReadAllText($script:LogPath).Substring($From) } else { '' } }
+            $flFolder = [IO.Path]::GetDirectoryName("$moveDst\Flushed")
+            $flushes = New-Object 'System.Collections.Generic.List[string]'
+            $flFolderCode = 0; $flItemCode = 0; $flThrow = $false; $flCopy = $null; $made = @()
+            # Each flush (a stand-in, whose answer each case sets): the path, and what is where just then (the copy under
+            # its dot name, under its new name, the original) and what the record says.
+            function Invoke-PhysicalFlush {
+                param([string]$Path)
+                [void]$flushes.Add("$Path|$(Test-Path -LiteralPath $flCopy.Temp)|$(Test-Path -LiteralPath $flCopy.Target)|$(Test-Path -LiteralPath $flCopy.Source)|$((ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath))).Stage)")
+                if ($flThrow) { throw 'no handle' }
+                if ($Path -eq $flFolder) { return $flFolderCode }
+                return $flItemCode
+            }
+            $flMove = {
+                param([string]$Name, [string]$Id)
+                $source = & $newItem $Name
+                New-CopyMove $source $true "$moveDst\$Name" (Get-FolderSize $source) $Id
+            }
+            try {
+                $script:CopyNameFlushLogged = $false
+                # Its folder takes it: once, with the copy under its new name, the original still where it was, and the
+                # record naming that name (here, NTFS, 'placing': a start reads it as placed by the copy's file ID).
+                $flCopy = & $flMove 'Flushed' 'T14'; $made += $flCopy
+                [void](& $runCopy $flCopy)
+                "$($flCopy.Outcome) $($flCopy.Reason)" | Should Be 'moved '
+                ($flushes -join "`n") | Should Be "$flFolder|False|True|True|placing"
+                # On a drive where the rename changes the copy's file ID (FAT, exFAT; a stand-in here): after 'placed'.
+                $flushes.Clear()
+                $flCopy = & $flMove 'Flushed on FAT' 'T15'; $made += $flCopy
+                function Test-ItemId { return $false }
+                try { [void](& $runCopy $flCopy) } finally { Remove-Item Function:\Test-ItemId }
+                $flCopy.Outcome | Should Be 'moved'
+                ($flushes -join "`n") | Should Be "$flFolder|False|True|True|placed"
+                # Its folder refused (some network drives refuse it): the copy itself, and the log says nothing.
+                $flushes.Clear(); $flFolderCode = 5
+                $from = & $flLength
+                $flCopy = & $flMove 'Flushed itself' 'T16'; $made += $flCopy
+                [void](& $runCopy $flCopy)
+                $flCopy.Outcome | Should Be 'moved'
+                ($flushes -join "`n") | Should Be (@("$flFolder|False|True|True|placing", "$($flCopy.Target)|False|True|True|placing") -join "`n")
+                (& $flSaid $from) | Should Not Match 'onto the disk itself'
+                # Both refused: the moves go on all the same, and the log says so once in this run, with both reasons.
+                $flItemCode = 50
+                $from = & $flLength
+                $flCopy = & $flMove 'Flushed neither' 'T17'; $made += $flCopy; $first = $flCopy
+                [void](& $runCopy $flCopy)
+                $flCopy = & $flMove 'Flushed neither again' 'T18'; $made += $flCopy
+                [void](& $runCopy $flCopy)
+                "$($first.Outcome) $($flCopy.Outcome)" | Should Be 'moved moved'
+                $said = & $flSaid $from
+                [regex]::Matches($said, 'onto the disk itself').Count | Should Be 1
+                $said | Should Match ([regex]::Escape('The new name of a copy moved to another drive could not be written onto the disk itself (its folder: Windows error 5, ') + '.+' + [regex]::Escape('; the copy: Windows error 50, ') + '.+' + [regex]::Escape("), so a power cut just after such a move may leave the copy under the name it was copied to; moves go on. This is logged once per run: $($first.Target)"))
+                # A flush that throws counts as refused: the move is never stopped for it.
+                $flThrow = $true
+                $flCopy = & $flMove 'Flushed with a throw' 'T19'; $made += $flCopy
+                [void](& $runCopy $flCopy)
+                "$($flCopy.Outcome) $($flCopy.Reason)" | Should Be 'moved '
+            } finally {
+                Remove-Item Function:\Invoke-PhysicalFlush
+                $script:CopyNameFlushLogged = $flLogged
+                foreach ($done in $made) { foreach ($left in $done.Target, $done.Parked) { if ($left -and [IO.Directory]::Exists($left)) { Remove-Item -LiteralPath $left -Recurse -Force } } }
+            }
+            # The flush itself: a folder and a file are written out (0); a path with nothing there gives Windows' error.
+            $real = Join-Path $runRoot ('flush-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            New-TreeFile $real 'f.txt' 2701
+            "$([OrganizerPhysical]::Flush($real)) $([OrganizerPhysical]::Flush("$real\f.txt")) $([OrganizerPhysical]::Flush("$real\none"))" | Should Be '0 0 2'
+        }
         It 'records a checked copy that could not get its name as copying again before what was copied goes, so a start after a stop then does not take what has that name for the copy' {
             $source = & $newItem 'Taken'
             $before = & $print $source
@@ -7763,14 +7834,14 @@ Read-InterruptedMove
                 [IO.File]::SetLastWriteTimeUtc($temporary, [DateTime]::UtcNow.AddMinutes(-5))
                 $whole = [IO.File]::ReadAllText($temporary)
                 $logFrom = & $mvLogLength
-                & { function Write-ReplacingFile { param([string]$Path, [string]$Temporary, [byte[]]$Bytes) [IO.File]::WriteAllBytes($Temporary, $Bytes); throw 'no room' }; Read-InterruptedMove }
+                & { function Write-NewFile { param([string]$Path, [string]$Temporary, [byte[]]$Bytes) [IO.File]::WriteAllBytes($Temporary, $Bytes); throw 'no room' }; Read-InterruptedMove }
                 "$([IO.File]::Exists($script:MoveJournalPath)) $([IO.File]::Exists($temporary)) $([IO.File]::Exists($mend)) $($script:MoveRecordUnread)" | Should Be 'False True False True'
                 $script:MoveNote | Should Be "A record of a move to another drive that was cut off is in the organizer's Data folder only in its temporary file, and it could not take the record's place just now (the log says why), so no move to another drive starts until it can: a new move's record would be written in its place. Close the program that holds it, or start the organizer again later. The file: $temporary"
                 [IO.File]::ReadAllText($script:LogPath).Substring($logFrom) | Should Match ([regex]::Escape("There is no record of a move to another drive, and its temporary file holds one whole, but that could not take the record's place (no room), so it stays and moves to another drive wait for it: $temporary"))
                 Get-MoveRecordBlock | Should Be $unread
                 ((Get-OrganizerRemovalOffer $true).Reasons -join ' ') | Should Match ([regex]::Escape('(or only a temporary file of it), and it could not be read, mended or set aside just now.'))
                 $script:MoveReadAt = [DateTime]::UtcNow.AddSeconds(-11)
-                & { function Write-ReplacingFile { param([string]$Path, [string]$Temporary, [byte[]]$Bytes) [IO.File]::WriteAllBytes($Temporary, $Bytes); throw 'no room' }; Get-MoveRecordBlock } | Should Be $unread
+                & { function Write-NewFile { param([string]$Path, [string]$Temporary, [byte[]]$Bytes) [IO.File]::WriteAllBytes($Temporary, $Bytes); throw 'no room' }; Get-MoveRecordBlock } | Should Be $unread
                 [IO.File]::ReadAllText($temporary) | Should Be $whole
                 $holder = New-Object IO.FileStream($temporary, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
                 $logFrom = & $mvLogLength
@@ -7813,6 +7884,20 @@ Read-InterruptedMove
                 $script:MoveNote = $null
                 Read-InterruptedMove
                 $null -eq $script:MoveNote | Should Be $true
+                # Another organizer from this folder writes its own record just as the .tmp is to take the missing record's
+                # place (on FAT, exFAT or a network drive the plain rename leaves a moment between; a stand-in writes it
+                # here): that newer record stays and is read instead, and the .tmp is not put in its place.
+                & $mvRecord $null ''
+                [IO.File]::Move($script:MoveJournalPath, $temporary)
+                $elsewhere = Join-Path $mvFolder ('Elsewhere-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+                $newer = ConvertTo-Json -InputObject ([pscustomobject]@{ Stage = 'copying'; Source = $elsewhere; Target = (Join-Path $mvFolder 'Other drive\Elsewhere'); Temp = (Join-Path $mvFolder 'Other drive\.organizer-moving-T5-Elsewhere'); Started = 'now' }) -Compress
+                $realNew = ${function:Write-NewFile}
+                $script:MoveNote = $null
+                $logFrom = & $mvLogLength
+                & { function Write-NewFile { param([string]$Path, [string]$Temporary, [byte[]]$Bytes) [IO.File]::WriteAllText($Path, $newer); & $realNew $Path $Temporary $Bytes }; Read-InterruptedMove }
+                $script:MoveNote | Should Be "A move to another drive was cut off, and nothing it copied is where it would be. The original is no longer where it was (the organizer did not touch it); it was: $elsewhere"
+                "$([IO.File]::Exists($script:MoveJournalPath)) $([IO.File]::Exists($temporary)) $([IO.File]::Exists($mend))" | Should Be 'False False False'
+                [IO.File]::ReadAllText($script:LogPath).Substring($logFrom) | Should Match ([regex]::Escape("There was no record of a move to another drive, and its temporary file held one whole, but a record was written meanwhile (another organizer from this folder), so that one is read and the temporary file was not put in its place: $($script:MoveJournalPath)"))
                 # A move that ends takes a .tmp left beside its record with it (one that a write in place could not remove):
                 # a later start would take it for that move, cut off.
                 $copy = @{ Source = $mvSource; Target = $mvTarget; Temp = 'unused'; Started = 'then' }
