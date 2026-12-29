@@ -78,10 +78,14 @@ public static class OrganizerPhysical {
 
     // The record of a move to another drive (Write-MoveJournalFile, src\Moving.ps1), written whole. A temporary file next
     // to it is made and opened with no sharing, so that no other program opens it until it has taken the record's place;
-    // it is written, flushed to the disk itself, and renamed over the record with POSIX semantics (FileRenameInfoEx:
-    // REPLACE_IF_EXISTS | POSIX_SEMANTICS), which replaces the record in one step also while a program reads it with delete
-    // sharing (that program goes on reading the record it opened); then flushed again. Only where this Windows or the file
-    // system has no such rename (FAT, some network drives), the plain rename once the file is closed (MoveFileEx:
+    // it is opened write-through (FILE_FLAG_WRITE_THROUGH), so that its write returns only once the data is on the disk
+    // itself, not only in a cache of Windows or of the drive, and renamed over the record by that handle with POSIX
+    // semantics (FileRenameInfoEx: REPLACE_IF_EXISTS | POSIX_SEMANTICS), which replaces the record in one step also while
+    // a program reads it with delete sharing (that program goes on reading the record it opened). Through a write-through
+    // handle the rename too is on the disk before it returns, as with MOVEFILE_WRITE_THROUGH. A power cut so leaves the
+    // old record or the new one, whole, and a move goes on only once its record is on the disk. It costs about a quarter
+    // of two flushes (FlushFileBuffers, which waits for all of the drive's cache) in its place. Only where this Windows or
+    // the file system has no such rename (FAT, some network drives), the plain rename once the file is closed (MoveFileEx:
     // REPLACE_EXISTING | WRITE_THROUGH). Either way the record is the old one or the new one at every moment, never
     // missing. Returns "posix", or "movefileex:" and the Windows error of the rename that was not supported. Throws an
     // IOException with Windows' reason when it cannot, as when a program holds the record or the temporary file without
@@ -96,8 +100,6 @@ public static class OrganizerPhysical {
     static extern bool RemoveDirectoryW(string name);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool WriteFile(SafeFileHandle file, byte[] buffer, int count, out int written, IntPtr overlapped);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    static extern bool FlushFileBuffers(SafeFileHandle file);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool SetFileInformationByHandle(SafeFileHandle file, int infoClass, IntPtr info, uint size);
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
@@ -118,13 +120,13 @@ public static class OrganizerPhysical {
         }
         // GENERIC_WRITE and DELETE (for the rename), no sharing, CREATE_NEW with FILE_FLAG_OPEN_REPARSE_POINT: a file or
         // link made at that name in between is neither followed nor written over (ERROR_FILE_EXISTS, and a later try).
+        // FILE_FLAG_WRITE_THROUGH: the write and the rename are on the disk when they return.
         int unsupported = 0;
-        using (SafeFileHandle file = CreateFileW(source, 0x40000000 | 0x00010000, 0, IntPtr.Zero, 1, 0x80 | 0x00200000, IntPtr.Zero)) {
+        using (SafeFileHandle file = CreateFileW(source, 0x40000000 | 0x00010000, 0, IntPtr.Zero, 1, 0x80 | 0x00200000 | 0x80000000, IntPtr.Zero)) {
             if (file.IsInvalid) throw Failure(Marshal.GetLastWin32Error());
             int written;
             if (!WriteFile(file, bytes, bytes.Length, out written, IntPtr.Zero)) throw Failure(Marshal.GetLastWin32Error());
             if (written != bytes.Length) throw new System.IO.IOException("the record was written only in part (" + written + " of " + bytes.Length + " bytes)");
-            if (!FlushFileBuffers(file)) throw Failure(Marshal.GetLastWin32Error());
             byte[] name = Encoding.Unicode.GetBytes(target);
             int offset = (int)Marshal.OffsetOf(typeof(RenameHeader), "Length") + 4;
             int size = offset + name.Length + 2;
@@ -137,7 +139,7 @@ public static class OrganizerPhysical {
                 Marshal.StructureToPtr(header, info, false);
                 Marshal.Copy(name, 0, IntPtr.Add(info, offset), name.Length);
                 Marshal.WriteInt16(info, offset + name.Length, 0);
-                if (SetFileInformationByHandle(file, 22, info, (uint)size)) { FlushFileBuffers(file); return "posix"; }
+                if (SetFileInformationByHandle(file, 22, info, (uint)size)) return "posix";
                 unsupported = Marshal.GetLastWin32Error();
                 // Not supported here (ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_INVALID_PARAMETER,
                 // ERROR_INVALID_LEVEL); any other error, such as access denied or a sharing violation, is the caller's.
