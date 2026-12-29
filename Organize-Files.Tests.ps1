@@ -9925,8 +9925,8 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 & $restartFor { & $editMeta { param($Json) @($Json.Stack)[0].Path = "$base\Top\aux" } } "$base\Top\aux"
                 & $restartFor { $file = "$state\dirs.tsv"; [IO.File]::WriteAllLines($file, [string[]](@("$base\Top\nul.d`t$base\Top`tnul.d`t1`tx") + @([IO.File]::ReadAllLines($file)))) } "$base\Top\nul.d"
                 (@($kindAsked.ToArray() | Where-Object { Test-LeftOutPath $_ }) -join '|') | Should Be ''
-                # Saved by the version that left out names ending in a dot or a space but not these (version 3): its
-                # listing can hold one, so step 1 starts again.
+                # Progress saved by version 3 (names ending in a dot or a space left out, these not yet) could list one of
+                # these, so it is not continued: a save marked version 3, whatever it holds, starts step 1 again.
                 Start-ScanJob @($base) $false
                 while ($script:Job.Phase -eq 'enumerate' -and $script:Job.Stack.Count -eq 0) { Invoke-EnumerateStep }
                 Stop-ScanJob

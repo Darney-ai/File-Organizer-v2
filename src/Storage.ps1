@@ -1052,9 +1052,9 @@ function Save-ScanState([bool]$Complete) {
                 FileCount = $top.FileCount; Root = $top.Root; RootLength = $top.RootLength; UnsafeReason = $top.UnsafeReason; Modified = $top.Modified; Stats = $top.Stats
             }
         }
-        # Version 3 (Test-SavedFormat): names ending in a dot or a space, and names Windows reserves for a device, left
-        # out; 2: sizes and protection worked out by
-        # step 10 and step 13. Progress saved with a lower version is not continued.
+        # Version 4 (Test-SavedFormat): names Windows reserves for a device left out too; 3: names ending in a dot or a
+        # space left out; 2: sizes and protection worked out by step 10 and step 13. Progress saved with a lower version
+        # is not continued.
         $meta = [pscustomobject]@{
             Version = $script:ProgressFormatVersion; Roots = @($job.Roots); Complete = $Complete; Started = $script:ScanStarted; StepStart = $job.StepStart
             InstallRoots = @($script:InstallRoots.ToArray())
