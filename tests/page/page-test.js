@@ -549,7 +549,14 @@ setTimeout(async () => {
     // The DRY RUN badge on Review & move: only while nothing has been moved, so not after a cut-off move, nor once a
     // move has started (running, paused or done).
     const dryShown = () => byId.content.querySelectorAll('span.dry').length === 1;
-    ok('review & move: no DRY RUN badge after a move was cut off', !dryShown(), '');
+    ok('review & move: no DRY RUN badge with a cut-off note that has no stamp (a state from before the stamp)', !dryShown(), '');
+    // The note carries the ScanId of the results it was found on: no badge on those; on a new scan's results the badge
+    // is back, while the note still shows below.
+    s2.MoveNoteScanId = s2.ScanId; t.ev('renderView()');
+    ok('review & move: no DRY RUN badge on the results a move was cut off on', !dryShown(), String(s2.ScanId));
+    s2.MoveNoteScanId = 'an earlier scan'; t.ev('renderView()');
+    ok('review & move: the DRY RUN badge again on a new scan\'s results, the cut-off note still below', dryShown() && byId.content.children.some(c => c.attrs.id === 'moveNote'), '');
+    delete s2.MoveNoteScanId;
     s2.MoveNote = null; t.ev('renderView()');
     ok('review & move: the DRY RUN badge before any move', dryShown(), '');
     const moveAt = phase => ({ Phase: phase, Done: 1, Total: 3, Current: 'C:\\Photos', Moved: 1, Copied: 0, LeftAlone: 0, Copy: null, Pause: phase === 'paused' ? { ByUser: true } : null });

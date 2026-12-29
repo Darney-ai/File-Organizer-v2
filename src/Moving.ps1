@@ -566,6 +566,8 @@ $script:MoveSliceMs = 150
 $script:CopyChunkBytes = 1MB
 $script:MoveJournalPath = Join-Path (Split-Path $script:HashCachePath) 'moving.json'
 $script:MoveNote = $null
+# The ScanId of the results shown when the cut-off move was found: the page leaves out DRY RUN on those results only.
+$script:MoveNoteScanId = $null
 $script:ClusterBytes = @{}
 
 # True when both paths are on one volume: the same drive letter and the same volume serial. A move there is a
@@ -696,6 +698,8 @@ function Read-InterruptedMove {
         } else {
             $script:MoveNote = "A move to another drive was cut off before anything was copied. The original was not touched: $source"
         }
+        # Read after the saved results (Organize-Files.ps1): the note belongs to them. A new scan has another ScanId.
+        $script:MoveNoteScanId = $script:ScanId
         Write-Log "Interrupted move found (started $($record.Started)). $($script:MoveNote)"
         [IO.File]::Delete($script:MoveJournalPath)
     } catch { Write-Log "The record of an interrupted move could not be read ($($_.Exception.Message)): $($script:MoveJournalPath)" }

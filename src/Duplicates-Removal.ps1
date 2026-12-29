@@ -662,7 +662,10 @@ function Test-LiveReady($Job) {
 
 function Get-LiveGroupList {
     $job = $script:Job
-    if (-not $job -or $job.Phase -ne 'folders') { throw 'Duplicates can be reviewed here once step 3 has finished.' }
+    # A click that reaches the organizer just after a short scan has finished: the page shows the results at its next look.
+    if ($job -and $job.Phase -eq 'done') { throw 'The scan has finished: its duplicates are in the results.' }
+    # The same words as the button's tooltip on the page.
+    if (-not $job -or $job.Phase -ne 'folders') { throw 'Duplicates can be reviewed here shortly after step 4 (Compare folders) begins.' }
     if (-not (Test-LiveReady $job)) { throw 'Comparing folders has only just begun: duplicates can be reviewed in a moment.' }
     if (-not $job.LiveGroups) {
         $byHash = New-Object 'System.Collections.Generic.Dictionary[string,object]'

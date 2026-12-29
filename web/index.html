@@ -1382,8 +1382,10 @@ async function resumeApply(action) { try { state.Apply = await api('/api/apply-r
 async function applyControl(route) { try { state.Apply = await api(route, 'POST', {}); renderOrganize(); ensureApplyPolling(); } catch (e) { notify(e.message, 'error'); } }
 // A move to another drive that a crash or a closed window cut off: what is where, at the end of Review & move.
 function moveNote(host) { if (state.MoveNote) host.append(h('div', { id: 'moveNote', class: 'amber-box', style: 'margin-top:18px', text: '⚠ ' + state.MoveNote })); }
-// Nothing has been moved yet: no move has started (running, paused or finished), and none was cut off before this start.
-function nothingMovedYet() { return !state.Finished && !state.MoveNote && !(state.Apply && ['moving', 'paused', 'done'].includes(state.Apply.Phase)); }
+// Nothing has been moved yet: no move has started (running, paused or finished), and these are not the results a move
+// was cut off on before this start. A new scan has another ScanId; a note without one counts as these results.
+function cutOffHere() { return !!state.MoveNote && (state.MoveNoteScanId == null || state.MoveNoteScanId === state.ScanId); }
+function nothingMovedYet() { return !state.Finished && !cutOffHere() && !(state.Apply && ['moving', 'paused', 'done'].includes(state.Apply.Phase)); }
 function renderOrganize() {
   const host = $('content'); host.replaceChildren();
   host.append(h('div', { class: 'view-head' }, h('h2', null, '➡️ Review & move ', nothingMovedYet() ? h('span', { class: 'dry', text: 'DRY RUN · nothing changed yet' }) : null),

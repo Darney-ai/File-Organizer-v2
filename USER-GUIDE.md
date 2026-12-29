@@ -37,7 +37,7 @@ The organizer opens its page in your default browser by itself. The page's addre
 - **Sizes** count in units of 1,024: 1 KB is 1,024 bytes, 1 MB is 1,024 KB, and so on, as File Explorer counts them (strictly KiB, MiB, GiB and TiB). Under 100 they show one decimal, such as 3.2 GB; from 100 on, none, such as 125 GB; bytes have none, such as 512 B.
 - **Counts** mostly use your browser's number format, such as 1,234 or 1 234; a few, such as the ticked counts, show plain digits.
 - **In this guide,** in a quoted text N and M stand for a number, L for a limit, P and Q for a percentage, and X, Y and Z for a size.
-- **DRY RUN · nothing changed yet** shows on Duplicates and Visual compare, and on Review & move until a move starts (and not after a move was cut off). It is a reminder that nothing on your disk changes until you confirm it in a Final summary.
+- **DRY RUN · nothing changed yet** shows on Duplicates and Visual compare, and on Review & move until a move starts (and not for the results a move was cut off on). It is a reminder that nothing on your disk changes until you confirm it in a Final summary.
 - **Notices** appear under the top bar:
   - blue: information; it goes after 7 seconds;
   - amber: a warning; it goes after 7 seconds;
@@ -438,7 +438,7 @@ Folders and files such as `.git`, `.idea`, `.vscode` or `.gitignore` hold the se
 
 ## Review & move
 
-The heading has **DRY RUN** until a move starts, and not after a move was cut off. The intro: top-level items move into the folder chosen for their category; every folder moves as one unit; categories without a destination stay where they are; a move to another drive copies and checks every file before the original goes to the Recycle Bin. Then a line like the Duplicates one: "↔ Moving and removing duplicates are separate jobs: nothing here removes a copy." with your folders not to move.
+The heading has **DRY RUN** until a move starts, and not for the results a move was cut off on. The intro: top-level items move into the folder chosen for their category; every folder moves as one unit; categories without a destination stay where they are; a move to another drive copies and checks every file before the original goes to the Recycle Bin. Then a line like the Duplicates one: "↔ Moving and removing duplicates are separate jobs: nothing here removes a copy." with your folders not to move.
 
 **Before moving:**
 

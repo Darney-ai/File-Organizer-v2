@@ -1834,10 +1834,13 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             # As when the window is closed now: the files are closed, and nothing else happens.
             Close-CopyPart $copy $false
             [IO.File]::Exists($script:MoveJournalPath) | Should Be $true
-            $script:MoveNote = $null
+            $script:MoveNote = $null; $script:MoveNoteScanId = $null
             Read-InterruptedMove
             $script:MoveNote | Should Be "A move to another drive was cut off while copying. The original was not touched. What was copied is in a folder whose name starts with a dot; you can delete it. The original, then what was copied: $source | $($copy.Temp)"
             (Get-OrganizerState).MoveNote | Should Be $script:MoveNote
+            # The note carries the ScanId of the results shown now, so the page leaves out DRY RUN on those only.
+            $script:MoveNoteScanId -is [int] | Should Be $true
+            "$($script:MoveNoteScanId) $((Get-OrganizerState).MoveNoteScanId)" | Should Be "$($script:ScanId) $($script:ScanId)"
             [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
             [IO.File]::ReadAllText($script:LogPath) | Should Match ([regex]::Escape("Interrupted move found (started $($copy.Started)). A move to another drive was cut off while copying."))
             (& $print $source) | Should Be $before
@@ -1845,7 +1848,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             Write-MoveJournal @{ Source = $source; Target = "$moveDst\Cut here\Cut"; Temp = $copy.Temp; Started = 'then' } 'placed'
             Read-InterruptedMove
             $script:MoveNote | Should Be "A move to another drive was cut off after its copy was complete and checked. The original was not removed and is still where it was. Check both and remove one yourself. The copy, then the original: $moveDst\Cut here\Cut | $source"
-            $script:MoveNote = $null
+            $script:MoveNote = $null; $script:MoveNoteScanId = $null
         }
         It 'moves a chosen folder whole to another drive and the scan list follows it; a folder sorted item by item stays, with pause and resume on the way' {
             New-TreeFile "$moveSrc\Holder" 'Backup\docs\a.docx' 2401; New-TreeFile "$moveSrc\Holder" 'Backup\photos\p.jpg' 2402 200000; New-TreeFile "$moveSrc\Holder" 'Backup\.git\x' 2403 500
@@ -2494,7 +2497,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 $refused = @(
                     @('/api/dedupe', '{"groups":[]}', 'Nothing is selected'),
                     @('/api/remove-empty', '{"paths":[]}', ''),
-                    @('/api/live-remove', '{"groups":[]}', 'once step 3 has finished'),
+                    @('/api/live-remove', '{"groups":[]}', '^The scan has finished: its duplicates are in the results\.$'),
                     @('/api/apply', '', 'The plan changed since you reviewed it'),
                     @('/api/apply-pause', '', 'Moving is not running'),
                     @('/api/apply-stop', '', 'Moving is not running'),
@@ -3310,7 +3313,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 if (Test-Path -LiteralPath ($script:ResultsPath + '.tmp')) { Remove-Item -LiteralPath ($script:ResultsPath + '.tmp') -Recurse -Force }
                 [IO.File]::WriteAllText($script:KeepInPlacePath, '{ "Folders": [] }', $tdUtf8)
                 Sync-KeepInPlace
-                $script:MoveNote = $null; $script:ResultsNote = $null; $script:ScanDuplicatesOnly = $false
+                $script:MoveNote = $null; $script:MoveNoteScanId = $null; $script:ResultsNote = $null; $script:ScanDuplicatesOnly = $false
             }
             $script:KeepInPlaceError | Should BeNullOrEmpty
             @($script:KeepInPlace).Count | Should Be 0
@@ -4503,6 +4506,22 @@ Initialize-NameCoder
                 # What was asked early is not kept: the game is a game for the rest of the scan.
                 Get-LockReason "$moveSrc\U21\Games\Bar\assets\a.dat" $false | Should Match '^inside the game \(.*\) at .*Games\\Bar: only the whole game can be removed$'
             } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-UnitFixture }
+        }
+        It 'says why duplicates cannot be reviewed while a scan runs: the scan has finished, or step 4 has not begun (the words of the page''s tooltip)' {
+            $keepJob = $script:Job
+            try {
+                # A click that reaches the organizer just after a short scan has finished: the page shows the results next.
+                $script:Job = @{ Phase = 'done' }
+                Get-ErrorText { Get-LiveGroupList } | Should Be 'The scan has finished: its duplicates are in the results.'
+                Get-ErrorText { Remove-LiveDuplicates ([pscustomobject]@{ groups = @() }) } | Should Be 'The scan has finished: its duplicates are in the results.'
+                # Before step 4, or with no scan at all (stopped, or only saved results): what the button's tooltip says.
+                $early = 'Duplicates can be reviewed here shortly after step 4 (Compare folders) begins.'
+                foreach ($phase in @('restore', 'enumerate', 'partial', 'hash', $null)) {
+                    $script:Job = $(if ($phase) { @{ Phase = $phase } } else { $null })
+                    "$phase $(Get-ErrorText { Get-LiveGroupList })" | Should Be "$phase $early"
+                }
+                $script:Html | Should Match ([regex]::Escape('<button id="liveBtn" type="button" disabled title="Available shortly after step 4 (Compare folders) begins">'))
+            } finally { $script:Job = $keepJob }
         }
         It 'treats a chosen folder inside a game as part of it: searched for duplicates, never moved or removed' {
             Remove-UnitFixture
@@ -5802,7 +5821,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
         $qmEnd = {
             $script:QuitPressed = $false; $script:StopReason = $null; $script:CopyChunkBytes = 1MB; $script:MoveSliceMs = 150
             if ([IO.File]::Exists($script:MoveJournalPath)) { [IO.File]::Delete($script:MoveJournalPath) }
-            $script:MoveNote = $null
+            $script:MoveNote = $null; $script:MoveNoteScanId = $null
             Sync-PreventSleep
         }
         It 'writes them at Quit while a file is copied to another drive: what moved, that file left alone as it is, the rest not moved' {
