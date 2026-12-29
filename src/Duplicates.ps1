@@ -170,8 +170,10 @@ function Test-MusicFolder([string]$Path) {
 # - Music in two or more disc folders right inside it (CD 1, Disc 2...);
 # - or music files of its own (at least two, most of its own bytes) with a sign of an album: a cover picture
 #   (AlbumArtRegex), a .cue file, or a folder of covers or scans.
-# No other folder in it holds music of its own: a folder of albums (an artist's discography) is not one album, each
-# album in it is. The reason names no file of yours: a .cue is often named after the album.
+# It holds no other folders than its disc folders and folders of covers or scans. So a folder of albums (an artist's,
+# with songs of its own next to them) is not one album, each album in it is; nor is a folder that holds a few songs
+# next to photos or documents (Windows Media Player leaves a folder.jpg in any folder it played): an album would lock
+# them all. The reason names no file of yours: a .cue is often named after the album.
 function Get-AlbumSign($Record) {
     $music = 0; [long]$musicBytes = 0; [long]$bytes = 0; $cover = $null; $cue = $false; $artFolder = $null
     foreach ($file in $Record.Files) {
@@ -184,10 +186,9 @@ function Get-AlbumSign($Record) {
     $discs = 0
     foreach ($subPath in $Record.Subdirs) {
         $leaf = [IO.Path]::GetFileName($subPath)
-        if (Test-MusicFolder $subPath) {
-            if (-not $script:DiscFolderRegex.IsMatch($leaf)) { return $null }
-            $discs++
-        } elseif (-not $artFolder -and $script:AlbumArtFolderRegex.IsMatch($leaf)) { $artFolder = $leaf }
+        if ($script:DiscFolderRegex.IsMatch($leaf)) { if (Test-MusicFolder $subPath) { $discs++ } }
+        elseif ($script:AlbumArtFolderRegex.IsMatch($leaf)) { if (-not $artFolder) { $artFolder = $leaf } }
+        else { return $null }
     }
     if ($discs -ge 2) { return "music in $discs disc folders" }
     if ($music -lt 2 -or 2 * $musicBytes -le $bytes) { return $null }
@@ -274,13 +275,17 @@ function Get-UnitInfo($Record) {
     return $info
 }
 
-# True for a disc folder (CD 2) right inside a music album: part of that album. Only for a folder the scan holds a record
-# of, with the folder above it.
+# True for a disc folder (CD 2) right inside a music album: part of that album. The folder above it from the scan's
+# records; for a chosen disc folder, or one looked up on the disk after a restart, from the disk (Get-UnitOfFolder), so
+# a lock names the whole album there too.
 function Test-DiscOfAlbum($Record) {
     if (-not $script:DiscFolderRegex.IsMatch([string]$Record.Name)) { return $false }
     $parent = Get-ParentRecord $Record
-    if (-not $parent) { return $false }
-    $info = Get-UnitInfo $parent
+    if ($parent) { $info = Get-UnitInfo $parent }
+    else {
+        $above = [IO.Path]::GetDirectoryName(([string]$Record.Path).TrimEnd('\'))
+        $info = if ($above) { Get-UnitOfFolder $above } else { $null }
+    }
     return [bool]($info -and $info.Kind -eq 'Album')
 }
 

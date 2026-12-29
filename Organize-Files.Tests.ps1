@@ -4780,7 +4780,9 @@ Initialize-NameCoder
         # The fixture: an album on three discs (the same folder.jpg in each disc folder), an album named like a version
         # with a .cue and a whole copy of it, an album with a loose copy of its cover and of one song, two identical plain
         # folders, and folders that are no album: pictures with a cover.jpg, songs in Music and in Unsorted, a game on two
-        # discs. Songs are bigger than covers, as on a real disc.
+        # discs, an artist's folder with two songs and a cover next to an album on two discs and its whole copy, and a
+        # few songs with Media Player's covers next to two identical photo folders and documents. Songs are bigger than
+        # covers, as on a real disc.
         $albumRoot = Join-Path $runRoot 'music-albums'
         $seed = 9100
         foreach ($disc in 'CD 1', 'CD 2', 'CD 3') {
@@ -4803,6 +4805,12 @@ Initialize-NameCoder
         foreach ($folder in 'Music', 'Unsorted') { New-TreeFile $albumRoot "$folder\x.mp3" 9150 8192; New-TreeFile $albumRoot "$folder\folder.jpg" 9151 1024 }
         New-TreeFile $albumRoot 'Music\y.mp3' 9152 8192; New-TreeFile $albumRoot 'Unsorted\w.mp3' 9153 8192
         New-TreeFile $albumRoot 'Old games\Quest\CD1\setup.dat' 9160; New-TreeFile $albumRoot 'Old games\Quest\CD1\data1.cab' 9161; New-TreeFile $albumRoot 'Old games\Quest\CD2\data2.cab' 9162
+        New-TreeFile $albumRoot 'Albums\Tarja\single 1.mp3' 9170 8192; New-TreeFile $albumRoot 'Albums\Tarja\single 2.mp3' 9171 8192; New-TreeFile $albumRoot 'Albums\Tarja\folder.jpg' 9172 1024
+        foreach ($copy in '2016 - Shadows', '2016 - Shadows (2)') { New-TreeFile $albumRoot "Albums\Tarja\$copy\CD 1\01 c.flac" 9173 8192; New-TreeFile $albumRoot "Albums\Tarja\$copy\CD 2\01 d.flac" 9174 8192 }
+        New-TreeFile $albumRoot 'Old laptop\a.mp3' 9175 8192; New-TreeFile $albumRoot 'Old laptop\b.mp3' 9176 8192
+        New-TreeFile $albumRoot 'Old laptop\Folder.jpg' 9177 1024; New-TreeFile $albumRoot 'Old laptop\AlbumArtSmall.jpg' 9178 1024
+        foreach ($copy in 'Photos', 'Photos (2)') { New-TreeFile $albumRoot "Old laptop\$copy\sea.jpg" 9179; New-TreeFile $albumRoot "Old laptop\$copy\hills.jpg" 9180 }
+        New-TreeFile $albumRoot 'Old laptop\Documents\cv.docx' 9181
         # Its drive letter is taken only while this Describe runs (as for the photo review's).
         $albumDrive = "$(Get-FreeDriveLetter):"
         [void](& subst.exe $albumDrive $albumRoot)
@@ -4858,6 +4866,19 @@ Initialize-NameCoder
             $elsewhere = @($script:DupGroups | ForEach-Object { $_.Members } | Where-Object { $_.Unit -eq 'Album' -and -not ([string]$_.Path).StartsWith("$albumDrive\Albums\", [StringComparison]::OrdinalIgnoreCase) -and -not ([string]$_.Path).StartsWith("$paranormalCopy", [StringComparison]::OrdinalIgnoreCase) })
             @($elsewhere | ForEach-Object { $_.Path }) -join ', ' | Should Be ''
         }
+        It 'takes no folder for an album when it holds other folders: an artist''s songs next to an album, songs next to photos' {
+            $tarja = "$albumDrive\Albums\Tarja"; $laptop = "$albumDrive\Old laptop"
+            foreach ($folder in $tarja, $laptop, "$laptop\Documents") { "$folder $([bool](Get-OutermostUnit $folder))" | Should Be "$folder False" }
+            # The album and its whole copy, next to the artist's songs: one folder row, each copy one album of its own.
+            $shadows = @(& $rowsWith "$tarja\2016 - Shadows")
+            $shadows.Count | Should Be 1
+            (@($shadows[0].Members | ForEach-Object { "$($_.Path)|$($_.Unit)|$($_.UnitPath -eq $_.Path)|$([bool]$_.Locked)" } | Sort-Object) -join ', ') | Should Be "$tarja\2016 - Shadows|Album|True|False, $tarja\2016 - Shadows (2)|Album|True|False"
+            # The two photo folders next to the songs: one folder row of plain folders, one copy ticked.
+            $photos = @(& $rowsWith "$laptop\Photos")
+            $photos.Count | Should Be 1
+            (@($photos[0].Members | ForEach-Object { "$($_.Path)|$($_.Unit)|$([bool]$_.Locked)" } | Sort-Object) -join ', ') | Should Be "$laptop\Photos||False, $laptop\Photos (2)||False"
+            @($photos[0].Members | Where-Object { $_.Delete }).Count | Should Be 1
+        }
         It 'keeps the albums after the results are read again, and Visual compare shows no row of an album''s own covers' {
             $before = @($script:DupGroups | ForEach-Object { $_.Members | ForEach-Object { "$($_.Path)|$($_.Unit)|$($_.UnitPath)|$([bool]$_.Locked)" } }) -join "`n"
             Import-ScanResults
@@ -4893,7 +4914,8 @@ Initialize-NameCoder
                 $row = @($script:DupGroups | Where-Object { $_.Id -eq 'saved-by-beta' })[0]
                 (@($row.Members | ForEach-Object { "$([bool]$_.Delete)$([bool]$_.Locked)" }) -join ',') | Should Be 'FalseFalse,TrueFalse,TrueFalse'
                 $refused = Get-ErrorText { Invoke-Dedupe ([pscustomobject]@{ groups = @([pscustomobject]@{ id = 'saved-by-beta'; delete = @("$endless\CD 2\folder.jpg", "$endless\CD 3\folder.jpg") }) }) }
-                $refused | Should BeExactly ("'$endless\CD 2\folder.jpg' cannot be removed: " + (& $albumLock 'has folder.jpg' "$endless\CD 2") + '.')
+                # The disc folder is looked up on the disk, and so is the album above it: the lock names the whole album.
+                $refused | Should BeExactly ("'$endless\CD 2\folder.jpg' cannot be removed: " + (& $albumLock 'music in 3 disc folders' $endless) + '.')
                 Test-Path -LiteralPath "$endless\CD 2\folder.jpg" | Should Be $true
             } finally {
                 $script:DedupeJob = $saved.Dedupe
@@ -4907,6 +4929,8 @@ Initialize-NameCoder
             Invoke-TestScan @("$endless\CD 2")
             $line = "The chosen folder $endless\CD 2 is inside the music album (music in 3 disc folders) at $($endless): it is searched for duplicates, but nothing in it is moved or removed."
             (& $logFrom $start).Contains($line) | Should Be $true
+            # The disc folder is a part of the album above it, not an album of its own.
+            (& $logFrom $start).Contains("The chosen folder $endless\CD 2 is one ") | Should Be $false
             $coder = New-NameCoder
             $named = "The chosen folder $albumDrive\Музика\Альбом Остапа\CD 2 is inside the music album (music in 3 disc folders) at $albumDrive\Музика\Альбом Остапа: it is searched for duplicates, but nothing in it is moved or removed."
             $coder.LearnText($named, $false)

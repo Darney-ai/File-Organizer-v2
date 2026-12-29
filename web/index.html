@@ -1092,7 +1092,7 @@ function renderDups() {
           pager('between', sortedBetween.length, pageSize, draw, { label, bottom: true })].filter(Boolean));
       };
       draw();
-      box.append(h('p', { class: 'muted small', style: 'margin:8px 0 0', text: 'Copies inside one and the same game, program or project are never compared. These copies sit inside different ones (each copy says which), and those are only ever removed as a whole. Not counted as space to free.' }), holder);
+      box.append(h('p', { class: 'muted small', style: 'margin:8px 0 0', text: 'Copies inside one and the same game, program, project, photo set or music album are never compared. These copies sit inside different ones (each copy says which), and those are only ever removed as a whole. Not counted as space to free.' }), holder);
     };
     box.addEventListener('toggle', () => { betweenOpen = box.open; if (box.open) fill(); });
     if (betweenOpen) fill();

@@ -1331,7 +1331,7 @@ function Save-ScanCopy {
         ''
         'On the page when this copy was saved:'
         "  main list: $(Format-Count $summary.Groups) rows, up to $(Format-Bytes $summary.WastedBytes) to free"
-        "  matches between different games, programs and projects: $(Format-Count $summary.Between) rows"
+        "  matches between different games, programs, projects, photo sets and music albums: $(Format-Count $summary.Between) rows"
         $(if ($summary.SyncedRows) { "  rows whose copies are all in cloud sync roots: $(Format-Count $summary.SyncedRows), with $(Format-Bytes $summary.SyncedBytes) not counted as space to free" })
         "  games and programs found: $(Format-Count $units.Count) ($(Format-Count @($units | Where-Object { $_.Kind -eq 'Game' }).Count) games, $(Format-Count @($units | Where-Object { $_.Kind -ne 'Game' }).Count) others)"
         "  copies removed since the scan are no longer in results\ (the report and the CSV still list them)"
