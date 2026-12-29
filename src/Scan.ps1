@@ -222,12 +222,16 @@ function Test-TrimmedName([string]$Name) {
     $last = $Name[$Name.Length - 1]
     return ($last -eq [char]'.' -or $last -eq [char]' ')
 }
+# Every path Test-TrimmedPath finds has a dot or a space before a separator or at its end, and so at the end of a line
+# when paths are joined one to a line (Multiline): a quick look before the full check, which costs a call for each name.
+# The same, with names Windows reserves for a device too: LeftOutHint.
+$script:TrimmedHint = New-Object regex '[. ](?:[\\/]|$)', ([Text.RegularExpressions.RegexOptions]'Compiled, Multiline')
 # The same for each name in a path (as typed, or as a scan saved it); a drive, a share and \\?\ have no such names.
 function Test-TrimmedPath([string]$Path) {
+    if (-not $script:TrimmedHint.IsMatch($Path)) { return $false }
     foreach ($name in $Path.Split([char[]]@('\', '/'))) { if (Test-TrimmedName $name) { return $true } }
     return $false
 }
-
 # Names Windows reserves for a device: CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9 and COM¹ COM² COM³ LPT¹ LPT² LPT³, in
 # any case, alone or before a dot ("con.txt", "nul.tar.gz"), with spaces before that dot or not ("COM1 .jpg"). Windows 10
 # opens the device for such a name wherever it stands in a path, Windows 11 still does for NUL, and PowerShell's own file
@@ -251,7 +255,14 @@ function Get-LeftOutKind([string]$Name) {
     if (Test-DeviceName $Name) { return 'device' }
     return $null
 }
+# Every path with such a name has a dot or a space before a separator or at its end, or a name that starts as one
+# Windows reserves for a device (Test-DeviceName) followed by a space, a dot, a separator or its end; with paths joined
+# one to a line (Multiline), at the start or the end of a line. A quick look before the full check, which costs a call
+# for each name: most paths have no such name, and loading saved results looks at each copy of each row, and a row can
+# hold hundreds of paths in thousands of rows (Get-TrimmedGroupReason, Get-TrimmedRowReason).
+$script:LeftOutHint = New-Object regex '[. ](?:[\\/]|$)|(?:^|[\\/])(?:CON|PRN|AUX|NUL|COM[1-9\u00B2\u00B3\u00B9]|LPT[1-9\u00B2\u00B3\u00B9])(?:[ .\\/]|$)', ([Text.RegularExpressions.RegexOptions]'Compiled, IgnoreCase, CultureInvariant, Multiline')
 function Get-LeftOutPathKind([string]$Path) {
+    if (-not $script:LeftOutHint.IsMatch($Path)) { return $null }
     foreach ($name in $Path.Split([char[]]@('\', '/'))) { $kind = Get-LeftOutKind $name; if ($kind) { return $kind } }
     return $null
 }
@@ -274,6 +285,40 @@ function Get-LeftOutWhat([string]$Path) {
 function Get-LeftOutWhy([string]$Path, [string]$Subject, [string]$Trimmed) {
     if ((Get-LeftOutPathKind $Path) -eq 'device') { return "$Subject is one Windows reserves for a device, so the organizer can't check it" }
     return "$Subject ends in a dot or a space, which Windows drops, so $Trimmed"
+}
+# The path as far as the first such name in it: 'Z\In\Gone.' for 'Z\In\Gone.\b.jpg', 'Z\In\AUX' for 'Z\In\AUX\b.jpg',
+# the path itself for 'X\a.jpg.'; $null when it holds none.
+function Get-LeftOutPart([string]$Path) {
+    if (-not $script:LeftOutHint.IsMatch($Path)) { return $null }
+    $start = 0
+    while ($start -le $Path.Length) {
+        $end = $Path.IndexOfAny([char[]]@('\', '/'), $start)
+        if ($end -lt 0) { $end = $Path.Length }
+        if (Test-LeftOutName $Path.Substring($start, $end - $start)) { return $Path.Substring(0, $end) }
+        $start = $end + 1
+    }
+    return $null
+}
+# Lists such a name under "Not touched", with the reason for its kind: the file or folder of that name
+# (Get-LeftOutPart), not what is inside it, and once a scan, though saved progress can lead to it more than once (a file
+# line, a folder still to look through, a listing). Returns the path listed.
+function Add-LeftOutEntry([string]$Path) {
+    $part = Get-LeftOutPart $Path
+    if (-not $part) { $part = $Path }
+    $job = $script:Job
+    if ($job) {
+        if ($null -eq $job.LeftOutNamed) {
+            $job.LeftOutNamed = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+            foreach ($entry in $script:Skipped) {
+                $reason = [string]$entry.Reason
+                if ($reason -ceq $script:TrimmedNameReason -or $reason -ceq $script:DeviceNameReason) { [void]$job.LeftOutNamed.Add([string]$entry.Path) }
+            }
+        }
+        if (-not $job.LeftOutNamed.Add($part)) { return $part }
+    }
+    # Its name cut from the text (GetFileName refuses a name with a character such as '|', which Linux can write).
+    Add-SkippedEntry $part.Substring($part.LastIndexOfAny([char[]]@('\', '/')) + 1) $part (Get-LeftOutReason $part)
+    return $part
 }
 
 function New-TopStats {
@@ -321,7 +366,7 @@ function Add-TopLevelEntries([string]$Root) {
         if (($entry.Attributes -band [IO.FileAttributes]::Hidden) -and ($entry.Attributes -band [IO.FileAttributes]::System)) { continue }
         # A name Windows would trim, or one it reserves for a device, is never opened: it is not an item of this scan
         # (Test-LeftOutName).
-        if (Test-LeftOutName $entry.Name) { Add-SkippedEntry $entry.Name $path (Get-LeftOutReason $entry.Name); continue }
+        if (Test-LeftOutName $entry.Name) { [void](Add-LeftOutEntry $path); continue }
         if ($kind -eq 'online') {
             if ($isDirectory) { $job.OnlineFolders += 1; Add-SkippedEntry $entry.Name $path $script:OnlineFolderReason }
             else { $job.OnlineOnly += 1; $onlineHere++ }
@@ -449,7 +494,7 @@ function Invoke-EnumerateStep {
         $what = if ($frame.Path.Equals($top.Path, [StringComparison]::OrdinalIgnoreCase)) { 'Its path holds' } else { 'Holds' }
         if (-not $top.UnsafeReason) { $top.UnsafeReason = "$what $(Get-LeftOutWhat $frame.Path) (not compared): $($frame.Path)" }
         if (-not $frame.Dir.Trimmed) { $frame.Dir.Trimmed = $frame.Path }
-        Add-SkippedEntry ([IO.Path]::GetFileName($frame.Path)) $frame.Path (Get-LeftOutReason $frame.Path)
+        [void](Add-LeftOutEntry $frame.Path)
         return
     }
     # Made online-only since it was found (a provider freed up space, or step 1 goes on in a later session): not listed, so
@@ -502,7 +547,7 @@ function Invoke-EnumerateStep {
             # duplicate, and the item that holds it is never moved.
             if (-not $top.UnsafeReason) { $top.UnsafeReason = "Holds $(Get-LeftOutWhat $child.Name) (not compared): $($child.FullName)" }
             if (-not $frame.Dir.Trimmed) { $frame.Dir.Trimmed = $child.FullName }
-            Add-SkippedEntry $child.Name $child.FullName (Get-LeftOutReason $child.Name)
+            [void](Add-LeftOutEntry $child.FullName)
             continue
         }
         if ($kind -eq 'cloud') {

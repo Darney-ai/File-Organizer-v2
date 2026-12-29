@@ -1085,12 +1085,12 @@ $script:ResultsPath = Join-Path (Split-Path $script:HashCachePath) 'results'
 # The version written into saved results. Results saved with a lower one (or none) are not loaded: their sizes and
 # protection were worked out by older rules, so a new scan is needed.
 $script:SavedFormatVersion = 2
-# Saved step 1 progress has a version of its own: 3 since names ending in a dot or a space, and names Windows reserves
-# for a device, are left out (both came in the same release). Progress saved before holds such names, which steps 2 to 4
-# would read through the items or devices Windows opens in their place, so it is not continued: step 1 starts again,
-# and files already read come from the hash cache. Finished results keep version 2: what they hold is checked again
-# before anything in them is moved, removed or opened.
-$script:ProgressFormatVersion = 3
+# Saved step 1 progress has a version of its own: 3 since names ending in a dot or a space are left out, 4 since names
+# Windows reserves for a device are too. Progress saved before holds such names, which steps 2 to 4 would read through
+# the items or devices Windows opens in their place, so it is not continued: step 1 starts again, and files already read
+# come from the hash cache. Finished results keep version 2: what they hold is checked again before anything in them is
+# moved, removed or opened.
+$script:ProgressFormatVersion = 4
 function Test-SavedFormat($Meta, [int]$Needed = $script:SavedFormatVersion) {
     return [bool]($Meta -and $Meta.PSObject.Properties['Version'] -and [int]$Meta.Version -ge $Needed)
 }
@@ -1303,7 +1303,7 @@ function Import-ScanResults {
             # A row found through a name Windows would trim, or one it reserves for a device: every copy is locked with the
             # reason and none is ticked, and its space is not counted as space to free (Get-DupTotalsByCategory), so the
             # page, the totals and the removal agree.
-            $trimmedRow = Get-TrimmedRowReason (Get-RowPaths $group)
+            $trimmedRow = Get-TrimmedGroupReason $group
             if ($trimmedRow) {
                 foreach ($member in $present) { $member.Locked = $true; $member.Delete = $false; $member.LockReason = $trimmedRow }
                 $group | Add-Member -NotePropertyName Trimmed -NotePropertyValue $trimmedRow -Force
@@ -1432,7 +1432,7 @@ function Start-ScanStateRestore {
     if (-not (Test-Path -LiteralPath $metaPath)) { return $false }
     $meta = ConvertFrom-Json ([IO.File]::ReadAllText($metaPath))
     # Step 1 progress saved by an older version holds what older rules found (sizes, protection, names ending in a dot or
-    # a space): start again.
+    # a space, names Windows reserves for a device): start again.
     if (-not (Test-SavedFormat $meta $script:ProgressFormatVersion)) {
         Write-Log "Saved step 1 progress was saved by an older version of the organizer, so step 1 starts again (files already read are not read again): $($script:ScanStatePath)"
         return $false
@@ -1518,11 +1518,6 @@ function Start-ScanStateRestore {
     return $true
 }
 
-# Every path Test-LeftOutPath finds has a dot or a space before a separator or at its end, or a name that starts as one
-# Windows reserves for a device (Test-DeviceName) followed by a space, a dot, a separator or its end: a quick look before
-# the full check, for each file line read back.
-$script:LeftOutHint = New-Object regex '[. ](?:[\\/]|$)|(?:^|[\\/])(?:CON|PRN|AUX|NUL|COM[1-9\u00B2\u00B3\u00B9]|LPT[1-9\u00B2\u00B3\u00B9])(?:[ .\\/]|$)', ([Text.RegularExpressions.RegexOptions]'Compiled, IgnoreCase, CultureInvariant')
-
 function Invoke-RestoreStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
     $job = $script:Job
     while ($Watch.ElapsedMilliseconds -lt $Milliseconds) {
@@ -1535,12 +1530,13 @@ function Invoke-RestoreStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             return
         }
         $parts = $line.Split("`t")
-        # A file with a name ending in a dot or a space, or one Windows reserves for a device (a save changed by hand, or
-        # made before such names were left out): left out as the scan leaves it out, never hashed, its folder and item
-        # marked. A quick look at the text first, the full check only then.
+        # A file whose path holds a name ending in a dot or a space, or one Windows reserves for a device (a save changed by
+        # hand, or made before such names were left out): left out as the scan leaves it out, never hashed, its folder and
+        # item marked. "Not touched" names the first such name in the path, once (a folder of them, not each file in it:
+        # Add-LeftOutEntry). A quick look at the text first, the full check only then.
         $path = $parts[0]
         if ($script:LeftOutHint.IsMatch($path) -and (Test-LeftOutPath $path)) {
-            Add-SkippedEntry ([IO.Path]::GetFileName($path)) $path (Get-LeftOutReason $path)
+            [void](Add-LeftOutEntry $path)
             # Its folder, or the nearest one above it that was listed (a line changed by hand may name one that was not).
             $holderPath = $parts[4]; $holderDir = $null
             while ($holderPath -and -not ($holderDir = $script:Dirs[$holderPath])) { $holderPath = [IO.Path]::GetDirectoryName($holderPath) }

@@ -9138,6 +9138,63 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             ((Get-RowPaths $row) -join '|') | Should Be 'D:\In|D:\In\p.jpg|D:\C|D:\C\p.jpg.'
         }
 
+        It 'looks at the text of a path first, and that quick look misses no such name, in a path or in a row' {
+            # Test-TrimmedPath (TrimmedHint), and Test-LeftOutPath, Get-LeftOutPart and the checks of a row (LeftOutHint, names
+            # Windows reserves for a device too), look at the text first: at a path, or at the paths of a row joined one to a
+            # line. Every path built from these names, against each rule name by name.
+            $names = @('a', 'a.', 'a ', '.', '..', 'a.b', '. ', ' .', '...', '.git', ('a.' + [char]0xAD), 'COM1.', 'aux', 'nul.txt')
+            $paths = New-Object 'System.Collections.Generic.List[string]'
+            foreach ($start in @('D:\', '\\server\share\', '\\?\C:\', 'D:/')) {
+                foreach ($one in $names) {
+                    foreach ($end in @('', '\', '/')) { [void]$paths.Add($start + $one + $end) }
+                    foreach ($two in $names) { [void]$paths.Add($start + $one + '\' + $two); [void]$paths.Add($start + 'x/' + $one + '/' + $two + '\') }
+                }
+            }
+            $wrong = New-Object 'System.Collections.Generic.List[string]'
+            foreach ($path in $paths) {
+                # The path as far as its first such name, name by name: a name Windows would trim, or any name left out.
+                $first = $null; $firstOut = $null; $at = 0
+                foreach ($name in $path.Split([char[]]@('\', '/'))) {
+                    if ($null -eq $first -and (Test-TrimmedName $name)) { $first = $path.Substring(0, $at + $name.Length) }
+                    if ($null -eq $firstOut -and (Test-LeftOutName $name)) { $firstOut = $path.Substring(0, $at + $name.Length) }
+                    $at += $name.Length + 1
+                }
+                $joined = [string]::Join("`n", [string[]]@('D:\x\y.jpg', $path, 'D:\Photos\Set 1\IMG_0001.jpg'))
+                $missed = ($null -ne $first -and -not ($script:TrimmedHint.IsMatch($path) -and $script:TrimmedHint.IsMatch($joined))) -or
+                    ($null -ne $firstOut -and -not ($script:LeftOutHint.IsMatch($path) -and $script:LeftOutHint.IsMatch($joined)))
+                if ($missed -or (Test-TrimmedPath $path) -ne ($null -ne $first) -or (Test-LeftOutPath $path) -ne ($null -ne $firstOut) -or [string](Get-LeftOutPart $path) -ne [string]$firstOut) { [void]$wrong.Add($path) }
+            }
+            ($wrong.ToArray() -join '|') | Should Be ''
+            $paths.Count | Should Be 1736
+            # A row: the look at the row as it is kept gives what the check of its whole list of paths (Get-RowPaths) gives,
+            # wherever the name is (a member, a file of a folder member, a folder in its snapshot, a matching file, a folder
+            # above one), and with one match only, or one without a path (a saved line changed by hand).
+            $newRow = { param([string]$MemberPath, [string]$Key, [string]$MatchPath)
+                $snapshot = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
+                $snapshot['p.jpg'] = '1|2|h'; $snapshot[$Key] = '1|2|h'
+                [pscustomobject]@{ Members = @([pscustomobject]@{ Path = $MemberPath; Snapshot = $snapshot }, [pscustomobject]@{ Path = 'D:\C'; Snapshot = $null }); Matches = @([pscustomobject]@{ Path = 'D:\C\p.jpg' }, [pscustomobject]@{ Path = $MatchPath }) } }
+            $oneMatch = { param($Match)
+                $list = New-Object 'System.Collections.Generic.List[object]'; [void]$list.Add($Match)
+                [pscustomobject]@{ Members = @([pscustomobject]@{ Path = 'D:\A'; Snapshot = $null }, [pscustomobject]@{ Path = 'D:\C'; Snapshot = $null }); Matches = $list } }
+            $rows = @((& $newRow 'D:\In' 'q.jpg' 'D:\C\q.jpg'), (& $newRow 'D:\In.' 'q.jpg' 'D:\C\q.jpg'), (& $newRow 'D:\In\' 'q.jpg' 'D:\C\q.jpg'),
+                (& $newRow 'D:\In' 'q.jpg ' 'D:\C\q.jpg'), (& $newRow 'D:\In' 'Sub.\q.jpg' 'D:\C\q.jpg'), (& $newRow 'D:\In' 'q.jpg' 'D:\C\q.jpg.'),
+                (& $newRow 'D:\In' 'q.jpg' 'D:\C. \q.jpg'), (& $oneMatch ([pscustomobject]@{ Path = $null })), (& $oneMatch ([pscustomobject]@{ Path = 'D:\C\q.jpg.' })),
+                (& $newRow 'D:\In\AUX' 'q.jpg' 'D:\C\q.jpg'), (& $newRow 'D:\In' 'Sub\nul.jpg' 'D:\C\q.jpg'), (& $oneMatch ([pscustomobject]@{ Path = 'D:\CON\q.jpg' })),
+                (& $newRow 'D:\In' 'nul.jpg' 'D:\C\q.jpg'))
+            (@($rows | ForEach-Object { $whole = Get-TrimmedRowReason (Get-RowPaths $_); $quick = Get-TrimmedGroupReason $_; if ([string]$whole -cne [string]$quick) { 'x' } else { [int][bool]$quick } }) -join '') | Should Be '0101111011111'
+            # "Not touched" lists such a name once a scan, by the name itself and with the reason for its kind, also in
+            # another case or with a character .NET refuses in a path ('|', which Linux can write).
+            $saved = @{ Job = $script:Job; Skipped = $script:Skipped }
+            try {
+                $script:Job = @{ Phase = 'restore' }; $script:Skipped = New-Object 'System.Collections.Generic.List[object]'
+                # Two listed already (read back with saved step 1 progress): not listed again.
+                [void]$script:Skipped.Add([pscustomobject]@{ Name = 'Old.'; Path = 'D:\w\Old.'; Reason = $script:TrimmedNameReason })
+                [void]$script:Skipped.Add([pscustomobject]@{ Name = 'CON'; Path = 'D:\w\CON'; Reason = $script:DeviceNameReason })
+                foreach ($path in @('D:\x\a|b.\c.jpg', 'D:\X\A|B.\d.jpg', 'D:\y.', 'D:\y.\e.jpg', 'D:\z\AUX\f.jpg', 'D:\Z\aux\g.jpg', 'D:\w\old.\h.jpg', 'D:\W\con\i.jpg')) { [void](Add-LeftOutEntry $path) }
+                (@($script:Skipped.ToArray() | ForEach-Object { "$($_.Name)=$($_.Path)=$(if ($_.Reason -ceq $script:DeviceNameReason) { 'd' } elseif ($_.Reason -ceq $script:TrimmedNameReason) { 't' })" }) -join ' ') | Should Be 'Old.=D:\w\Old.=t CON=D:\w\CON=d a|b.=D:\x\a|b.=t y.=D:\y.=t AUX=D:\z\AUX=d'
+            } finally { $script:Job = $saved.Job; $script:Skipped = $saved.Skipped }
+        }
+
         It 'leaves out every name ending in a dot or a space, with its own reason, and never pairs a plain twin with one' {
             $base = "$trimBase\Scan"
             try {
@@ -9399,12 +9456,14 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 while ($script:Job.Phase -eq 'enumerate') { Invoke-EnumerateStep }
                 Stop-ScanJob
                 $state = $script:ScanStatePath
-                # Two lines written in: "X\a.jpg." in a folder step 1 listed (X), and "Z\In\Gone.\b.jpg" in one it did not, the
-                # name in the middle of its path: the nearest folder above it that step 1 listed (Z\In) is marked.
+                # Lines written in: "X\a.jpg." in a folder step 1 listed (X), and "Z\In\Gone.\b.jpg" and "Z\In\Gone.\c.jpg" in one
+                # it did not, the name in the middle of their path: the nearest folder above them that step 1 listed (Z\In) is
+                # marked, and "Not touched" names the folder "Gone." once.
                 $lines = @([IO.File]::ReadAllLines("$state\files.tsv"))
                 $xParts = @($lines | Where-Object { $_.StartsWith("$base\X\a.jpg`t") })[0].Split("`t"); $xParts[0] = "$base\X\a.jpg."
                 $zParts = @($lines | Where-Object { $_.StartsWith("$base\Z\In\b.jpg`t") })[0].Split("`t"); $zParts[0] = "$base\Z\In\Gone.\b.jpg"; $zParts[4] = "$base\Z\In\Gone."
-                [IO.File]::WriteAllLines("$state\files.tsv", [string[]](@(($xParts -join "`t"), ($zParts -join "`t")) + $lines))
+                $cParts = [string[]]$zParts.Clone(); $cParts[0] = "$base\Z\In\Gone.\c.jpg"
+                [IO.File]::WriteAllLines("$state\files.tsv", [string[]](@(($xParts -join "`t"), ($zParts -join "`t"), ($cParts -join "`t")) + $lines))
                 $logBefore = [IO.File]::ReadAllText($script:LogPath).Length
                 $script:OpenedFiles = New-Object 'System.Collections.Generic.List[string]'
                 try {
@@ -9420,7 +9479,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 @($opened | Where-Object { $_ -eq "$base\Y\a.jpg" }).Count | Should BeGreaterThan 0
                 (@($opened | Where-Object { Test-TrimmedPath $_ }) -join '|') | Should Be ''
                 $left = @($script:Skipped.ToArray() | Where-Object { $_.Path.StartsWith($base) } | ForEach-Object { $_.Name + ' ' + $_.Path.Substring($base.Length + 1) + ': ' + $(if ($_.Reason -eq $script:TrimmedNameReason) { 'left out' } else { $_.Reason }) } | Sort-Object)
-                ($left -join '|') | Should Be 'a.jpg. X\a.jpg.: left out|b.jpg Z\In\Gone.\b.jpg: left out'
+                ($left -join '|') | Should Be 'a.jpg. X\a.jpg.: left out|Gone. Z\In\Gone.: left out'
                 @($script:Files.ToArray() | Where-Object { Test-TrimmedPath $_.Path }).Count | Should Be 0
                 "$($script:Dirs["$base\X"].Trimmed) | $($script:Dirs["$base\Z\In"].Trimmed)" | Should Be "$base\X\a.jpg. | $base\Z\In\Gone.\b.jpg"
                 @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$base\X" })[0].UnsafeReason | Should Be "Holds a name ending in a dot or a space (not compared): $base\X\a.jpg."
@@ -9866,6 +9925,21 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 & $restartFor { & $editMeta { param($Json) @($Json.Stack)[0].Path = "$base\Top\aux" } } "$base\Top\aux"
                 & $restartFor { $file = "$state\dirs.tsv"; [IO.File]::WriteAllLines($file, [string[]](@("$base\Top\nul.d`t$base\Top`tnul.d`t1`tx") + @([IO.File]::ReadAllLines($file)))) } "$base\Top\nul.d"
                 (@($kindAsked.ToArray() | Where-Object { Test-LeftOutPath $_ }) -join '|') | Should Be ''
+                # Saved by the version that left out names ending in a dot or a space but not these (version 3): its
+                # listing can hold one, so step 1 starts again.
+                Start-ScanJob @($base) $false
+                while ($script:Job.Phase -eq 'enumerate' -and $script:Job.Stack.Count -eq 0) { Invoke-EnumerateStep }
+                Stop-ScanJob
+                foreach ($name in @('meta.json', 'summary.json')) {
+                    $json = ConvertFrom-Json ([IO.File]::ReadAllText("$state\$name")); $json.Version = 3
+                    [IO.File]::WriteAllText("$state\$name", (ConvertTo-Json -InputObject $json -Depth 8 -Compress))
+                }
+                [bool](Get-UnfinishedScan).OlderVersion | Should Be $true
+                $before = [IO.File]::ReadAllText($script:LogPath).Length
+                Start-ScanJob @($base) $true
+                $phase = $script:Job.Phase
+                Stop-ScanJob
+                "$phase $([IO.File]::ReadAllText($script:LogPath).Substring($before).Contains('Saved step 1 progress was saved by an older version of the organizer, so step 1 starts again'))" | Should Be 'enumerate True'
 
                 # Should one reach step 1's list of folders to look through all the same, it is left out there, unread.
                 $kindAsked.Clear()
@@ -9888,15 +9962,16 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
 
                 # A file line, checked as it is read back, as step 1 checks a name it lists: left out with its own reason,
                 # its folder and item marked, never opened. "Top\nul.jpg" in a folder step 1 listed (Top), and
-                # "Z\In\AUX\b.jpg" in one it did not, the name in the middle of its path: the nearest folder above it that
-                # step 1 listed (Z\In) is marked.
+                # "Z\In\AUX\b.jpg" and "Z\In\aux\c.jpg" in one it did not, the name in the middle of their path: the nearest
+                # folder above them that step 1 listed (Z\In) is marked, and "Not touched" names the folder "AUX" once.
                 Start-ScanJob @($base) $false
                 while ($script:Job.Phase -eq 'enumerate') { Invoke-EnumerateStep }
                 Stop-ScanJob
                 $lines = @([IO.File]::ReadAllLines("$state\files.tsv"))
                 $xParts = @($lines | Where-Object { $_.StartsWith("$base\Top\a.jpg`t") })[0].Split("`t"); $xParts[0] = "$base\Top\nul.jpg"
                 $zParts = @($lines | Where-Object { $_.StartsWith("$base\Z\In\b.jpg`t") })[0].Split("`t"); $zParts[0] = "$base\Z\In\AUX\b.jpg"; $zParts[4] = "$base\Z\In\AUX"
-                [IO.File]::WriteAllLines("$state\files.tsv", [string[]](@(($xParts -join "`t"), ($zParts -join "`t")) + $lines))
+                $cParts = [string[]]$zParts.Clone(); $cParts[0] = "$base\Z\In\aux\c.jpg"; $cParts[4] = "$base\Z\In\aux"
+                [IO.File]::WriteAllLines("$state\files.tsv", [string[]](@(($xParts -join "`t"), ($zParts -join "`t"), ($cParts -join "`t")) + $lines))
                 $logBefore = [IO.File]::ReadAllText($script:LogPath).Length
                 $script:OpenedFiles = New-Object 'System.Collections.Generic.List[string]'
                 try {
@@ -9911,7 +9986,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 @($opened | Where-Object { $_ -eq "$base\Other\a.jpg" }).Count | Should BeGreaterThan 0
                 (@($opened | Where-Object { Test-LeftOutPath $_ }) -join '|') | Should Be ''
                 $left = @($script:Skipped.ToArray() | Where-Object { $_.Path.StartsWith($base) } | ForEach-Object { $_.Name + ' ' + $_.Path.Substring($base.Length + 1) + ': ' + $(if ($_.Reason -eq $script:DeviceNameReason) { 'left out' } else { $_.Reason }) })
-                (& $ordinal $left) | Should Be 'b.jpg Z\In\AUX\b.jpg: left out|nul.jpg Top\nul.jpg: left out'
+                (& $ordinal $left) | Should Be 'AUX Z\In\AUX: left out|nul.jpg Top\nul.jpg: left out'
                 @($script:Files.ToArray() | Where-Object { Test-LeftOutPath $_.Path }).Count | Should Be 0
                 "$($script:Dirs["$base\Top"].Trimmed) | $($script:Dirs["$base\Z\In"].Trimmed)" | Should Be "$base\Top\nul.jpg | $base\Z\In\AUX\b.jpg"
                 @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$base\Top" })[0].UnsafeReason | Should Be "Holds a name Windows reserves for a device (not compared): $base\Top\nul.jpg"
