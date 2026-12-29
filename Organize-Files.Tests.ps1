@@ -8692,8 +8692,10 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             # Identical folders (three photos and a note), and a folder inside another: two of its photos are one file
             # twice, so both match one photo there, and the other folder has one photo more. Scanned on their own.
             $albums = "$photoDrive\Альбоми"
+            # Six different photos: their tints lie 30 apart, because a JPEG can blur a smaller change away, and two
+            # tints then make one file (62 and 63 did, and 64 to 66).
             $frames = @{}
-            foreach ($k in 1..6) { $frames[$k] = New-QuarterPhoto 'jpg' 1 (60 + $k) }
+            foreach ($k in 1..6) { $frames[$k] = New-QuarterPhoto 'jpg' 1 (70 + 30 * $k) }
             foreach ($folder in 'Карпати', 'Карпати (2)') { foreach ($k in 1..3) { Write-TestPhoto "Альбоми\$folder\Кадр $k.jpg" $frames[$k] }; New-TreeFile $photoRoot "Альбоми\$folder\опис.txt" 7301 100 }
             Write-TestPhoto 'Альбоми\Море з телефона\Море 1.jpg' $frames[4]; Write-TestPhoto 'Альбоми\Море з телефона\Море 1 (2).jpg' $frames[4]; Write-TestPhoto 'Альбоми\Море з телефона\Море 2.jpg' $frames[5]
             foreach ($k in 4..6) { Write-TestPhoto "Альбоми\Море\Море $($k - 3).jpg" $frames[$k] }
