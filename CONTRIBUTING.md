@@ -4,7 +4,7 @@ This guide is for friends who test the File Organizer: how to download and start
 
 You got this link from a friend who is building it. Thank you for testing it. No programming, installation or setting changes are needed.
 
-**This is test version 2.0-beta.14.** What is new in it is [at the end of this page](#8-new-in-this-version).
+**This is test version 2.0-beta.16.** What is new in it is [at the end of this page](#8-new-in-this-version).
 
 **The short version**
 
@@ -156,6 +156,11 @@ When you send the archive, a few words help:
 - **If you moved or removed anything,** those items are in the Windows Recycle Bin. A folder named `_to_delete` may also be on a drive. Delete these yourself when you no longer need them.
 
 ## 8. New in this version
+
+**2.0-beta.16:**
+
+- **Duplicates found so far is for reading only.** While step 4 compared folders, copies could be ticked in **Duplicates found so far** and moved to the Recycle Bin from there. A copy removed there from one of two identical folders broke their match: the final results then never showed those two folders as one, so neither could go whole. Now that list only shows what was found, with no tick boxes and no button to remove. Remove duplicates on **Duplicates** once the scan has finished.
+- **Files inside two identical folders are left out of that list.** The final results show two identical folders as one row and list nothing inside them on its own, but **Duplicates found so far** still listed their files one by one. Now it leaves them out. Copies of those files elsewhere are still listed when there are at least two of them.
 
 **2.0-beta.14:**
 
