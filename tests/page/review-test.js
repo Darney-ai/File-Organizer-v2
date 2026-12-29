@@ -238,6 +238,7 @@ const posts = () => calls.filter(c => c.method === 'POST' && c.route === '/api/p
   } catch (e) { console.log('FAIL  exception: ' + e.stack); }
   await folderChecks();
   await sizeChecks();
+  console.log('END  review-test.js: the last check ran');
 })();
 
 // 15. Folder rows: a whole folder of photos the same as another (identical folders, here three copies with 70 photos),

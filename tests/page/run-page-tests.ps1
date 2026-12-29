@@ -31,7 +31,8 @@ foreach ($file in $scripts) {
 "Parsed: $($scripts.Count) .ps1 files, problems: $failed"
 
 # 2. The page tests: page-test.js for web\index.html, review-test.js for web\review.html (the photo review). Each line
-# they print starts with PASS or FAIL.
+# they print starts with PASS or FAIL; after the last check each prints one line starting with END. A run that ends
+# without it stopped early (a check that waits for something that never comes ends Node quietly), and fails.
 $env:PAGE_FILE = $page
 $env:REVIEW_FILE = Join-Path $Root 'web\review.html'
 foreach ($test in 'page-test.js', 'review-test.js') {
@@ -39,10 +40,12 @@ foreach ($test in 'page-test.js', 'review-test.js') {
     $nodeExit = $LASTEXITCODE
     $pass = @($lines | Where-Object { $_ -like 'PASS  *' }).Count
     $fail = @($lines | Where-Object { $_ -like 'FAIL  *' })
-    $other = @($lines | Where-Object { $_ -notlike 'PASS  *' -and $_ -notlike 'FAIL  *' -and $_.Trim() })
+    $ended = @($lines | Where-Object { $_ -like 'END  *' }).Count
+    $other = @($lines | Where-Object { $_ -notlike 'PASS  *' -and $_ -notlike 'FAIL  *' -and $_ -notlike 'END  *' -and $_.Trim() })
     foreach ($line in $fail) { $line }
     foreach ($line in $other) { "      $line" }
     "Page tests ($test): $pass passed, $($fail.Count) failed (node exit code $nodeExit)"
+    if (-not $ended) { "FAIL  $test stopped before its last check (no END line after $pass checks)"; $failed++ }
     if ($fail.Count -or $nodeExit -or $pass -eq 0) { $failed++ }
 }
 Remove-Item Env:PAGE_FILE, Env:REVIEW_FILE
