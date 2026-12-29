@@ -7275,6 +7275,36 @@ Read-InterruptedMove
                 (@((ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath))).PSObject.Properties | ForEach-Object Name) -join ',') | Should Be 'Stage,Source,Target,Temp,TempId,Started'
                 [IO.File]::Exists($temporary) | Should Be $false
                 $reader.Dispose(); $reader = $null
+                # A drive that does not take the rename that replaces a record being read (a FAT, exFAT or network drive; a
+                # stand-in here): the plain rename does it, and the log says so once per run, with Windows' error.
+                $logFrom = & $mvLogLength
+                & {
+                    function Write-ReplacingFile { param([string]$Path, [string]$Temporary, [byte[]]$Bytes) [IO.File]::WriteAllBytes($Path, $Bytes); 'movefileex:87' }
+                    [void](Write-MoveJournal $copy 'copying'); [void](Write-MoveJournal $copy 'placed')
+                }
+                (ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath))).Stage | Should Be 'placed'
+                $plain = [regex]::Escape("The record of a move to another drive was written with a plain rename (MoveFileEx), as this drive does not take the rename that replaces a record being read (Windows error 87). This is logged once per run: $($script:MoveJournalPath)")
+                $said = if ([IO.File]::Exists($script:LogPath)) { [IO.File]::ReadAllText($script:LogPath).Substring($logFrom) } else { '' }
+                [regex]::Matches($said, $plain).Count | Should Be 1
+                # Whatever has the .tmp name before is removed by that name, never written through, and the record still
+                # takes its place whole: a hard link to a file of its own, or a junction to a folder. What they lead to stays.
+                $script:MoveJournalWaysLogged = @{}
+                $logFrom = & $mvLogLength
+                $outside = Join-Path $mvFolder 'outside.txt'; [IO.File]::WriteAllText($outside, 'outside')
+                [void](& cmd.exe /c mklink /H ('"' + $temporary + '"') ('"' + $outside + '"'))
+                [IO.File]::Exists($temporary) | Should Be $true
+                [void](Write-MoveJournal $copy 'copying')
+                (ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath))).Stage | Should Be 'copying'
+                [IO.File]::ReadAllText($outside) | Should Be 'outside'
+                [IO.File]::Exists($temporary) | Should Be $false
+                $outsideFolder = Join-Path $mvFolder 'outside'; New-TreeFile $outsideFolder 'kept.txt' 2604
+                [void](& cmd.exe /c mklink /J ('"' + $temporary + '"') ('"' + $outsideFolder + '"'))
+                [IO.Directory]::Exists($temporary) | Should Be $true
+                [void](Write-MoveJournal $copy 'placed')
+                (ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath))).Stage | Should Be 'placed'
+                "$([IO.Directory]::Exists($temporary)) $([IO.File]::Exists($temporary))" | Should Be 'False False'
+                @(Get-ChildItem -LiteralPath $outsideFolder -Force | ForEach-Object Name) -join ',' | Should Be 'kept.txt'
+                [IO.File]::ReadAllText($script:LogPath).Substring($logFrom) | Should Not Match 'was written in place'
                 # A program that holds the record open without letting it be replaced (no delete sharing, as some backup,
                 # antivirus or sync tools do): after a few tries the record is written in place, as before; no .tmp is left.
                 # The log says so once per run, with why.
@@ -7369,6 +7399,25 @@ Read-InterruptedMove
                 Read-InterruptedMove
                 $holder.Dispose(); $holder = $null
                 [IO.File]::Exists($temporary) | Should Be $false
+                # The start opens such a .tmp without delete sharing: a rename of it just then by another organizer (with
+                # MoveFileEx, once its own handle is closed) gets a sharing error and tries again, rather than going ahead
+                # and its record going as the start's handle closes. Opened here as the start opens it.
+                $text = (Get-Command Remove-MoveJournalTemporary).ScriptBlock.ToString()
+                $text -match 'New-Object IO\.FileStream\(\$temporary, \[IO\.FileMode\]::Open, \[IO\.FileAccess\]::Read, \(?(?<share>\[IO\.FileShare\]::\w+(?: -bor \[IO\.FileShare\]::\w+)*)\)?, 1, \[IO\.FileOptions\]::DeleteOnClose\)' | Should Be $true
+                $share = [IO.FileShare]((($Matches.share -replace '\[IO\.FileShare\]::', '') -split ' -bor ') -join ',')
+                & $leave
+                $opened = New-Object IO.FileStream($temporary, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share, 1, [IO.FileOptions]::DeleteOnClose)
+                try { [IO.File]::Move($temporary, "$temporary.renamed"); $renamed = 'renamed' } catch { $renamed = (Get-InnerException $_.Exception).GetType().Name } finally { $opened.Dispose() }
+                $renamed | Should Be 'IOException'
+                "$([IO.File]::Exists($temporary)) $([IO.File]::Exists("$temporary.renamed"))" | Should Be 'False False'
+                # A link at the .tmp name is never the organizer's: the start removes it by its name, the link itself,
+                # however young, and never opens it; what it leads to stays as it was.
+                [void](& cmd.exe /c mklink /J ('"' + $temporary + '"') ('"' + $outsideFolder + '"'))
+                $logFrom = & $mvLogLength
+                Read-InterruptedMove
+                [IO.Directory]::Exists($temporary) | Should Be $false
+                @(Get-ChildItem -LiteralPath $outsideFolder -Force | ForEach-Object Name) -join ',' | Should Be 'kept.txt'
+                [IO.File]::ReadAllText($script:LogPath).Substring($logFrom) | Should Match ([regex]::Escape("A link at the name of the record's temporary file was removed (only the link): $temporary"))
                 # A younger one stays for a later start: another organizer from this folder may be writing its record just now.
                 [IO.File]::WriteAllText($temporary, '{"Stage":"cop')
                 Read-InterruptedMove
@@ -7390,7 +7439,9 @@ Read-InterruptedMove
                 if ($reader) { $reader.Dispose() }
                 if ($holder) { $holder.Dispose() }
                 if ($other -and -not $other.HasExited) { $other.Kill() }
-                foreach ($file in @($script:MoveJournalPath, $temporary)) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
+                foreach ($file in @($script:MoveJournalPath, $temporary, "$temporary.renamed")) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
+                # A junction left at the .tmp name by a check that failed: the link itself (RemoveDirectory, not recursive).
+                if ([IO.Directory]::Exists($temporary)) { [IO.Directory]::Delete($temporary) }
                 $script:MoveJournalPath = $mvSaved.Path; $script:MoveNote = $mvSaved.Note; $script:MoveNoteScanId = $mvSaved.Scan; $script:MoveUnderWay = $mvSaved.UnderWay; $script:MoveJournalWaysLogged = $mvSaved.Ways
             }
         }

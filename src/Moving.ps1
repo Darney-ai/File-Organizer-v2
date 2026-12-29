@@ -702,15 +702,22 @@ function Write-MoveJournalFile($Record) {
     for ($try = 1; $try -le 5; $try++) {
         if ($try -gt 1) { Start-Sleep -Milliseconds 100 }
         try {
-            if ([OrganizerPhysical]::WriteReplacing($script:MoveJournalPath, $temporary, $bytes) -ne 'posix') { Write-MoveJournalWay 'MoveFileEx' 'with a plain rename (MoveFileEx), as this drive does not take the rename that replaces a record being read' }
+            $way = Write-ReplacingFile $script:MoveJournalPath $temporary $bytes
+            if ($way -ne 'posix') { Write-MoveJournalWay 'MoveFileEx' "with a plain rename (MoveFileEx), as this drive does not take the rename that replaces a record being read (Windows error $($way.Substring($way.IndexOf(':') + 1)))" }
             return
         } catch { $last = Get-InnerException $_.Exception }
     }
+    # A link at the record's name is removed by that name first: the record is never written through it.
+    if ([IO.File]::Exists($script:MoveJournalPath) -and ([IO.File]::GetAttributes($script:MoveJournalPath) -band [IO.FileAttributes]::ReparsePoint)) { [IO.File]::Delete($script:MoveJournalPath) }
     # Shared for reading, as File.WriteAllBytes does, so a holder that lets others write does not stop it either.
     Write-FlushedFile $script:MoveJournalPath $bytes ([IO.FileShare]::Read)
     try { [IO.File]::Delete($temporary) } catch {}
     Write-MoveJournalWay 'InPlace' "in place, not whole, as it could not take the record's place after 5 tries ($($last.Message))"
 }
+# The write and the rename that replaces the record whole (csharp\OrganizerPhysical.cs): 'posix', or 'movefileex:<Windows
+# error>' when the drive did not take that rename and a plain one did the same. A function of its own, so a test can stand
+# in for such a drive (a FAT, exFAT or network drive), which a test run does not have at hand.
+function Write-ReplacingFile([string]$Path, [string]$Temporary, [byte[]]$Bytes) { return [OrganizerPhysical]::WriteReplacing($Path, $Temporary, $Bytes) }
 # Each way of writing the record other than the rename that replaces it whole, logged once per run.
 $script:MoveJournalWaysLogged = @{}
 function Write-MoveJournalWay([string]$Way, [string]$How) {
@@ -764,11 +771,26 @@ function Remove-MoveJournalTemporary {
     $temporary = $script:MoveJournalPath + '.tmp'
     # Whether it is there and its date, read together: one gone in between would have the date 1601, which counts as old.
     $info = New-Object IO.FileInfo($temporary)
-    if (-not $info.Exists -or ([DateTime]::UtcNow - $info.LastWriteTimeUtc).TotalSeconds -lt 60) { return }
+    # -1 when nothing has that name. A link to a folder is not a file (Exists is false), so its attributes come first.
+    try { $attributes = [int]$info.Attributes } catch { return }
+    # A link at that name is never the organizer's (it makes the .tmp new, without following links): it is removed by its
+    # name, the link itself (RemoveDirectory for a link to a folder, DeleteFile for one to a file), and never opened, so
+    # what it points to is not touched.
+    if ($attributes -ne -1 -and ($attributes -band [int][IO.FileAttributes]::ReparsePoint)) {
+        try {
+            if ($attributes -band [int][IO.FileAttributes]::Directory) { [IO.Directory]::Delete($temporary) } else { [IO.File]::Delete($temporary) }
+            Write-Log "A link at the name of the record's temporary file was removed (only the link): $temporary"
+        } catch { Write-Log "A link at the name of the record's temporary file could not be removed ($($_.Exception.Message)): $temporary" }
+        return
+    }
+    if (-not $info.Exists) { return }
+    if (([DateTime]::UtcNow - $info.LastWriteTimeUtc).TotalSeconds -lt 60) { return }
     # Opened to be removed as it closes, so that only a .tmp still there is removed, and said to be (one that a program
-    # holds with delete sharing goes when that program lets go of it). The options typed: a string would pick the overload
+    # holds with delete sharing goes when that program lets go of it). Not shared for deleting: another organizer that
+    # renames its .tmp into the record just now (MoveFileEx, once its own handle is closed) gets a sharing error and tries
+    # again, rather than its record going when this handle closes. The options typed: a string would pick the overload
     # with useAsync instead.
-    try { (New-Object IO.FileStream($temporary, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete), 1, [IO.FileOptions]::DeleteOnClose)).Dispose() }
+    try { (New-Object IO.FileStream($temporary, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite, 1, [IO.FileOptions]::DeleteOnClose)).Dispose() }
     catch {
         $inner = Get-InnerException $_.Exception
         if ($inner -isnot [IO.FileNotFoundException] -and $inner -isnot [IO.DirectoryNotFoundException]) { Write-Log "A record of a move left half written could not be removed ($($inner.Message)): $temporary" }

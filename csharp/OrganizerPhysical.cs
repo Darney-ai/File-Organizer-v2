@@ -83,8 +83,17 @@ public static class OrganizerPhysical {
     // sharing (that program goes on reading the record it opened); then flushed again. Only where this Windows or the file
     // system has no such rename (FAT, some network drives), the plain rename once the file is closed (MoveFileEx:
     // REPLACE_EXISTING | WRITE_THROUGH). Either way the record is the old one or the new one at every moment, never
-    // missing. Returns "posix" or "movefileex". Throws an IOException with Windows' reason when it cannot, as when a program
-    // holds the record or the temporary file without delete sharing; the temporary file may then be left, whole.
+    // missing. Returns "posix", or "movefileex:" and the Windows error of the rename that was not supported. Throws an
+    // IOException with Windows' reason when it cannot, as when a program holds the record or the temporary file without
+    // delete sharing; the temporary file may then be left, whole. Whatever has the temporary file's name before is removed
+    // by that name first, and the file is made new without following a link: a link put at that name (to a file or a
+    // folder) is removed itself, and what it points to is never written, moved into Data or removed.
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern uint GetFileAttributesW(string name);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool DeleteFileW(string name);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool RemoveDirectoryW(string name);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool WriteFile(SafeFileHandle file, byte[] buffer, int count, out int written, IntPtr overlapped);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -99,8 +108,18 @@ public static class OrganizerPhysical {
     static System.IO.IOException Failure(int error) { return new System.IO.IOException(new System.ComponentModel.Win32Exception(error).Message, unchecked((int)0x80070000) | error); }
     public static string WriteReplacing(string path, string temporary, byte[] bytes) {
         string target = LongPath(path), source = LongPath(temporary);
-        // GENERIC_WRITE and DELETE (for the rename), no sharing, CREATE_ALWAYS.
-        using (SafeFileHandle file = CreateFileW(source, 0x40000000 | 0x00010000, 0, IntPtr.Zero, 2, 0x80, IntPtr.Zero)) {
+        // What has that name now, by its name: a file or a link to a file (DeleteFile removes the link itself), or a link
+        // to a folder (RemoveDirectory removes the link itself). A real folder of that name stays, and the create fails.
+        uint attributes = GetFileAttributesW(source);
+        if (attributes != 0xFFFFFFFF) {
+            bool folder = (attributes & 0x10) != 0, link = (attributes & 0x400) != 0;
+            if (folder && link) { if (!RemoveDirectoryW(source)) throw Failure(Marshal.GetLastWin32Error()); }
+            else if (!folder) { if (!DeleteFileW(source)) throw Failure(Marshal.GetLastWin32Error()); }
+        }
+        // GENERIC_WRITE and DELETE (for the rename), no sharing, CREATE_NEW with FILE_FLAG_OPEN_REPARSE_POINT: a file or
+        // link made at that name in between is neither followed nor written over (ERROR_FILE_EXISTS, and a later try).
+        int unsupported = 0;
+        using (SafeFileHandle file = CreateFileW(source, 0x40000000 | 0x00010000, 0, IntPtr.Zero, 1, 0x80 | 0x00200000, IntPtr.Zero)) {
             if (file.IsInvalid) throw Failure(Marshal.GetLastWin32Error());
             int written;
             if (!WriteFile(file, bytes, bytes.Length, out written, IntPtr.Zero)) throw Failure(Marshal.GetLastWin32Error());
@@ -119,14 +138,14 @@ public static class OrganizerPhysical {
                 Marshal.Copy(name, 0, IntPtr.Add(info, offset), name.Length);
                 Marshal.WriteInt16(info, offset + name.Length, 0);
                 if (SetFileInformationByHandle(file, 22, info, (uint)size)) { FlushFileBuffers(file); return "posix"; }
-                int error = Marshal.GetLastWin32Error();
+                unsupported = Marshal.GetLastWin32Error();
                 // Not supported here (ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_INVALID_PARAMETER,
                 // ERROR_INVALID_LEVEL); any other error, such as access denied or a sharing violation, is the caller's.
-                if (error != 1 && error != 50 && error != 87 && error != 124) throw Failure(error);
+                if (unsupported != 1 && unsupported != 50 && unsupported != 87 && unsupported != 124) throw Failure(unsupported);
             } finally { Marshal.FreeHGlobal(info); }
         }
         if (!MoveFileExW(source, target, 0x1 | 0x8)) throw Failure(Marshal.GetLastWin32Error());
-        return "movefileex";
+        return "movefileex:" + unsupported;
     }
 
     // The photo review: a file opened for reading only when that handle leads to the path given. FILE_FLAG_OPEN_NO_RECALL
