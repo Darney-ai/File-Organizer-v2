@@ -634,9 +634,10 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
     & $add ($script:KeepInPlacePath + '.bak') 'data/keep-in-place.json.bak' 'json' 'the folders not to move, before the list last changed'
     & $add ($script:KeepInPlacePath + '.tmp') 'data/keep-in-place.json.tmp' 'json' 'a change of that list whose saving did not finish'
     & $add $script:MoveJournalPath 'data/moving.json' 'json' 'a move to another drive under way (or cut off by a crash)'
-    # A record set aside as damaged (Read-InterruptedMove), kept for a look: not valid JSON, so the words in it are coded
-    # line by line, as in a settings file edited by hand. And a whole record left on its way to a damaged or missing
-    # record's place (.mend) by a stop in between.
+    # A record set aside as damaged (Read-InterruptedMove), kept for a look: one cut short, with only JSON outside its
+    # strings, has its strings coded as JSON, the last one too, cut off as it is; one with anything else (stray bytes, as
+    # a power cut may leave) has its words coded line by line, as in a settings file edited by hand. And a whole record
+    # left on its way to a damaged or missing record's place (.mend) by a stop in between.
     foreach ($aside in @(Get-ChildItem -LiteralPath (Split-Path $script:MoveJournalPath) -Filter 'moving.json.damaged-*' -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^moving\.json\.damaged-\d{8}-\d{6}$' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | Sort-Object Name)) {
         & $add $aside.FullName "data/$($aside.Name)" 'json' 'a record of a move to another drive that was found damaged and set aside'
     }
