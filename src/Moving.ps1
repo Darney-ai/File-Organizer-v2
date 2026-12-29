@@ -693,6 +693,8 @@ function Write-MoveJournal($Copy, [string]$Stage) {
     } catch { Write-Log "The record of the move under way could not be written: $($_.Exception.Message)" }
 }
 
+# How long a start that holds the folder's mutex gives the process a record of a move names to end (Read-InterruptedMove).
+$script:MoveOwnerWaitMs = 10000
 # At start: a move to another drive that a crash or a closed window cut off. The log and the page say what is where.
 function Read-InterruptedMove {
     if (-not [IO.File]::Exists($script:MoveJournalPath)) { return }
@@ -705,6 +707,17 @@ function Read-InterruptedMove {
         $owner = 0; [void][int]::TryParse([string]$record.Pid, [ref]$owner)
         if ($owner -and $owner -ne $PID -and [string]$record.ProcessStarted) {
             $since = Get-ProcessStartText $owner
+            # While this organizer holds the folder's mutex, no other organizer of this folder normally runs: one it took over
+            # from (one that was stopping) may still be ending, so its process gets a few seconds to end; and a process whose
+            # start cannot be read (another account's, or one run as administrator) is taken for one that has ended.
+            if ($script:InstanceMutex) {
+                if ($since -and $since -ne 'unreadable' -and $since -eq [string]$record.ProcessStarted) {
+                    Write-Host "The organizer that ran before this one from this folder (process $owner) is still ending, and its record of a move to another drive is here. This start waits for it (up to $([int]($script:MoveOwnerWaitMs / 1000)) seconds)..."
+                    try { $process = [Diagnostics.Process]::GetProcessById($owner); try { [void]$process.WaitForExit($script:MoveOwnerWaitMs) } finally { $process.Dispose() } } catch {}
+                    $since = Get-ProcessStartText $owner
+                }
+                if ($since -eq 'unreadable') { $since = $null }
+            }
             if ($since -and ($since -eq 'unreadable' -or $since -eq [string]$record.ProcessStarted)) {
                 $script:MoveNote = "A move to another drive is under way in another window of the organizer from this folder (process $owner), so its record was left as it is. Use that window, or wait until the move has finished. The original, then where it goes: $source | $target"
                 $script:MoveNoteScanId = $script:ScanId

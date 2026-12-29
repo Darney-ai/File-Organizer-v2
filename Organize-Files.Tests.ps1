@@ -6344,19 +6344,21 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
     }
     # The second guard (src\Moving.ps1): a record of a move to another drive names the organizer it belongs to.
     Describe 'One organizer per folder: the record of a move under way in another organizer stays' {
+        $mvFolder = Join-Path $runRoot ('one-move-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+        [void][IO.Directory]::CreateDirectory($mvFolder)
+        $mvSource = Join-Path $mvFolder 'Films\Trip'; $mvTarget = Join-Path $mvFolder 'Other drive\Films\Trip'
+        $mvRecord = {
+            param([object]$Id, [string]$Since)
+            $fields = [ordered]@{ Stage = 'copying'; Source = $mvSource; Target = $mvTarget; Temp = (Join-Path $mvFolder 'Other drive\Films\.organizer-moving-T3-Trip'); Started = 'then' }
+            if ($null -ne $Id) { $fields.Pid = $Id; $fields.ProcessStarted = $Since }
+            [IO.File]::WriteAllText($script:MoveJournalPath, (ConvertTo-Json -InputObject ([pscustomobject]$fields) -Compress))
+        }
+        $mvLogLength = { if (Test-Path -LiteralPath $script:LogPath) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 } }
+        $mvCutOff = "A move to another drive was cut off before anything was copied. The original was not touched: $mvSource"
+        $mvUnderWay = { param([int]$Id) "A move to another drive is under way in another window of the organizer from this folder (process $Id), so its record was left as it is. Use that window, or wait until the move has finished. The original, then where it goes: $mvSource | $mvTarget" }
+        $mvSleeper = { param([int]$Seconds) Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList "-NoProfile -Command Start-Sleep -Seconds $Seconds" -PassThru -WindowStyle Hidden }
         It 'writes which organizer the record belongs to; leaves it while that one runs; reads it as before when that one has ended, its ID was given to another process, it is its own, or it is from before' {
-            $mvFolder = Join-Path $runRoot ('one-move-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
-            [void][IO.Directory]::CreateDirectory($mvFolder)
             $mvSaved = @{ Path = $script:MoveJournalPath; Note = $script:MoveNote; Scan = $script:MoveNoteScanId }
-            $mvSource = Join-Path $mvFolder 'Films\Trip'; $mvTarget = Join-Path $mvFolder 'Other drive\Films\Trip'
-            $mvRecord = {
-                param([object]$Id, [string]$Since)
-                $fields = [ordered]@{ Stage = 'copying'; Source = $mvSource; Target = $mvTarget; Temp = (Join-Path $mvFolder 'Other drive\Films\.organizer-moving-T3-Trip'); Started = 'then' }
-                if ($null -ne $Id) { $fields.Pid = $Id; $fields.ProcessStarted = $Since }
-                [IO.File]::WriteAllText($script:MoveJournalPath, (ConvertTo-Json -InputObject ([pscustomobject]$fields) -Compress))
-            }
-            $mvLogLength = { if (Test-Path -LiteralPath $script:LogPath) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 } }
-            $mvCutOff = "A move to another drive was cut off before anything was copied. The original was not touched: $mvSource"
             $script:MoveJournalPath = Join-Path $mvFolder 'moving.json'
             $other = $null
             try {
@@ -6401,6 +6403,54 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             } finally {
                 if ($other -and -not $other.HasExited) { $other.Kill() }
                 $script:MoveJournalPath = $mvSaved.Path; $script:MoveNote = $mvSaved.Note; $script:MoveNoteScanId = $mvSaved.Scan
+            }
+        }
+        It 'while this organizer holds the folder''s mutex: the owner of a record gets a few seconds to end, and one whose start cannot be read counts as ended' {
+            $mvSaved = @{ Path = $script:MoveJournalPath; Note = $script:MoveNote; Scan = $script:MoveNoteScanId; Wait = $script:MoveOwnerWaitMs }
+            $script:MoveJournalPath = Join-Path $mvFolder 'moving.json'
+            $staying = $null
+            try {
+                [void](Enter-OrganizerInstance (Get-OrganizerInstanceName $mvFolder))
+                # One that ends within the wait, as an organizer that was stopping when this one took over: cut off.
+                $script:MoveOwnerWaitMs = 20000
+                $ending = & $mvSleeper 2
+                & $mvRecord $ending.Id ([string]$ending.StartTime.ToUniversalTime().Ticks)
+                $script:MoveNote = $null
+                Read-InterruptedMove
+                $ending.HasExited | Should Be $true
+                [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
+                $script:MoveNote | Should Be $mvCutOff
+                # One that goes on after the wait: left as it is.
+                $script:MoveOwnerWaitMs = 500
+                $staying = & $mvSleeper 60
+                $stayingSince = [string]$staying.StartTime.ToUniversalTime().Ticks
+                & $mvRecord $staying.Id $stayingSince
+                $said = @(Read-InterruptedMove 6>&1 | ForEach-Object { [string]$_ }) -join "`n"
+                $said | Should Match "\(process $($staying.Id)\) is still ending, and its record of a move to another drive is here\. This start waits for it \(up to \d+ seconds\)"
+                [IO.File]::Exists($script:MoveJournalPath) | Should Be $true
+                $script:MoveNote | Should Be (& $mvUnderWay $staying.Id)
+                # Its start cannot be read any more after the wait (its ID given to a process of another account): ended.
+                $script:mvStarts = @($stayingSince, 'unreadable')
+                function Get-ProcessStartText { param([int]$Id) $first, $rest = $script:mvStarts; $script:mvStarts = @($rest); $first }
+                Read-InterruptedMove
+                [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
+                $script:MoveNote | Should Be $mvCutOff
+                & $mvRecord $staying.Id $stayingSince
+                # A start that cannot be read (a process of another account, standing in): ended while the mutex is held,
+                # running without it.
+                function Get-ProcessStartText { param([int]$Id) 'unreadable' }
+                Read-InterruptedMove
+                [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
+                $script:MoveNote | Should Be $mvCutOff
+                Exit-OrganizerInstance
+                & $mvRecord $staying.Id 'unread'
+                Read-InterruptedMove
+                [IO.File]::Exists($script:MoveJournalPath) | Should Be $true
+                $script:MoveNote | Should Be (& $mvUnderWay $staying.Id)
+            } finally {
+                Exit-OrganizerInstance
+                if ($staying -and -not $staying.HasExited) { $staying.Kill() }
+                $script:MoveJournalPath = $mvSaved.Path; $script:MoveNote = $mvSaved.Note; $script:MoveNoteScanId = $mvSaved.Scan; $script:MoveOwnerWaitMs = $mvSaved.Wait
             }
         }
     }
