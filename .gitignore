@@ -10,3 +10,9 @@ Organize-Files.settings.json*.bak
 
 # Zips received from testers
 /Tester zips/
+
+# Browser tests (tests/browser): installed packages, results, the report, the run's own notes
+/tests/browser/node_modules/
+/tests/browser/test-results/
+/tests/browser/playwright-report/
+/tests/browser/.run/
