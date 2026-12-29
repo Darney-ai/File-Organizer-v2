@@ -17,6 +17,8 @@
 #   preview, and Show in folder and Open in photo app still work for them;
 # - nothing is written to disk: the small pictures are kept in memory for this run only.
 # The ticks are held here too (Get-TicksReply, Set-Ticks), so the Duplicates tab and the review tab show the same ones.
+# A whole folder of photos the same as another, or inside another, is one row with one decision: the page shows it as one
+# line and, when opened, each photo once, from the folder that stays (Get-PhotoFolderReply).
 
 # Photo extensions: the Pictures category without .svg (a drawing that can hold script) and .ico.
 $script:PhotoExtensions = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
@@ -42,6 +44,8 @@ $script:PhotoFailed = New-Object 'System.Collections.Generic.Dictionary[string,s
 $script:PhotoRefusalLogged = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
 $script:PhotoTable = $null
 $script:PhotoRv = 0
+# The photos of a folder row the page gets at a time.
+$script:PhotoFolderPage = 60
 # Pictures made since memory was last given back (Clear-PhotoWork).
 $script:PhotoMadeSinceCleanup = 0
 $script:PhotoCodecsError = $null
@@ -93,9 +97,46 @@ function Test-ReviewOpen {
     return $false
 }
 
+# The files of a folder row of photos, each once, in the folder that stays, as the scan recorded them (the results keep
+# both): for identical folders, the snapshot of the one suggested to keep ("size|ticks|SHA-256" by its path inside);
+# for a folder inside another, the files matched in the other one (two identical files of the inner folder match one
+# file there). Source is that folder; Stamps gives "size|ticks" by full path, and Paths the paths in name order.
+# Only what the scan saved is read (the results keep both lists), so saved results give the same photos.
+function Get-PhotoFolderFiles($Original) {
+    $stamps = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
+    $source = $null
+    if ($Original -and $Original.Kind -eq 'folders') {
+        $source = @($Original.Members | Where-Object { $_.Keep })[0]
+        if (-not $source) { $source = @($Original.Members)[0] }
+        if ($source -and $source.Snapshot) {
+            $root = ([string]$source.Path).TrimEnd('\')
+            foreach ($entry in $source.Snapshot.GetEnumerator()) { $stamps[$root + '\' + $entry.Key] = [string]$entry.Value }
+        }
+    } elseif ($Original -and $null -ne $Original.Matches) {
+        $source = @($Original.Members | Where-Object { $_.Role -eq 'container' })[0]
+        # foreach, not @(): Matches is a List[object], and Windows PowerShell 5.1 throws for @() around one.
+        foreach ($match in $Original.Matches) { if ($match) { $stamps[[string]$match.Path] = '{0}|{1}' -f $match.Size, $match.Ticks } }
+    }
+    $paths = New-Object string[] $stamps.Count
+    $stamps.Keys.CopyTo($paths, 0)
+    # In the name order of the duplicates list: its comparer ($script:NaturalComparer, src\Duplicates-Removal.ps1).
+    [Array]::Sort([Array]$paths, [Collections.IComparer]$script:NaturalComparer)
+    return [pscustomobject]@{ Source = $(if ($source) { [string]$source.Path } else { '' }); Stamps = $stamps; Paths = $paths }
+}
+
+# A folder row the review shows as one line: identical folders, or a folder inside another or with the same files as
+# another (never an overlap or a pair: neither of their folders can be removed as a whole), filed under Pictures (the
+# Duplicates page's filter that opens the review).
+function Test-PhotoFolderRow($Page) {
+    if ([string]$Page.Category -ne 'Pictures') { return $false }
+    return $Page.Kind -eq 'folders' -or ($Page.Kind -eq 'contained' -and @('INSIDE', 'SAME_FILES') -contains [string]$Page.Relation)
+}
+
 # The table of photos the review shows: the groups of identical files the Duplicates page has (Get-ResultsPart), with
-# a photo extension on every copy. Rows of the main list, and rows between different photo sets (view only). Each copy
-# gets a number (Pid). Built again when the results part is; its version (Rv) changes only when its photos do.
+# a photo extension on every copy, and the folder rows of photos (Test-PhotoFolderRow). Rows of the main list, and rows
+# between different photo sets (view only). Each photo gets a number (Pid): every copy of a group of files, and each
+# photo of a folder row once (Folders, by row, for Get-PhotoFolderReply). Built again when the results part is; its
+# version (Rv) changes only when its photos do.
 function Get-PhotoTable {
     if (-not $script:Scanned) { return $null }
     $part = Get-ResultsPart
@@ -105,9 +146,45 @@ function Get-PhotoTable {
     foreach ($group in @($script:DupGroups)) { if ($group) { $originals[[string]$group.Id] = $group } }
     $entries = New-Object 'System.Collections.Generic.List[object]'
     $groups = New-Object 'System.Collections.Generic.List[object]'
+    $folders = @{}
     $signature = New-Object System.Text.StringBuilder
     foreach ($page in @($part.Fields.Duplicates)) {
-        if (-not $page -or $page.Kind -ne 'files') { continue }
+        if (-not $page) { continue }
+        if (Test-PhotoFolderRow $page) {
+            if ($page.Between -and @($page.Members | Where-Object { $_.Unit -ne 'Photos' }).Count) { continue }
+            $files = Get-PhotoFolderFiles $originals[[string]$page.Id]
+            $first = $entries.Count
+            $others = 0
+            foreach ($path in $files.Paths) {
+                if (-not (Test-PhotoName $path)) { $others++; continue }
+                $stamp = $files.Stamps[$path].Split('|')
+                $entry = [pscustomobject]@{ Pid = $entries.Count; GroupId = [string]$page.Id; Path = $path; Size = [long]$stamp[0]; Ticks = [long]$stamp[1] }
+                [void]$entries.Add($entry)
+                [void]$signature.Append($entry.GroupId).Append('|').Append($entry.Path).Append('|').Append($entry.Size).Append('|').Append($entry.Ticks).Append("`n")
+            }
+            if ($entries.Count -eq $first) { continue }
+            $folders[[string]$page.Id] = [pscustomobject]@{ First = $first; Count = $entries.Count - $first }
+            $original = $originals[[string]$page.Id]
+            $out = foreach ($member in @($page.Members)) {
+                $own = if ($original) { @($original.Members | Where-Object { [string]$_.Path -ceq [string]$member.Path })[0] } else { $null }
+                [void]$signature.Append($page.Id).Append('|F|').Append($member.Path).Append('|').Append([bool]$member.Locked).Append('|').Append([bool]$member.Keep).Append('|').Append([string]$member.LockReason).Append("`n")
+                [pscustomobject]@{
+                    Path = $member.Path; Name = $member.Name; Location = $member.Location; Size = $member.Size; FileCount = $member.FileCount; Modified = $member.Modified
+                    Delete = [bool]$member.Delete; Keep = [bool]$member.Keep; Tie = [bool]$member.Tie; Locked = [bool]$member.Locked; LockReason = $member.LockReason
+                    Note = $member.Note; Tier = [string]$member.Tier; Role = $member.Role; Unit = [string]$member.Unit; UnitPath = [string]$member.UnitPath; KeptIn = [string]$member.KeptIn
+                    Synced = $(if ($own) { [string]$own.Synced } else { '' })
+                }
+            }
+            # No photo numbers on the line itself: the page asks for them (Get-PhotoFolderReply) only when it is opened.
+            [void]$groups.Add([pscustomobject]@{
+                    Id = [string]$page.Id; Kind = [string]$page.Kind; Relation = $page.Relation; Category = $page.Category; Size = $page.Size; FileCount = $page.FileCount
+                    Tie = [bool]$page.Tie; Between = [bool]$page.Between; ParentId = [string]$page.ParentId; SyncNote = $page.SyncNote; Note = $page.Note; Full = [bool]$page.Full
+                    DifferingCount = [int]$page.DifferingCount; DifferingBytes = [long]$page.DifferingBytes; OnlyInBCount = [int]$page.OnlyInBCount
+                    PhotoCount = $folders[[string]$page.Id].Count; OtherCount = $others; Source = $files.Source; Members = @($out)
+                })
+            continue
+        }
+        if ($page.Kind -ne 'files') { continue }
         $members = @($page.Members)
         if ($members.Count -lt 2 -or @($members | Where-Object { -not (Test-PhotoName ([string]$_.Path)) }).Count) { continue }
         # Between different units: only copies that all sit in photo sets (other units hold game or program pictures).
@@ -133,8 +210,29 @@ function Get-PhotoTable {
     }
     $hash = Get-TextHash $signature.ToString()
     if (-not $table -or $table.Signature -ne $hash) { $script:PhotoRv++ }
-    $script:PhotoTable = [pscustomobject]@{ Part = $part; Rv = $script:PhotoRv; Signature = $hash; Entries = $entries; Groups = $groups.ToArray() }
+    $script:PhotoTable = [pscustomobject]@{ Part = $part; Rv = $script:PhotoRv; Signature = $hash; Entries = $entries; Groups = $groups.ToArray(); Folders = $folders }
     return $script:PhotoTable
+}
+
+# GET /api/photo-folder/<rv>/<row>/<from>: the photos of a folder row, $script:PhotoFolderPage at a time from number
+# $From in name order, each with its number for the pictures (Get-PhotoReply). Each is a photo of the folder that stays,
+# as the scan saw it; More is how many follow. Busy, another version or an unknown row: the same answers as a picture.
+function Get-PhotoFolderReply([int]$Rv, [string]$GroupId, [int]$From) {
+    $busy = Get-PhotoBusyReason
+    if ($busy) { return New-JsonResponse ([pscustomobject]@{ Error = $busy; Busy = $true }) 503 }
+    $table = Get-PhotoTable
+    if (-not $table -or $Rv -ne $table.Rv) { return New-JsonResponse ([pscustomobject]@{ Error = 'The results changed since this page was loaded: reload it.'; Stale = $true }) 409 }
+    $range = $table.Folders[$GroupId]
+    if (-not $range -or $From -lt 0 -or $From -ge $range.Count) { return New-JsonResponse ([pscustomobject]@{ Error = 'Not found' }) 404 }
+    $last = [Math]::Min($range.Count, $From + $script:PhotoFolderPage)
+    $photos = for ($i = $From; $i -lt $last; $i++) {
+        $entry = $table.Entries[$range.First + $i]
+        [pscustomobject]@{
+            Pid = $entry.Pid; Name = [IO.Path]::GetFileName($entry.Path); Path = $entry.Path; Location = [IO.Path]::GetDirectoryName($entry.Path); Size = $entry.Size
+            Modified = $(if ($entry.Ticks -gt 0) { ([DateTime]::new($entry.Ticks, [DateTimeKind]::Utc)).ToLocalTime().ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) } else { '' })
+        }
+    }
+    return New-JsonResponse ([pscustomobject]@{ Rv = $table.Rv; Id = $GroupId; From = $From; Count = $range.Count; More = $range.Count - $last; Photos = @($photos) })
 }
 
 # What the review tab loads: the photo groups, the version of the table and why previews wait, if they do.
