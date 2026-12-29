@@ -3,10 +3,10 @@ const { openVisualCompare, showAllRows, holdStep4 } = require('../support/helper
 
 // Names come in File Explorer order, whatever the case: IMG_2 before IMG_10, "Trip 9" before "Trip 10".
 // The made-up photos of Pictures\Order (and its copy) and the text files of Documents\Order A and Order B are in make-fixture.ps1.
-// @pending: runs once step S9 (small-fixes) is on main. Until then: npx.cmd playwright test --grep-invert @pending
+// S9 (small-fixes) is on main since v2.0-beta.14, so this runs with the merged suite.
 const EXPECTED_PHOTOS = ['IMG_1.jpg', 'IMG_2.jpg', 'IMG_10.jpg', 'IMG_11.jpg', 'img_20.jpg', 'Trip 9.jpg', 'Trip 10.jpg'];
 
-test.describe('names in File Explorer order @pending', () => {
+test.describe('names in File Explorer order', () => {
   test('the photos of a folder row in Visual compare are in Explorer order', async ({ page }) => {
     const review = await openVisualCompare(page);
     await showAllRows(review);
