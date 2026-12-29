@@ -411,6 +411,7 @@ function Get-ProfileFolderReason([string]$Path) {
 # installation), so that the item holding it moves with the size the move check finds (Get-FolderSize).
 # Problem names a link inside (the move check refuses one) or a folder that cannot be read.
 function Measure-SkippedFolder([string]$Path) {
+    if (Test-TrimmedPath $Path) { return [pscustomobject]@{ Bytes = [long]0; Problem = "Its path holds a name ending in a dot or a space (not compared): $Path" } }
     [long]$total = 0
     $pending = New-Object 'System.Collections.Generic.Stack[string]'
     $pending.Push($Path)

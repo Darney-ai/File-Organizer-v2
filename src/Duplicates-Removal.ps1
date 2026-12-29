@@ -860,14 +860,17 @@ function Remove-LiveDuplicates($Payload) {
         $selected = @($left | Where-Object { $candidate = $_.Path; @($paths | Where-Object { $_.Equals($candidate, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0 })
         if ($selected.Count -ne $paths.Count) { throw 'A selected file is not part of its group any more. Reopen the list and try again.' }
         if ($selected.Count -ge $left.Count) { throw 'Keep at least one copy in every group.' }
-        foreach ($file in $selected) {
-            $lock = Get-LockReason $file.Path $false
-            if ($lock) { throw "'$($file.Path)' cannot be removed on its own: $lock." }
+        # A group found through a name Windows would trim: nothing in it is read, opened or removed (Get-TrimmedRowReason),
+        # its locks not asked either. A scan never finds one now, and step 1 progress saved before such names were left out
+        # is not continued: checked all the same.
+        $trimmed = Get-TrimmedRowReason @($list | ForEach-Object { $_.Path })
+        if (-not $trimmed) {
+            foreach ($file in $selected) {
+                $lock = Get-LockReason $file.Path $false
+                if ($lock) { throw "'$($file.Path)' cannot be removed on its own: $lock." }
+            }
         }
-        # A group found through a name Windows would trim: nothing in it is opened or removed (Get-TrimmedRowReason). A scan
-        # never finds one now, and step 1 progress saved before such names were left out is not continued: checked all
-        # the same.
-        [void]$work.Add([pscustomobject]@{ Left = $left; Selected = $selected; Trimmed = (Get-TrimmedRowReason @($list | ForEach-Object { $_.Path })) })
+        [void]$work.Add([pscustomobject]@{ Left = $left; Selected = $selected; Trimmed = $trimmed })
     }
     foreach ($group in $work) {
         $left = $group.Left; $selected = $group.Selected

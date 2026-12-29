@@ -391,10 +391,11 @@ function Invoke-EnumerateStep {
     $top = $frame.Top
     $job.CurrentPath = $frame.Path
     # A folder with a name ending in a dot or a space (Test-TrimmedPath) waiting to be looked through. Step 1 never saves
-    # one (such a name found in a listing is left out below), and progress saved before such names were left out is not
-    # continued (Test-SavedFormat); a save changed by hand still could hold one. Checked first, before anything of the
-    # folder is read (Get-PathKind would read the attributes of the folder Windows opens in its place), and never opened.
-    # Its record stays, empty and marked, so the folder that holds it is never removed as a whole nor taken for empty.
+    # one (such a name found in a listing is left out below), and progress saved before such names were left out, or that
+    # holds one, is not continued (Test-SavedFormat, Start-ScanStateRestore): checked all the same. Checked first, before
+    # anything of the folder is read (Get-PathKind would read the attributes of the folder Windows opens in its place), and
+    # never opened. Its record stays, empty and marked, so the folder that holds it is never removed as a whole nor taken
+    # for empty.
     if (Test-TrimmedPath $frame.Path) {
         $what = if ($frame.Path.Equals($top.Path, [StringComparison]::OrdinalIgnoreCase)) { 'Its path holds' } else { 'Holds' }
         if (-not $top.UnsafeReason) { $top.UnsafeReason = "$what a name ending in a dot or a space (not compared): $($frame.Path)" }

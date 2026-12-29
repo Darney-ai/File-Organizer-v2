@@ -766,10 +766,14 @@ function Resolve-ExistingFolder([string]$Path, [string]$What) {
     try {
         $resolved = (Resolve-Path -LiteralPath $Path.Trim().Trim('"') -ErrorAction Stop).ProviderPath
         if (-not (Test-Path -LiteralPath $resolved -PathType Container)) { throw 'Not a folder.' }
-        return (Normalize-Path $resolved)
+        $normalized = Normalize-Path $resolved
     } catch {
         throw "$What does not exist or cannot be opened: $Path"
     }
+    # And on the folder it leads to: a short name (such as HOLIDA~1 for "Holiday Photos.") passes the check above, and
+    # resolved, it comes back with the dot, which Windows then drops.
+    if (Test-TrimmedPath $normalized) { throw "$($What): a name in '$normalized' (typed as '$Path') ends in a dot or a space, which Windows drops, so another folder could be opened in its place." }
+    return $normalized
 }
 
 function Resolve-SafeDestination([string]$Path, $Roots) {
@@ -1286,6 +1290,13 @@ function Import-ScanResults {
                 $next[0].Keep = $true; $next[0].Delete = $false
             }
             $group.Members = $present
+            # A row found through a name Windows would trim: every copy is locked with the reason and none is ticked, and its
+            # space is not counted as space to free (Get-DupTotalsByCategory), so the page, the totals and the removal agree.
+            $trimmedRow = Get-TrimmedRowReason (Get-RowPaths $group)
+            if ($trimmedRow) {
+                foreach ($member in $present) { $member.Locked = $true; $member.Delete = $false; $member.LockReason = $trimmedRow }
+                $group | Add-Member -NotePropertyName Trimmed -NotePropertyValue $trimmedRow -Force
+            }
             # Plain arrays: @() around a generic list fails in Windows PowerShell 5.1.
             $group.Differing = $group.Differing.ToArray()
             $group.OnlyInB = $group.OnlyInB.ToArray()
@@ -1314,6 +1325,8 @@ function Import-ScanResults {
                 Size = [long]$saved.Size; MoveSize = [long]$saved.MoveSize; FileCount = [int]$saved.FileCount; Root = [string]$saved.Root
                 RootLength = [int]$saved.RootLength; UnsafeReason = $saved.UnsafeReason; Stats = (New-TopStats); Class = $class; Modified = [string]$saved.Modified
             }
+            # Its own path holds such a name: blocked, so it is never moved nor a name looked up for it at the destination.
+            if (Test-TrimmedPath $top.Path) { $top.UnsafeReason = "Its path holds a name ending in a dot or a space (not compared): $($top.Path)" }
             [void]$script:Tops.Add($top)
             $script:TopById[$top.Id] = $top
         }
@@ -1350,8 +1363,18 @@ function Import-ScanResults {
                     RootLength = [int]$saved.RootLength; UnsafeReason = $saved.UnsafeReason; Stats = (New-TopStats); Class = $class; Modified = [string]$saved.Modified
                     Members = [string[]]$members
                 }
+                if (Test-TrimmedPath $group.Path) { $group.UnsafeReason = "Its path holds a name ending in a dot or a space (not compared): $($group.Path)" }
                 [void]$script:GroupTops.Add($group)
                 $script:TopById[$group.Id] = $group
+            }
+            # One that holds an item blocked above for such a name is blocked too, as New-GroupTop blocks a group item that
+            # holds an item never moved (results saved before such names were left out did not).
+            foreach ($group in $script:GroupTops) {
+                if ($group.UnsafeReason) { continue }
+                foreach ($memberId in @($group.Members)) {
+                    $member = $script:TopById[[string]$memberId]
+                    if ($member -and (Test-TrimmedPath ([string]$member.Path))) { $group.UnsafeReason = "Holds an item that is never moved, $($member.Name): $($member.UnsafeReason)"; break }
+                }
             }
         }
         if ($meta.PSObject.Properties['Roots']) {
@@ -1406,6 +1429,12 @@ function Start-ScanStateRestore {
     $savedRoots = (@($meta.Roots) | Sort-Object) -join '|'
     $currentRoots = (@($job.Roots) | Sort-Object) -join '|'
     if (-not $savedRoots.Equals($currentRoots, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    # A name ending in a dot or a space in an item, a folder or a folder still to look through: step 1 never saves one, so
+    # the save was changed by hand. Step 1 starts again (what was loaded is cleared: Start-ScanJob). A file is checked as
+    # it is read back (Invoke-RestoreStep).
+    $trimmedSave = { param([string]$Found) Write-Log "Saved step 1 progress holds a name ending in a dot or a space ($Found), so step 1 starts again (files already read are not read again): $($script:ScanStatePath)" }
+    foreach ($saved in @($meta.Tops)) { if (Test-TrimmedPath ([string]$saved.Path)) { & $trimmedSave ([string]$saved.Path); return $false } }
+    foreach ($frame in @($meta.Stack)) { if (Test-TrimmedPath ([string]$frame.Path)) { & $trimmedSave ([string]$frame.Path); return $false } }
 
     foreach ($saved in @($meta.Tops)) {
         $stats = New-TopStats
@@ -1422,8 +1451,12 @@ function Start-ScanStateRestore {
         [void]$script:Tops.Add($top)
         $script:TopById[$top.Id] = $top
     }
+    # Read to the end even then: returning inside this loop would leave the file open, and a new step 1 clears the folder.
+    $trimmedDir = $null
     foreach ($line in [IO.File]::ReadLines((Join-Path $script:ScanStatePath 'dirs.tsv'))) {
+        if ($trimmedDir) { continue }
         $parts = $line.Split("`t")
+        if (Test-TrimmedPath $parts[0]) { $trimmedDir = $parts[0]; continue }
         $record = [DirRec]::new()
         $record.Path = $parts[0]; $record.Parent = if ($parts[1]) { $parts[1] } else { $null }
         $record.Name = $parts[2]; $record.Depth = [int]$parts[3]; $record.TopId = $parts[4]
@@ -1434,6 +1467,7 @@ function Start-ScanStateRestore {
         $record.Volume = Get-VolumeId $record.Path
         $script:Dirs[$record.Path] = $record
     }
+    if ($trimmedDir) { & $trimmedSave $trimmedDir; return $false }
     Read-DotItems (Join-Path $script:ScanStatePath 'dots.tsv')
     foreach ($record in $script:Dirs.Values) {
         if ($record.Parent) { $parentRecord = $script:Dirs[$record.Parent]; if ($parentRecord) { [void]$parentRecord.Subdirs.Add($record.Path) } }
@@ -1472,6 +1506,10 @@ function Start-ScanStateRestore {
     return $true
 }
 
+# Every path Test-TrimmedPath finds has a dot or a space before a separator or at its end: a quick look before the full
+# check, for each file line read back.
+$script:TrimmedHint = New-Object regex '[. ](?:[\\/]|$)', ([Text.RegularExpressions.RegexOptions]::Compiled)
+
 function Invoke-RestoreStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
     $job = $script:Job
     while ($Watch.ElapsedMilliseconds -lt $Milliseconds) {
@@ -1484,6 +1522,21 @@ function Invoke-RestoreStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             return
         }
         $parts = $line.Split("`t")
+        # A file with a name ending in a dot or a space (a save changed by hand): left out as the scan leaves it out, never
+        # hashed, its folder and item marked. A quick look at the text first, the full check only then.
+        $path = $parts[0]
+        if ($script:TrimmedHint.IsMatch($path) -and (Test-TrimmedPath $path)) {
+            Add-SkippedEntry ([IO.Path]::GetFileName($path)) $path $script:TrimmedNameReason
+            # Its folder, or the nearest one above it that was listed (a line changed by hand may name one that was not).
+            $holderPath = $parts[4]; $holderDir = $null
+            while ($holderPath -and -not ($holderDir = $script:Dirs[$holderPath])) { $holderPath = [IO.Path]::GetDirectoryName($holderPath) }
+            if ($holderDir) {
+                if (-not $holderDir.Trimmed) { $holderDir.Trimmed = $path }
+                $holder = $script:TopById[[string]$holderDir.TopId]
+                if ($holder -and -not $holder.UnsafeReason) { $holder.UnsafeReason = "Holds a name ending in a dot or a space (not compared): $path" }
+            }
+            continue
+        }
         $file = [FileRec]::new()
         $file.Path = $parts[0]; $file.Size = [long]$parts[1]; $file.Ticks = [long]$parts[2]; $file.Category = $parts[3]
         $file.Dir = $parts[4]; $file.RootLength = [int]$parts[5]

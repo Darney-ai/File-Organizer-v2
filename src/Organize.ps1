@@ -655,6 +655,9 @@ function Get-DupTotalsByCategory($BetweenIds, $Groups = $script:DupGroups) {
         $entry = $totals[$category]; if ($null -eq $entry) { $entry = $totals['Other'] }
         if (-not $group.ParentId) { $entry.Rows++ }
         $entry.Copies += Get-ExtraCopies $group
+        # A row of saved results found through a name ending in a dot or a space (Import-ScanResults) counts as a row with
+        # its copies, but nothing in it is removed: its space is counted neither as space to free nor as synced.
+        if ($group.Trimmed) { continue }
         $synced = $false
         if ($rootPaths.Count) {
             $first = ''
@@ -1042,6 +1045,8 @@ function Read-KeepInPlaceFile([string]$Path) {
         # Read as written: normalized, a name ending in a dot or a space would lose it, and another folder be kept in its place.
         if (Test-TrimmedPath $item) { $result.Error = "$lead`: item $($i + 1) of `"Folders`" has a name ending in a dot or a space, which Windows drops, so another folder could be kept in its place: $item"; return $result }
         try { $normalized = Normalize-Path $item } catch { $result.Error = "$lead`: item $($i + 1) of `"Folders`" is not a valid path: $item"; return $result }
+        # And as it resolves: a short name (such as HOLIDA~1 for "Holiday Photos.") comes back with the dot.
+        if (Test-TrimmedPath $normalized) { $result.Error = "$lead`: item $($i + 1) of `"Folders`" leads to '$normalized', where a name ends in a dot or a space, which Windows drops, so another folder could be kept in its place: $item"; return $result }
         if ($seen.Add($normalized)) { [void]$folders.Add($normalized) }
     }
     $result.Folders = $folders.ToArray()

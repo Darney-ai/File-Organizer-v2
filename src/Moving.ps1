@@ -667,6 +667,8 @@ function Step-CopyListing($Listing, [string]$Source, [Diagnostics.Stopwatch]$Wat
 
 # A move to another drive: everything it needs to go on in slices. Target is the name reserved for it.
 function New-CopyMove([string]$Source, [bool]$IsDirectory, [string]$Target, [long]$Expected, [string]$Stamp, $Reserved = $null) {
+    # Not one Windows would reach under another name (Test-TrimmedPath): checked first, before its times are read.
+    if (Test-TrimmedPath $Source) { throw 'a name in its path ends in a dot or a space, which Windows drops, so the move could reach another item: scan again' }
     $folder = [IO.Path]::GetDirectoryName($Target)
     $temp = Join-Path $folder ('.organizer-moving-{0}-{1}' -f $Stamp, [IO.Path]::GetFileName($Target))
     $index = 1
