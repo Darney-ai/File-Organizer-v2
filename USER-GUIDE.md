@@ -462,7 +462,7 @@ The heading has **DRY RUN** until a move starts, and not for the results a move 
 - **⚠** a note, when a move to another drive was cut off (a crash, or the window closed): what is where. The page also shows it once as a notice.
   - When a drive of that move is not connected now (an external drive, say), the note says so, and the organizer keeps the move's record until you connect that drive and start the organizer again. Meanwhile no other move to another drive starts: its row says why.
   - **Forget this move**, by that note, drops the record once you confirm; it touches no file on any drive, and the log keeps what the record said. If the drive was connected again meanwhile, the note says what is where instead (or that the record could not be read just now), and nothing is forgotten.
-  - When the record can't be read (another program holds it), the note says so, and no move to another drive starts until it can be read. A damaged record is set aside in `Data` and kept; the note then says to look in the folder the move went to for an item whose name starts with `.organizer-moving-`: that is what was copied, and its original was not removed.
+  - When the record can't be read (another program holds it), the note says so, and no move to another drive starts until it can be read. A damaged record (after a power cut, say) is mended from the whole copy the organizer keeps beside it while it writes, when there is one. Otherwise it is set aside in `Data` and kept, and the note says to look in the folder the move went to for an item whose name starts with `.organizer-moving-`: that is what was copied. Check that its original is still where it was before you delete it.
 
 **Final summary: move N items?**
 

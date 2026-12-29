@@ -32,6 +32,8 @@ function Get-OrganizerRemovalOffer([bool]$NoData = $false) {
         if ([IO.File]::Exists($script:MoveJournalPath)) {
             # A record kept for a drive that is not connected (Read-InterruptedMove) names that drive, and the way to drop it.
             if ($script:MoveKeptDrives) { [void]$reasons.Add("A move to another drive was cut off on a drive that is not connected now ($($script:MoveKeptDrives -join ', ')), and Data keeps its record until that drive is connected again. Connect it and start the organizer again, or use ""Forget this move"" by its note in Review & move.") }
+            # One that could not be read, or a damaged one that could not be set aside, at the last try (Read-InterruptedMove).
+            elseif ($script:MoveRecordUnread) { [void]$reasons.Add('Data holds the record of a move to another drive that was cut off, and it could not be read or set aside just now. Its note in Review & move says why and what to do.') }
             else { [void]$reasons.Add('A move to another drive was cut off and is not finished; Data holds the only record of how to finish it. Finish it first.') }
         }
         $real = $null
