@@ -34,6 +34,11 @@ input[type=checkbox]{width:16px;height:16px;cursor:pointer;accent-color:var(--re
 .mark.keep{background:var(--green-soft);color:var(--green)}.mark.remove{background:var(--red-soft);color:var(--red)}.mark.lock{background:#e2e7ec;color:var(--muted)}
 .name{font-weight:600;overflow-wrap:anywhere}.why{font-size:12px;color:var(--muted)}.note{font-size:12px;color:var(--amber)}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.acts{display:flex;gap:6px;flex-wrap:wrap}.acts button{font-size:12px;padding:3px 7px}
+.folder-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:2px solid var(--line);border-radius:8px;padding:5px 9px;margin:5px 0;background:#fff}
+.folder-row.keep{border-color:#7cc49a}.folder-row.remove{border-color:#e08a82;background:#fffafa}.folder-row.lock{border-color:#c4ccd4;background:var(--soft)}
+.badge{font-size:11.5px;font-weight:700;border-radius:4px;padding:1px 6px;background:var(--blue-soft);color:#174a7c}
+.fold{font-size:12.5px;padding:3px 9px}.folder-photos .tiles{margin-top:8px}.more{margin-top:8px}
+.viewer .marks{display:flex;gap:6px;flex-wrap:wrap}
 details.between{margin-top:18px;border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:var(--panel)}details.between summary{cursor:pointer;font-weight:600}
 .viewer{position:fixed;inset:0;background:#0d1d2bf0;z-index:20;display:flex;flex-direction:column;color:#fff}
 .viewer .bar{display:flex;gap:8px;align-items:center;padding:8px 14px;flex-wrap:wrap}.viewer .bar .spacer{flex:1}
@@ -53,7 +58,7 @@ details.between{margin-top:18px;border:1px solid var(--line);border-radius:8px;p
   <div id="goneBox" class="box red" hidden>The organizer is closed, so this tab shows nothing more. You can close it.</div>
   <div id="staleBox" class="box red" hidden></div>
   <div id="busyBox" class="box amber" hidden></div>
-  <p class="muted">Every copy of each group of identical photos (the same file, byte for byte) from the Duplicates page, as pictures. The marks are the Duplicates page's: <b>KEEP</b> stays, <b>REMOVE</b> is ticked for removal, and 🔒 cannot be removed here, with the reason. The ticks here and on the Duplicates tab are the same ticks. Nothing is removed from this tab: the removal is confirmed on the Duplicates tab, whose red button shows the Final summary of exactly what is ticked. Copies in rows that tab's filters hide stay ticked but are not removed while hidden.</p>
+  <p class="muted">Every copy of each group of identical photos (the same file, byte for byte) from the Duplicates page, as pictures. The marks are the Duplicates page's: <b>KEEP</b> stays, <b>REMOVE</b> is ticked for removal, and 🔒 cannot be removed here, with the reason. The ticks here and on the Duplicates tab are the same ticks. A whole folder of photos that is the same as another, or inside another, is one line with its folders, as on the Duplicates page, ticked as a whole: open it to see its photos, each once, from the folder that stays. Nothing is removed from this tab: the removal is confirmed on the Duplicates tab, whose red button shows the Final summary of exactly what is ticked. Copies in rows that tab's filters hide stay ticked but are not removed while hidden.</p>
   <div id="summary" class="summary" hidden></div>
   <div id="pagerTop" class="pager"></div>
   <div id="groups"></div>
@@ -89,6 +94,11 @@ const ticks = { keys: new Set(), seq: -1, chain: Promise.resolve() };
 // Every tile shown, by the copy's number: its parts, to change its mark without loading the picture again.
 const tiles = new Map();
 let viewerList = [], viewerAt = -1, viewerFull = false;
+// Folder rows: a whole folder of photos the same as another, or inside another. The folders open, by row, and the
+// photos of each read so far ({ photos, loading, error }): both stay when another page is shown. folderRows: the
+// folder lines shown (to change a mark in place); folderViews: where an open row's photos are shown now.
+const openFolders = new Set(), folderPhotos = new Map(), folderViews = new Map();
+let folderRows = [];
 
 function h(tag, props, ...kids) {
   const el = document.createElement(tag);
@@ -137,9 +147,10 @@ const photoUrl = (m, kind) => base + '/photo/' + data.Rv + '/' + m.Pid + '/' + k
 /* ---------- the small pictures: two at a time (the organizer answers one request at a time) ---------- */
 // A tile's picture waits in `built` until the tile is in the page: showTiles() runs after the tiles are appended. pump()
 // skips a picture whose tile has left the page since (another page shown), so the organizer reads nothing for it.
+// A folder just opened ($front) goes before the pictures still waiting: they are the ones asked for now.
 const queue = [];
 let inFlight = 0, built = [];
-function showTiles() { for (const item of built) queue.push(item); built = []; pump(); }
+function showTiles(front) { if (front) queue.unshift(...built); else for (const item of built) queue.push(item); built = []; pump(); }
 function pump() {
   while (!busy && !stale && !closed && inFlight < 2 && queue.length) {
     const item = queue.shift();
@@ -181,7 +192,7 @@ async function load() {
 const mainGroups = () => data.Groups.filter(g => !g.Between);
 const betweenGroups = () => data.Groups.filter(g => g.Between);
 function render() {
-  tiles.clear(); queue.length = 0; built = [];
+  tiles.clear(); queue.length = 0; built = []; folderRows = []; folderViews.clear();
   const groups = mainGroups(), pages = Math.max(1, Math.ceil(groups.length / PER_PAGE));
   page = Math.min(page, pages - 1);
   renderSummary();
@@ -204,15 +215,25 @@ function render() {
 }
 function fillBetween() { const list = $('betweenList'); if (list.children.length) return; for (const g of betweenGroups()) list.append(groupBox(g, true)); showTiles(); }
 function goPage(p) { page = p; render(); window.scrollTo(0, 0); }
+// What a ticked copy frees, as the Duplicates page counts it: a folder inside another frees its files that are in the
+// other one (its different files are not counted there either).
+const freedBy = (g, m) => g.Kind === 'contained' ? Number(g.Size || 0) - Number(g.DifferingBytes || 0) : Number(m.Size || 0);
 function renderSummary() {
-  let n = 0, size = 0, copies = 0;
-  for (const g of mainGroups()) for (const m of g.Members) { copies++; if (!m.Locked && ticks.keys.has(keyOf(g, m))) { n++; size += Number(m.Size || 0); } }
+  let n = 0, size = 0, copies = 0, groups = 0, folders = 0, foldersTicked = 0;
+  for (const g of mainGroups()) {
+    if (isFolder(g)) folders++; else groups++;
+    for (const m of g.Members) {
+      if (!isFolder(g)) copies++;
+      if (!m.Locked && ticks.keys.has(keyOf(g, m))) { n++; size += freedBy(g, m); if (isFolder(g)) foldersTicked++; }
+    }
+  }
   const s = $('summary'); s.hidden = false;
-  s.replaceChildren(h('span', { text: plural(mainGroups().length, 'group') + ' of identical photos · ' + copiesText(copies) }),
-    h('span', { id: 'tickedText', class: n ? '' : 'muted', text: n ? num(n) + ' ticked for removal · frees ' + bytes(size) : 'Nothing ticked for removal' }),
+  s.replaceChildren(h('span', { text: plural(groups, 'group') + ' of identical photos · ' + copiesText(copies) + (folders ? ' · ' + plural(folders, 'folder group') + ' of photos' : '') }),
+    h('span', { id: 'tickedText', class: n ? '' : 'muted', text: n ? num(n) + ' ticked for removal' + (foldersTicked ? ' (' + plural(foldersTicked, 'folder') + ')' : '') + ' · frees ' + bytes(size) : 'Nothing ticked for removal' }),
     h('span', { class: 'spacer' }), h('span', { class: 'muted small', text: 'Confirm the removal on the Duplicates tab.' }));
 }
 function groupBox(g, viewOnly) {
+  if (isFolder(g)) return folderBox(g, viewOnly);
   const box = h('section', { class: 'group', 'data-group': g.Id });
   const first = g.Members[0] || {};
   box.append(h('div', { class: 'group-head' }, h('b', { text: first.Name || '' }),
@@ -224,26 +245,127 @@ function groupBox(g, viewOnly) {
   box.append(row);
   return box;
 }
-function tile(g, m, viewOnly) {
-  const mk = markOf(g, m);
+// One photo: a copy of a group of files ($m), or a photo of a folder row ($m, in the folder $src), which has no tick
+// box of its own (the folder is ticked as a whole, on its line) and shows the mark of the folder it is in.
+function tile(g, m, viewOnly, src) {
+  const mk = markOf(g, src || m);
   const img = h('img', { alt: '' });
   const holder = h('button', { type: 'button', class: 'thumb', 'aria-label': 'Look at ' + m.Name + ' large', onclick: () => openViewer(g, m) }, img);
   const item = { img, holder, url: photoUrl(m, 'thumb') };
   img.addEventListener('load', () => thumbDone(item, true));
   img.addEventListener('error', () => thumbDone(item, false));
   const mark = h('span', { class: 'mark ' + mk.cls, text: mk.text });
-  const cb = viewOnly || m.Locked ? null : h('input', { type: 'checkbox', checked: ticks.keys.has(keyOf(g, m)), 'aria-label': 'Remove ' + m.Name, onchange: e => setTick(g, m, e.target.checked, e.target) });
+  const cb = viewOnly || src || m.Locked ? null : h('input', { type: 'checkbox', checked: ticks.keys.has(keyOf(g, m)), 'aria-label': 'Remove ' + m.Name, onchange: e => setTick(g, m, e.target.checked, e.target) });
   const el = h('div', { class: 'tile ' + mk.cls, 'data-pid': String(m.Pid) }, holder, mark,
     h('div', { class: 'name', title: m.Path, text: m.Name }),
     h('div', { class: 'small muted', text: shortDate(m.Modified) + ' · ' + bytes(m.Size) }),
+    src ? h('div', { class: 'why', title: src.Path, text: '📁 In “' + src.Name + '”' }) : null,
     h('div', { class: 'path', title: m.Location, text: m.Location }),
     m.Locked ? h('div', { class: 'why', text: m.LockReason || 'Locked.' }) : null,
     m.Note ? h('div', { class: 'note', text: '⚠ ' + m.Note }) : null,
     cb ? h('div', { class: 'row' }, h('label', null, cb, ' Remove'), h('button', { type: 'button', class: 'link small', text: 'Keep this one', title: 'Ticks every other copy of this group for removal and unticks this one', onclick: () => keepOnly(g, m) })) : null,
     h('div', { class: 'acts' }, h('button', { type: 'button', text: '📂 Show in folder', onclick: () => openPhoto(m, 'folder') }), h('button', { type: 'button', text: '🖼 Open in photo app', onclick: () => openPhoto(m, 'app') })));
-  tiles.set(m.Pid, { el, mark, cb, g, m });
+  tiles.set(m.Pid, { el, mark, cb, g, m: src || m });
   built.push(item);
   return el;
+}
+
+/* ---------- folder rows: one line, opened to see the photos ---------- */
+const isFolder = g => g.Kind === 'folders' || g.Kind === 'contained';
+const REL_BADGE = { IDENTICAL: 'IDENTICAL', SAME_CONTENT: 'SAME CONTENT', INSIDE: 'A INSIDE B', SAME_FILES: 'SAME FILES' };
+const innerOf = g => g.Members.find(m => m.Role === 'inside') || g.Members[0];
+const outerOf = g => g.Members.find(m => m.Role === 'container') || g.Members[1] || g.Members[0];
+// The folder whose photos are shown: the one the organizer read them from (it stays, as the scan suggested).
+const sourceOf = g => g.Members.find(m => m.Path === g.Source) || (g.Kind === 'contained' ? outerOf(g) : g.Members.find(m => m.Keep) || g.Members[0]);
+function folderTitle(g) {
+  const names = g.Members.map(m => '“' + m.Name + '”');
+  if (g.Kind === 'folders') return g.Relation === 'SAME_CONTENT' ? '📁 Same content, different inner names: ' + names.join(' ≈ ') : '📁 Identical folders: ' + names.join(' = ');
+  return g.Relation === 'SAME_FILES' ? '📁 “' + innerOf(g).Name + '” has the same files, arranged differently, as “' + outerOf(g).Name + '”'
+    : '📁 “' + innerOf(g).Name + '” is fully inside “' + outerOf(g).Name + '”';
+}
+function folderBox(g, viewOnly) {
+  const box = h('section', { class: 'group folder', 'data-group': g.Id });
+  const photos = h('div', { class: 'folder-photos' });
+  const open = openFolders.has(g.Id);
+  const fold = h('button', { type: 'button', class: 'fold', 'aria-expanded': open ? 'true' : 'false', text: open ? '▾ Hide the photos' : '▸ Show the photos', onclick: () => toggleFolder(g, fold, photos) });
+  box.append(h('div', { class: 'group-head' }, fold, h('b', { text: folderTitle(g) }), h('span', { class: 'badge', text: REL_BADGE[g.Relation] || String(g.Relation || '') }),
+    h('span', { class: 'muted', text: plural(g.PhotoCount, 'photo') + (g.OtherCount ? ' (+' + plural(g.OtherCount, 'other file') + ')' : '') + ' · ' + bytes(g.Size) + (g.Kind === 'folders' ? ' each' : '') }),
+    g.Tie ? h('span', { class: 'mark lock', text: 'TIE', title: 'The copy suggested to keep was a close call: check which one to keep.' }) : null,
+    g.SyncNote ? h('span', { class: 'why', text: '☁ ' + g.SyncNote }) : null));
+  for (const m of g.Members) box.append(folderRow(g, m, viewOnly));
+  if (g.Kind === 'contained' && g.OnlyInBCount) box.append(h('div', { class: 'why', text: '“' + outerOf(g).Name + '” has ' + plural(g.OnlyInBCount, 'more file') + ' that “' + innerOf(g).Name + '” does not have.' }));
+  if (g.Relation === 'SAME_CONTENT') box.append(h('div', { class: 'note', text: '⚠ The same files are in each copy, but some have different names: check the names before removing.' }));
+  box.append(photos);
+  // Opened before (on another page, say): its photos again, from what was read then. Their pictures wait in `built`
+  // until the page has the box (render() or fillBetween() shows them).
+  if (open) fillFolder(g, photos);
+  return box;
+}
+// One folder of the row: its mark and, unless it is locked or the row is view only, the row's tick for it (the Duplicates
+// page's own key). Keep this one only for identical folders: a folder inside another can only go, never the other one.
+function folderRow(g, m, viewOnly) {
+  const mk = markOf(g, m);
+  const mark = h('span', { class: 'mark ' + mk.cls, text: mk.text });
+  const cb = viewOnly || m.Locked ? null : h('input', { type: 'checkbox', checked: ticks.keys.has(keyOf(g, m)), 'aria-label': 'Remove the folder ' + m.Name, onchange: e => setTick(g, m, e.target.checked, e.target) });
+  const el = h('div', { class: 'folder-row ' + mk.cls }, mark, h('span', { class: 'name', title: m.Path, text: '📁 ' + m.Name }),
+    h('span', { class: 'path', text: m.Path }),
+    h('span', { class: 'small muted', text: plural(m.FileCount, 'file') + (m.Modified ? ' · ' + shortDate(m.Modified) : '') }),
+    cb ? h('label', null, cb, ' Remove') : null,
+    cb && g.Kind === 'folders' ? h('button', { type: 'button', class: 'link small', text: 'Keep this one', title: 'Ticks every other copy of this folder for removal and unticks this one', onclick: () => keepOnly(g, m) }) : null,
+    m.Locked ? h('span', { class: 'why', text: m.LockReason || 'Locked.' }) : null,
+    m.Note ? h('span', { class: 'note', text: '⚠ ' + m.Note }) : null);
+  folderRows.push({ el, mark, cb, g, m });
+  return el;
+}
+function toggleFolder(g, fold, photos) {
+  const open = !openFolders.has(g.Id);
+  fold.setAttribute('aria-expanded', open ? 'true' : 'false'); fold.textContent = open ? '▾ Hide the photos' : '▸ Show the photos';
+  if (open) { openFolders.add(g.Id); fillFolder(g, photos); showTiles(true); return; }
+  // Closed: its tiles leave the page, so none of its pictures still waiting is asked for (pump() skips them).
+  openFolders.delete(g.Id); folderViews.delete(g.Id);
+  for (const p of (folderPhotos.get(g.Id) || { photos: [] }).photos) tiles.delete(p.Pid);
+  photos.replaceChildren();
+}
+// The photos of an open row read so far, and below them the next ones to ask for (or why they could not be read).
+function fillFolder(g, photos) {
+  const row = h('div', { class: 'tiles' }), foot = h('div', { class: 'row more' }), view = { row, foot };
+  photos.replaceChildren(row, foot);
+  folderViews.set(g.Id, view);
+  const got = folderPhotos.get(g.Id);
+  if (got) for (const p of got.photos) row.append(tile(g, p, true, sourceOf(g)));
+  if (!got || (!got.photos.length && !got.loading && !got.error)) loadFolder(g); else folderFoot(g, view);
+}
+function folderFoot(g, view) {
+  const got = folderPhotos.get(g.Id) || { photos: [], loading: true };
+  const left = Number(g.PhotoCount || 0) - got.photos.length;
+  view.foot.replaceChildren(
+    got.loading ? h('span', { class: 'muted small', text: got.photos.length ? 'Reading the next photos…' : 'Reading the list of its photos…' }) : null,
+    got.error ? h('span', { class: 'note', text: '⚠ ' + got.error }) : null,
+    got.error ? h('button', { type: 'button', text: 'Try again', onclick: () => loadFolder(g) }) : null,
+    !got.loading && !got.error && left > 0 ? h('button', { type: 'button', text: 'Show the next ' + num(Math.min(60, left)), onclick: () => loadFolder(g) }) : null,
+    got.photos.length ? h('span', { class: 'muted small', text: num(got.photos.length) + ' of ' + plural(g.PhotoCount, 'photo') + ' shown' }) : null);
+}
+// The next 60 photos of a row, from the organizer (only their numbers and names: the pictures come one by one, as for
+// any tile). Shown at once if the row is open on the page shown; kept for when it is opened again otherwise.
+async function loadFolder(g) {
+  let got = folderPhotos.get(g.Id);
+  if (!got) { got = { photos: [], loading: false, error: null }; folderPhotos.set(g.Id, got); }
+  if (got.loading) return;
+  got.error = stale ? 'The results changed since this page was loaded: reload it.' : closed ? 'The organizer is closed.' : null;
+  got.loading = !got.error;
+  const before = folderViews.get(g.Id); if (before) folderFoot(g, before);
+  if (got.error) return;
+  let r = null;
+  try { r = await api('/api/photo-folder/' + data.Rv + '/' + encodeURIComponent(g.Id) + '/' + got.photos.length); }
+  catch (e) { got.error = e.message; }
+  got.loading = false;
+  const fresh = r && r.Id === g.Id && r.From === got.photos.length && Array.isArray(r.Photos) ? r.Photos : [];
+  for (const p of fresh) got.photos.push(p);
+  const view = folderViews.get(g.Id);
+  if (!view) return;
+  for (const p of fresh) view.row.append(tile(g, p, true, sourceOf(g)));
+  folderFoot(g, view);
+  showTiles(true);
 }
 // The marks and ticks shown, after the ticks changed (here or in the Duplicates tab).
 function refreshMarks() {
@@ -252,16 +374,27 @@ function refreshMarks() {
     t.el.className = 'tile ' + mk.cls; t.mark.className = 'mark ' + mk.cls; t.mark.textContent = mk.text;
     if (t.cb) t.cb.checked = ticks.keys.has(keyOf(t.g, t.m));
   }
+  for (const t of folderRows) {
+    const mk = markOf(t.g, t.m);
+    t.el.className = 'folder-row ' + mk.cls; t.mark.className = 'mark ' + mk.cls; t.mark.textContent = mk.text;
+    if (t.cb) t.cb.checked = ticks.keys.has(keyOf(t.g, t.m));
+  }
   renderSummary();
   if (!$('viewer').hidden) showViewerMark();
 }
 
 /* ---------- ticks ---------- */
-// The same rule as the Duplicates page: one copy of every group stays (a locked one counts).
-function wouldLeaveNone(g, m) { return g.Members.every(x => x.Path === m.Path || (!x.Locked && ticks.keys.has(keyOf(g, x)))); }
+// The same rule as the Duplicates page: one copy of every group stays (a locked one counts). A folder inside another
+// may go: the other one keeps its files, and is locked.
+function wouldLeaveNone(g, m) { return g.Kind !== 'contained' && g.Members.every(x => x.Path === m.Path || (!x.Locked && ticks.keys.has(keyOf(g, x)))); }
 function setTick(g, m, on, cb) {
   if (on && wouldLeaveNone(g, m)) { if (cb) cb.checked = false; notify('⚠ At least one copy in every group must stay. Untick another copy first.', 'warn'); return; }
   sendTicks([{ key: keyOf(g, m), on }]);
+  // A folder ticked: what the Duplicates page says when it is ticked there. (Its notice about different files is for
+  // folders only partly inside another, which are never folder groups here.)
+  if (!on || !isFolder(g)) return;
+  if (g.Relation === 'SAME_CONTENT') notify('The same files are in the other copy, but some have different names there. Check the names before removing.', 'warn');
+  else if (m.Note) notify('⚠ ' + m.Note, 'warn');
 }
 function keepOnly(g, m) {
   const changes = [{ key: keyOf(g, m), on: false }];
@@ -305,16 +438,27 @@ async function openPhoto(m, how) {
 }
 
 /* ---------- the large view ---------- */
+// The photos of the page shown, in order: every copy of a group of files, and the photos shown of each open folder row.
 function openViewer(g, m) {
   const view = g.Between ? betweenGroups() : mainGroups().slice(page * PER_PAGE, (page + 1) * PER_PAGE);
-  viewerList = []; for (const x of view) for (const y of x.Members) viewerList.push({ g: x, m: y });
+  viewerList = [];
+  for (const x of view) {
+    if (!isFolder(x)) { for (const y of x.Members) viewerList.push({ g: x, m: y }); continue; }
+    if (!folderViews.has(x.Id)) continue;
+    const src = sourceOf(x);
+    for (const y of (folderPhotos.get(x.Id) || { photos: [] }).photos) viewerList.push({ g: x, m: y, src });
+  }
   viewerAt = viewerList.findIndex(v => v.m === m); viewerFull = false;
   $('viewer').hidden = false; showViewer();
 }
 function closeViewer() { $('viewer').hidden = true; $('viewerStage').replaceChildren(); }
+// A photo of a folder row: the mark of each folder of the row, the one it is in first.
 function showViewerMark() {
   const v = viewerList[viewerAt]; if (!v) return;
-  const mk = markOf(v.g, v.m); const el = $('viewerMark'); el.className = 'mark ' + mk.cls; el.textContent = mk.text;
+  const el = $('viewerMark');
+  if (!v.src) { const mk = markOf(v.g, v.m); el.className = 'mark ' + mk.cls; el.textContent = mk.text; return; }
+  el.className = 'marks';
+  el.replaceChildren(...[v.src].concat(v.g.Members.filter(x => x !== v.src)).map(x => { const mk = markOf(v.g, x); return h('span', { class: 'mark ' + mk.cls, title: x.Path, text: mk.text + ' 📁 ' + x.Name }); }));
 }
 function showViewer() {
   const v = viewerList[viewerAt]; if (!v) return;
@@ -334,7 +478,7 @@ function showViewer() {
   if (!busy && !stale) img.src = url;
   else stage.replaceChildren(h('div', { class: 'nopreview', style: 'color:#dbe7f3', text: busy || 'Reload this page.' }));
   const info = $('viewerInfo');
-  info.textContent = shortDate(v.m.Modified) + ' · ' + bytes(v.m.Size) + (v.m.Locked ? ' · 🔒 ' + (v.m.LockReason || '') : '');
+  info.textContent = shortDate(v.m.Modified) + ' · ' + bytes(v.m.Size) + (v.m.Locked ? ' · 🔒 ' + (v.m.LockReason || '') : '') + (v.src ? ' · 📁 In “' + v.src.Name + '”' : '');
   const at = viewerAt;
   api('/api/photo-info/' + data.Rv + '/' + v.m.Pid).then(r => {
     if (at !== viewerAt || !r) return;
@@ -342,6 +486,7 @@ function showViewer() {
     if (r.Width && r.Height) parts.push(r.Width + ' × ' + r.Height + ' pixels');
     if (r.Modified) parts.push('changed on disk ' + r.Modified);
     if (r.Size !== null && r.Size !== undefined) parts.push(bytes(r.Size));
+    if (v.src) parts.push('📁 In “' + v.src.Name + '”');
     info.replaceChildren(h('span', { text: parts.join(' · ') }));
     if (r.Changed) info.append(h('div', { class: 'changed', text: '⚠ This file changed since the scan: scan again before removing anything in this group.' }));
     if (r.Problem) info.append(h('div', { class: 'changed', text: '⚠ ' + r.Problem }));

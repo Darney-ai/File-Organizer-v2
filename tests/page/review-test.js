@@ -33,46 +33,52 @@ const photos = { Rv: 7, ScanId: '3', ScanFinished: '2026-12-23 21:40', Busy: nul
 const startKeys = [];
 for (const g of groups) for (const m of g.Members) if (m.Delete && !m.Locked) startKeys.push(g.Id + '|' + m.Path);
 
-const byId = {};
-const document = {
-  createElement: t => new El(t), createTextNode: t => { const e = new El('#text'); e._text = String(t); return e; },
-  getElementById: id => { if (!byId[id]) { byId[id] = new El('div'); byId[id].id = id; byId[id].inPage = true; } return byId[id]; },
-  body: Object.assign(new El('body'), { inPage: true }), title: '', visibilityState: 'visible',
-  listeners: {}, addEventListener(t, f) { (document.listeners[t] = document.listeners[t] || []).push(f); }
-};
-const calls = [];
+// The page, run in a context of its own, with the organizer's answers stood in for. openPage() starts it again with
+// other photo groups (the folder rows below): the names here then point to that page.
+let byId, document, calls, sandbox, ev, seq = 1;
 const reply = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => { if (body === undefined) throw new Error('not JSON'); return body; } });
-const sandbox = {
-  document, console, Blob: class { constructor(p) { this.parts = p; } },
-  window: { listeners: {}, addEventListener(t, f) { (sandbox.window.listeners[t] = sandbox.window.listeners[t] || []).push(f); }, scrollTo() {} },
-  navigator: { sendBeacon(url) { (sandbox.__beacons = sandbox.__beacons || []).push(url); return true; } },
-  location: { reload() { sandbox.__reloaded = (sandbox.__reloaded || 0) + 1; } },
-  __intervals: [], setInterval(f, ms) { sandbox.__intervals.push({ f, ms }); return sandbox.__intervals.length; }, clearInterval() {},
-  setTimeout(f) { return 0; }, clearTimeout() {},
-  Node: El,
-  fetch: async (url, opts) => {
-    const route = url.replace(/^\/__SESSION__/, ''), method = (opts && opts.method) || 'GET';
-    const call = { route, method, body: opts && opts.body ? JSON.parse(opts.body) : null };
-    calls.push(call);
-    if (route === '/api/photos') return sandbox.__photosReply ? sandbox.__photosReply() : reply(200, photos);
-    if (/^\/api\/photo-ticks(\/\d+)?$/.test(route)) return reply(200, sandbox.__ticks(call));
-    if (/^\/api\/photo-ping\//.test(route)) { if (sandbox.__pingFail) throw new TypeError('Failed to fetch'); return reply(200, { ok: true, Busy: sandbox.__busy || null, TicksSeq: sandbox.__tseq === undefined ? 1 : sandbox.__tseq }); }
-    if (route === '/api/photo-open') return reply(200, sandbox.__openReply ? sandbox.__openReply(call) : { ok: true });
-    if (/^\/api\/photo-info\//.test(route)) return reply(200, sandbox.__info || { Path: '', Size: 2400000, Modified: '2019-07-14 18:03', Changed: false, Width: 4032, Height: 3024, Problem: null });
-    if (/^\/photo\//.test(route)) return sandbox.__photoReply ? sandbox.__photoReply(call) : reply(422, { Error: 'No preview: only Microsoft\'s picture decoders are used, and this picture needs another one.' });
-    return reply(404, { Error: 'Not found' });
-  }
-};
-let seq = 1;
-sandbox.__ticks = c => c.method === 'POST'
-  ? (() => { const keys = new Set(sandbox.__serverKeys); for (const ch of c.body.changes) { if (ch.on) keys.add(ch.key); else keys.delete(ch.key); } sandbox.__serverKeys = [...keys]; return { Seq: ++seq, ScanId: '3', Keys: [...keys], Refused: [] }; })()
-  : { Seq: seq, ScanId: '3', Keys: sandbox.__serverKeys };
-sandbox.__serverKeys = startKeys.slice();
-sandbox.globalThis = sandbox;
 const vm = require('vm');
-vm.createContext(sandbox);
-vm.runInContext(js, sandbox);
-const r = sandbox.__r, ev = s => r.ev(s);
+function openPage(photos, startKeys) {
+  const ids = {}, made = [];
+  const doc = {
+    createElement: t => new El(t), createTextNode: t => { const e = new El('#text'); e._text = String(t); return e; },
+    getElementById: id => { if (!ids[id]) { ids[id] = new El('div'); ids[id].id = id; ids[id].inPage = true; } return ids[id]; },
+    body: Object.assign(new El('body'), { inPage: true }), title: '', visibilityState: 'visible',
+    listeners: {}, addEventListener(t, f) { (doc.listeners[t] = doc.listeners[t] || []).push(f); }
+  };
+  const box = {
+    document: doc, console, Blob: class { constructor(p) { this.parts = p; } },
+    window: { listeners: {}, addEventListener(t, f) { (box.window.listeners[t] = box.window.listeners[t] || []).push(f); }, scrollTo() {} },
+    navigator: { sendBeacon(url) { (box.__beacons = box.__beacons || []).push(url); return true; } },
+    location: { reload() { box.__reloaded = (box.__reloaded || 0) + 1; } },
+    __intervals: [], setInterval(f, ms) { box.__intervals.push({ f, ms }); return box.__intervals.length; }, clearInterval() {},
+    setTimeout(f) { return 0; }, clearTimeout() {},
+    Node: El,
+    fetch: async (url, opts) => {
+      const route = url.replace(/^\/__SESSION__/, ''), method = (opts && opts.method) || 'GET';
+      const call = { route, method, body: opts && opts.body ? JSON.parse(opts.body) : null };
+      made.push(call);
+      if (route === '/api/photos') return box.__photosReply ? box.__photosReply() : reply(200, photos);
+      if (/^\/api\/photo-ticks(\/\d+)?$/.test(route)) return reply(200, box.__ticks(call));
+      if (/^\/api\/photo-ping\//.test(route)) { if (box.__pingFail) throw new TypeError('Failed to fetch'); return reply(200, { ok: true, Busy: box.__busy || null, TicksSeq: box.__tseq === undefined ? 1 : box.__tseq }); }
+      if (route === '/api/photo-open') return reply(200, box.__openReply ? box.__openReply(call) : { ok: true });
+      if (/^\/api\/photo-info\//.test(route)) return reply(200, box.__info || { Path: '', Size: 2400000, Modified: '2019-07-14 18:03', Changed: false, Width: 4032, Height: 3024, Problem: null });
+      if (/^\/api\/photo-folder\//.test(route)) return box.__folderReply ? box.__folderReply(call) : reply(404, { Error: 'Not found' });
+      if (/^\/photo\//.test(route)) return box.__photoReply ? box.__photoReply(call) : reply(422, { Error: 'No preview: only Microsoft\'s picture decoders are used, and this picture needs another one.' });
+      return reply(404, { Error: 'Not found' });
+    }
+  };
+  seq = 1;
+  box.__ticks = c => c.method === 'POST'
+    ? (() => { const keys = new Set(box.__serverKeys); for (const ch of c.body.changes) { if (ch.on) keys.add(ch.key); else keys.delete(ch.key); } box.__serverKeys = [...keys]; return { Seq: ++seq, ScanId: '3', Keys: [...keys], Refused: [] }; })()
+    : { Seq: seq, ScanId: '3', Keys: box.__serverKeys };
+  box.__serverKeys = startKeys.slice();
+  box.globalThis = box;
+  byId = ids; document = doc; calls = made; sandbox = box; ev = s => box.__r.ev(s);
+  vm.createContext(box);
+  vm.runInContext(js, box);
+}
+openPage(photos, startKeys);
 const settle = async () => { for (let k = 0; k < 8; k++) await new Promise(res => setImmediate(res)); };
 const all = (el, tag) => el.querySelectorAll(tag);
 const tileOf = p => all(byId.groups, 'div').concat(all(byId.betweenList, 'div')).find(d => d.className.startsWith('tile') && d.dataset.pid === String(p));
@@ -230,4 +236,143 @@ const posts = () => calls.filter(c => c.method === 'POST' && c.route === '/api/p
     await sandbox.__intervals.find(i => i.ms === 10000).f(); await sandbox.__intervals.find(i => i.ms === 10000).f(); await settle();
     ok('organizer gone: said after two pings without an answer', byId.goneBox.hidden === false, '');
   } catch (e) { console.log('FAIL  exception: ' + e.stack); }
+  await folderChecks();
 })();
+
+// 15. Folder rows: a whole folder of photos the same as another (identical folders, here three copies with 70 photos),
+// or inside another (A INSIDE B, the other with 2 more files), on a page of their own: with 30 groups of files, two
+// pages (30 and 2), and one more folder row between photo sets. Each check stands on its own, so each shows on its own
+// whether it holds.
+async function folderChecks() {
+  let fp = 0;
+  const filesGroup = id => ({ Id: id, Relation: 'IDENTICAL', Category: 'Pictures', Size: 1000, Between: false, Members: [
+    member(fp++, 'Y:\\Pics\\A\\' + id + '.png', { Keep: true, Size: 1000 }), member(fp++, 'Y:\\Pics\\B\\' + id + '.png', { Delete: true, Size: 1000 })] });
+  const folder = (path, extra) => Object.assign({ Path: path, Name: path.split('\\').pop(), Location: path.slice(0, path.lastIndexOf('\\')), Size: 2000000, FileCount: 73, Modified: '2020-05-01 10:00', Delete: false, Keep: false, Tie: false, Locked: false, LockReason: null, Note: null, Role: null, Unit: '', UnitPath: '' }, extra || {});
+  const fg = [filesGroup('g1')];
+  fg.push({ Id: 'g2', Kind: 'folders', Relation: 'IDENTICAL', Category: 'Pictures', Size: 2000000, FileCount: 73, Between: false, PhotoCount: 70, OtherCount: 3, Source: 'Y:\\Photos\\Trip 2019', Members: [
+    folder('Y:\\Photos\\Trip 2019', { Keep: true }), folder('Y:\\Backup\\Trip 2019 (2)', { Delete: true }), folder('Y:\\Old\\Trip', { Delete: true })] });
+  fg.push({ Id: 'g3', Kind: 'contained', Relation: 'INSIDE', Category: 'Pictures', Size: 500000, FileCount: 5, Between: false, Full: true, DifferingCount: 0, DifferingBytes: 0, OnlyInBCount: 2, PhotoCount: 5, OtherCount: 0, Source: 'Y:\\Photos\\Sea', Members: [
+    folder('Y:\\Phone\\Sea picks', { Role: 'inside', Delete: true, Size: 500000, FileCount: 5 }),
+    folder('Y:\\Photos\\Sea', { Role: 'container', Keep: true, Locked: true, LockReason: 'keeps the files of the other folder, so it always stays', Size: 700000, FileCount: 7 })] });
+  for (let i = 4; i <= 32; i++) fg.push(filesGroup('g' + i));
+  fg.push({ Id: 'g90', Kind: 'folders', Relation: 'IDENTICAL', Category: 'Pictures', Size: 9000, FileCount: 2, Between: true, PhotoCount: 2, OtherCount: 0, Source: 'Y:\\Sets\\Wedding\\Day', Members: [
+    folder('Y:\\Sets\\Wedding\\Day', { Locked: true, LockReason: 'inside the photo set Y:\\Sets\\Wedding: only the whole photo set can be removed', Unit: 'Photos', Size: 9000, FileCount: 2 }),
+    folder('Y:\\Sets\\Family\\Day', { Locked: true, LockReason: 'inside the photo set Y:\\Sets\\Family: only the whole photo set can be removed', Unit: 'Photos', Size: 9000, FileCount: 2 })] });
+  const keys = [];
+  for (const g of fg) for (const m of g.Members) if (m.Delete && !m.Locked) keys.push(g.Id + '|' + m.Path);
+  openPage({ Rv: 7, ScanId: '3', ScanFinished: '2026-12-23 21:40', Busy: null, Groups: fg }, keys);
+  // The organizer's list of a row's photos, 60 at a time, numbered on from 100 (g2), 200 (g3) and 300 (g90).
+  const sets = { g2: { first: 100, count: 70, dir: 'Y:\\Photos\\Trip 2019' }, g3: { first: 200, count: 5, dir: 'Y:\\Photos\\Sea' }, g90: { first: 300, count: 2, dir: 'Y:\\Sets\\Wedding\\Day' } };
+  sandbox.__folderReply = call => {
+    const m = /^\/api\/photo-folder\/7\/(g[0-9]+)\/([0-9]+)$/.exec(call.route), set = m && sets[m[1]];
+    if (!set) return reply(404, { Error: 'Not found' });
+    const from = Number(m[2]), to = Math.min(set.count, from + 60), list = [];
+    for (let i = from; i < to; i++) { const name = 'IMG_' + String(i + 1).padStart(4, '0') + '.jpg'; list.push({ Pid: set.first + i, Name: name, Path: set.dir + '\\' + name, Location: set.dir, Size: 30000, Modified: '2020-05-01 10:00' }); }
+    return reply(200, { Rv: 7, Id: m[1], From: from, Count: set.count, More: set.count - to, Photos: list });
+  };
+  await settle();
+  const check = async (name, fn) => { let cond = false, detail = ''; try { [cond, detail] = await fn(); } catch (e) { detail = 'exception: ' + e.message; } ok(name, cond, detail); };
+  const sectionOf = id => all(byId.groups, 'section').concat(all(byId.betweenList, 'section')).find(s => s.dataset.group === id);
+  const rowsOf = id => all(sectionOf(id), 'div').filter(d => d.className.startsWith('folder-row'));
+  const rowMark = d => d.children.find(c => c.className.startsWith('mark')).textContent;
+  const foldOf = id => all(sectionOf(id), 'button').find(b => / the photos$/.test(b.textContent));
+  const photoTiles = id => all(sectionOf(id), 'div').filter(d => /^tile( |$)/.test(d.className));
+  const listCalls = () => calls.filter(c => c.route.startsWith('/api/photo-folder/'));
+  const done = new Set(), loading = () => imgs().filter(i => i.src && !done.has(i));
+  const finish = async list => { for (const i of list) { done.add(i); i.dispatch('load'); } await settle(); };
+  const key = k => document.listeners.keydown.forEach(f => f({ key: k, preventDefault() {} }));
+
+  await check('folders: a folder row comes in closed, as one line: what the folders are, its photos and other files, and nothing asked for its photos', async () => {
+    const s = sectionOf('g2'), c = sectionOf('g3');
+    return [s.className === 'group folder' && s.textContent.includes('📁 Identical folders: “Trip 2019” = “Trip 2019 (2)” = “Trip”') && s.textContent.includes('IDENTICAL') && s.textContent.includes('70 photos (+3 other files) · 1.9 MB each')
+      && c.className === 'group folder' && c.textContent.includes('📁 “Sea picks” is fully inside “Sea”') && c.textContent.includes('A INSIDE B') && c.textContent.includes('5 photos · 488 KB')
+      && all(s, 'img').length === 0 && all(c, 'img').length === 0 && listCalls().length === 0 && foldOf('g2').textContent === '▸ Show the photos' && foldOf('g2').getAttribute('aria-expanded') === 'false', s.textContent.slice(0, 160)];
+  });
+  await check('folders: each folder of the row on its line with its mark; a box for each one that can go, none for the one that keeps the files; Keep this one only for identical folders', async () => {
+    const two = rowsOf('g2'), three = rowsOf('g3');
+    return [two.length === 3 && two.map(rowMark).join(',') === 'KEEP,REMOVE,REMOVE' && two.map(d => all(d, 'input')[0].checked).join(',') === 'false,true,true' && two.every(d => all(d, 'button').some(b => b.textContent === 'Keep this one'))
+      && three.length === 2 && three.map(rowMark).join(',') === 'REMOVE,🔒 LOCKED' && all(three[0], 'input')[0].checked === true && all(three[1], 'input').length === 0 && three[1].textContent.includes('keeps the files of the other folder')
+      && !sectionOf('g3').textContent.includes('Keep this one') && sectionOf('g3').textContent.includes('“Sea” has 2 more files that “Sea picks” does not have.'), two.concat(three).map(d => d.textContent.slice(0, 50)).join(' | ')];
+  });
+  await check('folders: the tick on the line is the Duplicates row\'s own (row|folder): sent, the mark and the summary (the folder\'s bytes) follow, and ticks from the Duplicates tab reach it', async () => {
+    const before = byId.summary.textContent;
+    calls.length = 0;
+    const cb = all(rowsOf('g2')[1], 'input')[0]; cb.checked = false; cb.dispatch('change'); await settle();
+    const sent = posts(), after = byId.summary.textContent, mark = rowMark(rowsOf('g2')[1]) + ' ' + rowsOf('g2')[1].className;
+    sandbox.__serverKeys = sandbox.__serverKeys.concat('g2|Y:\\Backup\\Trip 2019 (2)'); seq += 5; sandbox.__tseq = seq;
+    await sandbox.__intervals.find(i => i.ms === 10000).f(); await settle();
+    return [before.includes('30 groups of identical photos · 60 copies · 2 folder groups of photos') && before.includes('33 ticked for removal (3 folders) · frees 4.3 MB')
+      && sent.length === 1 && JSON.stringify(sent[0].body.changes) === JSON.stringify([{ key: 'g2|Y:\\Backup\\Trip 2019 (2)', on: false }]) && mark === 'KEEP folder-row keep'
+      && after.includes('32 ticked for removal (2 folders) · frees 2.4 MB') && rowMark(rowsOf('g2')[1]) === 'REMOVE' && all(rowsOf('g2')[1], 'input')[0].checked === true, before + ' → ' + after];
+  });
+  await check('folders: one copy of identical folders stays: ticking the last one is refused here; Keep this one unticks this folder and ticks the others', async () => {
+    calls.length = 0;
+    all(rowsOf('g2')[1], 'button').find(b => b.textContent === 'Keep this one').click(); await settle();
+    const sent = posts().map(p => p.body.changes), marks = rowsOf('g2').map(rowMark).join(',');
+    const last = all(rowsOf('g2')[1], 'input')[0]; last.checked = true; last.dispatch('change'); await settle();
+    const refused = posts().length === 1 && last.checked === false && /At least one copy in every group must stay/.test(byId.notice.textContent);
+    all(rowsOf('g2')[0], 'button').find(b => b.textContent === 'Keep this one').click(); await settle();
+    return [JSON.stringify(sent[0]) === JSON.stringify([{ key: 'g2|Y:\\Backup\\Trip 2019 (2)', on: false }, { key: 'g2|Y:\\Photos\\Trip 2019', on: true }, { key: 'g2|Y:\\Old\\Trip', on: true }])
+      && marks === 'REMOVE,KEEP,REMOVE' && refused && rowsOf('g2').map(rowMark).join(',') === 'KEEP,REMOVE,REMOVE', JSON.stringify(sent) + ' ' + marks];
+  });
+  await check('folders: opened, it asks for its photos once, 60 at a time: tiles with no tick box, each naming its folder, with that folder\'s mark', async () => {
+    calls.length = 0;
+    foldOf('g2').click(); await settle();
+    const t = photoTiles('g2');
+    return [listCalls().length === 1 && listCalls()[0].route === '/api/photo-folder/7/g2/0' && t.length === 60 && t[0].dataset.pid === '100' && t[59].dataset.pid === '159'
+      && t.every(d => all(d, 'input').length === 0 && d.textContent.includes('📁 In “Trip 2019”') && !d.textContent.includes('Keep this one')) && t[0].children.find(c => c.className.startsWith('mark')).textContent === 'KEEP'
+      && foldOf('g2').textContent === '▾ Hide the photos' && sectionOf('g2').textContent.includes('60 of 70 photos shown') && all(sectionOf('g2'), 'button').some(b => b.textContent === 'Show the next 10'), `${listCalls().map(c => c.route).join(' ')}; ${t.length} tiles`];
+  });
+  await check('folders: its pictures are asked for first, before the page\'s pictures still waiting, two at a time, by number', async () => {
+    const flying = loading();
+    await finish(flying);
+    const now = loading().map(i => i.src);
+    return [flying.length === 2 && now.join(' ') === '/__SESSION__/photo/7/100/thumb /__SESSION__/photo/7/101/thumb', flying.map(i => i.src).join(' ') + ' → ' + now.join(' ')];
+  });
+  await check('folders: Show the next 10 asks from the 60th and adds the last 10; nothing more to ask for then', async () => {
+    calls.length = 0;
+    all(sectionOf('g2'), 'button').find(b => b.textContent === 'Show the next 10').click(); await settle();
+    const t = photoTiles('g2');
+    return [listCalls().length === 1 && listCalls()[0].route === '/api/photo-folder/7/g2/60' && t.length === 70 && t[69].dataset.pid === '169'
+      && !all(sectionOf('g2'), 'button').some(b => /^Show the next/.test(b.textContent)) && sectionOf('g2').textContent.includes('70 of 70 photos shown'), `${listCalls().map(c => c.route).join(' ')}; ${t.length} tiles`];
+  });
+  await check('folders: closed, its tiles leave the page and none of its pictures still waiting is asked for; opened again, the photos read before, with no new list', async () => {
+    calls.length = 0;
+    const waiting = all(sectionOf('g2'), 'img').filter(i => !i.src), flying = loading();
+    foldOf('g2').click(); await settle();
+    const gone = photoTiles('g2').length === 0 && foldOf('g2').textContent === '▸ Show the photos';
+    await finish(flying);
+    const next = loading().map(i => i.src);
+    foldOf('g2').click(); await settle();
+    return [gone && waiting.length === 68 && waiting.every(i => !i.src) && next.length === 2 && next.every(s => Number(/\/photo\/7\/([0-9]+)\//.exec(s)[1]) < 100)
+      && listCalls().length === 0 && photoTiles('g2').length === 70, `${waiting.filter(i => i.src).length} of ${waiting.length} waiting asked for; then ${next.join(' ')}; ${listCalls().length} list requests`];
+  });
+  await check('folders: a folder row counts as one group on a page; an open one is still open on the next page and back, with no new list', async () => {
+    const p1 = all(byId.groups, 'section');
+    const first = p1.length === 30 && p1.filter(s => s.className === 'group folder').length === 2 && /Page 1 of 2 · 32 groups/.test(byId.pagerTop.textContent);
+    calls.length = 0;
+    all(byId.pagerTop, 'button').find(b => b.textContent === 'Next ▶').click(); await settle();
+    const p2 = all(byId.groups, 'section').map(s => s.dataset.group).join(',');
+    all(byId.pagerTop, 'button').find(b => b.textContent === '◀ Previous').click(); await settle();
+    return [first && p2 === 'g31,g32' && photoTiles('g2').length === 70 && foldOf('g2').getAttribute('aria-expanded') === 'true' && listCalls().length === 0, `${p1.length} sections, ${byId.pagerTop.textContent}; page 2: ${p2}`];
+  });
+  await check('folders: the large view walks the photos shown of an open row, says the folder, and its mark line shows every folder of the row', async () => {
+    all(photoTiles('g2')[0], 'button').find(b => b.className === 'thumb').click(); await settle();
+    const stage = () => (all(byId.viewerStage, 'img')[0] || {}).src;
+    const marks = byId.viewerMark.children.map(c => c.textContent).join(' | '), info = byId.viewerInfo.textContent, first = stage();
+    key('ArrowRight'); await settle(); const second = stage();
+    key('PageDown'); await settle(); const nextGroup = stage();
+    key('PageUp'); await settle(); const back = stage();
+    key('Escape'); await settle();
+    return [first === '/__SESSION__/photo/7/100/view' && marks === 'KEEP 📁 Trip 2019 | REMOVE 📁 Trip 2019 (2) | REMOVE 📁 Trip' && info.includes('📁 In “Trip 2019”')
+      && second === '/__SESSION__/photo/7/101/view' && nextGroup === '/__SESSION__/photo/7/2/view' && back === '/__SESSION__/photo/7/100/view' && byId.viewer.hidden === true, `${first} [${marks}] ${second} ${nextGroup} ${back}`];
+  });
+  await check('folders: a folder row between photo sets is view only: no box and no Keep this one on its line, not counted, and it opens to its photos', async () => {
+    const bb = byId.betweenBox; bb.open = true; bb.dispatch('toggle'); await settle();
+    const s = sectionOf('g90'), rows = rowsOf('g90');
+    calls.length = 0;
+    foldOf('g90').click(); await settle();
+    return [!!s && s.className === 'group folder' && rows.length === 2 && rows.every(d => rowMark(d) === '🔒 LOCKED') && all(s, 'input').length === 0 && !s.textContent.includes('Keep this one')
+      && listCalls().length === 1 && photoTiles('g90').length === 2 && byId.summary.textContent.includes('2 folder groups of photos'), s ? s.textContent.slice(0, 160) : 'no row'];
+  });
+}

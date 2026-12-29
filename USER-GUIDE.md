@@ -342,32 +342,39 @@ Then:
 **🖼 Visual compare** (with the Category filter on Pictures) opens a tab of its own: every copy of each group of identical photos, as pictures. If the browser blocks the tab: "⚠ The browser blocked the new tab. Allow pop-ups for this page, then click Visual compare again."
 
 - **🖼 Visual compare: identical photos**, with **DRY RUN · nothing changed yet** and "Scan of" the date.
-- **The intro**: the marks are the Duplicates page's: **KEEP** stays, **REMOVE** is ticked for removal, and 🔒 can't be removed here, with the reason. The ticks here and on the Duplicates tab are the same ticks. Nothing is removed from this tab: the removal is confirmed on the Duplicates tab.
-- **The line at the top**: "N groups of identical photos · N copies", "N ticked for removal · frees X" (or "Nothing ticked for removal"), and "Confirm the removal on the Duplicates tab." It counts every group here, whatever the Duplicates page's filters show; the Duplicates page removes only the ticked copies of the rows its filters show.
-- With more than 30 groups, 30 a page: **◀ Previous**, "Page N of M · N groups", **Next ▶**.
+- **The intro**: the marks are the Duplicates page's: **KEEP** stays, **REMOVE** is ticked for removal, and 🔒 can't be removed here, with the reason. The ticks here and on the Duplicates tab are the same ticks. A whole folder of photos that is the same as another, or inside another, is one line, ticked as a whole (a folder group, below). Nothing is removed from this tab: the removal is confirmed on the Duplicates tab.
+- **The line at the top**: "N groups of identical photos · N copies", then "· N folder groups of photos" when there are any, "N ticked for removal · frees X" (with "(N folders)" when folders are ticked, or "Nothing ticked for removal"), and "Confirm the removal on the Duplicates tab." It counts every group here, whatever the Duplicates page's filters show; the Duplicates page removes only the ticked copies of the rows its filters show. A ticked folder counts what the Duplicates page counts for it: its size, or for a folder inside another the size of its files that are in the other one.
+- With more than 30 groups, 30 a page: **◀ Previous**, "Page N of M · N groups", **Next ▶**. A folder group counts as one group, however many photos it has.
 - **A group**: the first copy's name (the copies' names can differ), "N copies · X each", **TIE** when the choice of the copy to keep was a close call, and **☁** with a note when every copy is in a cloud sync root.
 - **A copy**:
   - the picture; click it to see it large. The organizer makes the picture itself, with the decoders that are part of Windows (JPEG, PNG, GIF, BMP and TIFF) and no others. Otherwise the tile says **🖼 No preview** with the reason:
     - a HEIC, WebP or RAW photo (`.raw`, `.cr2`, `.nef`, `.arw`, `.dng`): "Visual compare shows JPEG, PNG, GIF, BMP and TIFF photos; open this … photo in the photo app", even when your PC can show it;
     - a file over 512 MB, or a picture over 100 megapixels;
     - "it changed since the scan; scan again to compare it", "it is no longer there", an online-only file (never downloaded), or a link on the way;
-  - Only photos are shown (the Pictures types without `.svg` and `.ico`), and only from rows of identical files.
+  - Only photos are shown (the Pictures types without `.svg` and `.ico`), from rows of identical files and from folder groups.
   - its mark: **KEEP**, **REMOVE** or **🔒 LOCKED**, with the lock reason under it;
   - its name, its date and size, and its folder;
   - **⚠** with a note to read before ticking it;
   - **Remove**: ticks or unticks it; **Keep this one** ticks every other copy of the group and unticks this one;
   - **📂 Show in folder** opens File Explorer with the photo selected; **🖼 Open in photo app** opens it in the app Windows has for that kind of file. Notices: "Shown in File Explorer: …" or "Opened in the photo app: …", or "⚠ Not shown in File Explorer: …" / "⚠ Not opened: …" with the reason.
-- Other notices: "⚠ At least one copy in every group must stay. Untick another copy first.", "⚠ N ticks could not be kept: …" and "⚠ The tick was not saved: …".
+- **A folder group**: a Duplicates row of folders filed under Pictures (by the bytes it holds): identical folders (**IDENTICAL** or **SAME CONTENT**), or a folder inside another (**A INSIDE B**) or with the same files as another (**SAME FILES**). An overlap is left out: neither of its folders can be removed as a whole, and its shared files have rows of their own. A folder group comes in closed, as one line:
+  - **▸ Show the photos**, then what the folders are, the same words as on the Duplicates page ("📁 Identical folders: “A” = “B”", "📁 “A” is fully inside “B”", …), "N photos" (with "(+N other files)" when the folders hold other files too) and the size;
+  - each folder of the row on its own line: its mark, its name and path, its number of files and date, the lock reason under a 🔒, and **⚠** with a note;
+  - **Remove** on each folder that can go: the same tick as that folder's on the Duplicates page, so both tabs show it. The folder that keeps the files of the other one is 🔒 and has no box. **Keep this one** (identical folders only) ticks every other copy and unticks this one;
+  - "“B” has N more files that “A” does not have." when the folder that stays holds more; for **SAME CONTENT**, a ⚠ to check the names first.
+  - **▸ Show the photos** opens it (the button then says **▾ Hide the photos**): each photo once, from the folder that stays (the one suggested to keep), 60 at a time, with **Show the next 60** (fewer at the end) and "N of N photos shown". A photo's tile is like a copy's, without a tick box: it names the folder it is in ("📁 In “B”") and has that folder's mark. If you swap which folder stays, the open tiles still show the photos of the folder first suggested, with its new mark. Its pictures load before the ones still waiting on the page.
+  - Closing it takes its tiles away, and pictures not loaded yet are not asked for. It stays open, with the photos read so far, when you change pages and come back.
+- Other notices: "⚠ At least one copy in every group must stay. Untick another copy first.", "⚠ N ticks could not be kept: …" and "⚠ The tick was not saved: …". Ticking a folder shows the Duplicates page's notices: "The same files are in the other copy, but some have different names there. Check the names before removing." for **SAME CONTENT**, or the folder's ⚠ note.
 - **No group of identical photos can be changed here: …** when none can be: no row is a group of photos only, or every one is between photo sets.
-- **🔗 Copies in different photo sets (N) — view only: …**: photo sets are only removed whole, so none of these can be ticked, and they aren't counted as space to free.
+- **🔗 Copies in different photo sets (N) — view only: …**: photo sets are only removed whole, so none of these can be ticked, and they aren't counted as space to free. A folder group there has no boxes, and can be opened to see its photos.
 
 **The large view:**
 
-- its mark and name at the top;
-- **⇞ Group** (Page Up), **← Copy** (←), **Copy →** (→), **Group ⇟** (Page Down): the copy or group before or after, among the groups of the page you are on (or of the photo sets section);
+- its mark and name at the top; for a photo of a folder group, the mark of each folder of the group, the folder the photo is in first;
+- **⇞ Group** (Page Up), **← Copy** (←), **Copy →** (→), **Group ⇟** (Page Down): the copy or group before or after, among the groups of the page you are on (or of the photo sets section). In a folder group these walk its photos shown; a closed folder group is passed over;
 - **100%** shows the photo at its own size (up to 8,192 pixels); **Fit** fits it to the window again;
 - **📂 Show in folder**, **🖼 Open in photo app**, **✕ Close** (Esc);
-- under it: the full path, then its size in pixels, when it changed on disk, and its size;
+- under it: the full path, then its size in pixels, when it changed on disk, and its size (and "📁 In “B”" for a photo of a folder group);
 - "⚠ This file changed since the scan: scan again before removing anything in this group." when the file on disk is no longer the one scanned, or "⚠" with another problem;
 - with no preview: "🖼" the reason, and "Show in folder and Open in photo app still work."
 

@@ -1220,7 +1220,8 @@ function Import-ScanResults {
         foreach ($line in (& $read 'matches')) {
             $p = $line.Split("`t")
             # Hashes were saved with matches only from folder rows on; without one the removal asks for a new scan.
-            $group = $groupById[$p[0]]; if ($group -and $group.Matches) { [void]$group.Matches.Add([pscustomobject]@{ Path = $p[1]; Size = [long]$p[2]; Ticks = [long]$p[3]; Hash = $(if ($p.Length -ge 5 -and $p[4]) { $p[4] } else { $null }) }) }
+            # $null -ne, not the list itself: an empty list counts as false, and no match would ever be read back.
+            $group = $groupById[$p[0]]; if ($group -and $null -ne $group.Matches) { [void]$group.Matches.Add([pscustomobject]@{ Path = $p[1]; Size = [long]$p[2]; Ticks = [long]$p[3]; Hash = $(if ($p.Length -ge 5 -and $p[4]) { $p[4] } else { $null }) }) }
         }
         foreach ($line in (& $read 'differing')) {
             $p = $line.Split("`t")

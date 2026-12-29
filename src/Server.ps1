@@ -44,6 +44,7 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
         if ($Route -eq '/api/photos') { return Get-PhotosReply }
         if ($Route -cmatch '^/photo/([0-9]{1,9})/([0-9]{1,9})/(thumb|view|full)$') { return Get-PhotoReply ([int]$Matches[1]) ([int]$Matches[2]) $Matches[3] }
         if ($Route -cmatch '^/api/photo-info/([0-9]{1,9})/([0-9]{1,9})$') { return Get-PhotoInfo ([int]$Matches[1]) ([int]$Matches[2]) }
+        if ($Route -cmatch '^/api/photo-folder/([0-9]{1,9})/(g[0-9]{1,9})/([0-9]{1,9})$') { return Get-PhotoFolderReply ([int]$Matches[1]) $Matches[2] ([int]$Matches[3]) }
         if ($Route -cmatch '^/api/(photo-)?ticks(/([0-9]{1,9}))?$') { return New-JsonResponse (Get-TicksReply $(if ($Matches[3]) { [int]$Matches[3] } else { -1 })) }
         if ($Route -cmatch '^/api/photo-ping/([A-Za-z0-9]{8,40})$') {
             Set-ReviewTabSeen $Matches[1]
