@@ -39,6 +39,14 @@ if (!letter2) { console.error('No second free drive letter between M and Z: the 
 const mapped2 = spawnSync('subst', [letter2 + ':', destDir], { encoding: 'utf8' });
 if (mapped2.status !== 0) { console.error('subst ' + letter2 + ': failed: ' + mapped2.stdout + mapped2.stderr); cleanup(); process.exit(1); }
 
+// FO_BIN_HALT=record|empty: a stop after a Recycle Bin halt is in place before the organizer starts (Data\recycle-bin-halt.json of this
+// private copy only): a readable record, or an empty (unreadable) one. For the build-3 latch tests.
+if (process.env.FO_BIN_HALT) {
+  fs.mkdirSync(path.join(appDir, 'Data'), { recursive: true });
+  const record = process.env.FO_BIN_HALT === 'empty' ? '' : JSON.stringify({ Id: 'browsertest01', Drive: letter + ':', Item: scanRoot + 'made-up-item.txt', Reason: 'made up for the browser test', At: '2026-12-29 07:00', StillThere: false });
+  fs.writeFileSync(path.join(appDir, 'Data', 'recycle-bin-halt.json'), record);
+}
+
 // FO_CULTURE (for example th-TH) runs the organizer under that culture: dates, numbers and calendars of a PC set up that way.
 const script = path.join(appDir, 'Organize-Files.ps1');
 const args = process.env.FO_CULTURE
