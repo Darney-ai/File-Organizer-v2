@@ -4,7 +4,7 @@ This guide is for friends who test the File Organizer: how to download and start
 
 You got this link from a friend who is building it. Thank you for testing it. No programming, installation or setting changes are needed.
 
-**This is test version 2.0-beta.12.** What is new in it is [at the end of this page](#8-new-in-this-version).
+**This is test version 2.0-beta.13.** What is new in it is [at the end of this page](#8-new-in-this-version).
 
 **The short version**
 
@@ -156,6 +156,10 @@ When you send the archive, a few words help:
 - **If you moved or removed anything,** those items are in the Windows Recycle Bin. A folder named `_to_delete` may also be on a drive. Delete these yourself when you no longer need them.
 
 ## 8. New in this version
+
+**2.0-beta.13:**
+
+- **The plain name is kept over a copy named the old way.** When a folder held "Копия DSC00332.JPG" and "DSC00332.JPG", the same photo, the organizer kept the "Копия" one and ticked the plain one. The copy names of older Windows and of macOS weren't known as copies: "Копия X", "Копия (2) X", "Копія X", "Copy (2) of X", "X copy 2" and "X копия 2". Now they are, like "X - Copy" and "Copy of X" before, so in one folder the file without the mark stays and the one with it is ticked. A copy whose name says more still stays: "Копия Свадьба 2019.jpg" is kept over "IMG_1234.jpg". These marks are built in: a settings file can add copy marks (`CopyNamePatterns`) but not take these away, and a settings file written by an earlier version gets them too. In the testing data, a copy of a camera's name ("Копия IMG_1234") stays readable, and a copy of a private name ("Копия скан паспорта") is coded.
 
 **2.0-beta.12:**
 

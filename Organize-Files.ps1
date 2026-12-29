@@ -115,7 +115,8 @@ $Settings = @{
     # 20161219_182622...).
     MachineNamePattern     = '^(\d{8}_\d{6}|\d{6,}|(img|dsc|dscn|sdc|mvi|vid|video|wp|pxl|screenshot)[_-]?\d{3,}([_-]\d+)*([_-]wa\d+)?)$'
     # Names that mark a copy: "- Copy", "(1)", "Copy of", "PhotosCopy", "- копія", "- копия".
-    # "(2019)" is a year, not a copy.
+    # "(2019)" is a year, not a copy. The marks of older Windows and macOS ("Copy (2) of X", "Копия X", "X copy 2")
+    # are built in ($script:StandingCopyMarks in src\Settings.ps1): this list adds to them and cannot take them away.
     CopyNamePatterns       = [ordered]@{
         any = @('\s?\(\d{1,2}\)$')
         en  = @('\s-\s?copy(\s?\(\d+\))?$', '^copy of\s', '[\s_-]copy$', '\scopy\s?\(\d+\)$', '(?-i:(?<=\p{Ll})Copy\d*)$')
