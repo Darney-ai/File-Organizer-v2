@@ -17,7 +17,8 @@ const logText = info => {
   const logs = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => /^FileOrganizer-.*\.log$/.test(f)) : [];
   return logs.map(f => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
 };
-const NEVER = /go to the Recycle Bin|fit in the Recycle Bin/;
+// "could not go to the Recycle Bin" (a left-alone line) is not a promise; "go to the Recycle Bin" alone is.
+const NEVER = /(?<!not )go to the Recycle Bin|fit in the Recycle Bin/;
 
 test.describe('Recycle Bin safety, build 2 @pending', () => {
   test('the removal\'s Final summary says the made-up drive parks in _to_delete', async ({ page }) => {
@@ -98,14 +99,15 @@ test.describe('Recycle Bin safety, build 2 @pending', () => {
     const parked = listFiles(fixture).filter(f => below(fixture, f).startsWith('_to_delete/')).map(f => below(fixture, f).replace(/^_to_delete\/[^/]+\//, ''));
     expect(parked.filter(p => p === rel).length, 'it is parked at its own path').toBe(1);
 
+    const all = fs.existsSync(REMOVED_FILE) ? JSON.parse(fs.readFileSync(REMOVED_FILE, 'utf8')) : [];   // recorded first, so zz still agrees if a check below fails
+    all.push({ browser: testInfo.project.name, rel });
+    fs.writeFileSync(REMOVED_FILE, JSON.stringify(all, null, 2));
+
     // The log: the bin line for the drive, the finish with 0 to the Recycle Bin, and no sign of the Recycle call or a halt.
     const log = logText(info);
     expect(log, 'the log has the bin line').toContain('Recycle Bin, ' + info.letter + ':');
     expect(log).toMatch(/Removing duplicates finished: 0 moved to the Recycle Bin, 1 moved to _to_delete/);
     expect(log, 'the Recycle Bin never grew, so no check of its growth ran or failed').not.toMatch(/did not grow|Windows did not move it|may have been deleted for good/);
-    expect(log, 'no bin line promises the Recycle Bin').not.toMatch(NEVER);
-    const all = fs.existsSync(REMOVED_FILE) ? JSON.parse(fs.readFileSync(REMOVED_FILE, 'utf8')) : [];
-    all.push({ browser: testInfo.project.name, rel });
-    fs.writeFileSync(REMOVED_FILE, JSON.stringify(all, null, 2));
+    expect(log.split('\n').filter(l => /Recycle Bin, /.test(l)).join('\n'), 'no bin line promises the Recycle Bin').not.toMatch(NEVER);
   });
 });

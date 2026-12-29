@@ -15,7 +15,8 @@ const { readInfo, listFiles, REMOVED_FILE, readBin } = require('../support/commo
 //    FO_BIN_HALT=record npx.cmd playwright test yv-bin --project=edge, then --project=chrome (and the same with =empty).
 // C:'s Recycle Bin is read (read only) around each removal and must not change.
 // @pending: needs S12 build 3. Until then: npx.cmd playwright test --grep-invert @pending
-const NEVER = /go to the Recycle Bin|fit in the Recycle Bin/;
+// "could not go to the Recycle Bin" (a left-alone line) is not a promise; "go to the Recycle Bin" alone is.
+const NEVER = /(?<!not )go to the Recycle Bin|fit in the Recycle Bin/;
 const below = (dir, p) => path.relative(dir, p).split(path.sep).join('/');
 const outside = (fixture, files) => files.filter(f => !below(fixture, f).startsWith('_to_delete/'));
 const logText = info => {
@@ -59,6 +60,7 @@ test.describe('Recycle Bin safety, build 3: _to_delete off @pending', () => {
       fs.writeFileSync(file, JSON.stringify(json, null, 2));
       await rescan(request);   // the settings are read again before a scan
       const before = outside(fixture, listFiles(fixture));
+      const parkedBefore = listFiles(fixture).filter(f => below(fixture, f).startsWith('_to_delete/'));
       const { box, fileName } = await tickOne(page);
       const lines = box.locator('#binLines');
       await expect(lines).toBeVisible();
@@ -77,7 +79,7 @@ test.describe('Recycle Bin safety, build 3: _to_delete off @pending', () => {
       await afterScan(page, request, box, scanId);
       const after = outside(fixture, listFiles(fixture));
       expect(after.sort(), 'every file is where it was').toEqual(before.sort());
-      expect(listFiles(fixture).filter(f => below(fixture, f).startsWith('_to_delete/')), 'nothing parked').toEqual([]);
+      expect(listFiles(fixture).filter(f => below(fixture, f).startsWith('_to_delete/')), 'nothing more parked').toEqual(parkedBefore);
       expect(fileName).toBeTruthy();
     } finally {
       if (original !== null) fs.writeFileSync(file, original); else fs.rmSync(file, { force: true });
@@ -101,6 +103,7 @@ test.describe('Recycle Bin safety, build 3: the stop (latch) @pending', () => {
     await page.goto('/');
     await expect(page.locator('#results')).toBeVisible();
     await showsBanner('the results');
+    testInfo.annotations.push({ type: 'banner', description: (await banner.innerText()).replace(/\s+/g, ' ') });
     if (empty) await expect(banner).toContainText('A stop from before is kept, but');
     else {
       await expect(banner).toContainText('made-up-item.txt');

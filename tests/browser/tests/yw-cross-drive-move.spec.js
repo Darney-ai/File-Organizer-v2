@@ -11,7 +11,8 @@ const { readInfo, listFiles, readBin } = require('../support/common');
 // does not change (read only). The test puts everything back at the end (the original and an empty second drive), so the
 // other specs and zz-nothing-removed see the made-up files as they were made.
 // @pending: needs S12 build 2 (BinLines). Until then: npx.cmd playwright test --grep-invert @pending
-const NEVER = /go to the Recycle Bin|fit in the Recycle Bin/;
+// "could not go to the Recycle Bin" (a left-alone line) is not a promise; "go to the Recycle Bin" alone is.
+const NEVER = /(?<!not )go to the Recycle Bin|fit in the Recycle Bin/;
 const below = (dir, p) => path.relative(dir, p).split(path.sep).join('/');
 const underRun = (info, p) => path.resolve(p).toLowerCase().startsWith(path.resolve(info.runDir).toLowerCase() + path.sep);
 
