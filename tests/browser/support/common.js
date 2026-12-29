@@ -38,6 +38,8 @@ exports.removeRunDir = dir => {
   if (!exports.safeToDelete(dir) || !fs.existsSync(dir)) return;
   const unlinkLinks = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); const st = fs.lstatSync(p); if (st.isSymbolicLink()) fs.unlinkSync(p); else if (st.isDirectory()) unlinkLinks(p); } };
   try { unlinkLinks(dir); fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
+  // Names ending in a dot or a space (S24's made-up files) are removed through the \\?\ form too, if a plain removal left any.
+  if (fs.existsSync(dir)) spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "[IO.Directory]::Delete('\\\\?\\' + $env:FO_RM_DIR, $true)"], { encoding: 'utf8', env: { ...process.env, FO_RM_DIR: dir } });
 };
 // The files the removal test moved to _to_delete, one entry per browser: {browser, rel}. zz-nothing-removed expects exactly these.
 exports.REMOVED_FILE = path.join(path.dirname(exports.RUN_INFO), 'removed.json');

@@ -23,7 +23,9 @@ fs.mkdirSync(appDir);
 for (const item of ['Organize-Files.ps1', 'src', 'csharp', 'web']) {
   fs.cpSync(path.join(repoRoot, item), path.join(appDir, item), { recursive: true });
 }
-const made = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'make-fixture.ps1'), '-Root', fixtureDir], { encoding: 'utf8' });
+// FO_TRIMMED_NAMES=1 adds names ending in a dot (made through \\?\ paths) for the S24 spec; removeRunDir removes them the same way.
+const fixtureArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'make-fixture.ps1'), '-Root', fixtureDir].concat(process.env.FO_TRIMMED_NAMES ? ['-WithTrimmed'] : []);
+const made = spawnSync('powershell.exe', fixtureArgs, { encoding: 'utf8' });
 if (made.status !== 0) { console.error('The fixture could not be made:\n' + made.stdout + made.stderr); cleanup(); process.exit(1); }
 console.log(made.stdout.trim());
 const letter = freeLetter();

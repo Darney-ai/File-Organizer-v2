@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string]$Root)
+﻿param([Parameter(Mandatory)][string]$Root, [switch]$WithTrimmed)
 # Makes the made-up files the browser tests scan: real small JPEG pictures, text files and a few mp3 stand-ins.
 # Everything is written under $Root only. The same files every time (the random numbers are seeded).
 $ErrorActionPreference = 'Stop'
@@ -118,5 +118,18 @@ Put 'Documents\Order A\only-a.txt' (Text 'made-up file only in the first folder'
 Put 'Documents\Order B\only-b.txt' (Text 'made-up file only in the second folder, a bit different')
 # Movies: one clip with no copy, so the Movies page has items and no duplicates ("No duplicates in Movies.").
 Put 'Movies\Short film\clip.mp4' (Text ('made-up stand-in for a video ' * 40))
-$files = Get-ChildItem -LiteralPath $Root -Recurse -File
-"fixture: $($files.Count) files at $Root"
+# Names Windows would trim (S24), only with -WithTrimmed: a name ending in a dot or a space is made, and later removed, ONLY through
+# \\?\ paths (an ordinary path drops the dot: 'a.jpg.' would be 'a.jpg'). Each twin holds other text of the same size
+# (400 bytes), so the files differ. The 'Dot' pair holds the same file twice.
+if ($WithTrimmed) {
+    function PutRaw([string]$rel, [string]$text) {
+        $p = '\\?\' + (Join-Path $Root $rel)
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($p))
+        [IO.File]::WriteAllBytes($p, [Text.Encoding]::ASCII.GetBytes($text * 100))
+    }
+    PutRaw 'Odd\a.jpg.' 'adot'; PutRaw 'Odd\a.jpg' 'atwn'
+    PutRaw 'Dot.\b.jpg' 'bsam'; PutRaw 'Dot\b.jpg' 'bsam'
+    PutRaw 'Lone.\f.jpg' 'flon'
+}
+$count = @([IO.Directory]::EnumerateFiles('\\?\' + $Root, '*', [IO.SearchOption]::AllDirectories)).Count
+"fixture: $count files at $Root"
