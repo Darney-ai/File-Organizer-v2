@@ -555,7 +555,8 @@ function Update-MovedScanRoot([string]$Old, [string]$New) {
 #            scanned), hashed (SHA-256) while it is read, flushed to the disk, then read back and compared (size
 #            and SHA-256), with its times and attributes.
 #   recheck  the original listed again: nothing in it may have changed, nor be in use.
-#   place    the checked copy gets its target name.
+#   place    the checked copy gets its target name (a new one if that name was taken meanwhile), which the record
+#            names first.
 #   remove   only now the original goes to the Recycle Bin (or _to_delete on its own drive). When neither can take
 #            it, it stays, and the log says where both are.
 # The original is never touched before 'remove'. A copy that fails or is stopped never leaves the only good copy
@@ -790,7 +791,10 @@ function Read-InterruptedMove {
                 return
             }
         }
-        if ($record.Stage -eq 'placed') {
+        # 'placing': cut off as the checked copy got its name (Step-CopyMove); read as placed once it has that name.
+        $stage = [string]$record.Stage
+        if ($stage -eq 'placing' -and -not (Test-Path -LiteralPath $temp) -and (Test-Path -LiteralPath $target)) { $stage = 'placed' }
+        if ($stage -eq 'placed') {
             # Only what is still there is named: an original no longer in its place was being removed as the move was cut
             # off, or was removed and the record could not be (Write-MoveJournal).
             $hasCopy = Test-Path -LiteralPath $target; $hasOriginal = Test-Path -LiteralPath $source
@@ -799,6 +803,10 @@ function Read-InterruptedMove {
                 elseif ($hasCopy) { "The original is no longer where it was: it may be in the Recycle Bin, or in _to_delete on its drive. The copy: $target" }
                 elseif ($hasOriginal) { "The copy is no longer where it was put. The original was not removed and is still where it was: $source" }
                 else { "Neither the copy nor the original is where it was any more: the original may be in the Recycle Bin, or in _to_delete on its drive. Where the copy and the original were: $target | $source" })
+        } elseif ($stage -eq 'placing') {
+            $script:MoveNote = 'A move to another drive was cut off just as its copy, complete and checked, got its name. The original was not touched. ' + $(
+                if (Test-Path -LiteralPath $temp) { "The copy is under a name that starts with a dot: rename it yourself, or delete it. The original, then the copy: $source | $temp" }
+                else { "The copy is not where it was put. The original: $source" })
         } elseif (Test-Path -LiteralPath $temp) {
             $script:MoveNote = "A move to another drive was cut off while copying. The original was not touched. What was copied is in a folder whose name starts with a dot; you can delete it. The original, then what was copied: $source | $temp"
         } else {
@@ -985,6 +993,8 @@ function Step-CopyMove($Copy, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds)
                 Set-CopyStamp $c.Temp $c.Root $true
             }
             if (Test-Path -LiteralPath $c.Target) { $c.Target = Get-UniqueDestination ([IO.Path]::GetDirectoryName($c.Target)) ([IO.Path]::GetFileName($c.Source.TrimEnd('\'))) $c.Reserved }
+            # The record names that name before the copy gets it: a stop in between finds the copy under one name or the other.
+            Write-MoveJournal $c 'placing'
             if ($c.IsDirectory) { [IO.Directory]::Move($c.Temp, $c.Target) } else { [IO.File]::Move($c.Temp, $c.Target) }
             $c.Placed = $true
             Write-MoveJournal $c 'placed'

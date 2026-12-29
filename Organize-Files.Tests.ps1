@@ -1973,6 +1973,41 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             (& $print $source) | Should Be $before
             $script:MoveNote = $null; $script:MoveNoteScanId = $null
         }
+        It 'names where the checked copy goes before it gets that name, so a start after a stop in between says where the copy is' {
+            $source = & $newItem 'Placing'
+            $copy = New-CopyMove $source $true "$moveDst\Placing" (Get-FolderSize $source) 'T9'
+            # What each write of the record says, and what is where as it is written (the real write follows).
+            $realWrite = ${function:Write-MoveJournal}
+            $written = New-Object 'System.Collections.Generic.List[string]'
+            function Write-MoveJournal { param($Copy, [string]$Stage) [void]$written.Add($(if ($Copy) { "$Stage|$($Copy.Target)|$(Test-Path -LiteralPath $Copy.Temp)|$(Test-Path -LiteralPath $Copy.Target)" } else { 'end' })); & $realWrite $Copy $Stage }
+            while ($copy.Stage -ne 'place') { Invoke-CopyMove $copy ([Diagnostics.Stopwatch]::StartNew()) 0 }
+            # The name was taken meanwhile: the copy gets a new one, and the record names that one before.
+            [void][IO.Directory]::CreateDirectory("$moveDst\Placing")
+            [void](& $runCopy $copy)
+            $copy.Outcome | Should Be 'moved'
+            $copy.Target | Should Not Be "$moveDst\Placing"
+            @($written | Select-Object -Skip 1) -join "`n" | Should Be (@("placing|$($copy.Target)|True|False", "placed|$($copy.Target)|False|True", 'end') -join "`n")
+            $written[0] | Should Match '^copying\|'
+            Remove-Item Function:\Write-MoveJournal
+            # A start after a stop in between: the copy under its name with a dot, under its new name, or in neither place.
+            $original = & $newItem 'Placing again'
+            $temp = "$moveDst\.organizer-moving-T9-Placing again"; $named = "$moveDst\Placing again (2)"
+            $record = @{ Source = $original; Target = $named; Temp = $temp; Started = 'then' }
+            [void][IO.Directory]::CreateDirectory($temp)
+            Write-MoveJournal $record 'placing'
+            Read-InterruptedMove
+            $script:MoveNote | Should Be "A move to another drive was cut off just as its copy, complete and checked, got its name. The original was not touched. The copy is under a name that starts with a dot: rename it yourself, or delete it. The original, then the copy: $original | $temp"
+            [IO.Directory]::Move($temp, $named)
+            Write-MoveJournal $record 'placing'
+            Read-InterruptedMove
+            $script:MoveNote | Should Be "A move to another drive was cut off after its copy was complete and checked. The original was not removed and is still where it was. Check both and remove one yourself. The copy, then the original: $named | $original"
+            [IO.Directory]::Delete($named)
+            Write-MoveJournal $record 'placing'
+            Read-InterruptedMove
+            $script:MoveNote | Should Be "A move to another drive was cut off just as its copy, complete and checked, got its name. The original was not touched. The copy is not where it was put. The original: $original"
+            [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
+            $script:MoveNote = $null; $script:MoveNoteScanId = $null
+        }
         It 'moves a chosen folder whole to another drive and the scan list follows it; a folder sorted item by item stays, with pause and resume on the way' {
             New-TreeFile "$moveSrc\Holder" 'Backup\docs\a.docx' 2401; New-TreeFile "$moveSrc\Holder" 'Backup\photos\p.jpg' 2402 200000; New-TreeFile "$moveSrc\Holder" 'Backup\.git\x' 2403 500
             New-TreeFile "$moveSrc\Holder" 'Unsorted\x.pdf' 2404; New-TreeFile "$moveSrc\Holder" 'Unsorted\y.jpg' 2405
