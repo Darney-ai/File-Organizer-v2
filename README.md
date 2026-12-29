@@ -8,7 +8,7 @@ A scan only reads. Nothing is moved or removed until you confirm it on the page,
 
 > **Testing it?** Read the **[testers' guide](https://github.com/Darney-ai/File-Organizer-v2/blob/main/CONTRIBUTING.md)**, the **Contributing** tab next to this README on GitHub. It covers downloading and starting the organizer, what to scan, and sending the testing data.
 
-**Current version: 2.0-beta.11,** a test version. [What is new in it](https://github.com/Darney-ai/File-Organizer-v2/blob/main/CONTRIBUTING.md#8-new-in-this-version).
+**Current version: 2.0-beta.12,** a test version. [What is new in it](https://github.com/Darney-ai/File-Organizer-v2/blob/main/CONTRIBUTING.md#8-new-in-this-version).
 
 The organizer runs only on Windows, not on a Mac or Linux.
 
@@ -67,7 +67,7 @@ Every step runs in short slices, so the page keeps answering. **⏸ Pause** and 
   A locked copy has no tier and can't be ticked. When two paths lead to the same item on disk (through a junction, a link, a `subst` drive or a mount point), the row is marked `ALIAS` and blocked.
 - **What you see is what you remove.** **Tick all** and **Untick all** act on the rows the filters show, and the total, **Export selected to CSV** and **🗑 Move selected to Recycle Bin…** count only ticked copies in those rows.
 - The page shows the 1,000 rows with the biggest savings in each category. The CSV next to the scan report lists them all.
-- **🖼 Visual compare.** With the Category filter on **Pictures**, this button opens the groups of identical photos in a new tab, one picture for each copy, marked **KEEP**, **REMOVE** (ticked) or 🔒 with the reason, with its date and folder. Click a picture to see it large or at its own size; **📂 Show in folder** and **🖼 Open in photo app** are on every copy. Ticks there and on the Duplicates page are the same ticks, and the removal is still confirmed on the Duplicates page. Copies in two different photo sets are shown too, view only. The organizer makes the pictures itself with the decoders that are part of Windows (JPEG, PNG, GIF, BMP and TIFF) and keeps them in memory only; HEIC, WebP and RAW photos, and any photo Windows can't read, show **No preview**, and the two buttons still work. The match is still byte for byte: Visual compare shows what was found, and finds nothing new.
+- **🖼 Visual compare.** With the Category filter on **Pictures**, this button opens the groups of identical photos, and whole folders of photos that are the same as another or inside another, in a new tab, one picture for each copy, marked **KEEP**, **REMOVE** (ticked) or 🔒 with the reason, with its date and folder. Click a picture to see it large or at its own size; **📂 Show in folder** and **🖼 Open in photo app** are on every copy. Ticks there and on the Duplicates page are the same ticks, and the removal is still confirmed on the Duplicates page. Copies in two different photo sets are shown too, view only. The organizer makes the pictures itself with the decoders that are part of Windows (JPEG, PNG, GIF, BMP and TIFF) and keeps them in memory only; HEIC, WebP and RAW photos, and any photo Windows can't read, show **No preview**, and the two buttons still work. The match is still byte for byte: Visual compare shows what was found, and finds nothing new.
 
 ### Categories and moving
 

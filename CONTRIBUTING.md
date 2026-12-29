@@ -4,7 +4,7 @@ This guide is for friends who test the File Organizer: how to download and start
 
 You got this link from a friend who is building it. Thank you for testing it. No programming, installation or setting changes are needed.
 
-**This is test version 2.0-beta.11.** What is new in it is [at the end of this page](#8-new-in-this-version).
+**This is test version 2.0-beta.12.** What is new in it is [at the end of this page](#8-new-in-this-version).
 
 **The short version**
 
@@ -67,7 +67,7 @@ The files come from the internet, so Windows may ask before it runs them. What y
 3. When the scan finishes, look through the results:
    - **Duplicates**: groups of identical files (confirmed by SHA-256), with one copy suggested to keep. A ZIP archive that holds just one book you also have unzipped shows in that book's group, marked **ZIPPED**. As with other duplicates, the copy in the better place is suggested to keep; when both are equally good, the archive is kept, because it takes less space.
      - A group whose copies are all in OneDrive (or another synced folder) is listed with a line under it that says where to delete the extra copies. Its space is shown apart, under the total, and not counted in "up to … to free".
-     - Choose **Pictures** in the Category filter and press **🖼 Visual compare**: a new tab shows every copy of each group of identical photos as a picture, with KEEP, REMOVE or 🔒 on it. Click a picture to see it large; try **📂 Show in folder** and **🖼 Open in photo app**. Ticking there ticks the same copy on the Duplicates page. Tell us if a picture is shown turned the wrong way, or as **No preview** for a JPEG, PNG, GIF, BMP or TIFF photo that Windows' Photos app shows (HEIC, WebP and RAW photos always show No preview for now).
+     - Choose **Pictures** in the Category filter and press **🖼 Visual compare**: a new tab shows every copy of each group of identical photos as a picture, with KEEP, REMOVE or 🔒 on it. Click a picture to see it large; try **📂 Show in folder** and **🖼 Open in photo app**. Ticking there ticks the same copy on the Duplicates page. A folder of photos that is the same as another, or inside another, is one line there: press **▸ Show the photos** to see them. Tell us if a picture is shown turned the wrong way, or as **No preview** for a JPEG, PNG, GIF, BMP or TIFF photo that Windows' Photos app shows (HEIC, WebP and RAW photos always show No preview for now).
    - **Categories**: what was found, sorted into Movies, Music, Pictures and so on. Zipped books count as Books.
    - **Not touched**: what the organizer leaves alone, and why.
 
@@ -156,6 +156,16 @@ When you send the archive, a few words help:
 - **If you moved or removed anything,** those items are in the Windows Recycle Bin. A folder named `_to_delete` may also be on a drive. Delete these yourself when you no longer need them.
 
 ## 8. New in this version
+
+**2.0-beta.12:**
+
+- **Whole folders of photos in Visual compare.** Visual compare used to show only groups of identical photo files. A folder of photos the scan found the same as another folder, or inside another, was missing there, though such a row often frees the most space in **Pictures**. Now each such row of the Duplicates page is one line in Visual compare, a folder group: identical folders (**IDENTICAL** or **SAME CONTENT**), or a folder inside another (**A INSIDE B**) or with the same files as another (**SAME FILES**). An **OVERLAP** row, two folders partly the same, is not shown: neither folder can be removed whole, and the photos they share have rows of their own.
+  - The line says what the folders are, in the Duplicates page's words ("📁 Identical folders: “A” = “B”", "📁 “A” is fully inside “B”"), how many photos they hold and their size. Each folder follows on its own line, with its mark, its path, its number of files and its date.
+  - **Remove** on a folder is the same tick as that folder's on the Duplicates page, so both tabs show it. Identical folders also have **Keep this one**. The folder that keeps the files of the other one is 🔒 and has no box.
+  - **▸ Show the photos** opens the group: each photo once, from the folder that stays, 60 at a time, with **Show the next 60** and "60 of 70 photos shown". A photo there has no tick box, because the folder goes whole or not at all. The large view walks the photos shown.
+  - The line at the top adds "N folder groups of photos", and a ticked folder counts what the Duplicates page counts for it.
+  - In **🔗 Copies in different photo sets**, folder groups are view only too, and can be opened to see their photos.
+- **Rows per page in Visual compare.** It used to show 30 groups a page. Now, with more than 25 groups, **Rows per page:** 25 · 50 · 100 · 200 is above and below the list, as on the Duplicates page: 50 at first, kept while the tab is open. When you change it, the group shown first stays on the page. A folder group counts as one group, however many photos it has.
 
 **2.0-beta.11:**
 
