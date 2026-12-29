@@ -433,6 +433,9 @@ function render() {
   if (state.MoveNote && !moveNoteShown) { moveNoteShown = true; notify('⚠ ' + state.MoveNote, 'warn'); }
   const p = state.Progress;
   if (p && RUNNING.includes(p.Phase)) { showScreen('scanning'); renderProgress(p); ensurePolling(); return; }
+  // The scan a removal's "Scan again" started is over: its results open that category page (below). A scan that ended
+  // without new results (stopped, failed or refused) leaves nothing to reopen later.
+  const reopen = reopenView; reopenView = null;
   if (setupMode || !state.Scanned) {
     showScreen('setup'); renderSetup();
     // Saved results from an older version are not shown: say so once, never silently.
@@ -442,7 +445,7 @@ function render() {
   if (state.ScanId !== lastScanId) {
     lastScanId = state.ScanId; tickSync.send = false; dupChecks.clear(); dupFilter = 'All'; listPages.clear();
     // After a removal from a category page, its "Scan again" opens that page again; other scans open the first page.
-    view = reopenView && state.Categories.some(c => 'cat:' + c.Name === reopenView) ? reopenView : null; reopenView = null;
+    view = reopen && state.Categories.some(c => 'cat:' + c.Name === reopen) ? reopen : null;
     for (const g of state.Duplicates) for (const m of g.Members) dupChecks.set(g.Id + '|' + m.Path, !!m.Delete);
     // Then the organizer's ticks for these results: the same unless the photo review tab, or this page before it was
     // loaded again, changed them.
@@ -1162,8 +1165,12 @@ function openPhotoReview() {
 // The ticks are read again first, so the summary lists exactly what is ticked now, in this tab or the photo review; and
 // again on Confirm: if they changed meanwhile (in the photo review), a new summary is shown instead of removing.
 function selectionText(sel) { return sel.map(s => s.group.Id + '\u0001' + s.members.map(m => m.Path).join('\u0001')).join('\u0002'); }
+// The ticked copies a page's red button covers (page: null for the Duplicates page, else a category), whichever page is
+// drawn now: for the check on Confirm, after which another page may be open.
+function selectionOf(page) { const was = dupPage; dupPage = page; try { return selectedDups(); } finally { dupPage = was; } }
 async function confirmRecycle(changed) {
-  // Another page opened while the ticks were read: no summary, since it would be that page's.
+  // The page this summary is for. Another page opened while the ticks were read: no summary, since it would be that
+  // page's.
   const page = dupPage;
   await syncTicks(true);
   if (dupPage !== page) return;
@@ -1190,14 +1197,20 @@ async function confirmRecycle(changed) {
     hidden ? h('p', { class: 'muted small', text: num(hidden) + ' more ticked ' + (hidden === 1 ? 'copy is' : 'copies are') + ' ' + hiddenPlace() + ', and ' + (hidden === 1 ? 'is' : 'are') + ' not removed now.' }) : null, list],
     [{ label: 'Cancel' }, { label: 'Confirm: move to Recycle Bin', cls: 'danger-solid', action: async () => {
       await syncTicks(true);
-      if (selectionText(selectedDups()) !== shownText) return confirmRecycle(true);
-      return doRecycle(sel);
+      // Checked against the page the summary was for, also when another page opened since Confirm was pressed.
+      if (selectionText(selectionOf(page)) !== shownText) {
+        if (dupPage === page) return confirmRecycle(true);
+        notify('⚠ The ticks changed since the Final summary, so nothing was removed. Open it again to see the new list.', 'warn');
+        return;
+      }
+      return doRecycle(sel, page);
     } }]);
 }
-// The list the user confirmed is the list that is removed: it is passed on from the dialog.
-async function doRecycle(sel) {
+// The list the user confirmed is the list that is removed: it is passed on from the dialog, with the page it was
+// confirmed on (null: the Duplicates page).
+async function doRecycle(sel, page = null) {
   // Removed from a category page: the scan after it opens that page again.
-  const from = dupPage === null ? null : 'cat:' + dupPage, again = () => startScan(state.ScanRoots, false, from);
+  const from = page === null ? null : 'cat:' + page, again = () => startScan(state.ScanRoots, false, from);
   const payload = { groups: sel.map(s => ({ id: s.group.Id, delete: s.members.map(m => m.Path) })) };
   const progress = h('p', { class: 'muted small path' });
   openModal('Removing duplicates…', [h('p', { text: 'Each item and the copy that stays are hashed again and checked to be separate items on disk, then the item goes to the Recycle Bin. Large folders can take a while.' }), h('div', { class: 'bar indeterminate' }, h('div')), progress, sleepSwitch()], []);

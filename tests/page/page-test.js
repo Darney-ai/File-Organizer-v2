@@ -654,10 +654,38 @@ setTimeout(async () => {
       open('cat:Documents'); ev('closeModal()');
       const pending = ev('confirmRecycle()'); open('dups'); await pending; await settle();
       ok('the final summary is not shown when another page opened while the ticks were read', byId.modal.hidden === true, '');
+      // Confirm pressed, then another page opened before the removal started: the list confirmed is checked against its
+      // own page and removed, for that page; if its ticks changed meanwhile, nothing is removed and a notice says so.
+      const untickEvery = () => ev('tickSync.send = false; for (const g of state.Duplicates) for (const m of g.Members) dupChecks.set(key(g, m), false); tickSync.send = true; tickSync.queue.length = 0');
+      const tickRows = ids => ev(ids.map(id => 'dupChecks.set(' + JSON.stringify(k1(id)) + ', true)').join('; '));
+      const confirmBtn = () => byId.modalBox.querySelectorAll('button').find(b => /^Confirm: move to Recycle Bin/.test(b.textContent));
+      untickEvery(); tickRows(['cD1', 'cD2', 'cP1']);
+      open('cat:Documents'); await ev('confirmRecycle()'); await settle();
+      ev('globalThis.__catDoRecycle = doRecycle; doRecycle = function (sel, page) { globalThis.__catRecycled = sel.map(s => s.group.Id).sort().join(",") + "@" + page; }; globalThis.__catRecycled = null');
+      confirmBtn().click(); open('dups'); await settle(); await settle();
+      ok('Confirm, then another page opened: the list confirmed on Documents is removed, for that page, with no new summary', ev('globalThis.__catRecycled') === 'cD1,cD2@Documents' && byId.modal.hidden === true, String(ev('globalThis.__catRecycled')));
+      open('cat:Documents'); await ev('confirmRecycle()'); await settle();
+      ev('globalThis.__catRecycled = null'); byId.notice.hidden = true;
+      const sid = ev('tickSync.scanId'), onlyD1 = [k1('cD1')];
+      sandbox.__ticksReply = c => ({ Seq: 901, ScanId: sid, Keys: onlyD1 });
+      confirmBtn().click(); open('dups'); await settle(); await settle();
+      ok('Confirm, then another page opened, and the ticks changed meanwhile: nothing removed, no summary for the other page, a notice says so', ev('globalThis.__catRecycled') === null && byId.modal.hidden === true && !byId.notice.hidden && /The ticks changed since the Final summary, so nothing was removed/.test(byId.notice.textContent), byId.notice.textContent);
+      sandbox.__ticksReply = null; ev('doRecycle = globalThis.__catDoRecycle; tickSync.seq = ' + seqBefore);
+      // Back on Duplicates after a category page, the red button covers every category again.
+      untickEvery(); tickRows(['cD1', 'cP1', 'cM1']);
+      open('cat:Documents'); open('dups'); await ev('confirmRecycle()'); await settle();
+      const allCats = byId.modalBox.textContent;
+      ok('after a category page, the Duplicates page\'s red button covers every category again', /move 3 items to the Recycle Bin/.test(allCats) && ['D:\\cD1\\f1.dat', 'D:\\cP1\\f1.dat', 'D:\\cM1\\f1.dat'].every(p => allCats.includes(p)) && !allCats.includes('other categories'), allCats.slice(0, 160));
+      ev('closeModal()');
+      // A scan that ends without new results (stopped or failed, say) leaves nothing to reopen for a later one.
+      await ev('startScan(state.ScanRoots, false, "cat:Documents")'); await settle();
+      const lingering = ev('reopenView');
+      s2.ScanId = 'cat-page-scan-0'; ev('render()'); await settle();
+      ok('a scan that ends without new results leaves nothing to reopen: the next results open the first page', lingering === null && ev('view') === 'dups', `${lingering} · ${ev('view')}`);
       // After a removal from a category page, its "Scan again" opens that page again; Rescan opens the first page.
       open('cat:Documents');
       sandbox.__dedupe = { Phase: 'done', Result: { Recycled: 2, LeftAlone: 0, Parked: 0, Lines: [], EmptyAfter: [] } };
-      await ev('doRecycle([])'); await settle();
+      await ev('doRecycle([], "Documents")'); await settle();
       const again = byId.modalBox.querySelectorAll('button').find(b => b.textContent === 'Scan again');
       s2.ScanId = 'cat-page-scan-1'; if (again) again.click(); await settle();
       const afterAgain = ev('view');
