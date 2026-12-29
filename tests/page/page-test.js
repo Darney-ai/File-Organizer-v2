@@ -611,19 +611,20 @@ setTimeout(async () => {
     sU.KeepInPlaceError = null; t.ev('renderSetup()');
     ok('"Continue unfinished scan" is off while the list file is broken, on again once fixed', offWhenBroken && contBtn().disabled === false, 'broken: ' + offWhenBroken);
     sU.Unfinished = savedU;
-    // Live duplicates while step 4 runs: a copy in a kept folder is never ticked for you, and has the badge.
-    sandbox.__live = { Total: 1, ExtraBytes: 8192, RemovedCount: 0, RemovedBytes: 0, Groups: [{ Id: 'H1', Category: 'Pictures', Size: 4096, Members: [
+    // Live duplicates while step 4 runs, for reading only: no tick box, no remove button, nothing "removed so far"; a
+    // copy in a kept folder has the badge.
+    sandbox.__live = { Total: 1, ExtraBytes: 8192, Groups: [{ Id: 'H1', Category: 'Pictures', Size: 4096, Members: [
       { Path: 'C:\\Photos\\a.jpg', Name: 'a.jpg', Location: 'C:\\Photos', Size: 4096, Modified: '2026-01-01 10:00', Keep: true, LockReason: null, KeptIn: 'C:\\Photos', Note: null },
       { Path: 'C:\\Photos\\b\\a.jpg', Name: 'a.jpg', Location: 'C:\\Photos\\b', Size: 4096, Modified: '2026-01-01 10:00', Keep: false, LockReason: null, KeptIn: 'C:\\Photos', Note: null },
       { Path: 'D:\\Loose\\a.jpg', Name: 'a.jpg', Location: 'D:\\Loose', Size: 4096, Modified: '2026-02-01 10:00', Keep: false, LockReason: null, KeptIn: '', Note: null }] }] };
     byId.liveCat = byId.liveCat || document.getElementById('liveCat'); Object.defineProperty(byId.liveCat, 'options', { get() { return this.children; }, configurable: true });
-    t.ev('live.checks.clear()');
     await t.ev('loadLive(true)'); await settle();
-    const liveTicks = t.ev('JSON.stringify(live.groups[0].Members.map(m => live.checks.get(liveKey(live.groups[0], m))))');
     const liveRows = byId.liveBody.querySelectorAll('tr').filter(r => !r.className.includes('group-row'));
     const badges = liveRows.map(r => r.textContent.includes('📌 in a folder you keep in place'));
-    ok('live duplicates: a copy in a kept folder is never ticked for you; the other copy is', liveTicks === '[false,false,true]', liveTicks);
-    ok('live duplicates: copies in a kept folder have the 📌 badge, the other not', JSON.stringify(badges) === '[true,true,false]' && liveRows[1].children[0].children[0].checked === false && liveRows[2].children[0].children[0].checked === true, JSON.stringify(badges));
+    const liveHeads = byId.liveHead.querySelectorAll('th').map(x => x.textContent.replace(/[▲▼ ]+$/, ''));
+    ok('live duplicates: for reading only, with no tick box and no Remove column', liveRows.length === 3 && byId.liveBody.querySelectorAll('input').length === 0 && liveHeads.join(',') === 'Name,Location,Size,Modified', liveHeads.join(','));
+    ok('live duplicates: no remove button, no "removed so far" and no live removal request in the page', !/id="liveRemove"|id="liveSel"|\/api\/live-remove|removed so far|Move ticked to Recycle Bin/.test(pageFileText) && /^1 group · /.test(byId.liveInfo.textContent), byId.liveInfo.textContent);
+    ok('live duplicates: copies in a kept folder have the 📌 badge, the other not', JSON.stringify(badges) === '[true,true,false]', JSON.stringify(badges));
     s2.MoveNote = null; s2.DuplicatesOnly = false;
     }
     const box = t.treeNode('Z:\\big');

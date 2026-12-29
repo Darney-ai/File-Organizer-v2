@@ -125,7 +125,6 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
         '/api/remove-empty' { return New-JsonResponse (Remove-EmptyFolders $payload) }
         '/api/live-dups' { return New-JsonResponse (Get-LiveDuplicates $payload) }
         '/api/export-selection' { return New-JsonResponse (Export-Selection $payload) }
-        '/api/live-remove' { return New-JsonResponse (Invoke-KeepingAwake { Remove-LiveDuplicates $payload }) }
         '/api/review' { return New-JsonResponse (Get-ReviewSummary) }
         '/api/save-scan' { return New-JsonResponse (Save-ScanCopy) }
         '/api/open-folder' { return New-JsonResponse (Open-ReportFolder ([string]$payload.path)) }

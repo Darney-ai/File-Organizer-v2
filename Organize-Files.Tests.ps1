@@ -895,7 +895,7 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
                 'Start-ScanJob.DotItems.Clear', 'Start-ScanJob.DupGroups', 'Start-ScanJob.EmptyFolders', 'Start-ScanJob.GroupTops', 'Start-ScanJob.InstallRoots',
                 'Start-ScanJob.RootRoles', 'Start-ScanJob.Skipped', 'Start-ScanJob.Skipped.Clear', 'Start-ScanStateRestore.InstallRoots.Add',
                 'Start-ScanStateRestore.Name', 'Start-ScanStateRestore.Path', 'Start-ScanStateRestore.Volume', 'Step-CopyMove.Reason', 'Stop-CopyMove.Reason',
-                'Update-ClusterMarks.NamesDiffer', 'Update-ScanAfterEmptyFolder.EmptyFolders', 'Update-TopUnits.AppUnits', 'script.AppUnits', 'script.DotItems', 'script.DupGroups', 'script.EmptyFolders',
+                'Update-ClusterMarks.NamesDiffer', 'Update-TopUnits.AppUnits', 'script.AppUnits', 'script.DotItems', 'script.DupGroups', 'script.EmptyFolders',
                 'script.GroupTops', 'script.InstallRoots', 'script.RootRoles', 'script.Skipped'
             ) -join ', '
             (@($writers) -join ', ') | Should Be $expected
@@ -1144,8 +1144,7 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
                     }
                     $count = New-Object 'System.Collections.Generic.Dictionary[string,int]'; $count['H11'] = 3
                     $script:ScanKeepFolders = @()
-                    $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveByHash = $null; LiveTotals = $null; LiveSorted = $null; RemovedBytes = [long]0; RemovedAt = @{}
-                        Removed = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)) }
+                    $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveTotals = $null; LiveSorted = $null }
                     $live = @((Get-LiveDuplicates ([pscustomobject]@{ category = 'All'; offset = 0; limit = 100; sort = ''; desc = $false })).Groups[0].Members)
                     $live.Count | Should Be 3
                     foreach ($copy in $live) { $copy.Modified | Should BeExactly $expected[[string]$copy.Path] }
@@ -2377,8 +2376,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 }
                 $newJob = {
                     $count = New-Object 'System.Collections.Generic.Dictionary[string,int]'; $count['H11'] = 3
-                    $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveByHash = $null; LiveTotals = $null; LiveSorted = $null; RemovedBytes = [long]0; RemovedAt = @{}
-                        Removed = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)) }
+                    $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveTotals = $null; LiveSorted = $null }
                 }
                 # Exactly one duplicate group is listed as one group, in every order.
                 $script:ScanKeepFolders = @()
@@ -2418,8 +2416,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                     [void]$script:Files.Add([pscustomobject]@{ Path = $path; Name = $spec[1]; Dir = (Split-Path $path); Size = [long]$spec[2]; Ticks = [long]636000000000000000; Hash = $spec[0]; Category = 'Documents' })
                 }
                 $count = New-Object 'System.Collections.Generic.Dictionary[string,int]'; $count['H0'] = 2; $count['H1'] = 2
-                $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveByHash = $null; LiveTotals = $null; LiveSorted = $null; RemovedBytes = [long]0; RemovedAt = @{}
-                    Removed = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)) }
+                $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveTotals = $null; LiveSorted = $null }
                 $order = { param([string]$Sort, [bool]$Desc) (@((Get-LiveDuplicates ([pscustomobject]@{ category = 'All'; offset = 0; limit = 100; sort = $Sort; desc = $Desc })).Groups) | ForEach-Object { $_.Id }) -join ',' }
                 & $order '' $false | Should Be 'H1,H0'
                 & $order 'name' $false | Should Be 'H0,H1'
@@ -2601,7 +2598,6 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 $refused = @(
                     @('/api/dedupe', '{"groups":[]}', 'Nothing is selected'),
                     @('/api/remove-empty', '{"paths":[]}', ''),
-                    @('/api/live-remove', '{"groups":[]}', '^The scan has finished: its duplicates are in the results\.$'),
                     @('/api/apply', '', 'The plan changed since you reviewed it'),
                     @('/api/apply-pause', '', 'Moving is not running'),
                     @('/api/apply-stop', '', 'Moving is not running'),
@@ -2646,14 +2642,14 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             foreach ($clause in $switches[0].Clauses) { [void]$routes.Add([string]$clause.Item1.Value) }
             # Every POST route, so that a new one is noticed here and classified.
             (@($routes) -join ', ') | Should Be ('/api/apply, /api/apply-pause, /api/apply-resume, /api/apply-stop, /api/browse, /api/dedupe, /api/export-selection, /api/keep-in-place, ' +
-                '/api/list, /api/live-dups, /api/live-remove, /api/open-folder, /api/photo-open, /api/photo-ticks, /api/prevent-sleep, /api/quit, /api/removal-check, /api/remove-empty, /api/review, /api/save-scan, /api/scan, /api/scan-cancel, ' +
+                '/api/list, /api/live-dups, /api/open-folder, /api/photo-open, /api/photo-ticks, /api/prevent-sleep, /api/quit, /api/removal-check, /api/remove-empty, /api/review, /api/save-scan, /api/scan, /api/scan-cancel, ' +
                 '/api/scan-pause, /api/settings-ack, /api/testing-data, /api/ticks, /api/update, /api/validate')
             $readOnly = New-Object 'System.Collections.Generic.SortedSet[string]' ([StringComparer]::Ordinal)
             foreach ($route in $script:ReadOnlyRoutes) { [void]$readOnly.Add($route) }
             (@($readOnly) -join ', ') | Should Be ('/api/browse, /api/export-selection, /api/keep-in-place, /api/list, /api/live-dups, /api/open-folder, /api/photo-open, /api/photo-ticks, /api/quit, /api/removal-check, /api/review, ' +
                 '/api/save-scan, /api/settings-ack, /api/testing-data, /api/ticks, /api/update, /api/validate')
             $readOnly.IsSubsetOf($routes) | Should Be $true
-            (@($routes | Where-Object { -not $readOnly.Contains($_) }) -join ', ') | Should Be '/api/apply, /api/apply-pause, /api/apply-resume, /api/apply-stop, /api/dedupe, /api/live-remove, /api/prevent-sleep, /api/remove-empty, /api/scan, /api/scan-cancel, /api/scan-pause'
+            (@($routes | Where-Object { -not $readOnly.Contains($_) }) -join ', ') | Should Be '/api/apply, /api/apply-pause, /api/apply-resume, /api/apply-stop, /api/dedupe, /api/prevent-sleep, /api/remove-empty, /api/scan, /api/scan-cancel, /api/scan-pause'
             # A route the organizer does not know yet counts as a change; a read-only one does not.
             $version = $script:ResultsVersion
             (Get-ApiResponse '/api/not-yet-classified' 'POST' '').Status | Should Be 404
@@ -3626,7 +3622,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
         }
     }
 
-    Describe 'Removing: only what the Recycle Bin can take, every group checked first, the kept copy checked before each removal (step 15)' {
+    Describe 'Removing empty folders: only what the Recycle Bin can take, only once a scan has finished (steps 15 and 16)' {
         # The fixture drive is a subst drive: the Recycle Bin can take nothing there, as on a network drive. Where a test
         # needs it to take something, $useBin stands in for the check and for Windows' call, which then moves the item to
         # $removeDrive\_bin and records it: the real Recycle Bin is never used. $beforeBin runs inside the check.
@@ -3645,28 +3641,6 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
         $newFile = { param([string]$Path, [string]$Text)
             [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path))
             [IO.File]::WriteAllText($Path, $Text)
-        }
-        # A live list (step 4 running) of files below $removeDrive\L, one group per name, in the order given.
-        $newLive = { param([hashtable]$Groups)
-            $script:Files = New-Object 'System.Collections.Generic.List[object]'
-            $script:Dirs = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
-            $count = New-Object 'System.Collections.Generic.Dictionary[string,int]'
-            $ids = @{}
-            foreach ($name in @($Groups.Keys | Sort-Object)) {
-                foreach ($relative in $Groups[$name]) {
-                    $path = "$removeDrive\L\$relative"
-                    & $newFile $path "content of $name"
-                    $info = Get-Item -LiteralPath $path
-                    $hash = Get-WholeFileHash $path
-                    [void]$script:Files.Add([pscustomobject]@{ Path = $path; Name = $info.Name; Dir = $info.DirectoryName; Size = $info.Length; Ticks = $info.LastWriteTimeUtc.Ticks; Hash = $hash; Category = 'Documents' })
-                }
-                $count[$hash] = @($Groups[$name]).Count
-                $ids[$name] = $hash
-            }
-            $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveByHash = $null; LiveTotals = $null; LiveSorted = $null; RemovedBytes = [long]0; RemovedAt = @{}
-                Removed = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase))
-                LiveEmptied = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)) }
-            return $ids
         }
         $saved = @{ Roots = $script:ScanRoots; Job = $script:Job; Files = $script:Files; Dirs = $script:Dirs }
         $restore = { $script:ScanRoots = $saved.Roots; $script:Job = $saved.Job; $script:Files = $saved.Files; $script:Dirs = $saved.Dirs }
@@ -3711,103 +3685,6 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 Test-Path -LiteralPath "$removeDrive\E2\Busy\real.txt" | Should Be $true
             } finally { & $restore }
         }
-        It 'checks every selected group before removing anything: a mistake in a later group removes nothing at all' {
-            $asked = New-Object 'System.Collections.Generic.List[object]'; $sent = New-Object 'System.Collections.Generic.List[string]'; $beforeBin = $null
-            . $useBin
-            try {
-                $ids = & $newLive @{ one = @('keep\one.txt', 'del\one.txt'); two = @('keep\two.txt', 'del\two.txt'); six = @('keep\six.txt', 'dont remove please\six.txt') }
-                $cases = @(
-                    @(@{ id = $ids.two; delete = @("$L\keep\two.txt", "$L\del\two.txt") }, 'Keep at least one copy in every group.'),
-                    @(@{ id = 'NOT-A-GROUP'; delete = @("$L\del\two.txt") }, 'A selected group is not known. Reopen the list and try again.'),
-                    @(@{ id = $ids.two; delete = @("$L\del\one.txt") }, 'A selected file is not part of its group any more. Reopen the list and try again.'),
-                    @(@{ id = $ids.one; delete = @("$L\keep\one.txt") }, 'A group was sent twice. Reopen the list and try again.'),
-                    @(@{ id = $ids.six; delete = @("$L\dont remove please\six.txt") }, "'$L\dont remove please\six.txt' cannot be removed on its own: inside 'dont remove please', which is never removed."))
-                foreach ($case in $cases) {
-                    $payload = [pscustomobject]@{ groups = @([pscustomobject]@{ id = $ids.one; delete = @("$L\del\one.txt") }, [pscustomobject]$case[0]) }
-                    Get-ErrorText { Remove-LiveDuplicates $payload } | Should Be $case[1]
-                    $sent.Count | Should Be 0
-                    $script:Job.Removed.Count | Should Be 0
-                    Test-Path -LiteralPath "$L\del\one.txt" | Should Be $true
-                }
-            } finally { & $restore }
-        }
-        It 'checks the copy that stays again before each removal: once it changed, the rest of its group stays and the next group goes on' {
-            $asked = New-Object 'System.Collections.Generic.List[object]'; $sent = New-Object 'System.Collections.Generic.List[string]'; $beforeBin = $null
-            . $useBin
-            try {
-                $ids = & $newLive @{ three = @('keep\three.txt', 'del\three-a.txt', 'del\three-b.txt', 'del\three-c.txt'); four = @('keep\four.txt', 'del\four.txt') }
-                # Changed (a new time) while the second copy is checked: the first copy went, the other two stay.
-                $beforeBin = { param($Path) if ($Path -eq "$L\del\three-b.txt") { [IO.File]::SetLastWriteTimeUtc("$L\keep\three.txt", [DateTime]::UtcNow.AddMinutes(-5)) } }
-                $r = Remove-LiveDuplicates ([pscustomobject]@{ groups = @(
-                            [pscustomobject]@{ id = $ids.three; delete = @("$L\del\three-a.txt", "$L\del\three-b.txt", "$L\del\three-c.txt") },
-                            [pscustomobject]@{ id = $ids.four; delete = @("$L\del\four.txt") }) })
-                @($sent) -join '|' | Should Be "$L\del\three-a.txt|$L\del\four.txt"
-                "$($r.Recycled) $($r.LeftAlone)" | Should Be '2 2'
-                $why = "the kept copy '$L\keep\three.txt' is missing or changed, so nothing more in this group is removed"
-                @($r.Lines | Where-Object { $_ -like 'Left alone*' }) -join '|' | Should Be "Left alone ($why): $L\del\three-b.txt|Left alone ($why): $L\del\three-c.txt"
-                Test-Path -LiteralPath "$L\del\three-b.txt" | Should Be $true
-                Test-Path -LiteralPath "$L\del\three-c.txt" | Should Be $true
-            } finally { & $restore }
-        }
-        It 'never removes every copy: when the copy that stays is gone before the next removal, that copy stays' {
-            $asked = New-Object 'System.Collections.Generic.List[object]'; $sent = New-Object 'System.Collections.Generic.List[string]'; $beforeBin = $null
-            . $useBin
-            try {
-                $ids = & $newLive @{ five = @('keep\five.txt', 'del\five-a.txt', 'del\five-b.txt') }
-                # Removed by something else while the second copy is checked.
-                $beforeBin = { param($Path) if ($Path -eq "$L\del\five-b.txt") { Remove-Item -LiteralPath "$L\keep\five.txt" } }
-                $r = Remove-LiveDuplicates ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $ids.five; delete = @("$L\del\five-a.txt", "$L\del\five-b.txt") }) })
-                @($sent) -join '|' | Should Be "$L\del\five-a.txt"
-                "$($r.Recycled) $($r.LeftAlone)" | Should Be '1 1'
-                Test-Path -LiteralPath "$L\del\five-b.txt" | Should Be $true
-            } finally { & $restore }
-        }
-        It 'still removes an ordinary selection, with its undo line, written to the log once' {
-            $asked = New-Object 'System.Collections.Generic.List[object]'; $sent = New-Object 'System.Collections.Generic.List[string]'; $beforeBin = $null
-            . $useBin
-            try {
-                $ids = & $newLive @{ seven = @('keep\seven.txt', 'del\seven.txt') }
-                $r = Remove-LiveDuplicates ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $ids.seven; delete = @("$L\del\seven.txt") }) })
-                "$($r.Recycled) $($r.LeftAlone)" | Should Be '1 0'
-                $line = "Moved to Recycle Bin: $L\del\seven.txt  | undo: restore 'seven.txt' from the Recycle Bin (it goes back to $L\del\seven.txt)"
-                @($r.Lines) -join '|' | Should Be $line
-                @([IO.File]::ReadAllLines($script:LogPath) | Where-Object { $_.EndsWith($line) }).Count | Should Be 1
-                $script:Job.Removed.Contains("$L\del\seven.txt") | Should Be $true
-            } finally { & $restore }
-        }
-        It 'leaves a duplicate the Recycle Bin cannot take where it is, during step 4 too' {
-            # The real check (a subst drive); only Windows' call is stood in for, so a removal would show in $sent.
-            $sent = New-Object 'System.Collections.Generic.List[string]'
-            function Move-ToRecycleBin([string]$Path, [bool]$IsFolder, $ExpectedId = $null, [string[]]$KeptPaths = @()) { [void]$sent.Add($Path) }
-            try {
-                $ids = & $newLive @{ eight = @('keep\eight.txt', 'del\eight.txt') }
-                $bin = Get-RecycleBinEligibility "$L\del\eight.txt" 16
-                $bin.Eligible | Should Be $false
-                $r = Remove-LiveDuplicates ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $ids.eight; delete = @("$L\del\eight.txt") }) })
-                "$($r.Recycled) $($r.LeftAlone) $($sent.Count)" | Should Be '0 1 0'
-                @($r.Lines) -join '|' | Should Be "Left alone ($($bin.Reason), so it could not go to the Recycle Bin): $L\del\eight.txt"
-                Test-Path -LiteralPath "$L\del\eight.txt" | Should Be $true
-                $script:Job.Removed.Count | Should Be 0
-            } finally { & $restore }
-        }
-        It 'reports a removed file as moved even when the lists cannot be updated after it, with a warning (step 15b)' {
-            $asked = New-Object 'System.Collections.Generic.List[object]'; $sent = New-Object 'System.Collections.Generic.List[string]'; $beforeBin = $null
-            . $useBin
-            try {
-                $ids = & $newLive @{ nine = @('keep\nine.txt', 'only\nine.txt') }
-                $script:ScanRoots = @($L)
-                # The bookkeeping after the removal throws (no table of removal times); its message is Windows PowerShell's own.
-                $script:Job.RemovedAt = $null
-                $none = $null; $error1 = try { $none['x'] = 1; '' } catch { $_.Exception.Message }
-                $r = Remove-LiveDuplicates ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $ids.nine; delete = @("$L\only\nine.txt") }) })
-                @($r.Lines) -join '|' | Should Be ("Moved to Recycle Bin: $L\only\nine.txt  | undo: restore 'nine.txt' from the Recycle Bin (it goes back to $L\only\nine.txt)|" +
-                    "WARNING: moved to the Recycle Bin, but the lists of this scan could not be updated for it ($error1); scan again before you remove more: $L\only\nine.txt")
-                "$($r.Recycled) $($r.LeftAlone)" | Should Be '1 0'
-                @($sent) -join '|' | Should Be "$L\only\nine.txt"
-                $script:Job.Removed.Contains("$L\only\nine.txt") | Should Be $true
-                @($r.EmptyAfter) -join '|' | Should Be "$L\only"
-            } finally { & $restore }
-        }
         # A junction on the fixture drive to a folder beside it. Each drive's own answer is stood in for by path: the folder
         # of junctions counts as a drive the Recycle Bin can take, the place they lead to (really on the drive of %TEMP%) as
         # one it cannot; a test machine has no second kind of drive to point a junction at.
@@ -3826,7 +3703,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 if (-not (Test-Path -LiteralPath "$removeDrive\Links\$($link[0])")) { [void](New-Item -ItemType Junction -Path "$removeDrive\Links\$($link[0])" -Target "$removeDrive\Real\$($link[1])") }
             }
         }
-        It 'refuses what is reached through a link when the drive it really is on cannot take it: empty folder and live duplicate (step 15b)' {
+        It 'refuses what is reached through a link when the drive it really is on cannot take it: the check, and an empty folder (step 15b)' {
             $sent = New-Object 'System.Collections.Generic.List[string]'
             . $useLinks
             & $newLinks
@@ -3842,19 +3719,6 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 $realEmpty = (Get-PhysicalId "$removeDrive\Links\J2").Real
                 $r = Remove-EmptyFolders ([pscustomobject]@{ paths = @("$removeDrive\Links\J2") })
                 @($r.Lines) -join '|' | Should Be "Empty folder left alone (It is really at $realEmpty, through a link: Drive is not a fixed drive, so it could not go to the Recycle Bin): $removeDrive\Links\J2"
-                # A live duplicate reached through the junction; the kept copy is a plain file beside it.
-                & $newFile "$removeDrive\Links\keep-a.txt" 'a'
-                $script:Files = New-Object 'System.Collections.Generic.List[object]'
-                foreach ($path in "$removeDrive\Links\keep-a.txt", "$removeDrive\Links\J\a.txt") {
-                    $info = Get-Item -LiteralPath $path
-                    [void]$script:Files.Add([pscustomobject]@{ Path = $path; Name = $info.Name; Dir = [IO.Path]::GetDirectoryName($path); Size = $info.Length; Ticks = $info.LastWriteTimeUtc.Ticks; Hash = (Get-WholeFileHash $path); Category = 'Documents' })
-                }
-                $count = New-Object 'System.Collections.Generic.Dictionary[string,int]'; $count[$script:Files[0].Hash] = 2
-                $script:Dirs = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
-                $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveByHash = $null; LiveTotals = $null; LiveSorted = $null; RemovedBytes = [long]0; RemovedAt = @{}
-                    Removed = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)) }
-                $r = Remove-LiveDuplicates ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $script:Files[0].Hash; delete = @("$removeDrive\Links\J\a.txt") }) })
-                @($r.Lines) -join '|' | Should Be "Left alone (It is really at $real, through a link: Drive is not a fixed drive, so it could not go to the Recycle Bin): $removeDrive\Links\J\a.txt"
                 $sent.Count | Should Be 0
                 Test-Path -LiteralPath "$removeDrive\Real\target\a.txt" | Should Be $true
                 Test-Path -LiteralPath "$removeDrive\Real\empty\Thumbs.db" | Should Be $true
@@ -3899,158 +3763,33 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             (Get-RecycleBinEligibility $plain 1).Eligible | Should Be $true
             @($askedDrives) -join '|' | Should Be $plain
         }
-
-        # Step 16: while step 4 runs, an empty folder may go only when removing duplicates in this scan left it empty.
-        # One group of two copies below $L\$Name: Gone\x.txt (removed here) and Keep\x.txt; Gone also holds Thumbs.db.
-        $emptyAfterLive = { param([string]$Name)
-            $ids = & $newLive @{ x = @("$Name\Gone\x.txt", "$Name\Keep\x.txt") }
-            & $newFile "$L\$Name\Gone\Thumbs.db" 'thumbs-9'
-            $script:ScanRoots = @($L)
-            $live = Remove-LiveDuplicates ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $ids['x']; delete = @("$L\$Name\Gone\x.txt") }) })
-            @($live.EmptyAfter) -join '|' | Should Be "$L\$Name\Gone"
-            $asked.Clear(); $sent.Clear()
-        }
-        It 'sends an empty folder that removing duplicates left empty during step 4, with its junk (step 16)' {
+        It 'waits during every step of a scan, and while moving or removing: its folders come from a finished scan (step 16)' {
             $asked = New-Object 'System.Collections.Generic.List[object]'; $sent = New-Object 'System.Collections.Generic.List[string]'; $beforeBin = $null
             . $useBin
+            $savedDedupe = $script:DedupeJob; $savedApply = $script:ApplyJob
             try {
-                & $emptyAfterLive 'S1'
-                $script:Job.LiveEmptied.Contains("$L\S1\Gone") | Should Be $true
-                $r = Remove-EmptyFolders ([pscustomobject]@{ paths = @("$L\S1\Gone") })
-                "$($r.Removed) $($r.LeftAlone)" | Should Be '1 0'
-                @($r.Lines) -join '|' | Should Be "Empty folder moved to Recycle Bin: $L\S1\Gone|Junk file moved to the Recycle Bin with its folder: $L\S1\Gone\Thumbs.db"
-                @($sent) -join '|' | Should Be "$L\S1\Gone"
-                "$($asked[0].Path) $($asked[0].Size)" | Should Be "$L\S1\Gone 8"
-                # Its file is in RemovedAt already; the folder itself is not (see the test below).
-                "$($script:Job.RemovedAt.ContainsKey("$L\S1\Gone\x.txt")) $($script:Job.RemovedAt.ContainsKey("$L\S1\Gone"))" | Should Be 'True False'
-                [IO.File]::ReadAllText($script:LogPath).Contains('Empty folders removed during step 4: 1 moved to the Recycle Bin, 0 left alone.') | Should Be $true
-            } finally { & $restore }
-        }
-        It 'leaves an empty folder alone during step 4 when removing duplicates did not empty it, and never asks Windows (step 16)' {
-            $asked = New-Object 'System.Collections.Generic.List[object]'; $sent = New-Object 'System.Collections.Generic.List[string]'; $beforeBin = $null
-            . $useBin
-            try {
-                & $emptyAfterLive 'S2'
-                [void][IO.Directory]::CreateDirectory("$L\S2\Other")
-                $r = Remove-EmptyFolders ([pscustomobject]@{ paths = @("$L\S2\Other") })
-                "$($r.Removed) $($r.LeftAlone)" | Should Be '0 1'
-                @($r.Lines) -join '|' | Should Be "Empty folder left alone (it was not left empty by removing duplicates during this scan): $L\S2\Other"
-                "$($sent.Count) $($asked.Count)" | Should Be '0 0'
-                [IO.Directory]::Exists("$L\S2\Other") | Should Be $true
-            } finally { & $restore }
-        }
-        It 'sends only the folder removing duplicates emptied when one outside that set is sent with it (step 16)' {
-            $asked = New-Object 'System.Collections.Generic.List[object]'; $sent = New-Object 'System.Collections.Generic.List[string]'; $beforeBin = $null
-            . $useBin
-            try {
-                & $emptyAfterLive 'S3'
-                [void][IO.Directory]::CreateDirectory("$L\S3\Other")
-                $r = Remove-EmptyFolders ([pscustomobject]@{ paths = @("$L\S3\Other", "$L\S3\Gone") })
-                "$($r.Removed) $($r.LeftAlone)" | Should Be '1 1'
-                @($sent) -join '|' | Should Be "$L\S3\Gone"
-                @($r.Lines | Where-Object { $_ -like 'Empty folder left alone*' }) -join '|' | Should Be "Empty folder left alone (it was not left empty by removing duplicates during this scan): $L\S3\Other"
-                [IO.Directory]::Exists("$L\S3\Other") | Should Be $true
-                [IO.File]::ReadAllText($script:LogPath).Contains('Empty folders removed during step 4: 1 moved to the Recycle Bin, 1 left alone.') | Should Be $true
-            } finally { & $restore }
-        }
-        It 'leaves a folder removing duplicates emptied where it is when the Recycle Bin cannot take it (step 16)' {
-            $realBin = ${function:Get-RecycleBinEligibility}
-            $asked = New-Object 'System.Collections.Generic.List[object]'; $sent = New-Object 'System.Collections.Generic.List[string]'; $beforeBin = $null
-            . $useBin
-            try {
-                & $emptyAfterLive 'S4'
-                # From here on the real check: a subst drive has no Recycle Bin.
-                function Get-RecycleBinEligibility([string]$Path, [long]$Size) { & $realBin $Path $Size }
-                $real = & $realBin "$L\S4\Gone" 8
-                $real.Eligible | Should Be $false
-                $r = Remove-EmptyFolders ([pscustomobject]@{ paths = @("$L\S4\Gone") })
-                "$($r.Removed) $($r.LeftAlone)" | Should Be '0 1'
-                @($r.Lines) -join '|' | Should Be "Empty folder left alone ($($real.Reason), so it could not go to the Recycle Bin): $L\S4\Gone"
-                $sent.Count | Should Be 0
-                Test-Path -LiteralPath "$L\S4\Gone\Thumbs.db" | Should Be $true
-            } finally { & $restore }
-        }
-        It 'brings step 4 up to date when a folder goes while it runs, inside a folder or right inside the chosen one, keeps the rows of the folders above it, and the scan still finishes (step 16)' {
-            $asked = New-Object 'System.Collections.Generic.List[object]'; $sent = New-Object 'System.Collections.Generic.List[string]'; $beforeBin = $null
-            . $useBin
-            # Step 4 waits while $gate.Hold is set; $realStep runs it by hand.
-            $realStep = ${function:Invoke-FolderStep}
-            $gate = @{ Hold = $true }
-            function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) { if ($gate.Hold) { return }; & $realStep $Watch $Milliseconds }
-            try {
-                # P\E holds a duplicate, junk and an empty folder (listed as empty by step 4); T, right inside the chosen
-                # folder, holds only a duplicate.
-                $root = "$removeDrive\S16"
-                foreach ($n in 'a', 'b', 'c') { & $newFile "$root\P\$n.dat" "data $n"; & $newFile "$root\Q\$n.dat" "data $n" }
-                & $newFile "$root\P\E\dup.txt" 'dup'; & $newFile "$root\P\E\Thumbs.db" 'thumbs'; [void][IO.Directory]::CreateDirectory("$root\P\E\Sub")
-                & $newFile "$root\K\dup.txt" 'dup'; & $newFile "$root\T\dup2.txt" 'dup 2'; & $newFile "$root\K\dup2.txt" 'dup 2'
-                Start-ScanJob @($root) $false
-                $slices = 0
-                while ((Test-ScanRunning) -and $script:Job.Phase -ne 'folders' -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
-                $script:Job.Phase | Should Be 'folders'
-                # Step 4's first stage (fingerprints and the list of empty folders); duplicates can be removed after it.
-                $watch = [Diagnostics.Stopwatch]::StartNew(); & $realStep $watch 60000; & $realStep $watch 60000
-                while ($script:Job.Fold.Stage -in @('fingerprint', 'zips')) { & $realStep $watch 60000 }
-                $script:Job.Fold.Stage | Should Be 'clusters'
-                (@($script:EmptyFolders | ForEach-Object { $_.Path }) -join '|') | Should Be "$root\P\E\Sub"
-                $hashOf = { param($Name) (@($script:Files | Where-Object { $_.Name -eq $Name }))[0].Hash }
-                $live = Remove-LiveDuplicates ([pscustomobject]@{ groups = @([pscustomobject]@{ id = (& $hashOf 'dup.txt'); delete = @("$root\P\E\dup.txt") },
-                            [pscustomobject]@{ id = (& $hashOf 'dup2.txt'); delete = @("$root\T\dup2.txt") }) })
-                @($live.EmptyAfter) -join '|' | Should Be "$root\P\E|$root\T"
-                # Step 4 goes on before the folders go, so the row "Q inside P" is found after the file removal and before
-                # the folder removal. It still holds once E (an empty folder of P) is gone too.
-                $stages = 0
-                while ($script:Job.Fold.Stage -ne 'files' -and $stages -lt 20) { & $realStep $watch 60000; $stages++ }
-                $script:Job.Fold.Stage | Should Be 'files'
-                $qInP = { param($Groups) @($Groups | Where-Object { $paths = @($_.Members | ForEach-Object { $_.Path }); $_.Kind -ne 'files' -and $paths -contains "$root\Q" -and $paths -contains "$root\P" }).Count }
-                & $qInP $script:Job.Fold.Groups | Should Be 1
-                # A removal comes after the row was found, also within one tick of the clock.
-                Start-Sleep -Milliseconds 30
-                $r = Remove-EmptyFolders ([pscustomobject]@{ paths = @("$root\P\E", "$root\T") })
-                "$($r.Removed) $($r.LeftAlone)" | Should Be '2 0'
-                @($sent | Select-Object -Last 2) -join '|' | Should Be "$root\P\E|$root\T"
-                @($script:Dirs["$root\P"].Subdirs).Count | Should Be 0
-                @($script:RootRecs[$root].Subdirs | Where-Object { $_ -eq "$root\T" }).Count | Should Be 0
-                @($script:RootRecs[$root].Subdirs).Count | Should Be 3
-                @($script:EmptyFolders).Count | Should Be 0
-                $gate.Hold = $false
-                $slices = 0
-                while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
-                $script:Job.Phase | Should Be 'done'
-                $script:Job.Error | Should BeNullOrEmpty
-                @($script:EmptyFolders).Count | Should Be 0
-                & $qInP $script:DupGroups | Should Be 1
-                [IO.File]::ReadAllText($script:ScanReportPath).Contains("$root\P\E\Sub") | Should Be $false
-            } finally { & $restore }
-        }
-        It 'still waits during steps 1 to 3 and while moving or removing (step 16)' {
-            $asked = New-Object 'System.Collections.Generic.List[object]'; $sent = New-Object 'System.Collections.Generic.List[string]'; $beforeBin = $null
-            . $useBin
-            $savedDedupe = $script:DedupeJob
-            try {
-                & $emptyAfterLive 'S6'
-                foreach ($phase in 'enumerate', 'partial', 'hash') {
-                    $script:Job.Phase = $phase
+                # An empty folder the Recycle Bin can take (stood in for), asked for in each step of a scan.
+                & $newFile "$L\S6\Gone\Thumbs.db" 'thumbs-9'
+                $script:ScanRoots = @($L)
+                $script:DedupeJob = $null; $script:ApplyJob = $null
+                foreach ($phase in 'restore', 'enumerate', 'partial', 'hash', 'folders') {
+                    $script:Job = @{ Phase = $phase }
+                    "$phase $(Get-ErrorText { Remove-EmptyFolders ([pscustomobject]@{ paths = @("$L\S6\Gone") }) })" | Should Be "$phase Wait until the current task has finished."
+                }
+                # After the scan, while duplicates are removed or files are moved.
+                $script:Job = @{ Phase = 'done' }
+                foreach ($busy in @(@{ Dedupe = @{ Phase = 'running' }; Apply = $null }, @{ Dedupe = $null; Apply = @{ Phase = 'moving' } })) {
+                    $script:DedupeJob = $busy.Dedupe; $script:ApplyJob = $busy.Apply
                     Get-ErrorText { Remove-EmptyFolders ([pscustomobject]@{ paths = @("$L\S6\Gone") }) } | Should Be 'Wait until the current task has finished.'
                 }
-                $script:Job.Phase = 'folders'
-                $script:DedupeJob = @{ Phase = 'running' }
-                Get-ErrorText { Remove-EmptyFolders ([pscustomobject]@{ paths = @("$L\S6\Gone") }) } | Should Be 'Wait until the current task has finished.'
-                $sent.Count | Should Be 0
-                [IO.Directory]::Exists("$L\S6\Gone") | Should Be $true
-            } finally { $script:DedupeJob = $savedDedupe; & $restore }
-        }
-        It 'says so after the moved line when the lists of step 4 cannot be updated for the folder (step 16)' {
-            $asked = New-Object 'System.Collections.Generic.List[object]'; $sent = New-Object 'System.Collections.Generic.List[string]'; $beforeBin = $null
-            . $useBin
-            try {
-                & $emptyAfterLive 'S7'
-                function Update-ScanAfterEmptyFolder([string]$Path) { throw 'test failure' }
-                $r = Remove-EmptyFolders ([pscustomobject]@{ paths = @("$L\S7\Gone") })
+                "$($sent.Count) $($asked.Count)" | Should Be '0 0'
+                Test-Path -LiteralPath "$L\S6\Gone\Thumbs.db" | Should Be $true
+                # Once nothing else runs, the same folder goes.
+                $script:DedupeJob = $null; $script:ApplyJob = $null
+                $r = Remove-EmptyFolders ([pscustomobject]@{ paths = @("$L\S6\Gone") })
                 "$($r.Removed) $($r.LeftAlone)" | Should Be '1 0'
-                @($r.Lines) -join '|' | Should Be ("Empty folder moved to Recycle Bin: $L\S7\Gone|Junk file moved to the Recycle Bin with its folder: $L\S7\Gone\Thumbs.db|" +
-                    "WARNING: moved to the Recycle Bin, but the lists of this scan could not be updated for it (test failure); scan again before you remove more: $L\S7\Gone")
-            } finally { & $restore }
+                @($sent) -join '|' | Should Be "$L\S6\Gone"
+            } finally { $script:DedupeJob = $savedDedupe; $script:ApplyJob = $savedApply; & $restore }
         }
     }
 
@@ -4596,16 +4335,15 @@ Initialize-NameCoder
                         $page = [pscustomobject]@{ category = 'All'; offset = 0; limit = 100; sort = ''; desc = $false }
                         $script:Probe21 = [pscustomobject]@{
                             Stage = $script:Job.Fold.Stage; Ready = (Get-ScanProgress).LiveReady
-                            Live = (Get-ErrorText { Get-LiveDuplicates $page }); Remove = (Get-ErrorText { Remove-LiveDuplicates ([pscustomobject]@{ groups = @() }) })
+                            Live = (Get-ErrorText { Get-LiveDuplicates $page })
                             Early = (Get-LockReason "$moveSrc\U21\Games\Bar\assets\a.dat" $false); Later = $null
                         }
                     } elseif ($script:Probe21 -and $null -eq $script:Probe21.Later -and $script:Job.Fold -and $script:Job.Fold.Stage -notin @('fingerprint', 'zips')) { $script:Probe21.Later = (Get-ScanProgress).LiveReady }
                 }
                 Invoke-TestScan @("$moveSrc\U21\Games", "$moveSrc\U21\Downloads")
-                # Step 4 had only begun: the duplicates could not be reviewed or removed, and the page was told.
+                # Step 4 had only begun: the duplicates could not be reviewed yet, and the page was told.
                 "$($script:Probe21.Stage) $($script:Probe21.Ready) $($script:Probe21.Later)" | Should Be 'fingerprint False True'
                 $script:Probe21.Live | Should Be 'Comparing folders has only just begun: duplicates can be reviewed in a moment.'
-                $script:Probe21.Remove | Should Be 'Comparing folders has only just begun: duplicates can be reviewed in a moment.'
                 $script:Probe21.Early | Should BeNullOrEmpty
                 # What was asked early is not kept: the game is a game for the rest of the scan.
                 Get-LockReason "$moveSrc\U21\Games\Bar\assets\a.dat" $false | Should Match '^inside the game \(.*\) at .*Games\\Bar: only the whole game can be removed$'
@@ -4617,7 +4355,6 @@ Initialize-NameCoder
                 # A click that reaches the organizer just after a short scan has finished: the page shows the results next.
                 $script:Job = @{ Phase = 'done' }
                 Get-ErrorText { Get-LiveGroupList } | Should Be 'The scan has finished: its duplicates are in the results.'
-                Get-ErrorText { Remove-LiveDuplicates ([pscustomobject]@{ groups = @() }) } | Should Be 'The scan has finished: its duplicates are in the results.'
                 # Before step 4, or with no scan at all (stopped, or only saved results): what the button's tooltip says.
                 $early = 'Duplicates can be reviewed here shortly after step 4 (Compare folders) begins.'
                 foreach ($phase in @('restore', 'enumerate', 'partial', 'hash', $null)) {
@@ -4720,8 +4457,7 @@ Initialize-NameCoder
                 $script:UnitCache.Clear(); $script:OuterUnitCache.Clear(); $script:AncestorCache.Clear()
                 $newJob = {
                     $count = New-Object 'System.Collections.Generic.Dictionary[string,int]'; $count['H70'] = 3
-                    $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveByHash = $null; LiveTotals = $null; LiveSorted = $null; RemovedBytes = [long]0; RemovedAt = @{}
-                        Removed = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)) }
+                    $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveTotals = $null; LiveSorted = $null }
                 }
                 $make = { param($Relative) $path = "$moveSrc\U21\$Relative"; [pscustomobject]@{ Path = $path; Name = 'a.bin'; Dir = (Split-Path $path); Size = [long]4096; Ticks = [long]636000000000000000; Hash = 'H70'; Category = 'Other' } }
                 $script:Files = New-Object 'System.Collections.Generic.List[object]'
@@ -4853,7 +4589,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             # Windows' Recycle Bin call stood in: nothing can reach the real Recycle Bin, whatever the checks say.
             function Move-ToRecycleBin([string]$Path, [bool]$IsFolder, $ExpectedId = $null, [string[]]$KeptPaths = @()) { [void]$sentToBin.Add($Path) }
             $root = "$removeDrive\S17b"
-            foreach ($file in @(@('Empty\Thumbs.db', 'thumbs'), @('Keep\a.txt', 'same text'), @('Del\a.txt', 'same text'), @('solo.txt', 'solo'))) {
+            foreach ($file in @(@('Empty\Thumbs.db', 'thumbs'), @('solo.txt', 'solo'))) {
                 [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName("$root\$($file[0])")); [IO.File]::WriteAllText("$root\$($file[0])", $file[1])
             }
             $saved = @{ Roots = $script:ScanRoots; Job = $script:Job; Files = $script:Files; Dirs = $script:Dirs }
@@ -4875,19 +4611,8 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 $script:Job = $null; $script:ScanRoots = @($root)
                 $r = Remove-EmptyFolders ([pscustomobject]@{ paths = @("$root\Empty") })
                 @($r.Lines) -join '|' | Should Be "Empty folder left alone (Real-path lookup is not available, so it could not go to the Recycle Bin): $root\Empty"
-                $script:Files = New-Object 'System.Collections.Generic.List[object]'
-                $script:Dirs = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
-                foreach ($path in "$root\Keep\a.txt", "$root\Del\a.txt") {
-                    $info = Get-Item -LiteralPath $path
-                    [void]$script:Files.Add([pscustomobject]@{ Path = $path; Name = $info.Name; Dir = $info.DirectoryName; Size = $info.Length; Ticks = $info.LastWriteTimeUtc.Ticks; Hash = (Get-WholeFileHash $path); Category = 'Documents' })
-                }
-                $count = New-Object 'System.Collections.Generic.Dictionary[string,int]'; $count[$script:Files[0].Hash] = 2
-                $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveByHash = $null; LiveTotals = $null; LiveSorted = $null; RemovedBytes = [long]0; RemovedAt = @{}
-                    Removed = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)); LiveEmptied = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)) }
-                $r = Remove-LiveDuplicates ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $script:Files[0].Hash; delete = @("$root\Del\a.txt") }) })
-                @($r.Lines) -join '|' | Should Be "Left alone (Real-path lookup is not available, so it could not go to the Recycle Bin): $root\Del\a.txt"
                 $sentToBin.Count | Should Be 0
-                "$(Test-Path -LiteralPath "$root\solo.txt") $(Test-Path -LiteralPath "$root\Empty\Thumbs.db") $(Test-Path -LiteralPath "$root\Del\a.txt")" | Should Be 'True True True'
+                "$(Test-Path -LiteralPath "$root\solo.txt") $(Test-Path -LiteralPath "$root\Empty\Thumbs.db")" | Should Be 'True True'
             } finally { $Settings.UseToDeleteFolder = $true; $script:ScanRoots = $saved.Roots; $script:Job = $saved.Job; $script:Files = $saved.Files; $script:Dirs = $saved.Dirs; Test-PhysicalLookup }
             $script:PhysicalLookupError | Should BeNullOrEmpty
         }
@@ -5044,7 +4769,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 @($rows | Where-Object { -not ($_.PSObject.Properties['Paths'] -and $_.PSObject.Properties['GptType'] -and $_.PSObject.Properties['MbrType']) }).Count | Should Be 0
             } finally { & $useTypes -Body '@()' }
             $text = Get-OrganizerSourceText $copyRoot -ScriptsOnly
-            foreach ($pair in @('Get-BrowseState=Browse', 'Start-ScanJob=Job', 'Start-ApplyJob=Job', 'Invoke-Dedupe=Job', 'Remove-EmptyFolders=Job', 'Remove-LiveDuplicates=Job')) {
+            foreach ($pair in @('Get-BrowseState=Browse', 'Start-ScanJob=Job', 'Start-ApplyJob=Job', 'Invoke-Dedupe=Job', 'Remove-EmptyFolders=Job')) {
                 $name, $wait = $pair -split '='
                 $body = [regex]::Match($text, "(?s)\nfunction $([regex]::Escape($name))\b.*?\n}\n").Value
                 "$name $($body.Contains("Sync-PartitionTypes `$script:PartitionTypeWaitMs.$wait"))" | Should Be "$name True"
@@ -5118,7 +4843,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-UnitFixture }
         }
     }
-    Describe 'Duplicates found so far: nothing inside two identical folders is offered, as in the final list (S21)' {
+    Describe 'Duplicates found so far: nothing inside two identical folders is listed, as in the final list (S21)' {
         It 'leaves out the files of two identical folders once step 4 knows them, and the final list keeps the folder row' {
             $s21 = "$moveSrc\S21"
             if (Test-Path -LiteralPath $s21) { Remove-Item -LiteralPath $s21 -Recurse -Force }
@@ -5143,13 +4868,14 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 $live = Get-LiveDuplicates ([pscustomobject]@{ category = 'All'; offset = 0; limit = 100; sort = ''; desc = $false })
                 (@($live.Groups | ForEach-Object { & $relative $_ } | Sort-Object) -join ' | ') | Should Be $offered
                 $live.Total | Should Be 2
-                # A removal sent anyway for a copy inside one of those folders is refused before anything is removed: in
-                # a group no longer listed, and in a group listed with its two copies outside.
-                $hills = @($script:Files | Where-Object { $_.Path -eq "$s21\Backup\Trip 2019\hills.jpg" })[0]
-                Get-ErrorText { Remove-LiveDuplicates ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $hills.Hash; delete = @($hills.Path) }) }) } | Should Be 'A selected group is not known. Reopen the list and try again.'
-                $boat = @($script:Files | Where-Object { $_.Path -eq "$s21\Backup\Trip 2019\boat.jpg" })[0]
-                Get-ErrorText { Remove-LiveDuplicates ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $boat.Hash; delete = @($boat.Path) }) }) } | Should Be 'A selected file is not part of its group any more. Reopen the list and try again.'
-                foreach ($path in $hills.Path, $boat.Path) { Test-Path -LiteralPath $path | Should Be $true }
+                # The list is for reading only: a removal sent anyway, for a group it lists, finds no such route, and
+                # both copies stay.
+                $docsA = @($script:Files | Where-Object { $_.Path -eq "$s21\Docs\a.txt" })[0]
+                $body = @{ groups = @(@{ id = $docsA.Hash; delete = @("$s21\Mail\a.txt") }) } | ConvertTo-Json -Depth 4 -Compress
+                $answer = Get-ApiResponse '/api/live-remove' 'POST' $body
+                "$($answer.Status) $(($answer.Body | ConvertFrom-Json).Error)" | Should Be '404 Not found'
+                foreach ($path in "$s21\Docs\a.txt", "$s21\Mail\a.txt") { Test-Path -LiteralPath $path | Should Be $true }
+                Get-Command Remove-LiveDuplicates -ErrorAction SilentlyContinue | Should BeNullOrEmpty
                 $slices = 0
                 while ((Test-ScanRunning) -and $slices -lt 20000) { Invoke-ScanSlice 20 | Out-Null; $slices++ }
                 Test-ScanRunning | Should Be $false
@@ -5906,38 +5632,6 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             } finally {
                 if ($psSaved) { $script:Job = $psSaved.Job; $script:ApplyJob = $psSaved.Apply }
                 $script:QuitPressed = $false; Remove-Fixture22; Sync-PreventSleep
-            }
-        }
-        It 'keeps the PC awake for a removal from "Duplicates found so far" while the scan is paused, as the switch would be' {
-            $psSaved = @{ Job = $script:Job; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob; Ready = $script:PowerReady; Auto = $Settings.KeepAwakeWhileScanning }
-            # The removal itself stands in: it says what Windows was asked before it ended.
-            function Remove-LiveDuplicates($Payload) { return [pscustomobject]@{ Ids = (@($Payload.groups | ForEach-Object { $_.id }) -join ','); During = (& $psCalls) } }
-            $liveRemove = { $answer = (Get-ApiResponse '/api/live-remove' 'POST' '{"groups":[{"id":"g1","delete":["Z:\\a"]}]}').Body | ConvertFrom-Json; "$($answer.Ids) [$($answer.During)]" }
-            try {
-                $script:PowerReady = $true; $Settings.KeepAwakeWhileScanning = $true
-                $script:ApplyJob = $null; $script:DedupeJob = $null
-                $script:Job = @{ Phase = 'folders'; Paused = $true }
-                Sync-PreventSleep; $script:PowerCalls.Clear()
-                & $psShow | Should Be 'scan on=False active=False paused=True next=True'
-                # Paused: on for the removal, off again after it.
-                & $liveRemove | Should Be 'g1 [on]'
-                & $psCalls | Should Be 'on,off'
-                & $psShow | Should Be 'scan on=False active=False paused=True next=True'
-                # Running with the switch on: the scan already keeps the PC awake, nothing more is asked.
-                $script:Job.Paused = $false
-                & $psShow | Should Be 'scan on=True active=True paused=False next=False'
-                $script:PowerCalls.Clear()
-                & $liveRemove | Should Be 'g1 []'
-                # Turned off by the user in this scan: a removal while paused leaves it off too.
-                [void](Set-PreventSleep $false)
-                $script:Job.Paused = $true
-                & $psShow | Should Be 'scan on=False active=False paused=True next=False'
-                $script:PowerCalls.Clear()
-                & $liveRemove | Should Be 'g1 []'
-                & $psCalls | Should Be ''
-            } finally {
-                $script:Job = $psSaved.Job; $script:ApplyJob = $psSaved.Apply; $script:DedupeJob = $psSaved.Dedupe; $script:PowerReady = $psSaved.Ready; $Settings.KeepAwakeWhileScanning = $psSaved.Auto
-                Sync-PreventSleep
             }
         }
     }
@@ -6703,7 +6397,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 @(Get-ChildItem -LiteralPath $destination -Force | Where-Object { $_.Name -ne 'Глибше' }).Count | Should Be 0
             } finally { $script:ApplyJob = $null; & $dropCloud }
         }
-        It 'refuses removal during step 4 and empty-folder removal of what a cloud provider keeps in sync, read again right before (layer e)' {
+        It 'shows what a cloud provider keeps in sync as the kept copy in the list of step 4, and refuses empty-folder removal of it, read again right before (layer e)' {
             & $useCloud
             $binned = New-Object 'System.Collections.Generic.List[string]'
             . $useBin
@@ -6720,25 +6414,17 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 }
                 $count = New-Object 'System.Collections.Generic.Dictionary[string,int]'
                 $count[$hash] = 2
-                $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveByHash = $null; LiveTotals = $null; LiveSorted = $null; RemovedBytes = [long]0; RemovedAt = @{}
-                    Removed = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase))
-                    LiveEmptied = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)) }
+                $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveTotals = $null; LiveSorted = $null }
                 $script:ScanRoots = @($syncRoot, $outside)
                 $live = @((Get-LiveDuplicates ([pscustomobject]@{ category = 'All'; offset = 0; limit = 100; sort = ''; desc = $false })).Groups)
                 $live.Count | Should Be 1
                 (@($live[0].Members | ForEach-Object { "$($_.Path)|$($_.Keep)|$($_.LockReason)|$($_.Note)" }) -join "`n") | Should Be ("$inCloud|True|$oneDriveReason|`n$outCopy|False||" + (Get-SyncedKeeperNote 'OneDrive'))
-                $payload = { param([string]$Path) [pscustomobject]@{ groups = @([pscustomobject]@{ id = $hash; delete = @($Path) }) } }
-                (Get-ErrorText { Remove-LiveDuplicates (& $payload $inCloud) }) | Should Be "'$inCloud' cannot be removed on its own: $oneDriveReason."
-                [void]$cloudOnline.Add($outCopy)
-                $result = Remove-LiveDuplicates (& $payload $outCopy)
-                (@($result.Lines) -join '|') | Should Be "Left alone ($(& $upper $onlineReason)): $outCopy"
-                $cloudOnline.Clear()
+                # Empty folders wait for the end of the scan; the sync roots are then read again right before.
+                $script:Job = $null
                 $script:SyncRootRegistry = { throw (New-Object System.Security.SecurityException 'denied') }
-                (Get-ErrorText { Remove-LiveDuplicates (& $payload $outCopy) }) | Should Be $unreadable
                 (Get-ErrorText { Remove-EmptyFolders ([pscustomobject]@{ paths = @("$syncRoot\Порожня") }) }) | Should Be $unreadable
                 $script:SyncRootRegistry = $registry
                 # Empty folders: one in the sync root, and one that holds only an online-only file.
-                $script:Job = $null
                 [void][IO.Directory]::CreateDirectory("$syncRoot\Порожня")
                 New-TreeFile $outside 'Порожня\хмарний.txt' 6401
                 [void]$cloudOnline.Add("$outside\Порожня\хмарний.txt")
@@ -7001,25 +6687,6 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                     "$($binned.Count) $(Test-Path -LiteralPath $other.Path)" | Should Be '0 True'
                     $linkNow.Clear()
                 }
-                # The same during step 4: a copy in its live list that became such a reparse point is left alone.
-                New-TreeFile $base 'c.txt' 6514; New-TreeFile $base 'd.txt' 6514
-                $script:Files = New-Object 'System.Collections.Generic.List[object]'
-                $script:Dirs = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
-                foreach ($path in "$base\c.txt", "$base\d.txt") {
-                    $info = Get-Item -LiteralPath $path
-                    $hash = Get-WholeFileHash $path
-                    [void]$script:Files.Add([pscustomobject]@{ Path = $path; Name = $info.Name; Dir = $info.DirectoryName; Size = $info.Length; Ticks = $info.LastWriteTimeUtc.Ticks; Hash = $hash; Category = 'Documents' })
-                }
-                $count = New-Object 'System.Collections.Generic.Dictionary[string,int]'
-                $count[$hash] = 2
-                $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveByHash = $null; LiveTotals = $null; LiveSorted = $null; RemovedBytes = [long]0; RemovedAt = @{}
-                    Removed = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase))
-                    LiveEmptied = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)) }
-                $script:ScanRoots = @($base)
-                [void]$linkNow.Add("$base\d.txt")
-                $result = Remove-LiveDuplicates ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $hash; delete = @("$base\d.txt") }) })
-                (@($result.Lines) -join '|') | Should BeExactly "Left alone (Is a link or junction (not followed): $base\d.txt): $base\d.txt"
-                "$($binned.Count) $(Test-Path -LiteralPath "$base\d.txt")" | Should Be '0 True'
             } finally {
                 $script:ScanRoots = $kept.Roots; $script:Job = $kept.Job; $script:Files = $kept.Files; $script:Dirs = $kept.Dirs
                 & $dropCloud
@@ -7114,7 +6781,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
             }
         }
-        It 'never removes the other copies when the copy that stays became a link: a file, a folder (a real junction to the copy being removed), a folder found inside another, and step 4' {
+        It 'never removes the other copies when the copy that stays became a link: a file, a folder (a real junction to the copy being removed) and a folder found inside another' {
             & $useCloud
             $binned = New-Object 'System.Collections.Generic.List[string]'
             . $useBin
@@ -7181,33 +6848,6 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 $script:DedupeJob.Results["$($group.Id)|$($goes[1])"] | Should BeExactly "Left alone: $(Get-KeptLinkReason $stays)"
                 "$($binned -join '|') $(Test-Path -LiteralPath $goes[1]) $(Test-Path -LiteralPath $stays)" | Should Be "$($goes[0]) True True"
                 $linkNow.Clear(); $binned.Clear(); $flipOn = @{}
-                # Step 4: the copy that stays in its live list.
-                New-TreeFile $base 'c.txt' 6614; New-TreeFile $base 'd.txt' 6614; New-TreeFile $base 'e.txt' 6614
-                $script:Files = New-Object 'System.Collections.Generic.List[object]'
-                $script:Dirs = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
-                foreach ($path in "$base\c.txt", "$base\d.txt", "$base\e.txt") {
-                    $info = Get-Item -LiteralPath $path
-                    $hash = Get-WholeFileHash $path
-                    [void]$script:Files.Add([pscustomobject]@{ Path = $path; Name = $info.Name; Dir = $info.DirectoryName; Size = $info.Length; Ticks = $info.LastWriteTimeUtc.Ticks; Hash = $hash; Category = 'Documents' })
-                }
-                $count = New-Object 'System.Collections.Generic.Dictionary[string,int]'
-                $count[$hash] = 3
-                $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveByHash = $null; LiveTotals = $null; LiveSorted = $null; RemovedBytes = [long]0; RemovedAt = @{}
-                    Removed = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase))
-                    LiveEmptied = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)) }
-                $script:ScanRoots = @($base)
-                [void]$linkNow.Add("$base\c.txt")
-                $result = Remove-LiveDuplicates ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $hash; delete = @("$base\d.txt") }) })
-                (@($result.Lines) -join '|') | Should BeExactly "Left alone ($(Get-KeptLinkReason "$base\c.txt" '' 'so nothing in this group is removed')): $base\d.txt"
-                "$($binned.Count) $(Test-Path -LiteralPath "$base\a.txt") $(Test-Path -LiteralPath "$base\b.txt") $(Test-Path -LiteralPath "$base\d.txt")" | Should Be '0 True True True'
-                $linkNow.Clear()
-                # Step 4 the same: the copy that stays became a link while the second file is hashed again.
-                $flipOn = @{ "$base\e.txt" = "$base\c.txt" }
-                $result = Remove-LiveDuplicates ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $hash; delete = @("$base\d.txt", "$base\e.txt") }) })
-                @($result.Lines)[0] | Should BeExactly "Moved to Recycle Bin: $base\d.txt  | undo: restore 'd.txt' from the Recycle Bin (it goes back to $base\d.txt)"
-                @($result.Lines)[1] | Should BeExactly "Left alone ($(Get-KeptLinkReason "$base\c.txt" '' 'so nothing more in this group is removed')): $base\e.txt"
-                "$($binned -join '|') $(Test-Path -LiteralPath "$base\e.txt")" | Should Be "$base\d.txt True"
-                $linkNow.Clear(); $binned.Clear()
             } finally {
                 $script:ScanRoots = $kept.Roots; $script:Job = $kept.Job; $script:Files = $kept.Files; $script:Dirs = $kept.Dirs
                 & $dropCloud
