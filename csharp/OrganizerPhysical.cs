@@ -293,11 +293,20 @@ public static class OrganizerPhysical {
                         ace = IntPtr.Add(ace, (ushort)Marshal.ReadInt16(ace, 2));
                     }
                 }
-                if (level < 0) return "it has no integrity label, so no organizer left it";
-                if (level < own) return "its integrity label is lower than this start's";
-                return null;
+                return PageLabelProblem(level, own);
             }
         } finally { LocalFree(descriptor); }
+    }
+    // What PageSectionProblem says of a section's label (its level, or -1 for none) for a start at the level own. A start
+    // run as administrator (High) finds the page of an organizer run without it (Medium) lower, and does not read it: the
+    // reason for that one says so, so that the second start can say to use that organizer's window (Get-InstanceHeldText,
+    // src\Server.ps1). A label below Medium is not an organizer's, and one at High or above is one run as administrator.
+    public const string PageOfNonAdministrator = "its integrity label is lower than this start's, which runs as administrator: what left it runs without administrator rights";
+    public static string PageLabelProblem(int level, int own) {
+        if (level < 0) return "it has no integrity label, so no organizer left it";
+        if (level >= own) return null;
+        if (level >= 0x2000 && level < 0x3000 && own >= 0x3000) return PageOfNonAdministrator;
+        return "its integrity label is lower than this start's";
     }
     // The level of an integrity level's SID (S-1-16-<level>).
     static int LevelOf(string sid) { return int.Parse(sid.Substring(sid.LastIndexOf('-') + 1), System.Globalization.CultureInfo.InvariantCulture); }

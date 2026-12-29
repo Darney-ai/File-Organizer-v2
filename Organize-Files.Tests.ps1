@@ -6610,6 +6610,28 @@ public static class OrganizerTestPageLabel {
                 $second = Get-SecondStart $instance
                 "$($second.Code)|$($second.Url)|$($second.Text)" | Should Be "1||$heldText"
                 $forged.Dispose(); $forged = $null
+                # Memory labelled Low, as a program at Low integrity makes it: lower than this start's, so not read, and
+                # the second start says the text above, not the one for an organizer run without administrator rights.
+                $forged = & $forge 'running'
+                [OrganizerTestPageLabel]::Set($forged.SafeMemoryMappedFileHandle, '(ML;;NWNR;;;LW)') | Should Be 0
+                $second = Get-SecondStart $instance
+                "$($second.Code)|$($second.Url)|$($second.Text)" | Should Be "1||$heldText"
+                $script:OrganizerPageProblem | Should Match '^(its integrity label is lower than this start''s|it does not belong to this Windows account)$'
+                $forged.Dispose(); $forged = $null
+                # Which label is lower for which start: only Medium (or Medium Plus) for a start run as administrator
+                # (High) or above is an organizer run without administrator rights.
+                $nonAdministrator = [OrganizerPhysical]::PageOfNonAdministrator
+                $nonAdministrator | Should Match 'which runs as administrator: what left it runs without administrator rights$'
+                $lowerLabel = 'its integrity label is lower than this start''s'
+                [OrganizerPhysical]::PageLabelProblem(0x2000, 0x3000) | Should Be $nonAdministrator
+                [OrganizerPhysical]::PageLabelProblem(0x2100, 0x3000) | Should Be $nonAdministrator
+                [OrganizerPhysical]::PageLabelProblem(0x2000, 0x4000) | Should Be $nonAdministrator
+                [OrganizerPhysical]::PageLabelProblem(0x1000, 0x3000) | Should Be $lowerLabel
+                [OrganizerPhysical]::PageLabelProblem(0x3000, 0x4000) | Should Be $lowerLabel
+                [OrganizerPhysical]::PageLabelProblem(0x1000, 0x2000) | Should Be $lowerLabel
+                [OrganizerPhysical]::PageLabelProblem(-1, 0x3000) | Should Be 'it has no integrity label, so no organizer left it'
+                [OrganizerPhysical]::PageLabelProblem(0x2000, 0x2000) | Should Be $null
+                [OrganizerPhysical]::PageLabelProblem(0x3000, 0x2000) | Should Be $null
                 # The page an organizer leaves itself is read and opened.
                 [void](Enter-OrganizerInstance $name)
                 Publish-OrganizerPage 'running' $pageUrl
@@ -6650,6 +6672,19 @@ public static class OrganizerTestPageLabel {
             "$($second.Code) $($second.Url)" | Should Be '1 '
             $second.Text | Should Be (Get-InstanceHeldText $held)
             $second.Text | Should Match 'or this copy of it is being removed'
+            # No page read, as this start runs as administrator and the one that runs does not (its page is labelled
+            # lower, and Read-OrganizerPage says so): it says to use that one's window, not to use it as administrator.
+            function Read-OrganizerPage { param([string]$Name) $script:OrganizerPageProblem = [OrganizerPhysical]::PageOfNonAdministrator; $null }
+            $second = Get-SecondStart $held
+            "$($second.Code) $($second.Url)" | Should Be '1 '
+            $second.Text | Should Be (Get-InstanceHeldText $held ([OrganizerPhysical]::PageOfNonAdministrator))
+            $second.Text | Should Be 'The File Organizer is already running from this folder without administrator rights, in another window, so it is not started a second time. Use that window: it shows the address of its page ("Organizer page: ..."). If that window is closing, start this one again in a moment. To run it as administrator, close that one first.'
+            # Any other reason, and none from an earlier start: the text above.
+            function Read-OrganizerPage { param([string]$Name) $script:OrganizerPageProblem = 'its integrity label is lower than this start''s'; $null }
+            (Get-SecondStart $held).Text | Should Be (Get-InstanceHeldText $held)
+            $script:OrganizerPageProblem = [OrganizerPhysical]::PageOfNonAdministrator
+            function Read-OrganizerPage { param([string]$Name) $script:ooPage }
+            (Get-SecondStart $held).Text | Should Be (Get-InstanceHeldText $held)
             # One of another account: its page is not even looked for.
             $script:ooPage = [pscustomobject]@{ State = 'running'; Url = $pageUrl; Pid = 1 }
             (Get-SecondStart ([pscustomobject]@{ Name = $name; Denied = $true })).Url | Should Be $null

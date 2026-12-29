@@ -280,6 +280,7 @@ function Exit-OrganizerInstance {
 # and not its programs at a lower integrity level than the organizer's; when another program made a section of that name
 # first, no page is left (a second start then says the organizer runs, without opening its page).
 $script:InstancePage = $null
+$script:OrganizerPageProblem = $null
 function Get-InstancePageName([string]$Name) { return 'Local\' + $Name.Substring($Name.IndexOf('\') + 1) + '-page' }
 function Publish-OrganizerPage([string]$State, [string]$Url = '') {
     if (-not $script:InstanceName) { return }
@@ -314,7 +315,11 @@ function Read-OrganizerPage([string]$Name) {
             # Whose it is first (csharp\OrganizerPhysical.cs): what another program left is not read, so its address is not
             # opened and its "stopping" not waited for.
             $problem = [OrganizerPhysical]::PageSectionProblem($map.SafeMemoryMappedFileHandle)
-            if ($problem) { Write-Log "A page for a second start from this folder was found but not read: $problem."; return $null }
+            if ($problem) {
+                # Kept for what a second start says (Get-SecondStart).
+                $script:OrganizerPageProblem = $problem
+                Write-Log "A page for a second start from this folder was found but not read: $problem."; return $null
+            }
             $view = $map.CreateViewAccessor(0, 0, [IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
             try {
                 $length = $view.ReadInt32(0)
@@ -333,6 +338,8 @@ function Read-OrganizerPage([string]$Name) {
 # code, or $null when that one stopped meanwhile and this start goes on (it holds the mutex then). Url: the page to open,
 # only an address of this PC's own organizer with its token. Text: what the console window says.
 function Get-SecondStart($Instance, [int]$StoppingWaitMs = 60000) {
+    # Why a page that was found was not read, if one was (Read-OrganizerPage sets it): for the text at the end.
+    $script:OrganizerPageProblem = $null
     $page = if ($Instance.Denied) { $null } else { Read-OrganizerPage $Instance.Name }
     $state = if ($page) { [string]$page.State } else { '' }
     if ($state -eq 'running' -and [string]$page.Url -cmatch '^http://127\.0\.0\.1:[0-9]{1,5}/[0-9a-f]{32}/\z') {
@@ -345,7 +352,7 @@ function Get-SecondStart($Instance, [int]$StoppingWaitMs = 60000) {
         if ($again.Runs) { $script:Instance = $again; return [pscustomobject]@{ Code = $null; Url = $null; Text = 'It has stopped, so this start goes on.' } }
         return [pscustomobject]@{ Code = 1; Url = $null; Text = 'The File Organizer from this folder is still stopping in another window. Start it again in a moment.' }
     }
-    return [pscustomobject]@{ Code = 1; Url = $null; Text = (Get-InstanceHeldText $Instance) }
+    return [pscustomobject]@{ Code = 1; Url = $null; Text = (Get-InstanceHeldText $Instance $script:OrganizerPageProblem) }
 }
 # Whether this copy is being removed, or was: the remover holds the folder's mutex while it removes the folder, and marks
 # the folder before it removes anything (src\Remover.ps1). Asked once the mutex was tried, as the mark may have come while
@@ -355,8 +362,11 @@ function Test-OrganizerRemoved {
 }
 # What a second start from the folder says when it does not run and has no page to open: the one that holds the mutex
 # runs as administrator or for another account (its page is not looked for, or not seen), is the remover of this copy,
-# or is an organizer whose page could not be left (Publish-OrganizerPage logged why).
-function Get-InstanceHeldText($Instance) {
+# or is an organizer whose page could not be left (Publish-OrganizerPage logged why). PageProblem: why the page that was
+# found was not read (Read-OrganizerPage). A start run as administrator does not read the page of an organizer run
+# without it, which runs in its own window.
+function Get-InstanceHeldText($Instance, [string]$PageProblem) {
+    if ($PageProblem -and $PageProblem -eq [OrganizerPhysical]::PageOfNonAdministrator) { return 'The File Organizer is already running from this folder without administrator rights, in another window, so it is not started a second time. Use that window: it shows the address of its page ("Organizer page: ..."). If that window is closing, start this one again in a moment. To run it as administrator, close that one first.' }
     if ($Instance.Denied) { return 'The File Organizer is already running from this folder, as administrator or for another Windows account, so it does not start a second time. Use that one, or close it first.' }
     return 'The File Organizer is already running from this folder, or this copy of it is being removed, so it is not started a second time. If it runs in another window, that window shows the address of its page ("Organizer page: ..."). If it runs as administrator or for another Windows account, use it there. Otherwise start it again in a moment.'
 }
