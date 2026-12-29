@@ -504,6 +504,28 @@ function Add-ProtectedRoot([string]$Path, [System.Collections.Generic.List[strin
     }
 }
 
+# The three values of every application under one Uninstall key, read-only. Every registry key opened here is closed
+# right after it is read, also when reading fails: the registry provider (Get-ChildItem, Get-ItemProperty) hands out an
+# open key per application and leaves each one open until a garbage collection, about 300 handles per call.
+# Returns $null when the Uninstall key does not exist. A key that cannot be read throws, as it always did.
+function Read-UninstallEntries([string]$RegistryPath) {
+    if ($RegistryPath -notmatch '^Registry::(HKEY_LOCAL_MACHINE|HKEY_CURRENT_USER)\\(.+)$') { throw "Not a registry path: $RegistryPath" }
+    $base = if ($matches[1] -eq 'HKEY_LOCAL_MACHINE') { [Microsoft.Win32.Registry]::LocalMachine } else { [Microsoft.Win32.Registry]::CurrentUser }
+    $parent = $base.OpenSubKey($matches[2], $false)
+    if ($null -eq $parent) { return $null }
+    try {
+        $entries = New-Object 'System.Collections.Generic.List[object]'
+        foreach ($name in $parent.GetSubKeyNames()) {
+            $key = $parent.OpenSubKey($name, $false)
+            if ($null -eq $key) { continue }
+            try {
+                [void]$entries.Add([pscustomobject]@{ InstallLocation = $key.GetValue('InstallLocation'); DisplayIcon = $key.GetValue('DisplayIcon'); UninstallString = $key.GetValue('UninstallString') })
+            } finally { $key.Dispose() }
+        }
+        return ,$entries
+    } finally { $parent.Dispose() }
+}
+
 # Folders and files of running programs and installed applications. Nothing inside them is touched.
 function Get-ProtectedRoots {
     $roots = New-Object 'System.Collections.Generic.List[string]'
@@ -525,10 +547,10 @@ function Get-ProtectedRoots {
         'Registry::HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
     )
     foreach ($registryPath in $registryPaths) {
-        if (-not (Test-Path -LiteralPath $registryPath)) { continue }
         try {
-            foreach ($appKey in @(Get-ChildItem -LiteralPath $registryPath -ErrorAction Stop)) {
-                $app = Get-ItemProperty -LiteralPath $appKey.PSPath -ErrorAction Stop
+            $apps = Read-UninstallEntries $registryPath
+            if ($null -eq $apps) { continue }
+            foreach ($app in $apps) {
                 Add-ProtectedRoot $app.InstallLocation $roots $broad
                 foreach ($valueName in @('DisplayIcon', 'UninstallString')) {
                     $value = [string]$app.$valueName
@@ -543,7 +565,7 @@ function Get-ProtectedRoots {
                 }
             }
         } catch {
-            throw "Cannot inspect installed-application registry data safely at '$registryPath': $($_.Exception.Message)"
+            throw "Cannot inspect installed-application registry data safely at '$registryPath': $($_.Exception.GetBaseException().Message)"
         }
     }
     return ,$roots
