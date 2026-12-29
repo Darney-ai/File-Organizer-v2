@@ -6251,6 +6251,164 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             } finally { $script:Job = $whySaved.Job; $script:LockRootSet = $whySaved.Set }
         }
     }
+    # One organizer per folder (src\Server.ps1). Every mutex here is named from a folder of this run's own test folder.
+    Describe 'One organizer per folder: the folder''s mutex' {
+        $ooRoot = Join-Path $runRoot ('one-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+        [void][IO.Directory]::CreateDirectory($ooRoot)
+        $ooEncoded = { param([string]$Code) '-NoProfile -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Code)) }
+        # A process of its own that takes the mutex and keeps it until it ends (or is killed).
+        $ooHolder = {
+            param([string]$Name)
+            $ready = Join-Path $ooRoot ('ready-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+            $code = '$m = New-Object System.Threading.Mutex($false, ''' + $Name + '''); [void]$m.WaitOne(0); [IO.File]::WriteAllText(''' + $ready + ''', ''x''); Start-Sleep -Seconds 60'
+            $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList (& $ooEncoded $code) -PassThru -WindowStyle Hidden
+            for ($i = 0; $i -lt 150 -and -not [IO.File]::Exists($ready); $i++) { Start-Sleep -Milliseconds 100 }
+            if (-not [IO.File]::Exists($ready)) { throw 'The process that takes the mutex did not start.' }
+            return $process
+        }
+        # Whether another process can take the mutex now (it lets go at once).
+        $ooFree = {
+            param([string]$Name)
+            $code = '$m = New-Object System.Threading.Mutex($false, ''' + $Name + '''); try { $got = $m.WaitOne(0) } catch { $got = $true }; if ($got) { exit 0 }; exit 3'
+            $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList (& $ooEncoded $code) -Wait -PassThru -WindowStyle Hidden
+            return ($process.ExitCode -eq 0)
+        }
+        It 'names the mutex from the folder''s real path: the same through another spelling or a junction, another for another folder' {
+            $folderA = Join-Path $ooRoot 'Organizer A'; $folderB = Join-Path $ooRoot 'Organizer B'
+            [void][IO.Directory]::CreateDirectory($folderA); [void][IO.Directory]::CreateDirectory($folderB)
+            $link = Join-Path $ooRoot 'Link to A'
+            try {
+                [void](& cmd.exe /c mklink /J ('"' + $link + '"') ('"' + $folderA + '"'))
+                $name = Get-OrganizerInstanceName $folderA
+                $name | Should Match '^Global\\FileOrganizer-[0-9a-f]{32}$'
+                Get-OrganizerInstanceName ($folderA.ToUpperInvariant() + '\') | Should Be $name
+                Get-OrganizerInstanceName $link | Should Be $name
+                Get-OrganizerInstanceName $folderB | Should Not Be $name
+            } finally { if (Test-Path -LiteralPath $link) { [IO.Directory]::Delete($link) } }
+        }
+        It 'runs when the mutex is free and holds it until it lets go; finds it held while another has it; Windows lets go when the other is killed' {
+            $folder = Join-Path $ooRoot 'Organizer 1'; [void][IO.Directory]::CreateDirectory($folder)
+            $name = Get-OrganizerInstanceName $folder
+            try {
+                $holder = & $ooHolder $name
+                try {
+                    $held = Enter-OrganizerInstance $name
+                    "$($held.Runs) $($held.Owned) $($held.Held) $($held.Denied) $($held.Abandoned)" | Should Be 'False False True False False'
+                    $held.Error | Should Be $null
+                    $script:InstanceMutex | Should Be $null
+                    Get-InstanceHeldText $held | Should Match '^The File Organizer is already running from this folder, in another window, so it does not start a second time'
+                } finally { $holder.Kill(); $holder.WaitForExit() }
+                $mine = Enter-OrganizerInstance $name
+                "$($mine.Runs) $($mine.Owned) $($mine.Held) $($mine.Abandoned)" | Should Be 'True True False False'
+                $script:InstanceName | Should Be $name
+                (& $ooFree $name) | Should Be $false
+                Exit-OrganizerInstance
+                "$($script:InstanceMutex) $($script:InstanceName)" | Should Be ' '
+                (& $ooFree $name) | Should Be $true
+            } finally { Exit-OrganizerInstance }
+        }
+        It 'takes over a mutex whose holder ended without letting go of it (abandoned)' {
+            $folder = Join-Path $ooRoot 'Organizer 2'; [void][IO.Directory]::CreateDirectory($folder)
+            $name = Get-OrganizerInstanceName $folder
+            # A handle of this process keeps the mutex there when its holder is killed, so Windows marks it abandoned.
+            $handle = New-Object System.Threading.Mutex($false, $name)
+            try {
+                $holder = & $ooHolder $name
+                $holder.Kill(); $holder.WaitForExit()
+                $mine = Enter-OrganizerInstance $name
+                "$($mine.Runs) $($mine.Owned) $($mine.Abandoned)" | Should Be 'True True True'
+                Exit-OrganizerInstance
+                (& $ooFree $name) | Should Be $true
+            } finally { Exit-OrganizerInstance; $handle.Dispose() }
+        }
+        It 'runs without the mutex when it cannot be made, and says why; names an organizer of another account or run as administrator' {
+            $broken = Enter-OrganizerInstance 'Global\FileOrganizer-test\not-a-name'
+            "$($broken.Runs) $($broken.Owned) $($broken.Held)" | Should Be 'True False False'
+            $broken.Error | Should Not BeNullOrEmpty
+            $script:InstanceName | Should Be $null
+            Get-InstanceHeldText ([pscustomobject]@{ Denied = $true }) | Should Match 'already running from this folder, as administrator or for another Windows account'
+        }
+    }
+    # Real organizers, each started from a copy in this run's test folder with -NoBrowser, as in the test of why the server stops.
+    Describe 'One organizer per folder: real organizers in processes of their own' {
+        $ooCase = { $root = Join-Path $runRoot ('case-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)); [void](New-Item -ItemType Directory -Path $root); Copy-OrganizerTree $root; $root }
+        $ooStart = {
+            param([string]$Entry)
+            $id = [Guid]::NewGuid().ToString('N').Substring(0, 8)
+            $out = Join-Path $runRoot "one-$id-out.txt"; $err = Join-Path $runRoot "one-$id-err.txt"
+            $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -NoBrowser' -f $Entry) -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err
+            # Read once now, so that its exit code can be read when it has ended.
+            $null = $process.Handle
+            return [pscustomobject]@{ Process = $process; Out = $out; Err = $err }
+        }
+        $ooText = { param($Run) (@($Run.Out, $Run.Err) | ForEach-Object { Get-Content -LiteralPath $_ -Raw -ErrorAction SilentlyContinue }) -join "`n" }
+        $ooUrl = {
+            param($Run)
+            for ($i = 0; $i -lt 240; $i++) {
+                $line = @(Get-Content -LiteralPath $Run.Out -ErrorAction SilentlyContinue | Where-Object { $_ -like 'Organizer page:*' })[0]
+                if ($line) { return ($line -replace '^Organizer page:\s*', '').Trim() }
+                if ($Run.Process.HasExited) { return $null }
+                Start-Sleep -Milliseconds 250
+            }
+            return $null
+        }
+        $ooQuit = {
+            param($Run, [string]$Url)
+            [void](Invoke-WebRequest -Uri ($Url.TrimEnd('/') + '/api/quit') -Method Post -Body '{}' -ContentType 'application/json' -UseBasicParsing -TimeoutSec 20)
+            $Run.Process.WaitForExit(60000) | Should Be $true
+        }
+        $ooStop = { param($Run) if ($Run -and -not $Run.Process.HasExited) { $Run.Process.Kill(); [void]$Run.Process.WaitForExit(30000) } }
+        $ooLogs = { param([string]$Folder) @(Get-ChildItem -LiteralPath (Join-Path $Folder 'Reports') -Filter 'FileOrganizer-*.log' -ErrorAction SilentlyContinue) }
+        $ooRecord = '{"Stage":"copying","Source":"X:\\Films\\Trip","Target":"Y:\\Films\\Trip","Temp":"Y:\\Films\\.organizer-moving-T1-Trip","Started":"then"}'
+        It 'a second start from the same folder, also through a junction, does not run while the first one runs: it says so, starts no server, writes no log, and leaves the record of a move under way' {
+            $root = & $ooCase
+            $link = Join-Path $runRoot ('one-link-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            $first = & $ooStart (Join-Path $root 'Organize-Files.ps1')
+            try {
+                $url = & $ooUrl $first
+                $url | Should Match '^http://127\.0\.0\.1:\d+/[0-9a-f]{32}/$'
+                # Written after the first one started, as its own record of a move under way would be.
+                [IO.File]::WriteAllText((Join-Path $root 'Data\moving.json'), $ooRecord)
+                $logs = @(& $ooLogs $root).Count
+                [void](& cmd.exe /c mklink /J ('"' + $link + '"') ('"' + $root + '"'))
+                foreach ($entry in (Join-Path $root 'Organize-Files.ps1'), (Join-Path $link 'Organize-Files.ps1')) {
+                    $second = & $ooStart $entry
+                    $second.Process.WaitForExit(90000) | Should Be $true
+                    $second.Process.ExitCode | Should Be 1
+                    $text = & $ooText $second
+                    $text | Should Match 'The File Organizer is already running from this folder, in another window'
+                    $text | Should Not Match 'listening on'
+                }
+                @(& $ooLogs $root).Count | Should Be $logs
+                [IO.File]::ReadAllText((Join-Path $root 'Data\moving.json')) | Should Be $ooRecord
+                $first.Process.HasExited | Should Be $false
+            } finally { & $ooStop $first; if (Test-Path -LiteralPath $link) { [IO.Directory]::Delete($link) } }
+        }
+        It 'after the first one quits, or is killed (its window closed), the next start from the folder runs and reads the record of a move cut off, as before' {
+            $root = & $ooCase
+            $runs = New-Object 'System.Collections.Generic.List[object]'
+            try {
+                $first = & $ooStart (Join-Path $root 'Organize-Files.ps1'); $runs.Add($first)
+                $url = & $ooUrl $first
+                $url | Should Match '^http://127\.0\.0\.1:\d+/'
+                [IO.File]::WriteAllText((Join-Path $root 'Data\moving.json'), $ooRecord)
+                & $ooQuit $first $url
+                $first.Process.ExitCode | Should Be 0
+                $second = & $ooStart (Join-Path $root 'Organize-Files.ps1'); $runs.Add($second)
+                $url2 = & $ooUrl $second
+                $url2 | Should Match '^http://127\.0\.0\.1:\d+/'
+                $url2 | Should Not Be $url
+                # It is the only one now, so it reads the record and deletes it, as an organizer always did at its start.
+                [IO.File]::Exists((Join-Path $root 'Data\moving.json')) | Should Be $false
+                & $ooStop $second
+                $third = & $ooStart (Join-Path $root 'Organize-Files.ps1'); $runs.Add($third)
+                $url3 = & $ooUrl $third
+                $url3 | Should Match '^http://127\.0\.0\.1:\d+/'
+                & $ooQuit $third $url3
+                (@(& $ooLogs $root) | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n" | Should Match 'Interrupted move found \(started then\)\.'
+            } finally { foreach ($run in $runs) { & $ooStop $run } }
+        }
+    }
     # OneDrive and the other cloud providers (Windows' Cloud Files). What Windows says about the items of the fixture's sync
     # roots is stood in for: their attributes, their reparse tags and the registry's list of sync roots. The files, the
     # junction and the Offline attribute of the first test are real. Nothing of this PC's own sync roots is read.

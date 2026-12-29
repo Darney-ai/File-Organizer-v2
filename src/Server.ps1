@@ -222,6 +222,60 @@ function Stop-OrganizerWork {
     Write-Log 'Server stopped.'
 }
 
+# ---------------------------------------------------------------- one organizer per folder
+# Two organizers from one folder would share everything in Data: each start reads the record of a move to another drive
+# and deletes it (Read-InterruptedMove), even while the other organizer is still copying, and the results, the settings
+# and a removal of the folder would be the other's too. So the organizer holds a named mutex for its folder while it runs,
+# and a second start from the folder does not run (Organize-Files.ps1). Windows lets go of the mutex when the process
+# ends, after a crash or a closed console window too, so nothing is left behind. Global: one organizer per folder on this
+# PC, whichever Windows account runs it. The name is made from the folder's real path (links, junctions and subst drives
+# resolved), so another way to the same folder finds the same organizer. -TestMode never takes it.
+$script:InstanceMutex = $null
+$script:InstanceName = $null
+function Get-OrganizerInstanceName([string]$Folder) {
+    $real = $Folder
+    try { $real = Get-CopyRealPath $Folder -Loose } catch {}
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($real.TrimEnd('\').ToUpperInvariant()))).Replace('-', '').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+    return 'Global\FileOrganizer-' + $hash.Substring(0, 32)
+}
+# Takes the folder's mutex for this organizer. Runs: whether this organizer may run. Owned: it holds the mutex. Held:
+# another one has it (an organizer from this folder, or the remover while it removes the folder); Denied: one that runs as
+# administrator or for another Windows account has it. Abandoned: the one before ended while it held the mutex (Windows
+# hands it on). Error: why the mutex could not be made; the organizer then runs without it, with a warning in the log.
+function Enter-OrganizerInstance([string]$Name, [int]$WaitMs = 0) {
+    $result = [pscustomobject]@{ Name = $Name; Runs = $false; Owned = $false; Held = $false; Denied = $false; Abandoned = $false; Error = $null }
+    $created = $false
+    try { $mutex = New-Object System.Threading.Mutex($false, $Name, [ref]$created) }
+    catch {
+        $inner = Get-InnerException $_.Exception
+        if ($inner -is [UnauthorizedAccessException]) { $result.Held = $true; $result.Denied = $true }
+        else { $result.Runs = $true; $result.Error = $inner.Message }
+        return $result
+    }
+    try { $result.Owned = $mutex.WaitOne($WaitMs) }
+    catch {
+        $inner = Get-InnerException $_.Exception
+        if ($inner -is [Threading.AbandonedMutexException]) { $result.Owned = $true; $result.Abandoned = $true }
+        else { $mutex.Dispose(); $result.Runs = $true; $result.Error = $inner.Message; return $result }
+    }
+    if ($result.Owned) { $script:InstanceMutex = $mutex; $script:InstanceName = $Name; $result.Runs = $true }
+    else { $mutex.Dispose(); $result.Held = $true }
+    return $result
+}
+# Lets go of the folder's mutex: last, when the server stops (on the thread that took it). A process that ends lets go anyway.
+function Exit-OrganizerInstance {
+    $mutex = $script:InstanceMutex
+    $script:InstanceMutex = $null; $script:InstanceName = $null
+    if ($mutex) { try { $mutex.ReleaseMutex() } catch {}; $mutex.Dispose() }
+}
+# What a second start from the folder says when it does not run.
+function Get-InstanceHeldText($Instance) {
+    if ($Instance.Denied) { return 'The File Organizer is already running from this folder, as administrator or for another Windows account, so it does not start a second time. Use that one, or close it first.' }
+    return 'The File Organizer is already running from this folder, in another window, so it does not start a second time: two would share their data. Use that one: its window shows the address of its page ("Organizer page: ..."). To start it again, close it first (Quit on its page).'
+}
+
 function Read-HttpRequest($Client) {
     $stream = $Client.GetStream()
     $headerBuffer = New-Object 'System.Collections.Generic.List[byte]'

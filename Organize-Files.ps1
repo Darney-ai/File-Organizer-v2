@@ -200,6 +200,11 @@ foreach ($sourcePart in $script:SourceParts) { . ($sourcePart -replace '[`\[\]]'
 
 if ($TestMode) { return }
 
+# One organizer per folder (src\Server.ps1): a second start from this folder does not run next to the one that runs. A
+# copy loaded with -TestMode never takes the folder's mutex.
+$script:Instance = Enter-OrganizerInstance (Get-OrganizerInstanceName $script:AppRoot)
+if (-not $script:Instance.Runs) { Write-Host (Get-InstanceHeldText $script:Instance) -ForegroundColor Yellow; exit 1 }
+
 $script:Listener = $null
 $client = $null
 try {
@@ -229,6 +234,8 @@ try {
     foreach ($unknownSetting in $script:UnknownSettings) {
         Write-Log "WARNING: Unknown setting '$($unknownSetting.Name)' ignored; closest valid key: '$($unknownSetting.Closest)'."
     }
+    if ($script:Instance.Error) { Write-Log "WARNING: The organizer could not make sure that it is the only one running from this folder ($($script:Instance.Error)). It runs anyway; do not start it a second time from this folder." }
+    elseif ($script:Instance.Abandoned) { Write-Log 'The organizer that ran before from this folder ended without stopping (its window was closed, or it ended on an error).' }
     Write-Log "Organizer started (localhost port $port)."
     if (-not $NoBrowser) { Start-Process $url }
 
@@ -288,6 +295,8 @@ try {
     if ($script:Listener) { $script:Listener.Stop(); $script:Listener = $null }
     Stop-OrganizerWork
     Write-Host 'Local File Organizer server stopped.'
+    # Last: from here on, another start from this folder runs (src\Server.ps1).
+    Exit-OrganizerInstance
 }
 # A settings file that broke while the server ran: exit code 1 keeps the window of "Start File Organizer.bat" open.
 if ($script:SettingsFatal) { exit 1 }
