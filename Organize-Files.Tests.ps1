@@ -8845,6 +8845,81 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             $zipLog | Should Match 'Photo review: shown full size: [A-Z]:\\[^\r\n]+\.png'
             $zipLog | Should Match 'Photo review: not shown in File Explorer \(the way to it leads through a link or junction \([A-Z]:\\'
         }
+        It 'shows a whole folder of photos as one row: each photo once, from the folder that stays, 60 at a time; its tick is the row''s own; the same from saved results' {
+            # Identical folders (three photos and a note), and a folder inside another: two of its photos are one file
+            # twice, so both match one photo there, and the other folder has one photo more. Scanned on their own.
+            $albums = "$photoDrive\Альбоми"
+            # Six different photos: their tints lie 30 apart, because a JPEG can blur a smaller change away, and two
+            # tints then make one file (62 and 63 did, and 64 to 66).
+            $frames = @{}
+            foreach ($k in 1..6) { $frames[$k] = New-QuarterPhoto 'jpg' 1 (70 + 30 * $k) }
+            foreach ($folder in 'Карпати', 'Карпати (2)') { foreach ($k in 1..3) { Write-TestPhoto "Альбоми\$folder\Кадр $k.jpg" $frames[$k] }; New-TreeFile $photoRoot "Альбоми\$folder\опис.txt" 7301 100 }
+            Write-TestPhoto 'Альбоми\Море з телефона\Море 1.jpg' $frames[4]; Write-TestPhoto 'Альбоми\Море з телефона\Море 1 (2).jpg' $frames[4]; Write-TestPhoto 'Альбоми\Море з телефона\Море 2.jpg' $frames[5]
+            foreach ($k in 4..6) { Write-TestPhoto "Альбоми\Море\Море $($k - 3).jpg" $frames[$k] }
+            Invoke-TestScan @($albums)
+            $table = & $photoTable
+            $same = @($table.Groups | Where-Object { $_.Kind -eq 'folders' }); $inside = @($table.Groups | Where-Object { $_.Kind -eq 'contained' })
+            "$($same.Count) $($inside.Count) $(@($table.Groups).Count)" | Should Be '1 1 2'
+            $kept = @($same[0].Members | Where-Object { $_.Keep })[0]; $copy = @($same[0].Members | Where-Object { -not $_.Keep })[0]
+            "$($same[0].Relation) $($same[0].PhotoCount) $($same[0].OtherCount) $($same[0].Source -eq $kept.Path) $(@($same[0].Members).Count)" | Should Be 'IDENTICAL 3 1 True 2'
+            $inner = @($inside[0].Members | Where-Object { $_.Role -eq 'inside' })[0]; $outer = @($inside[0].Members | Where-Object { $_.Role -eq 'container' })[0]
+            "$($inside[0].Relation) $($inside[0].PhotoCount) $($inside[0].OtherCount) $($inside[0].OnlyInBCount) $($inner.Path) $($inside[0].Source)" | Should Be "INSIDE 2 0 1 $albums\Море з телефона $albums\Море"
+            # On the line only: the photos are asked for when the row is opened.
+            @($table.Groups | ForEach-Object { $_.PSObject.Properties.Name } | Where-Object { $_ -in 'Photos', 'Snapshot', 'Matches' }).Count | Should Be 0
+            # Each photo numbered once, never one of the folder that goes.
+            $entries = (Get-PhotoTable).Entries.ToArray()
+            @($entries | Group-Object Path | Where-Object { $_.Count -gt 1 }).Count | Should Be 0
+            @($entries | Where-Object { $_.Path.StartsWith($copy.Path + '\') -or $_.Path.StartsWith($inner.Path + '\') }).Count | Should Be 0
+            $listOf = { param($Row, [int]$From = 0, [int]$Rv = $table.Rv) $reply = Get-ApiResponse "/api/photo-folder/$Rv/$($Row.Id)/$From" 'GET' ''; [pscustomobject]@{ Status = $reply.Status; Body = ($reply.Body | ConvertFrom-Json) } }
+            $list = (& $listOf $same[0]).Body
+            (@($list.Photos | ForEach-Object { $_.Path }) -join '|') | Should Be ((1..3 | ForEach-Object { "$($kept.Path)\Кадр $_.jpg" }) -join '|')
+            "$($list.Count) $($list.More) $($list.Photos[0].Name) $($list.Photos[0].Location -eq $kept.Path)" | Should Be '3 0 Кадр 1.jpg True'
+            (@((& $listOf $inside[0]).Body.Photos | ForEach-Object { $_.Path }) -join '|') | Should Be "$albums\Море\Море 1.jpg|$albums\Море\Море 2.jpg"
+            # 60 at a time (two here): the next ones from where the last stopped.
+            $savedPage = $script:PhotoFolderPage
+            try {
+                $script:PhotoFolderPage = 2
+                $first = (& $listOf $same[0]).Body; $next = (& $listOf $same[0] 2).Body
+                "$(@($first.Photos).Count) $($first.More) $(@($next.Photos).Count) $($next.More) $($next.Photos[0].Name)" | Should Be '2 1 1 0 Кадр 3.jpg'
+            } finally { $script:PhotoFolderPage = $savedPage }
+            # Another version: reload. A row not listed, a start past the end, another spelling: none. Busy: wait.
+            (& $listOf $same[0] 0 ($table.Rv + 1)).Status | Should Be 409
+            (& $listOf $same[0] 3).Status | Should Be 404
+            $otherOne = [string][char]0x0661
+            foreach ($route in "/api/photo-folder/$($table.Rv)/g999999/0", "/api/photo-folder/$($table.Rv)/$($same[0].Id.ToUpperInvariant())/0", "/api/photo-folder/$($table.Rv)/g$otherOne/0", "/api/photo-folder/$($table.Rv)/$($same[0].Id)/-1") {
+                "$route $((Get-ApiResponse $route 'GET' '').Status)" | Should Be "$route 404"
+            }
+            $savedJob = $script:Job
+            try { $script:Job = @{ Phase = 'hash'; Paused = $false }; (& $listOf $same[0]).Status | Should Be 503 } finally { $script:Job = $savedJob }
+            # A photo of the row is a picture the organizer makes, as for any copy.
+            $thumb = Get-ApiResponse "/photo/$($table.Rv)/$($list.Photos[0].Pid)/thumb" 'GET' ''
+            "$($thumb.Status) $($thumb.Type)" | Should Be '200 image/jpeg'
+            Get-PictureCorners $thumb.Body | Should Match 'RGBW$'
+            # The tick of a folder is the row's own key (the Duplicates page's): the folder that keeps the files is never
+            # ticked, and one of identical folders stays. Ticks are no new version of the photos.
+            $ticks = Get-TicksReply
+            $post = { param($Changes) (Get-ApiResponse '/api/photo-ticks' 'POST' (ConvertTo-Json -Compress -Depth 5 ([pscustomobject]@{ scanId = $ticks.ScanId; changes = @($Changes) }))).Body | ConvertFrom-Json }
+            $change = { param([string]$Key, [bool]$On) [pscustomobject]@{ key = $Key; on = $On } }
+            $innerKey = "$($inside[0].Id)|$($inner.Path)"; $outerKey = "$($inside[0].Id)|$($outer.Path)"; $keptKey = "$($same[0].Id)|$($kept.Path)"; $copyKey = "$($same[0].Id)|$($copy.Path)"
+            $reply = & $post @((& $change $outerKey $true), (& $change $innerKey $true))
+            "$(@($reply.Refused) -join '|') $(@($reply.Keys) -contains $innerKey)" | Should Be "$outerKey True"
+            $reply = & $post @((& $change $copyKey $true), (& $change $keptKey $true))
+            "$(@($reply.Refused) -join '|') $(@($reply.Keys) -contains $copyKey)" | Should Be "$keptKey True"
+            (& $photoTable).Rv | Should Be $table.Rv
+            [void](& $post @((& $change $copyKey (@($ticks.Keys) -contains $copyKey)), (& $change $innerKey (@($ticks.Keys) -contains $innerKey))))
+            # The results read again (as after a restart): the same photos, from what the scan saved.
+            $listed = { param($Table) @(foreach ($row in @($Table.Groups | Where-Object { $_.Kind })) { foreach ($photo in @((& $listOf $row 0 $Table.Rv).Body.Photos)) { "$($row.Id)|$($photo.Pid)|$($photo.Path)|$($photo.Size)|$($photo.Modified)" } }) -join "`n" }
+            $before = & $listed $table
+            Import-ScanResults
+            # The matches of the folder inside another are read back too, so the removal checks again that the folder that
+            # stays still has each of them (before, an empty list read as false and none was read back: none was checked).
+            $loaded = @($script:DupGroups | Where-Object { $_.Id -eq $inside[0].Id })[0]
+            $plan = Get-KeptCopyPlan $loaded @() @()
+            "$($loaded.Matches.Count) $($plan.Ok) $($plan.Checks.Count) $($plan.Path)" | Should Be "3 True 3 $albums\Море"
+            $again = & $photoTable
+            & $listed $again | Should Be $before
+            ($before.Split("`n").Count) | Should Be 5
+        }
         [void](& subst.exe $photoDrive /d)
         $script:PhotoTestDrive = $null
     }
