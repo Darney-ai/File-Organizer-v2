@@ -4,7 +4,7 @@ This guide is for friends who test the File Organizer: how to download and start
 
 You got this link from a friend who is building it. Thank you for testing it. No programming, installation or setting changes are needed.
 
-**This is test version 2.0-beta.8.** What is new in it is [at the end of this page](#8-new-in-this-version).
+**This is test version 2.0-beta.9.** What is new in it is [at the end of this page](#8-new-in-this-version).
 
 **The short version**
 
@@ -157,11 +157,19 @@ When you send the archive, a few words help:
 
 ## 8. New in this version
 
-**2.0-beta.8:**
+**2.0-beta.9:**
 
-- **🖼 Visual compare for photos.** With the Category filter on Pictures, the Duplicates page has a button that shows the identical photos as pictures in a new tab: which copy stays and which go. It only shows and opens; the removal is still confirmed on the Duplicates page ([section 3](#3-test-it)).
-- **A clearer message when the organizer can't write to its folder.** Started from a folder it can't write to, such as one in Program Files, it now says "Organize-Files did not start: the organizer's own folder … cannot be written to", names that folder, and says where to extract it instead. Before, the message blamed the settings file ([section 6](#6-if-something-goes-wrong)).
-- **A smaller download.** The ZIP archive no longer holds the tests or the developers' page; they stay on GitHub.
+- **🖼 Visual compare for photos.** With the Category filter on Pictures, the Duplicates page has a button that shows the identical photos as pictures in a new tab: which copy stays and which go. It only shows and opens; the removal is still confirmed on the Duplicates page ([section 3](#3-test-it)). A tick changed in one tab shows in the other.
+- **Photos that sit only in different photo sets are listed now.** Their rows are in **🔗 Matches between different games, programs, projects and photo sets**: view only, never ticked, and not counted as space to free, because a photo set is only removed whole. Visual compare shows them in a section of their own, **🔗 Copies in different photo sets**. Before, such photos were not listed at all.
+- **Safer removal to the Recycle Bin:**
+  - A whole Windows user folder is never removed as a duplicate: your profile folder and its Desktop, Documents, Downloads, Music, Pictures and Videos, the same folders of the other accounts of this Windows (Public and Default too), and a folder that holds one. The files inside can still be removed as duplicates.
+  - Right before an item goes, the organizer checks again that neither the item nor the copy that stays changed while they were hashed again, and that the item is still the one it checked, not another file, a link or a junction put in its place. If not, the item stays, and the list at the end says why.
+  - Nothing goes to the Recycle Bin when the organizer runs without a desktop (from a scheduled task, say), because Windows would then delete it for good. Such an item goes to `_to_delete` on its own drive instead, or stays.
+  - A file over 16 MB is hashed again a piece at a time, so the page keeps answering while a very big file is checked.
+- **Quit during a move writes the report.** The report of the moves and its decisions CSV say what was done, as after **⏹ Stop moving**: what has moved stays moved, and the item under way and the rest stay where they are.
+- **No stop by itself just because the PC slept.** Before, a PC woken after more than five minutes asleep could find the organizer stopping at once. Now the five minutes without a sign of the page start again when it wakes, also while a Visual compare tab is open.
+- **A user guide in the download.** [USER-GUIDE.md](USER-GUIDE.md), next to the README in the extracted folder, goes through the organizer's page screen by screen: what every button, filter, badge and message means.
+- **The README and this guide are two pages now.** The README says what the organizer is, how it works and what it promises; this testers' guide is the **Contributing** tab next to it.
 
 ---
 
