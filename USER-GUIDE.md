@@ -32,7 +32,7 @@ When [Visual compare](#visual-compare) reads a damaged JPEG, Windows' own pictur
 
 The organizer opens its page in your default browser by itself. The page's address is shown in the terminal window after `Organizer page:`. It has the form `http://127.0.0.1:<port>/<key>/`, with a new key at every start. A request without the key gets "Not found", so an address from an earlier start no longer works: use the one the window shows now. More about how it runs is in the README, under [Where it runs](README.md#where-it-runs).
 
-Started again while it runs, the organizer doesn't start a second time from the same folder, because two would share its data. The new window says so and waits for a key: use the page of the one that runs. Its address is in that one's window, after `Organizer page:`, which is also the way back to a page you closed while files were moving. Right after **Quit**, the same message can show while the organizer is still stopping: start it again in a moment.
+Started again while it runs, the organizer doesn't start a second time from the same folder, because two would share its data. It opens the page of the one that runs instead, and its new window closes. That is also the way back to a page you closed while files were moving. If the one that runs is still starting, the new window says its page opens by itself; if it is stopping, the new window waits for it, up to a minute, and then starts (or, if it is still stopping then, says so: start it again in a moment). When the new window can't open that page, it says why and waits for a key.
 
 ## How to read the page
 

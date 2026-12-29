@@ -208,8 +208,16 @@ $client = $null
 $serverRuns = $false
 try {
     $script:Instance = Enter-OrganizerInstance (Get-OrganizerInstanceName $script:AppRoot)
+    # Held by another: this start opens the page of the one that runs, or says why it does not (src\Server.ps1). Not while
+    # the folder is being removed: the remover holds the mutex then.
+    if (-not $script:Instance.Runs -and -not (Test-OrganizerRemoved)) {
+        $secondStart = Get-SecondStart $script:Instance
+        if ($secondStart.Code) { Write-Host $secondStart.Text -ForegroundColor Yellow } else { Write-Host $secondStart.Text }
+        if ($secondStart.Url) { Write-Host "Organizer page: $($secondStart.Url)"; if (-not $NoBrowser) { Start-Process $secondStart.Url } }
+        if ($null -ne $secondStart.Code) { exit $secondStart.Code }
+    }
     if (Test-OrganizerRemoved) { Write-Host $script:RemovalMarkerText -ForegroundColor Red; exit 1 }
-    if (-not $script:Instance.Runs) { Write-Host (Get-InstanceHeldText $script:Instance) -ForegroundColor Yellow; exit 1 }
+    Publish-OrganizerPage 'starting'
     $serverRuns = $true
 } finally {
     if (-not $serverRuns) { Exit-OrganizerInstance }
@@ -245,6 +253,7 @@ try {
     if ($script:Instance.Error) { Write-Log "WARNING: The organizer could not make sure that it is the only one running from this folder ($($script:Instance.Error)). It runs anyway; do not start it a second time from this folder." }
     elseif ($script:Instance.Abandoned) { Write-Log 'The organizer that ran before from this folder ended without stopping (its window was closed, or it ended on an error).' }
     Write-Log "Organizer started (localhost port $port)."
+    Publish-OrganizerPage 'running' $url
     if (-not $NoBrowser) { Start-Process $url }
 
     while (-not $script:StopServer) {
@@ -299,6 +308,8 @@ try {
     Write-StopReason "The organizer stopped after an error: $($_.Exception.Message)" -LogOnly
     throw
 } finally {
+    # A second start from now on waits for this one to stop (src\Server.ps1).
+    Publish-OrganizerPage 'stopping'
     if ($client) { $client.Close() }
     if ($script:Listener) { $script:Listener.Stop(); $script:Listener = $null }
     Stop-OrganizerWork

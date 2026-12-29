@@ -4898,7 +4898,11 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
         It 'warns when the server starts, right after the settings warning (read from the script: the tests run no server)' {
             $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $copyRoot 'Organize-Files.ps1'), [ref]$null, [ref]$null)
             $watched = 'Import-ScanResults', 'Write-SettingsWarning', 'Write-PhysicalLookupWarning', 'Start-Process'
-            $calls = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $watched -contains $_ })
+            $isCommand = { param($n) $n -is [System.Management.Automation.Language.CommandAst] }
+            # The server's own try block: a second start opens the running one's page before it (Start-Process too).
+            $server = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.TryStatementAst] }, $true) | Where-Object { @($_.Body.FindAll($isCommand, $true) | Where-Object { $_.GetCommandName() -eq 'Import-ScanResults' }).Count })
+            $server.Count | Should Be 1
+            $calls = @($server[0].Body.FindAll($isCommand, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $watched -contains $_ })
             $calls -join ',' | Should Be ($watched -join ',')
         }
         It 'gives no warning when the lookup works' {
@@ -6349,11 +6353,11 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
         $ooRoot = Join-Path $runRoot ('one-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
         [void][IO.Directory]::CreateDirectory($ooRoot)
         $ooEncoded = { param([string]$Code) '-NoProfile -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Code)) }
-        # A process of its own that takes the mutex and keeps it until it ends (or is killed).
+        # A process of its own that takes the mutex and keeps it until it ends (after $Seconds, or killed).
         $ooHolder = {
-            param([string]$Name)
+            param([string]$Name, [int]$Seconds = 60)
             $ready = Join-Path $ooRoot ('ready-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
-            $code = '$m = New-Object System.Threading.Mutex($false, ''' + $Name + '''); [void]$m.WaitOne(0); [IO.File]::WriteAllText(''' + $ready + ''', ''x''); Start-Sleep -Seconds 60'
+            $code = '$m = New-Object System.Threading.Mutex($false, ''' + $Name + '''); [void]$m.WaitOne(0); [IO.File]::WriteAllText(''' + $ready + ''', ''x''); Start-Sleep -Seconds ' + $Seconds
             $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList (& $ooEncoded $code) -PassThru -WindowStyle Hidden
             for ($i = 0; $i -lt 150 -and -not [IO.File]::Exists($ready); $i++) { Start-Sleep -Milliseconds 100 }
             if (-not [IO.File]::Exists($ready)) { throw 'The process that takes the mutex did not start.' }
@@ -6389,7 +6393,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                     "$($held.Runs) $($held.Owned) $($held.Held) $($held.Denied) $($held.Abandoned)" | Should Be 'False False True False False'
                     $held.Error | Should Be $null
                     $script:InstanceMutex | Should Be $null
-                    Get-InstanceHeldText $held | Should Match '^The File Organizer is already running from this folder, in another window, so it does not start a second time'
+                    Get-InstanceHeldText $held | Should Match '^The File Organizer is already running from this folder, or this copy of it is being removed, so this start does not start a second one\. If it runs in another window'
                 } finally { $holder.Kill(); $holder.WaitForExit() }
                 $mine = Enter-OrganizerInstance $name
                 "$($mine.Runs) $($mine.Owned) $($mine.Held) $($mine.Abandoned)" | Should Be 'True True False False'
@@ -6420,6 +6424,76 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             $broken.Error | Should Not BeNullOrEmpty
             $script:InstanceName | Should Be $null
             Get-InstanceHeldText ([pscustomobject]@{ Denied = $true }) | Should Match 'already running from this folder, as administrator or for another Windows account'
+        }
+        It 'leaves its page for a second start in shared memory of this session, only while it holds the mutex; nothing of it is left once it lets go' {
+            $folder = Join-Path $ooRoot 'Organizer 4'; [void][IO.Directory]::CreateDirectory($folder)
+            $name = Get-OrganizerInstanceName $folder
+            Get-InstancePageName $name | Should Be ('Local\' + $name.Substring('Global\'.Length) + '-page')
+            try {
+                Read-OrganizerPage $name | Should Be $null
+                # Without the mutex it leaves nothing.
+                Publish-OrganizerPage 'running' 'http://127.0.0.1:50123/0123456789abcdef0123456789abcdef/'
+                Read-OrganizerPage $name | Should Be $null
+                [void](Enter-OrganizerInstance $name)
+                Publish-OrganizerPage 'starting'
+                $page = Read-OrganizerPage $name
+                "$($page.State)|$($page.Url)|$($page.Pid)" | Should Be "starting||$PID"
+                Publish-OrganizerPage 'running' 'http://127.0.0.1:50123/0123456789abcdef0123456789abcdef/'
+                $page = Read-OrganizerPage $name
+                "$($page.State)|$($page.Url)" | Should Be 'running|http://127.0.0.1:50123/0123456789abcdef0123456789abcdef/'
+                Publish-OrganizerPage 'stopping'
+                (Read-OrganizerPage $name).State | Should Be 'stopping'
+                Exit-OrganizerInstance
+                Read-OrganizerPage $name | Should Be $null
+            } finally { Exit-OrganizerInstance }
+        }
+        It 'a second start opens the page of the one that runs, waits for one that stops, and says so when it starts, has no page, or left an address that is not its page' {
+            $folder = Join-Path $ooRoot 'Organizer 5'; [void][IO.Directory]::CreateDirectory($folder)
+            $name = Get-OrganizerInstanceName $folder
+            $held = [pscustomobject]@{ Name = $name; Denied = $false }
+            $pageUrl = 'http://127.0.0.1:50123/0123456789abcdef0123456789abcdef/'
+            $script:ooPage = $null
+            function Read-OrganizerPage { param([string]$Name) $script:ooPage }
+            $script:ooPage = [pscustomobject]@{ State = 'running'; Url = $pageUrl; Pid = 1 }
+            $second = Get-SecondStart $held
+            "$($second.Code) $($second.Url)" | Should Be "0 $pageUrl"
+            $second.Text | Should Be 'The File Organizer is already running from this folder, in another window, so this start opens its page instead of starting a second one.'
+            # Anything else in the place of the page is never opened.
+            foreach ($other in 'C:\Windows\System32\cmd.exe', 'http://example.com/0123456789abcdef0123456789abcdef/', 'http://127.0.0.1:50123/', ($pageUrl + 'x')) {
+                $script:ooPage = [pscustomobject]@{ State = 'running'; Url = $other; Pid = 1 }
+                $second = Get-SecondStart $held
+                "$($second.Code) $($second.Url)" | Should Be '1 '
+                $second.Text | Should Be (Get-InstanceHeldText $held)
+            }
+            $script:ooPage = [pscustomobject]@{ State = 'starting'; Url = ''; Pid = 1 }
+            $second = Get-SecondStart $held
+            "$($second.Code) $($second.Url)" | Should Be '1 '
+            $second.Text | Should Match 'is starting from this folder in another window, and its page opens by itself in a moment'
+            # No page: the remover of this copy, say, which holds the mutex and leaves none.
+            $script:ooPage = $null
+            $second = Get-SecondStart $held
+            "$($second.Code) $($second.Url)" | Should Be '1 '
+            $second.Text | Should Be (Get-InstanceHeldText $held)
+            $second.Text | Should Match 'or this copy of it is being removed'
+            # One of another account: its page is not even looked for.
+            $script:ooPage = [pscustomobject]@{ State = 'running'; Url = $pageUrl; Pid = 1 }
+            (Get-SecondStart ([pscustomobject]@{ Name = $name; Denied = $true })).Url | Should Be $null
+            # Stopping: it waits for the mutex. Still held after the wait: it says so; let go within it: this start goes on.
+            $script:ooPage = [pscustomobject]@{ State = 'stopping'; Url = $pageUrl; Pid = 1 }
+            $saved = $script:Instance
+            try {
+                $holder = & $ooHolder $name 60
+                try {
+                    $second = Get-SecondStart $held 500
+                    "$($second.Code) $($second.Url)" | Should Be '1 '
+                    $second.Text | Should Match 'is still stopping in another window'
+                } finally { $holder.Kill(); $holder.WaitForExit() }
+                $holder = & $ooHolder $name 2
+                $second = Get-SecondStart $held 30000
+                $second.Code | Should Be $null
+                "$($script:Instance.Runs) $($script:Instance.Owned)" | Should Be 'True True'
+                $script:InstanceName | Should Be $name
+            } finally { Exit-OrganizerInstance; $script:Instance = $saved; if ($holder -and -not $holder.HasExited) { $holder.Kill() } }
         }
         It 'does not run, once the mutex was tried, when the folder was marked for removal meanwhile or its script is gone' {
             $saved = @{ Root = $script:AppRoot; Script = $script:AppScript }
@@ -6819,13 +6893,18 @@ Read-InterruptedMove
         $ooStop = { param($Run) if ($Run -and -not $Run.Process.HasExited) { $Run.Process.Kill(); [void]$Run.Process.WaitForExit(30000) } }
         $ooLogs = { param([string]$Folder) @(Get-ChildItem -LiteralPath (Join-Path $Folder 'Reports') -Filter 'FileOrganizer-*.log' -ErrorAction SilentlyContinue) }
         $ooRecord = '{"Stage":"copying","Source":"X:\\Films\\Trip","Target":"Y:\\Films\\Trip","Temp":"Y:\\Films\\.organizer-moving-T1-Trip","Started":"then"}'
-        It 'a second start from the same folder, also through a junction, does not run while the first one runs: it says so, starts no server, writes no log, and leaves the record of a move under way' {
+        It 'a second start from the same folder, also through a junction, opens the page of the first one instead of running: no server of its own, no log, and the record of a move under way stays' {
             $root = & $ooCase
             $link = Join-Path $runRoot ('one-link-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
             $first = & $ooStart (Join-Path $root 'Organize-Files.ps1')
             try {
                 $url = & $ooUrl $first
                 $url | Should Match '^http://127\.0\.0\.1:\d+/[0-9a-f]{32}/$'
+                # Its page is left for a second start a moment after it names it: a second start before that is told the
+                # page opens by itself.
+                $name = Get-OrganizerInstanceName $root
+                for ($i = 0; $i -lt 40 -and [string](Read-OrganizerPage $name).State -ne 'running'; $i++) { Start-Sleep -Milliseconds 250 }
+                "$((Read-OrganizerPage $name).State) $((Read-OrganizerPage $name).Url)" | Should Be "running $url"
                 # Written after the first one started, as its own record of a move under way would be.
                 [IO.File]::WriteAllText((Join-Path $root 'Data\moving.json'), $ooRecord)
                 $logs = @(& $ooLogs $root).Count
@@ -6833,9 +6912,11 @@ Read-InterruptedMove
                 foreach ($entry in (Join-Path $root 'Organize-Files.ps1'), (Join-Path $link 'Organize-Files.ps1')) {
                     $second = & $ooStart $entry
                     $second.Process.WaitForExit(90000) | Should Be $true
-                    $second.Process.ExitCode | Should Be 1
+                    $second.Process.ExitCode | Should Be 0
                     $text = & $ooText $second
-                    $text | Should Match 'The File Organizer is already running from this folder, in another window'
+                    $text | Should Match 'The File Organizer is already running from this folder, in another window, so this start opens its page'
+                    # The first one's page (with -NoBrowser it is only named, as the first one names its own).
+                    $text | Should Match ('Organizer page: ' + [regex]::Escape($url))
                     $text | Should Not Match 'listening on'
                 }
                 @(& $ooLogs $root).Count | Should Be $logs
