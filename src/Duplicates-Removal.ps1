@@ -217,6 +217,28 @@ function Get-KeptCopyPlan($Group, $SelectedPaths, $SelectedFolders) {
     return @{ Ok = $false; Reason = 'the copy you keep is missing, changed, or also being removed' }
 }
 
+# Every path a row holds, as the scan listed it: its members, the files of a folder member (its snapshot) and the
+# matching files of a container folder.
+function Get-RowPaths($Group) {
+    $paths = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($member in $Group.Members) {
+        [void]$paths.Add([string]$member.Path)
+        if ($member.Snapshot) { foreach ($key in $member.Snapshot.Keys) { [void]$paths.Add(([string]$member.Path).TrimEnd('\') + '\' + $key) } }
+    }
+    foreach ($match in $Group.Matches) { if ($match) { [void]$paths.Add([string]$match.Path) } }
+    return ,$paths.ToArray()
+}
+
+# A row with a name Windows would trim in it (Test-TrimmedPath) was found by a scan that read that name through another
+# item Windows opened in its place: results or step 1 progress saved before such names were left out. The row cannot be
+# trusted, so nothing in it goes. The reason for the first such path, or $null.
+function Get-TrimmedRowReason($Paths) {
+    foreach ($candidate in $Paths) {
+        if (Test-TrimmedPath ([string]$candidate)) { return "a name in '$candidate' ends in a dot or a space, which Windows drops, so the scan that found this row read another item in its place: the row cannot be trusted, and nothing in it is removed. Scan again" }
+    }
+    return $null
+}
+
 # "size|ticks" of a file as it is on the disk now, or '' when it is gone.
 function Get-FileStamp([string]$Path) {
     $info = New-Object IO.FileInfo($Path)
@@ -356,6 +378,11 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             }
             if ($job.Halted) { throw "not removed: $($job.Halted)" }
             if (-not $job.Item) {
+                # A row found through a name Windows would trim (in results or step 1 progress saved before such names were
+                # left out): every path of the row is looked at, the copies that stay and the files inside folders too,
+                # before anything is opened.
+                $trimmedRow = Get-TrimmedRowReason (Get-RowPaths $group)
+                if ($trimmedRow) { throw $trimmedRow }
                 # Checks that need no hashing, then the list of files to hash again.
                 if (-not (Test-Path -LiteralPath $path)) { throw 'no longer exists' }
                 if (-not $job.Kept.ContainsKey($group.Id)) { $job.Kept[$group.Id] = Get-KeptCopyPlan $group $job.SelectedPaths $job.SelectedFolders }
@@ -509,6 +536,9 @@ function Test-FolderHasNothing([string]$Path, [int]$Depth = 0) {
     if ($Depth -eq 0 -and (Get-PathKind $Path) -eq 'online') { return $false }
     try { $info = [IO.DirectoryInfo]$Path; if (-not $info.Exists) { return $false }; $entries = $info.GetFileSystemInfos() } catch { return $false }
     foreach ($entry in $entries) {
+        # A name Windows would trim (Test-TrimmedName) is never opened: read by its name, "sub." would be "sub". The
+        # folder is not empty.
+        if (Test-TrimmedName $entry.Name) { return $false }
         # A link, a synced item or an online-only one: the folder is not empty.
         if ((Get-EntryAttributes $entry) -band $script:KindBits) { return $false }
         if ($entry -is [IO.DirectoryInfo]) { if (-not (Test-FolderHasNothing $entry.FullName ($Depth + 1))) { return $false } }
@@ -600,6 +630,9 @@ function Remove-EmptyFolders($Payload) {
     $removed = 0; $leftAlone = 0
     foreach ($path in @(@($Payload.paths) | Where-Object { $_ } | ForEach-Object { [string]$_ } | Sort-Object -Unique)) {
         try {
+            # A folder Windows would reach under another name (Test-TrimmedPath): listed by a scan saved before such names
+            # were left out. Nothing is opened.
+            if (Test-TrimmedPath $path) { throw 'a name in its path ends in a dot or a space, which Windows drops, so another folder could go in its place: scan again' }
             if ($duringStep4 -and -not ($null -ne $job.LiveEmptied -and $job.LiveEmptied.Contains($path))) { throw 'it was not left empty by removing duplicates during this scan' }
             $block = Get-EmptyFolderBlock $path
             if ($block) { throw "it is $block" }
@@ -823,10 +856,16 @@ function Remove-LiveDuplicates($Payload) {
             $lock = Get-LockReason $file.Path $false
             if ($lock) { throw "'$($file.Path)' cannot be removed on its own: $lock." }
         }
-        [void]$work.Add([pscustomobject]@{ Left = $left; Selected = $selected })
+        # A group found through a name Windows would trim (step 1 progress saved before such names were left out, then
+        # continued): nothing in it is opened or removed (Get-TrimmedRowReason).
+        [void]$work.Add([pscustomobject]@{ Left = $left; Selected = $selected; Trimmed = (Get-TrimmedRowReason @($list | ForEach-Object { $_.Path })) })
     }
     foreach ($group in $work) {
         $left = $group.Left; $selected = $group.Selected
+        if ($group.Trimmed) {
+            foreach ($file in $selected) { Add-Report "Left alone ($($group.Trimmed)): $($file.Path)"; $leftAlone++ }
+            continue
+        }
         # One copy that stays must still be there and unchanged since the scan: same size and time, and
         # hashed again now.
         $keepers = @($left | Where-Object { $selected -notcontains $_ })

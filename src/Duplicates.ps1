@@ -512,8 +512,9 @@ function Get-ReviewReason([string]$Path, [bool]$IsFolder, $Files) {
     return Get-PaperNote $Path $Files
 }
 
-# Something below a folder that stops it from being removed as a whole: a folder that is never removed,
-# or names starting with a dot, which are not scanned, so the folder was not fully compared.
+# Something below a folder that stops it from being removed as a whole: a folder that is never removed, or names
+# starting with a dot, links, online-only items or names ending in a dot or a space, which are not scanned, so the
+# folder was not fully compared.
 function Get-SubtreeBlock($DirRecord) {
     $pending = New-Object 'System.Collections.Generic.Stack[object]'
     $pending.Push($DirRecord)
@@ -526,6 +527,7 @@ function Get-SubtreeBlock($DirRecord) {
         if ($record.Dots) { return "holds '$($record.Dots.Split('|')[0])' in $($record.Path): names starting with a dot are not scanned, so this folder was not fully compared" }
         if ($record.Links) { return "holds a link or junction ($($record.Links)) that is not followed, so this folder was not fully compared" }
         if ($record.Online) { return "holds an online-only item ($($record.Online)) that is not downloaded, so this folder was not fully compared" }
+        if ($record.Trimmed) { return "holds a name ending in a dot or a space ($($record.Trimmed)), which is never opened, so this folder was not fully compared" }
         foreach ($sub in $record.Subdirs) { $pending.Push($script:Dirs[$sub]) }
     }
     return $null
@@ -702,8 +704,9 @@ function Update-ClusterMarks($Group) {
 function Get-FolderFingerprint($record, $hashCount) {
     Update-ProgramFacts $record
     [long]$size = 0; $count = 0; [long]$shared = 0; $complete = $true
-    # Something below was not scanned (a name starting with a dot, a link that is not followed, an online-only item).
-    $hasDots = [bool]$record.Dots -or [bool]$record.Links -or [bool]$record.Online
+    # Something below was not scanned (a name starting with a dot, a link that is not followed, an online-only item, a
+    # name ending in a dot or a space).
+    $hasDots = [bool]$record.Dots -or [bool]$record.Links -or [bool]$record.Online -or [bool]$record.Trimmed
     $named = New-Object 'System.Collections.Generic.List[string]'
     $content = New-Object 'System.Collections.Generic.List[string]'
     foreach ($file in $record.Files) {

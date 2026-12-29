@@ -435,6 +435,8 @@ Each category (Movies, Music, Pictures, Documents, Books, Games, Applications, O
 
 "These items are never moved, for the reason shown: protected Windows folders, running programs, installed apps, files in use, links." The table: **Name**, **Location** (its full path) and **Why**. It holds what the scan left out (protected folders, online-only files, links, what couldn't be read) and the items that never move (📌 for your own choice). "Nothing was left out." when it is empty.
 
+A name that ends in a dot or a space (such as `a.jpg.`, often made on a Mac, on Linux or by an archive tool) is left out too: Windows drops that dot or space when a program opens the name, so reading it could reach another item (`a.jpg` for `a.jpg.`). Such a file or folder is never compared, moved or removed, nor anything inside it. The item that holds one is never moved, and a folder that holds one is never removed as a whole nor taken for an empty folder. (One inside a folder whose name starts with a dot isn't seen by the scan, so its item can still move on the same drive; it is never copied to another drive.) Its reason starts "Name ends in a dot or a space"; a folder you type with such a name is refused as a scan folder or a destination.
+
 ## Names starting with a dot
 
 Folders and files such as `.git`, `.idea`, `.vscode` or `.gitignore` hold the settings and data of tools and programs. They are never scanned, compared, moved or removed, on any drive; a folder that holds one is never removed as a duplicate, because it wasn't fully compared. The intro gives "N folders, N files".
@@ -536,11 +538,11 @@ A 🔒 copy can't be ticked; it stays where it is. The common kinds of reason:
 - "inside a running program or installed app (…): never removed", or "holds a running program or installed app (…)";
 - "inside the … at …: only the whole … can be removed": inside a game, program, project or photo set;
 - "in the … sync root '…': never moved or removed, because … would sync the change to the cloud and to your other devices", or "holds the … sync root '…': …" for a folder that holds one. It names OneDrive or another provider, or says "a cloud sync root" and "the cloud provider";
-- a folder that wasn't fully compared, so it is never removed as a whole: "holds '…' (…), which is never removed", "holds a folder named '…' (…), and nothing in a folder with that name is removed", "holds a folder you chose to scan on its own, so this folder was not compared as a whole: …", or "holds …, so this folder was not fully compared" (a name starting with a dot, a link or junction, or an online-only item);
+- a folder that wasn't fully compared, so it is never removed as a whole: "holds '…' (…), which is never removed", "holds a folder named '…' (…), and nothing in a folder with that name is removed", "holds a folder you chose to scan on its own, so this folder was not compared as a whole: …", or "holds …, so this folder was not fully compared" (a name starting with a dot, a link or junction, an online-only item, or a name ending in a dot or a space);
 - "ALIAS: '…' and '…' are the same item on disk (…)", or "ALIAS: '…' is really inside '…' (…)": two paths lead to the same place, through a link, a junction or a `subst` drive;
 - "not a duplicate folder: N of its M files are not in the other folder. …": a folder only partly inside another; tick the duplicate files under its row instead.
 
-When moving or removing, the organizer checks each item on the disk again. It can then still leave an item alone, with "kept in sync by a cloud provider: …", "online-only (not stored on this PC): never opened, moved or removed, so nothing is downloaded" or "inside '…', which a cloud provider keeps in sync: …". The log and the report say so.
+When moving or removing, the organizer checks each item on the disk again. It can then still leave an item alone, with "kept in sync by a cloud provider: …", "online-only (not stored on this PC): never opened, moved or removed, so nothing is downloaded" or "inside '…', which a cloud provider keeps in sync: …". The log and the report say so. Results saved, or a scan paused, before names ending in a dot or a space were left out can still hold one: such a row, item or empty folder is left alone. Scan again to get results without them.
 
 ### Notes (⚠)
 

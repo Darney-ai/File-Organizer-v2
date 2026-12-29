@@ -595,7 +595,7 @@ function Complete-Scan {
     $kindCounts = @{}
     foreach ($group in $script:DupGroups) { $label = "$($group.Kind) $($group.Relation)".ToLowerInvariant(); $kindCounts[$label] = [int]$kindCounts[$label] + 1 }
     $byKind = $kindCounts.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Value) $($_.Key)" }
-    Write-Log ("Scan finished in {0:N0} s: {1} files, {2} cache hits, {3} files and {4} folders unreadable, {5} names starting with a dot skipped, {8} online-only files and {9} online-only folders left out (not downloaded); duplicate groups: {6}; empty folders: {7}." -f $job.Watch.Elapsed.TotalSeconds, $job.FilesFound, $job.CacheHits, $job.HashFailed, $job.UnreadableFolders, $script:DotItems.Count, ($(if ($byKind) { $byKind -join ', ' } else { 'none' })), $script:EmptyFolders.Count, [int]$job.OnlineOnly, [int]$job.OnlineFolders)
+    Write-Log ("Scan finished in {0:N0} s: {1} files, {2} cache hits, {3} files and {4} folders unreadable, {5} names starting with a dot skipped, {10} names ending in a dot or a space left out (never opened), {8} online-only files and {9} online-only folders left out (not downloaded); duplicate groups: {6}; empty folders: {7}." -f $job.Watch.Elapsed.TotalSeconds, $job.FilesFound, $job.CacheHits, $job.HashFailed, $job.UnreadableFolders, $script:DotItems.Count, ($(if ($byKind) { $byKind -join ', ' } else { 'none' })), $script:EmptyFolders.Count, [int]$job.OnlineOnly, [int]$job.OnlineFolders, @($script:Skipped | Where-Object { $_.Reason -eq $script:TrimmedNameReason }).Count)
     try {
         $script:ScanReportPath = Save-ScanReport
         Write-Log "Scan report saved: $($script:ScanReportPath)"

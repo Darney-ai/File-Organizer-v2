@@ -210,6 +210,20 @@ function Get-OnlineFilesReason([int]$Count) {
     return "Holds $what (not stored on this PC): not downloaded, so not compared"
 }
 
+# Names Windows would trim: it drops a trailing dot or space from a name it opens, so "a.jpg." opens "a.jpg" and
+# "Dot.\b.jpg" opens "Dot\b.jpg", another item or none. Such a file or folder is never opened: not compared, moved or
+# removed, nor anything inside it, and the item that holds one is never moved (a copy would copy through the names).
+# "." and ".." are a folder itself and the one above, not names.
+$script:TrimmedNameReason = "Name ends in a dot or a space, which Windows drops: opening it could reach another item (such as 'a.jpg' for 'a.jpg.'), so it is not compared, moved or removed"
+function Test-TrimmedName([string]$Name) {
+    return ($Name.Length -gt 0 -and ($Name.EndsWith('.') -or $Name.EndsWith(' ')) -and $Name -ne '.' -and $Name -ne '..')
+}
+# The same for each name in a path (as typed, or as a scan saved it); a drive, a share and \\?\ have no such names.
+function Test-TrimmedPath([string]$Path) {
+    foreach ($name in $Path.Split([char[]]@('\', '/'))) { if (Test-TrimmedName $name) { return $true } }
+    return $false
+}
+
 function New-TopStats {
     return @{
         CategoryBytes = @{}; AssetBytes = [long]0; ExeDllCount = 0; ExeDllBytes = [long]0; HasExe = $false
@@ -253,6 +267,8 @@ function Add-TopLevelEntries([string]$Root) {
         $kind = if ($kinds.Count) { $kinds[$entry.Name] } else { $null }
         if ($kind -eq 'link') { Add-SkippedEntry $entry.Name $path 'Link or junction (not followed)'; continue }
         if (($entry.Attributes -band [IO.FileAttributes]::Hidden) -and ($entry.Attributes -band [IO.FileAttributes]::System)) { continue }
+        # A name Windows would trim is never opened: it is not an item of this scan (Test-TrimmedName).
+        if (Test-TrimmedName $entry.Name) { Add-SkippedEntry $entry.Name $path $script:TrimmedNameReason; continue }
         if ($kind -eq 'online') {
             if ($isDirectory) { $job.OnlineFolders += 1; Add-SkippedEntry $entry.Name $path $script:OnlineFolderReason }
             else { $job.OnlineOnly += 1; $onlineHere++ }
@@ -379,6 +395,15 @@ function Invoke-EnumerateStep {
         Add-SkippedEntry ([IO.Path]::GetFileName($frame.Path)) $frame.Path $script:OnlineFolderReason
         return
     }
+    # Still to look through in step 1 progress saved before names ending in a dot or a space were left out
+    # (Test-TrimmedPath): never opened, as such a name found below is not. Its record stays, empty and marked, so the
+    # folder that holds it is never removed as a whole nor taken for empty.
+    if (Test-TrimmedPath $frame.Path) {
+        if (-not $top.UnsafeReason) { $top.UnsafeReason = "Holds a name ending in a dot or a space (not compared): $($frame.Path)" }
+        if (-not $frame.Dir.Trimmed) { $frame.Dir.Trimmed = $frame.Path }
+        Add-SkippedEntry ([IO.Path]::GetFileName($frame.Path)) $frame.Path $script:TrimmedNameReason
+        return
+    }
     try { $children = ([IO.DirectoryInfo]$frame.Path).GetFileSystemInfos() }
     catch {
         if (-not $top.UnsafeReason) { $top.UnsafeReason = "A subfolder could not be read: $($frame.Path)" }
@@ -413,6 +438,14 @@ function Invoke-EnumerateStep {
             if (-not $frame.Dir.Online) { $frame.Dir.Online = $child.FullName }
             if ($child -is [IO.DirectoryInfo]) { $job.OnlineFolders += 1; Add-SkippedEntry $child.Name $child.FullName $script:OnlineFolderReason }
             else { $job.OnlineOnly += 1; $onlineHere++ }
+            continue
+        }
+        if (Test-TrimmedName $child.Name) {
+            # Never opened (Test-TrimmedName), nor anything inside it: not compared, so this folder is never removed as a
+            # duplicate, and the item that holds it is never moved.
+            if (-not $top.UnsafeReason) { $top.UnsafeReason = "Holds a name ending in a dot or a space (not compared): $($child.FullName)" }
+            if (-not $frame.Dir.Trimmed) { $frame.Dir.Trimmed = $child.FullName }
+            Add-SkippedEntry $child.Name $child.FullName $script:TrimmedNameReason
             continue
         }
         if ($kind -eq 'cloud') {

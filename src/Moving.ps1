@@ -290,6 +290,9 @@ function Invoke-ApplyStep([Diagnostics.Stopwatch]$Watch = $null, [int]$Milliseco
     $entry = $job.Entries[$job.Index]
     $top = $entry.Top
     try {
+        # An item Windows would reach under another name (Test-TrimmedPath): listed by a scan saved before such names were
+        # left out. Nothing is opened.
+        if (Test-TrimmedPath $top.Path) { throw 'a name in its path ends in a dot or a space, which Windows drops, so the move would reach another item: scan again' }
         if (-not (Test-Path -LiteralPath $top.Path)) { throw 'no longer exists' }
         $reason = Get-ProtectionReason $top.Path $top.IsDirectory $job.Roots
         if ($reason) { throw $reason }
@@ -602,6 +605,8 @@ function New-CopyListing([string]$Source, [bool]$IsDirectory) {
     # Nor what a cloud provider keeps in sync, or what is online-only (read on the disk now, with every folder above it).
     $synced = Get-SyncReason $Source $IsDirectory $true
     if ($synced) { throw ($synced.Substring(0, 1).ToUpperInvariant() + $synced.Substring(1)) }
+    # Nor one Windows would reach under another name (Test-TrimmedPath).
+    if (Test-TrimmedPath $Source) { throw 'a name in its path ends in a dot or a space, which Windows drops, so the move would reach another item: scan again' }
     # Nor an item that became a link after the scan: it is never followed, as the links in it are not (Step-CopyListing).
     if ((Get-PathKind $Source) -eq 'link') { throw (Get-KindStop 'link' $Source) }
     $listing = @{ Pending = (New-Object 'System.Collections.Generic.Stack[object]'); Dirs = (New-Object 'System.Collections.Generic.List[object]'); Files = (New-Object 'System.Collections.Generic.List[object]'); Bytes = [long]0 }
@@ -635,6 +640,8 @@ function Step-CopyListing($Listing, [string]$Source, [Diagnostics.Stopwatch]$Wat
         $kinds = Get-ListingKinds $folder $children
         foreach ($child in $children) {
             if ($kinds.Count -and $kinds.ContainsKey($child.Name)) { throw (Get-KindStop $kinds[$child.Name] $child.FullName) }
+            # A name Windows would trim: copying it would copy another item (Test-TrimmedName), so the move stops.
+            if (Test-TrimmedName $child.Name) { throw "Holds a name ending in a dot or a space ($($child.FullName)), which Windows drops, so a copy would copy another item in its place: scan again" }
             $rel = if ($frame.Rel) { $frame.Rel + '\' + $child.Name } else { $child.Name }
             if ($child -is [IO.DirectoryInfo]) {
                 $raw = $frame.Raw

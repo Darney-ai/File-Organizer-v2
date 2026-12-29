@@ -191,8 +191,8 @@ function Get-FolderSize([string]$Path) {
 }
 
 # Every file in a folder (junk ignored) as "relative path" -> "size|modified ticks".
-# Names starting with a dot are never scanned: in a folder to be removed they stop the removal; in the
-# copy that stays ($IgnoreDotNames) they are left out, as in the scan.
+# Names starting with a dot, or ending in a dot or a space, are never scanned: in a folder to be removed they stop the
+# removal; in the copy that stays ($IgnoreDotNames) they are left out, as in the scan.
 # A link stops both. A synced item or an online-only one stops a folder to be removed; in the copy that stays (which may
 # be in a sync root), a synced item is read as the scan read it and an online-only one is left out, as the scan left it out:
 # a kept file made online-only since the scan then makes the snapshot differ, and nothing is removed.
@@ -219,6 +219,11 @@ function Get-LiveSnapshot([string]$Path, [bool]$IgnoreDotNames = $false) {
             if (Test-DotName $child.Name) {
                 if ($IgnoreDotNames) { continue }
                 throw "Holds a name starting with a dot, which is never scanned: $($child.FullName)"
+            }
+            # A name Windows would trim (Test-TrimmedName) is never opened, and the scan left it out too.
+            if (Test-TrimmedName $child.Name) {
+                if ($IgnoreDotNames) { continue }
+                throw "Holds a name ending in a dot or a space ($($child.FullName)), which is never opened: scan again"
             }
             if ($child -is [IO.DirectoryInfo]) {
                 if (Test-ProtectedFolderName $child.Name) { throw "Contains a protected folder: $($child.FullName)" }
@@ -760,6 +765,8 @@ function Resolve-ExistingFolder([string]$Path, [string]$What) {
 }
 
 function Resolve-SafeDestination([string]$Path, $Roots) {
+    # On the text as given: resolved, a name ending in a dot or a space would lose it, and lead to another folder.
+    if ($Path -and (Test-TrimmedPath $Path.Trim().Trim('"'))) { throw "A name in '$Path' ends in a dot or a space, which Windows drops, so files would go to another folder: it cannot be used as a destination." }
     $resolved = Resolve-ExistingFolder $Path 'Destination folder'
     # Not by drive letter: the root of any Windows installation (C:\, an older Windows on another drive, a copied PC)
     # or boot or recovery partition.
@@ -793,6 +800,8 @@ function Resolve-SafeDestination([string]$Path, $Roots) {
 }
 
 function Resolve-SafeScanRoot([string]$Path, $Roots) {
+    # On the text as given: resolved, a name ending in a dot or a space would lose it, and lead to another folder.
+    if ($Path -and (Test-TrimmedPath $Path.Trim().Trim('"'))) { throw "A name in '$Path' ends in a dot or a space, which Windows drops, so another folder would be scanned in its place." }
     $resolved = Resolve-ExistingFolder $Path 'Scan folder'
     # Any drive can be chosen, the Windows drive too; what belongs to Windows is left out by the scan itself.
     $system = Get-SystemPathReason $resolved $true
@@ -1012,7 +1021,7 @@ function Save-ScanState([bool]$Complete) {
         } finally { $writer.Dispose() }
         $writer = New-Object System.IO.StreamWriter((Join-Path $temporary 'dirs.tsv'), $false, $encoding)
         try {
-            foreach ($record in $script:Dirs.Values) { $writer.WriteLine($record.Path + "`t" + $record.Parent + "`t" + $record.Name + "`t" + $record.Depth + "`t" + $record.TopId + "`t" + $record.Dots + "`t" + $record.Links + "`t" + $record.Online) }
+            foreach ($record in $script:Dirs.Values) { $writer.WriteLine($record.Path + "`t" + $record.Parent + "`t" + $record.Name + "`t" + $record.Depth + "`t" + $record.TopId + "`t" + $record.Dots + "`t" + $record.Links + "`t" + $record.Online + "`t" + $record.Trimmed) }
         } finally { $writer.Dispose() }
         Save-DotItems (Join-Path $temporary 'dots.tsv')
         $tops = foreach ($top in $script:Tops) {
@@ -1401,6 +1410,8 @@ function Start-ScanStateRestore {
         if ($parts.Length -gt 5 -and $parts[5]) { $record.Dots = $parts[5] }
         if ($parts.Length -gt 6 -and $parts[6]) { $record.Links = $parts[6] }
         if ($parts.Length -gt 7 -and $parts[7]) { $record.Online = $parts[7] }
+        # Not in step 1 progress saved before names ending in a dot or a space were left out: none was left out then.
+        if ($parts.Length -gt 8 -and $parts[8]) { $record.Trimmed = $parts[8] }
         $record.Volume = Get-VolumeId $record.Path
         $script:Dirs[$record.Path] = $record
     }
