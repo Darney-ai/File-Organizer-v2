@@ -554,6 +554,67 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             (Test-ProtectedFolderName 'Windows') | Should Be $true
             foreach ($name in @('src', 'lib', 'include', 'plugins', 'resources', 'res', 'sound', 'sounds', 'maps', 'models', 'materials', 'textures', 'cfg', 'gfx', 'engine')) { $script:ProtectedSegmentSet.Contains($name) | Should Be $true }
         }
+        # The copy names of older Windows and macOS (built in: $script:StandingCopyMarks). Before them, "Копия DSC00332.JPG"
+        # scored as a word over a camera's name and was kept, with the plain "DSC00332.JPG" ticked.
+        It 'reads the copy marks of older Windows and macOS, and leaves names that only start or end like one' {
+            $bare = { param([string]$Name) if ($script:CopyNameRegex.IsMatch($Name)) { $script:CopyNameRegex.Replace($Name, '').Trim() } else { '-' } }
+            (@('Копия DSC00332', 'Копия (2) DSC00332', 'Копія IMG_1234', 'Copy of IMG_1234', 'Copy (2) of IMG_1234', 'IMG_1234 copy', 'IMG_1234 copy 2', 'DSC00332 копия 2', 'Фото копія 3') | ForEach-Object { & $bare $_ }) -join '|' |
+                Should Be 'DSC00332|DSC00332|IMG_1234|IMG_1234|IMG_1234|IMG_1234|IMG_1234|DSC00332|Фото'
+            # The newer Windows marks of the settings file still come off whole, with their dash.
+            (@('IMG_1234 - Copy', 'IMG_1234 - Copy (2)', 'Фото - копія', 'Фото - копия (3)', 'PhotosCopy', 'Photos (2)') | ForEach-Object { & $bare $_ }) -join '|' |
+                Should Be 'IMG_1234|IMG_1234|Фото|Фото|Photos|Photos'
+            # A copy's number has at most 3 digits: a year or a phone number after "copy" is part of the name.
+            (@('Копійка', 'Копировальная техника', 'Копиязаказ', 'Копії документів', 'Copyright 2019', 'Copywriting', 'Copy editing notes', 'Копия', 'copy', 'Photos (2019)', 'Photos copy 2019', 'Downloads copy 0501234567') | ForEach-Object { & $bare $_ }) -join '|' |
+                Should Be '-|-|-|-|-|-|-|-|-|-|-|-'
+        }
+        It 'keeps the plain name over the same file named as a copy in one folder; a copy whose name says more still stays' {
+            $folder = 'Q:\Фото\на диплом'
+            $member = { param([string]$Name) [pscustomobject]@{ Path = "$folder\$Name"; Name = $Name; Location = $folder; Score = (Get-PathScore "$folder\$Name" $false); Ticks = 1; Depth = 3; Locked = $false; KeptIn = $null; Protected = $false; Synced = $false; Note = $null; Keep = $false; Tie = $false; Delete = $false } }
+            $kept = foreach ($pair in @(@('Копия DSC00332.JPG', 'DSC00332.JPG'), @('Копия (2) DSC00332.JPG', 'DSC00332.JPG'), @('Копія IMG_1234.jpg', 'IMG_1234.jpg'), @('Copy (2) of IMG_1234.jpg', 'IMG_1234.jpg'), @('DSC00332 копия 2.JPG', 'DSC00332.JPG'), @('Копия Свадьба 2019.jpg', 'IMG_1234.jpg'))) {
+                $group = [pscustomobject]@{ Kind = 'files'; Relation = 'IDENTICAL'; Members = @((& $member $pair[0]), (& $member $pair[1])); Tie = $false; KeepReason = $null; Note = $null }
+                Set-GroupKeeper $group $null $true
+                "$(@($group.Members | Where-Object { $_.Keep })[0].Name) > $(@($group.Members | Where-Object { $_.Delete })[0].Name)"
+            }
+            # The last pair: the copy's name says more (an event and a year) than a camera's, so it stays, as decided.
+            ($kept -join '|') | Should Be 'DSC00332.JPG > Копия DSC00332.JPG|DSC00332.JPG > Копия (2) DSC00332.JPG|IMG_1234.jpg > Копія IMG_1234.jpg|IMG_1234.jpg > Copy (2) of IMG_1234.jpg|DSC00332.JPG > DSC00332 копия 2.JPG|Копия Свадьба 2019.jpg > IMG_1234.jpg'
+        }
+        It 'uses the built-in copy marks whatever the settings file lists: the list written by 2.0-beta.1 to beta.11, or one that leaves them out' {
+            $probe = "foreach (`$name in 'Копия DSC00332', 'Copy (2) of IMG_1234', 'DSC00332 копия 2', 'PhotosCopy') { 'BARE ' + `$script:CopyNameRegex.Replace(`$name, '').Trim() }"
+            $written = '{"CopyNamePatterns": {"any": ["\\s?\\(\\d{1,2}\\)$"], "en": ["\\s-\\s?copy(\\s?\\(\\d+\\))?$", "^copy of\\s", "[\\s_-]copy$", "\\scopy\\s?\\(\\d+\\)$", "(?-i:(?<=\\p{Ll})Copy\\d*)$"], "ua": ["\\s-\\s?копія(\\s?\\(\\d+\\))?$"], "ru": ["\\s-\\s?копия(\\s?\\(\\d+\\))?$"]}}'
+            $bareOf = { param($Case) (@(($Case.Output -split "`r?`n") | Where-Object { $_ -like 'BARE *' }) -join '|') }
+            & $bareOf (Invoke-SettingsCase $written $probe) | Should Be 'BARE DSC00332|BARE IMG_1234|BARE DSC00332|BARE Photos'
+            # Only "(n)" in the file: its own marks are the file's to keep or leave out ("PhotosCopy" is not one then), and
+            # the built-in marks stay.
+            & $bareOf (Invoke-SettingsCase '{"CopyNamePatterns": {"any": ["\\s?\\(\\d{1,2}\\)$"]}}' $probe) | Should Be 'BARE DSC00332|BARE IMG_1234|BARE DSC00332|BARE PhotosCopy'
+            # An option a pattern of the file sets, such as (?-i), holds only inside that pattern: the built-in marks still
+            # read "Copy of" and "Копия" in any case.
+            $own = & $script:RuleRegexBuilders.CopyNamePatterns ([ordered]@{ en = @('(?-i)Kopie$') })
+            "$($own.IsMatch('Copy of IMG_1234')) $($own.Replace('Копия DSC00332', '').Trim()) $($own.IsMatch('Fotos kopie'))" | Should Be 'True DSC00332 False'
+        }
+        It 'leaves a copy of a readable name readable in the testing zip, and codes a copy of a private one' {
+            $coder = New-NameCoder
+            (@('Копия IMG_1234', 'Copy (2) of DSC00332', 'DSC00332 копия 2') | Where-Object { -not $coder.IsReadable($_) }) -join '|' | Should Be ''
+            (@('Копия паспорта Петра', 'Копія Ганна', 'Ганна copy 2', 'Downloads copy 0501234567', 'Копия (0501234567) Documents') | Where-Object { $coder.IsReadable($_) }) -join '|' | Should Be ''
+        }
+        It 'keeps the plain name in a scan: "DSC00332.JPG" stays and "Копия DSC00332.JPG" in the same folder is ticked' {
+            $copyLetter = Get-FreeDriveLetter
+            $copyNames = Join-Path $runRoot 'copy-names'
+            [void][IO.Directory]::CreateDirectory("$copyNames\Фото")
+            $bytes = New-Object byte[] 4096
+            (New-Object Random 1919).NextBytes($bytes)
+            foreach ($name in 'Копия DSC00332.JPG', 'DSC00332.JPG') { [IO.File]::WriteAllBytes("$copyNames\Фото\$name", $bytes) }
+            [void](& subst.exe "$($copyLetter):" $copyNames)
+            try {
+                Invoke-TestScan @("$($copyLetter):\")
+                $group = @($script:DupGroups | Where-Object { $_.Kind -eq 'files' -and @($_.Members | Where-Object { $_.Name -eq 'DSC00332.JPG' }).Count })
+                $group.Count | Should Be 1
+                "$(@($group[0].Members | Where-Object { $_.Keep })[0].Name) > $(@($group[0].Members | Where-Object { $_.Delete })[0].Name) $([bool]$group[0].Tie)" | Should Be 'DSC00332.JPG > Копия DSC00332.JPG False'
+                $group[0].KeepReason | Should Match '^better described by its name or drive'
+            } finally {
+                if (Test-ScanRunning) { Stop-ScanJob }
+                [void](& subst.exe "$($copyLetter):" /D)
+            }
+        }
     }
 
     Describe 'A folder is a duplicate only when 100% of it is in the other folder' {
