@@ -4,7 +4,7 @@ This guide is for friends who test the File Organizer: how to download and start
 
 You got this link from a friend who is building it. Thank you for testing it. No programming, installation or setting changes are needed.
 
-**This is test version 2.0-beta.10.** What is new in it is [at the end of this page](#8-new-in-this-version).
+**This is test version 2.0-beta.11.** What is new in it is [at the end of this page](#8-new-in-this-version).
 
 **The short version**
 
@@ -156,6 +156,17 @@ When you send the archive, a few words help:
 - **If you moved or removed anything,** those items are in the Windows Recycle Bin. A folder named `_to_delete` may also be on a drive. Delete these yourself when you no longer need them.
 
 ## 8. New in this version
+
+**2.0-beta.11:**
+
+- **A folder inside another is checked again after a restart.** An **A INSIDE B** or **SAME FILES** row on **Duplicates** removes folder A and keeps B. Before A goes to the Recycle Bin, the organizer checks that B still holds A's files, unchanged. Since 2.0-beta.1, results read again after a restart skipped that check: the saved list of those files was never read back, so A could be removed even if its copies in B had changed or gone since the scan. Now the list is read back and checked as right after a scan. If a copy in B is missing or changed, A is left alone, and the list after the removal says "the kept copy '…' is missing or changed". Results saved by an older version, before these files' hashes were kept, say "scan again first" for such a folder.
+- **Dates and times look the same on every PC.** The organizer now writes them like 2026-12-28 22:18: the Gregorian calendar with a colon, whatever calendar and time format Windows uses. That covers the **Modified** column on **Duplicates** and in **Duplicates found so far**, the CSV of the duplicates, the scan report's times, **Progress saved at** (the time alone) and the saved time of an unfinished scan. Before, a PC set to the Thai or Persian calendar showed 2569 or 1405 as the year, and a Finnish one showed 14.05 for 14:05. Log lines and the times in the names of logs and reports keep the PC's own form. Results saved by an earlier version keep their dates until the next scan.
+- **Clearer hints on the page:**
+  - The **🗂 Duplicates found so far** button's tooltip says "Available shortly after step 4 (Compare folders) begins". It used to name step 3.
+  - On **Review & move**, the **DRY RUN · nothing changed yet** badge goes away once a move starts; before, it stayed while files were moving. It is also left out for the results a move to another drive was cut off on, and comes back after a new scan.
+  - The list on the left has a **Needs your attention** heading over **Duplicates** and **Needs your choice**, above **Categories** and **Finish**.
+  - Clicking **Duplicates found so far** just as a short scan finishes says "The scan has finished: its duplicates are in the results." Before, it said to wait until step 3 had finished.
+- **No registry keys left open.** To protect the folders of installed apps, the organizer reads the list of installed apps from the registry (the list Programs and Features shows) at every scan, every check of the folders you choose and every removal. Each read used to leave about 300 registry keys open until .NET's garbage collection freed them, so the organizer's handle count climbed over several scans. Now each key is closed right after it is read. An app uninstalled while the list is being read is skipped instead of stopping the scan.
 
 **2.0-beta.10:**
 
