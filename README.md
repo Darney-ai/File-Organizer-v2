@@ -4,9 +4,11 @@ A duplicate finder and file organizer for Windows. It finds duplicate files and 
 
 A scan only reads. Nothing is moved or removed until you confirm it on the page, and what you remove goes to the Recycle Bin.
 
+**Using it:** the **[user guide](USER-GUIDE.md)** goes through the organizer's page screen by screen and says what every button, filter, badge and message means. It comes in the ZIP archive, next to this README.
+
 > **Testing it?** Read the **[testers' guide](https://github.com/Darney-ai/File-Organizer-v2/blob/main/CONTRIBUTING.md)**, the **Contributing** tab next to this README on GitHub. It covers downloading and starting the organizer, what to scan, and sending the testing data.
 
-**Current version: 2.0-beta.8,** a test version. [What is new in it](https://github.com/Darney-ai/File-Organizer-v2/blob/main/CONTRIBUTING.md#8-new-in-this-version).
+**Current version: 2.0-beta.9,** a test version. [What is new in it](https://github.com/Darney-ai/File-Organizer-v2/blob/main/CONTRIBUTING.md#8-new-in-this-version).
 
 The organizer runs only on Windows, not on a Mac or Linux.
 
@@ -121,7 +123,7 @@ Two things go elsewhere: the verified copy of the testing data, in your Download
 ## Versions and download
 
 - **Download:** on GitHub, **Code → Download ZIP** gives `main`, the newest test version. Extract it with **Extract All…** and double-click **Start File Organizer**. Use Download ZIP rather than git or GitHub Desktop: this repository uses SHA-256 object IDs, which older git versions and GitHub Desktop may not handle. The [testers' guide](https://github.com/Darney-ai/File-Organizer-v2/blob/main/CONTRIBUTING.md#2-download-it-and-start-it) has the details.
-- **The ZIP archive** holds the organizer and this README. The testers' guide, the developers' page and the tests are on GitHub only.
+- **The ZIP archive** holds the organizer, this README and the [user guide](USER-GUIDE.md). The testers' guide, the developers' page and the tests are on GitHub only.
 - **Versions:** this is version 2.0, tested in releases 2.0-beta.1, 2.0-beta.2 and on. From 2.0-beta.8 on, each test release has the tag `v2.0-beta.N`.
 
 ## For developers

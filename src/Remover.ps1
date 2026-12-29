@@ -15,7 +15,7 @@ $script:RemovalNoteName = 'FILE ORGANIZER REMOVAL NOTE.txt'
 $script:RemovalMarkerText = 'This copy of the File Organizer was marked for removal and does not start. Delete this folder. To use the organizer again, download it again.'
 # The names the organizer's own folder holds at the top, and its program files by exact name (RemovalCodeFiles). Data and
 # Reports are its run-time folders: only the names it writes there (RemovalRunFiles, RemovalRunDirs) are its own.
-$script:RemovalTopFiles = @('Organize-Files.ps1', 'Organize-Files.settings.json', 'Start File Organizer.bat', 'README.md', 'DEVELOPING.md', 'Organize-Files.Tests.ps1', '.gitattributes', '.gitignore', $script:RemovalMarkerName, $script:RemovalNoteName)
+$script:RemovalTopFiles = @('Organize-Files.ps1', 'Organize-Files.settings.json', 'Start File Organizer.bat', 'README.md', 'USER-GUIDE.md', 'DEVELOPING.md', 'Organize-Files.Tests.ps1', '.gitattributes', '.gitignore', $script:RemovalMarkerName, $script:RemovalNoteName)
 $script:RemovalCodeFolders = @('csharp', 'src', 'web')
 $script:RemovalRunFolders = @('Data', 'Reports')
 # The program files, by exact name (the list of the loader in Organize-Files.ps1: PartFiles; a test compares the two). A

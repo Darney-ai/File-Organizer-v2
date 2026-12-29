@@ -7750,6 +7750,8 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 }
             }
             [IO.File]::WriteAllText((Join-Path $folder 'README.md'), 'readme')
+            # The user guide comes in the ZIP archive too, so the remover takes it as one of the organizer's own files.
+            [IO.File]::WriteAllText((Join-Path $folder 'USER-GUIDE.md'), 'guide')
             [IO.File]::WriteAllText((Join-Path $folder 'Organize-Files.settings.json'), '{}')
             [IO.File]::WriteAllText((Join-Path $folder 'Organize-Files.settings.json.2026.bak'), '{}')
             [void][IO.Directory]::CreateDirectory((Join-Path $folder 'Data\results')); [IO.File]::WriteAllText((Join-Path $folder 'Data\results\a.tsv'), 'x')
