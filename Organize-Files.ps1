@@ -200,14 +200,21 @@ foreach ($sourcePart in $script:SourceParts) { . ($sourcePart -replace '[`\[\]]'
 
 if ($TestMode) { return }
 
-# One organizer per folder (src\Server.ps1): a second start from this folder does not run next to the one that runs. A
-# copy loaded with -TestMode never takes the folder's mutex.
-$script:Instance = Enter-OrganizerInstance (Get-OrganizerInstanceName $script:AppRoot)
-if (Test-OrganizerRemoved) { Exit-OrganizerInstance; Write-Host $script:RemovalMarkerText -ForegroundColor Red; exit 1 }
-if (-not $script:Instance.Runs) { Write-Host (Get-InstanceHeldText $script:Instance) -ForegroundColor Yellow; exit 1 }
-
 $script:Listener = $null
 $client = $null
+# One organizer per folder (src\Server.ps1): a second start from this folder does not run next to the one that runs. A
+# copy loaded with -TestMode never takes the folder's mutex. Until the server's own try below takes over, any way out (an
+# error, Ctrl+C, exit) lets go of it here: run by hand in a console, the process lives on and would keep it.
+$serverRuns = $false
+try {
+    $script:Instance = Enter-OrganizerInstance (Get-OrganizerInstanceName $script:AppRoot)
+    if (Test-OrganizerRemoved) { Write-Host $script:RemovalMarkerText -ForegroundColor Red; exit 1 }
+    if (-not $script:Instance.Runs) { Write-Host (Get-InstanceHeldText $script:Instance) -ForegroundColor Yellow; exit 1 }
+    $serverRuns = $true
+} finally {
+    if (-not $serverRuns) { Exit-OrganizerInstance }
+}
+
 try {
     # Partition types are read in the background from the start (step 20), so the first browse finds them read.
     Sync-PartitionTypes 0

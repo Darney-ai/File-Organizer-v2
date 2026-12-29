@@ -6589,6 +6589,29 @@ Read-InterruptedMove
                 (@(& $ooLogs $root) | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n" | Should Match 'Interrupted move found \(started then\)\.'
             } finally { foreach ($run in $runs) { & $ooStop $run } }
         }
+        It 'lets go of the folder''s mutex when the start ends on an error before the server runs, also when it was run by hand and its process lives on' {
+            $root = & $ooCase
+            # The copy stops on an error right after it took the mutex; a script runs it as one would by hand in a console,
+            # then stays.
+            $entry = Join-Path $root 'Organize-Files.ps1'
+            $line = '$script:Instance = Enter-OrganizerInstance (Get-OrganizerInstanceName $script:AppRoot)'
+            $text = [IO.File]::ReadAllText($entry)
+            $text.Contains($line) | Should Be $true
+            [IO.File]::WriteAllText($entry, $text.Replace($line, $line + "`n    throw 'stopped on purpose after the mutex'"), (New-Object System.Text.UTF8Encoding($true)))
+            $ready = Join-Path $root 'by-hand-ready.txt'
+            $byHand = Join-Path $root 'by-hand.ps1'
+            [IO.File]::WriteAllText($byHand, ("param([switch]`$NoBrowser)`ntry {{ & '{0}' -NoBrowser }} catch {{ 'caught: ' + `$_.Exception.Message }}`n[IO.File]::WriteAllText('{1}', 'x')`nStart-Sleep -Seconds 60`n" -f $entry, $ready), (New-Object System.Text.UTF8Encoding($true)))
+            $console = & $ooStart $byHand
+            try {
+                for ($i = 0; $i -lt 240 -and -not [IO.File]::Exists($ready); $i++) { Start-Sleep -Milliseconds 250 }
+                [IO.File]::Exists($ready) | Should Be $true
+                (& $ooText $console) | Should Match 'caught: stopped on purpose after the mutex'
+                $console.Process.HasExited | Should Be $false
+                # Free, not left behind by a process that ended: this test process takes it at once.
+                $taken = Enter-OrganizerInstance (Get-OrganizerInstanceName $root)
+                "$($taken.Runs) $($taken.Owned) $($taken.Abandoned)" | Should Be 'True True False'
+            } finally { Exit-OrganizerInstance; & $ooStop $console }
+        }
     }
     # OneDrive and the other cloud providers (Windows' Cloud Files). What Windows says about the items of the fixture's sync
     # roots is stood in for: their attributes, their reparse tags and the registry's list of sync roots. The files, the
