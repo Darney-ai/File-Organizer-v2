@@ -354,7 +354,7 @@ function Add-ScannedFile([IO.FileInfo]$Info, $Top, $DirRecord, [int]$RootLength)
     if ($lower -eq 'steam_api.dll' -or $lower -eq 'steam_api64.dll' -or $lower -eq 'steam_appid.txt' -or $lower -eq 'galaxy.dll' -or $lower -eq 'galaxy64.dll' -or $lower -like 'goggame-*') { $stats.SteamGog = $true }
     if ($lower -eq 'unityplayer.dll' -or $lower -eq 'globalgamemanagers' -or $lower -eq 'gameassembly.dll') { $stats.Unity = $true }
     if ($extension -eq '.uasset' -or $extension -eq '.uexp' -or $extension -eq '.ucas' -or $extension -eq '.utoc') { $stats.Unreal = $true }
-    if ($lower -match '^(folder|cover|front|albumart[^.]*)\.(jpe?g|png)$') { $stats.AlbumArt = $true }
+    if ($script:AlbumArtRegex.IsMatch($name)) { $stats.AlbumArt = $true }
 }
 
 function Invoke-EnumerateStep {
