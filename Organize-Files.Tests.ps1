@@ -5126,31 +5126,40 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 # Two identical folders; a loose copy of one of their photos, next to a file of its own; and two copies
                 # outside such folders, each next to a file of its own. Backup holds a file of its own too: with only the
                 # copy in it, Backup would be the same files as Trip 2019, and that row would stand for the two folders.
-                foreach ($copy in 'Trip 2019', 'Backup\Trip 2019') { New-TreeFile $s21 "$copy\sea.jpg" 9310; New-TreeFile $s21 "$copy\hills.jpg" 9311 }
+                # boat.jpg is in both of them and in two folders outside, one of them named like them and longer
+                # ('Trip 2019 extra', with a file of its own): that one is no part of them.
+                foreach ($copy in 'Trip 2019', 'Backup\Trip 2019') { New-TreeFile $s21 "$copy\sea.jpg" 9310; New-TreeFile $s21 "$copy\hills.jpg" 9311; New-TreeFile $s21 "$copy\boat.jpg" 9317 }
                 New-TreeFile $s21 'Backup\list.txt' 9316
                 New-TreeFile $s21 'Loose\sea.jpg' 9310; New-TreeFile $s21 'Loose\notes.txt' 9312
-                New-TreeFile $s21 'Docs\a.txt' 9313; New-TreeFile $s21 'Docs\b.txt' 9314; New-TreeFile $s21 'Mail\a.txt' 9313; New-TreeFile $s21 'Mail\c.txt' 9315
+                New-TreeFile $s21 'Trip 2019 extra\boat.jpg' 9317; New-TreeFile $s21 'Trip 2019 extra\route.txt' 9318
+                New-TreeFile $s21 'Docs\a.txt' 9313; New-TreeFile $s21 'Docs\b.txt' 9314; New-TreeFile $s21 'Mail\a.txt' 9313; New-TreeFile $s21 'Mail\c.txt' 9315; New-TreeFile $s21 'Mail\boat.jpg' 9317
                 $relative = { param($Group) (@($Group.Members | ForEach-Object { ([string]$_.Path).Substring($s21.Length + 1) }) | Sort-Object) -join ',' }
+                $inTwin = { param([string]$Path) $Path.StartsWith("$s21\Trip 2019\", [StringComparison]::OrdinalIgnoreCase) -or $Path.StartsWith("$s21\Backup\Trip 2019\", [StringComparison]::OrdinalIgnoreCase) }
+                $offered = (@('Docs\a.txt,Mail\a.txt', 'Mail\boat.jpg,Trip 2019 extra\boat.jpg') | Sort-Object) -join ' | '
                 Start-ScanJob @($s21) $false
                 $slices = 0
                 while ((Test-ScanRunning) -and $slices -lt 20000 -and -not (Test-LiveReady $script:Job)) { Invoke-ScanSlice 1 | Out-Null; $slices++ }
                 Test-ScanRunning | Should Be $true
                 $live = Get-LiveDuplicates ([pscustomobject]@{ category = 'All'; offset = 0; limit = 100; sort = ''; desc = $false })
-                (@($live.Groups | ForEach-Object { & $relative $_ }) -join ' | ') | Should Be 'Docs\a.txt,Mail\a.txt'
-                $live.Total | Should Be 1
-                # A removal sent anyway for a copy inside one of those folders is refused before anything is removed.
+                (@($live.Groups | ForEach-Object { & $relative $_ } | Sort-Object) -join ' | ') | Should Be $offered
+                $live.Total | Should Be 2
+                # A removal sent anyway for a copy inside one of those folders is refused before anything is removed: in
+                # a group no longer listed, and in a group listed with its two copies outside.
                 $hills = @($script:Files | Where-Object { $_.Path -eq "$s21\Backup\Trip 2019\hills.jpg" })[0]
                 Get-ErrorText { Remove-LiveDuplicates ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $hills.Hash; delete = @($hills.Path) }) }) } | Should Be 'A selected group is not known. Reopen the list and try again.'
-                Test-Path -LiteralPath $hills.Path | Should Be $true
+                $boat = @($script:Files | Where-Object { $_.Path -eq "$s21\Backup\Trip 2019\boat.jpg" })[0]
+                Get-ErrorText { Remove-LiveDuplicates ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $boat.Hash; delete = @($boat.Path) }) }) } | Should Be 'A selected file is not part of its group any more. Reopen the list and try again.'
+                foreach ($path in $hills.Path, $boat.Path) { Test-Path -LiteralPath $path | Should Be $true }
                 $slices = 0
                 while ((Test-ScanRunning) -and $slices -lt 20000) { Invoke-ScanSlice 20 | Out-Null; $slices++ }
                 Test-ScanRunning | Should Be $false
                 $script:Job.Error | Should BeNullOrEmpty
-                # The final list: the two folders as one row, nothing inside them on its own, and the two a.txt.
+                # The final list: the two folders as one row, nothing inside them on its own, the two a.txt and the two
+                # boat.jpg outside them.
                 $twins = @($script:DupGroups | Where-Object { $_.Kind -eq 'folders' })
                 (@($twins | ForEach-Object { & $relative $_ }) -join ' | ') | Should Be 'Backup\Trip 2019,Trip 2019'
-                @($script:DupGroups | Where-Object { $_.Kind -ne 'folders' -and @($_.Members | Where-Object { ([string]$_.Path) -like "$s21\*Trip 2019\*" }).Count }).Count | Should Be 0
-                @($script:DupGroups | Where-Object { (& $relative $_) -eq 'Docs\a.txt,Mail\a.txt' }).Count | Should Be 1
+                @($script:DupGroups | Where-Object { $_.Kind -ne 'folders' -and @($_.Members | Where-Object { & $inTwin ([string]$_.Path) }).Count }).Count | Should Be 0
+                foreach ($row in 'Docs\a.txt,Mail\a.txt', 'Mail\boat.jpg,Trip 2019 extra\boat.jpg') { "$row $(@($script:DupGroups | Where-Object { (& $relative $_) -eq $row }).Count)" | Should Be "$row 1" }
             } finally { if (Test-ScanRunning) { Stop-ScanJob }; if (Test-Path -LiteralPath $s21) { Remove-Item -LiteralPath $s21 -Recurse -Force -ErrorAction SilentlyContinue } }
         }
     }
