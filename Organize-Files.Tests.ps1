@@ -4832,6 +4832,33 @@ Initialize-NameCoder
             New-TreeFile $albumRoot "$lanternsRel\$disc\folder.jpg" 9210 1024
             foreach ($k in 1..10) { $seed++; New-TreeFile $albumRoot "$lanternsRel\$disc\$k song.mp3" $seed }
         }
+        # The review's shapes, each parent with a file of its own: a game on two CDs with .wav sounds, the same sound on
+        # both; old floppies with a .mid among documents, the same letter on both; songs with Media Player's cover next to
+        # a junction, one song also in Old laptop; albums known by a .cue, by a Scans folder, by Cyrillic disc and art
+        # folders and by disc names that end in "(CD 1)"; songs outnumbered by the pictures next to them; and an album
+        # whose scans weigh more than its songs, with a whole copy.
+        New-TreeFile $albumRoot 'Old games\Quest II\CD1\setup.exe' 9250; New-TreeFile $albumRoot 'Old games\Quest II\CD1\x.dll' 9251
+        New-TreeFile $albumRoot 'Old games\Quest II\CD1\intro.wav' 9252 8192; New-TreeFile $albumRoot 'Old games\Quest II\CD2\theme.wav' 9252 8192; New-TreeFile $albumRoot 'Old games\Quest II\CD2\data2.cab' 9253
+        New-TreeFile $albumRoot 'Old floppies\Disk 1\song.mid' 9254 512; New-TreeFile $albumRoot 'Old floppies\Disk 1\letter.doc' 9255; New-TreeFile $albumRoot 'Old floppies\Disk 1\budget.xls' 9256
+        New-TreeFile $albumRoot 'Old floppies\Disk 2\x.mid' 9257 512; New-TreeFile $albumRoot 'Old floppies\Disk 2\letter.doc' 9255; New-TreeFile $albumRoot 'Old floppies\Disk 2\report.doc' 9258
+        New-TreeFile $albumRoot 'Old laptop 2\a.mp3' 9175 8192; New-TreeFile $albumRoot 'Old laptop 2\b.mp3' 9259 8192; New-TreeFile $albumRoot 'Old laptop 2\Folder.jpg' 9260 1024
+        $laptopLink = Join-Path $albumRoot 'Old laptop 2\Photos'
+        if (-not (Test-Path -LiteralPath $laptopLink)) { [void](New-Item -ItemType Junction -Path $laptopLink -Target (Join-Path $albumRoot 'Old laptop\Photos')) }
+        New-TreeFile $albumRoot 'Albums\Signs\Cue only\01 x.mp3' 9261 8192; New-TreeFile $albumRoot 'Albums\Signs\Cue only\02 y.mp3' 9262 8192; New-TreeFile $albumRoot 'Albums\Signs\Cue only\rip.cue' 9263 300
+        New-TreeFile $albumRoot 'Albums\Signs\Scanned\01 x.ogg' 9264 8192; New-TreeFile $albumRoot 'Albums\Signs\Scanned\02 y.ogg' 9265 8192; New-TreeFile $albumRoot 'Albums\Signs\Scanned\Scans\front.png' 9266 1024
+        New-TreeFile $albumRoot 'Albums\Сонях\2003 - Мандри\folder.jpg' 9267 1024; New-TreeFile $albumRoot 'Albums\Сонях\2003 - Мандри\Буклет\p1.jpg' 9268 1024
+        New-TreeFile $albumRoot 'Albums\Сонях\2003 - Мандри\Диск 1\01 шлях.flac' 9269 8192; New-TreeFile $albumRoot 'Albums\Сонях\2003 - Мандри\Диск 1\02 дім.flac' 9270 8192
+        New-TreeFile $albumRoot 'Albums\Сонях\2003 - Мандри\Диск 2\01 вітер.flac' 9271 8192; New-TreeFile $albumRoot 'Albums\Сонях\2003 - Мандри\Диск 2\02 зоря.flac' 9272 8192
+        New-TreeFile $albumRoot 'Albums\Сонях\2005 - Зорі\01 a.mp3' 9273 8192; New-TreeFile $albumRoot 'Albums\Сонях\2005 - Зорі\02 b.mp3' 9274 8192; New-TreeFile $albumRoot 'Albums\Сонях\2005 - Зорі\Обкладинка\front.jpg' 9275 1024
+        New-TreeFile $albumRoot 'Albums\Live\1999 - Live\1999 - Live (CD 1)\01 a.mp3' 9276 8192; New-TreeFile $albumRoot 'Albums\Live\1999 - Live\1999 - Live (CD 1)\02 b.mp3' 9277 8192
+        New-TreeFile $albumRoot 'Albums\Live\1999 - Live\1999 - Live [CD2]\01 c.mp3' 9278 8192; New-TreeFile $albumRoot 'Albums\Live\1999 - Live\1999 - Live [CD2]\02 d.mp3' 9279 8192
+        New-TreeFile $albumRoot 'Mixed\a.mp3' 9280; New-TreeFile $albumRoot 'Mixed\b.mp3' 9281; New-TreeFile $albumRoot 'Mixed\folder.jpg' 9282 1024
+        foreach ($k in 1..3) { New-TreeFile $albumRoot "Mixed\p$k.jpg" (9282 + $k) 8192 }
+        foreach ($copy in 'Albums\Heavy scans\2010 - Plates', 'Albums\Shelf\2010 - Plates') {
+            New-TreeFile $albumRoot "$copy\01 a.mp3" 9286; New-TreeFile $albumRoot "$copy\02 b.mp3" 9287
+            New-TreeFile $albumRoot "$copy\Scans\front.png" 9288 16384; New-TreeFile $albumRoot "$copy\Scans\back.png" 9289 16384
+        }
+        New-TreeFile $albumRoot 'Albums\Heavy scans\list.txt' 9290; New-TreeFile $albumRoot 'Albums\Shelf\shelf.txt' 9291
         # Its drive letter is taken only while this Describe runs (as for the photo review's).
         $albumDrive = "$(Get-FreeDriveLetter):"
         [void](& subst.exe $albumDrive $albumRoot)
@@ -4912,6 +4939,42 @@ Initialize-NameCoder
             (@($photos[0].Members | ForEach-Object { "$($_.Path)|$($_.Unit)|$([bool]$_.Locked)" } | Sort-Object) -join ', ') | Should Be ((@("$laptop\Photos||False", "$laptop\Photos (2)||False") | Sort-Object) -join ', ')
             @($photos[0].Members | Where-Object { $_.Delete }).Count | Should Be 1
         }
+        It 'takes no folder for an album when it holds a program, disks of documents or a folder the scan does not list' {
+            $quest = "$albumDrive\Old games\Quest II"; $floppies = "$albumDrive\Old floppies"; $laptop2 = "$albumDrive\Old laptop 2"
+            foreach ($folder in $quest, $floppies, $laptop2) { "$folder $([bool](Get-OutermostUnit $folder))" | Should Be "$folder False" }
+            # The game's first CD is a program, in the list of games and programs.
+            "$((Get-OutermostUnit "$quest\CD1").Kind) $(@($script:AppUnits | Where-Object { $_.Path -eq "$quest\CD1" }).Count)" | Should Be 'App 1'
+            # Their duplicates are listed: the sound on both CDs, the letter on both disks, the song also in Old laptop.
+            foreach ($pair in @(@("$quest\CD1\intro.wav", "$quest\CD2\theme.wav"), @("$floppies\Disk 1\letter.doc", "$floppies\Disk 2\letter.doc"), @("$albumDrive\Old laptop\a.mp3", "$laptop2\a.mp3"))) {
+                $rows = @($script:DupGroups | Where-Object { $_.Kind -eq 'files' -and @($_.Members | Where-Object { $pair -contains $_.Path }).Count -eq 2 })
+                "$($pair[1]) $($rows.Count) $(@($rows | ForEach-Object { $_.Members } | Where-Object { $_.Unit -eq 'Album' }).Count)" | Should Be "$($pair[1]) 1 0"
+            }
+        }
+        It 'knows an album by a .cue, a Scans folder, Cyrillic disc and art folders and "(CD 1)" disc names; not songs outnumbered by pictures' {
+            $reasons = [ordered]@{
+                'Albums\Signs\Cue only' = 'music album (has a .cue file)'
+                'Albums\Signs\Scanned' = 'music album (has a Scans folder)'
+                'Albums\Сонях\2003 - Мандри' = 'music album (music in 2 disc folders)'
+                'Albums\Сонях\2005 - Зорі' = 'music album (has a Обкладинка folder)'
+                'Albums\Live\1999 - Live' = 'music album (music in 2 disc folders)'
+            }
+            foreach ($rel in $reasons.Keys) {
+                $unit = Get-OutermostUnit "$albumDrive\$rel"
+                "$rel $($unit.Path -eq "$albumDrive\$rel") $($unit.Reason)" | Should Be "$rel True $($reasons[$rel])"
+            }
+            # A disc folder and a folder of covers are parts of their album.
+            foreach ($part in 'Albums\Сонях\2003 - Мандри\Диск 2', 'Albums\Сонях\2003 - Мандри\Буклет', 'Albums\Live\1999 - Live\1999 - Live [CD2]') {
+                "$part $((Get-OutermostUnit "$albumDrive\$part").Path)" | Should Be "$part $albumDrive\$([IO.Path]::GetDirectoryName($part))"
+            }
+            "Mixed $((Get-OutermostUnit "$albumDrive\Mixed").Kind)" | Should Not Be 'Mixed Album'
+        }
+        It 'files a whole album under Music when its scans weigh more than its songs, so Visual compare shows no row of it' {
+            $plates = "$albumDrive\Albums\Heavy scans\2010 - Plates"
+            $rows = @(& $rowsWith $plates)
+            $rows.Count | Should Be 1
+            "$($rows[0].Kind) $($rows[0].Category) $(@($rows[0].Members | ForEach-Object { "$($_.Unit):$($_.Category)" }) -join ',')" | Should Be 'folders Music Album:Music,Album:Music'
+            @((Get-PhotoTable).Groups | Where-Object { @($_.Members | Where-Object { ([string]$_.Path).StartsWith($plates + '\', [StringComparison]::OrdinalIgnoreCase) -or $_.Path -eq $plates }).Count }).Count | Should Be 0
+        }
         It 'keeps the albums after the results are read again, and Visual compare shows no row of an album''s own covers' {
             $before = @($script:DupGroups | ForEach-Object { $_.Members | ForEach-Object { "$($_.Path)|$($_.Unit)|$($_.UnitPath)|$([bool]$_.Locked)" } }) -join "`n"
             Import-ScanResults
@@ -4973,6 +5036,7 @@ Initialize-NameCoder
         }
         [void](& subst.exe $albumDrive /d)
         $script:AlbumTestDrive = $null
+        if (Test-Path -LiteralPath $laptopLink) { [IO.Directory]::Delete($laptopLink) }
     }
     Describe 'Real-path lookup missing: a warning when the organizer starts, and nothing removed or moved (step 17)' {
         It 'warns in the log, on the console and on the page when the lookup cannot load, and refuses moves' {

@@ -1012,7 +1012,7 @@ function Save-ScanState([bool]$Complete) {
         } finally { $writer.Dispose() }
         $writer = New-Object System.IO.StreamWriter((Join-Path $temporary 'dirs.tsv'), $false, $encoding)
         try {
-            foreach ($record in $script:Dirs.Values) { $writer.WriteLine($record.Path + "`t" + $record.Parent + "`t" + $record.Name + "`t" + $record.Depth + "`t" + $record.TopId + "`t" + $record.Dots + "`t" + $record.Links + "`t" + $record.Online) }
+            foreach ($record in $script:Dirs.Values) { $writer.WriteLine($record.Path + "`t" + $record.Parent + "`t" + $record.Name + "`t" + $record.Depth + "`t" + $record.TopId + "`t" + $record.Dots + "`t" + $record.Links + "`t" + $record.Online + "`t" + $record.Unlisted) }
         } finally { $writer.Dispose() }
         Save-DotItems (Join-Path $temporary 'dots.tsv')
         $tops = foreach ($top in $script:Tops) {
@@ -1401,6 +1401,8 @@ function Start-ScanStateRestore {
         if ($parts.Length -gt 5 -and $parts[5]) { $record.Dots = $parts[5] }
         if ($parts.Length -gt 6 -and $parts[6]) { $record.Links = $parts[6] }
         if ($parts.Length -gt 7 -and $parts[7]) { $record.Online = $parts[7] }
+        # Saved by an older version, with no count of unlisted folders: none.
+        if ($parts.Length -gt 8 -and $parts[8]) { $record.Unlisted = [int]$parts[8] }
         $record.Volume = Get-VolumeId $record.Path
         $script:Dirs[$record.Path] = $record
     }

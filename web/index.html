@@ -992,7 +992,8 @@ function renderDups() {
   host.append(h('div', { class: 'view-head' }, h('h2', null, '🗂️ Duplicates ', h('span', { class: 'dry', text: 'DRY RUN · nothing changed yet' })),
     h('p', { class: 'muted', text: 'Found across all chosen folders, at any depth. Folders are judged as a whole and matched by their contents, never by their own names' + (state.Settings.MatchRenamedContent ? '; folders with the same files under other names are shown too, but not ticked' : '') + '. Only the highest matching folder is listed, not what is inside it. Projects, games, programs, labs, versions, photo sets and music albums are only ever removed whole (🔒 shows why something cannot be ticked). The suggested keeper is marked; one copy in every group always stays. Nothing is removed until you press the red button and confirm.' }),
     h('p', { id: 'jobsNoteDups', class: 'muted small jobs-note', text: jobsNote('dups') })));
-  // Rows where every copy is inside a different game, program or project have their own section below.
+  // Rows where every copy is inside a different unit (game, program, project, photo set or music album) have their own
+  // section below.
   const mainDups = state.Duplicates.filter(g => !g.Between);
   // A filter or a new sort order starts again from the first page.
   const refilter = () => { listPages.set('dups', 0); listPages.set('between', 0); renderDups(); };

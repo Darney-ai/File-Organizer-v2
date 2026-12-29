@@ -397,8 +397,9 @@ function Invoke-EnumerateStep {
     $context = if ($installRoot) { New-SkipContext $frame.Path $isInstallRoot $installRoot } else { $script:PlainSkipContext }
     $kinds = Get-ListingKinds $frame.Path $children
     $frameSynced = $null
-    $onlineHere = 0
+    $onlineHere = 0; $foldersHere = 0
     foreach ($child in $children) {
+        if ($child -is [IO.DirectoryInfo]) { $foldersHere++ }
         $kind = if ($kinds.Count) { $kinds[$child.Name] } else { $null }
         if ($kind -eq 'link') {
             if (-not $top.UnsafeReason) { $top.UnsafeReason = "Contains a link or junction: $($child.FullName)" }
@@ -474,6 +475,8 @@ function Invoke-EnumerateStep {
         }
     }
     if ($onlineHere) { Add-SkippedEntry $frame.Dir.Name $frame.Path (Get-OnlineFilesReason $onlineHere) }
+    # Every folder found here that was not listed above, whatever left it out (a link, an online-only or dot folder...).
+    $frame.Dir.Unlisted = $foldersHere - $frame.Dir.Subdirs.Count
 }
 
 function Register-FileHash($File) {

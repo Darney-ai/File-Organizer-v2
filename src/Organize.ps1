@@ -634,7 +634,8 @@ function Get-ExtraCopies($Group) {
 # Duplicates per category, counted one way for the page and the scan report: the rows of the main duplicates
 # list, the extra copies in them and the space those take. A row under a pair or an overlap counts with that
 # row's category, where the list, its category filter, the report and its CSV show it. Rows between different
-# games, programs and projects ($BetweenIds: ids of top-level rows) are left out with the rows under them, so
+# units (games, programs, projects, photo sets, music albums; $BetweenIds: ids of top-level rows) are left out with
+# the rows under them, so
 # the bytes add up to the page's "up to ... to free" (DupSummary.WastedBytes). A row whose copies are all in cloud
 # sync roots (Test-SyncedRow) counts as a row with its copies, but the organizer removes none of them: its space is
 # counted apart (SyncedBytes), and the page and the report show it under the total. SyncedRows counts the rows of the
@@ -682,7 +683,8 @@ function Test-BetweenUnits($Group) {
     return $units.Count -ge 2
 }
 
-# Every copy sits inside one and the same game, program or project and none can be removed: such a row is
+# Every copy sits inside one and the same unit (a game, program, project, photo set or music album) and none can be
+# removed: such a row is
 # never listed. Used for results saved before step 4 checked this again after copies left a row.
 function Test-InOneUnit($Members) {
     $first = $null
