@@ -19,8 +19,8 @@ const { El } = require('./dom.js');
 const byId = {};
 const document = {
   createElement: t => new El(t), createTextNode: t => { const e = new El('#text'); e._text = String(t); return e; },
-  getElementById: id => { if (!byId[id]) { byId[id] = new El('div'); byId[id].id = id; } return byId[id]; },
-  body: new El('body'), title: '', visibilityState: 'visible',
+  getElementById: id => { if (!byId[id]) { byId[id] = new El('div'); byId[id].id = id; byId[id].inPage = true; } return byId[id]; },
+  body: Object.assign(new El('body'), { inPage: true }), title: '', visibilityState: 'visible',
   // Document listeners are recorded too (visibilitychange), and run only by a check.
   listeners: {}, addEventListener(t, f) { (document.listeners[t] = document.listeners[t] || []).push(f); }
 };
