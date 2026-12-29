@@ -149,7 +149,7 @@ A card that lists the identical files found by step 3, while step 4 still compar
   - "No duplicate files here." when the category has none yet.
   - **(suggested keep)**: the copy the organizer suggests keeping.
   - **📌 in a folder you keep in place**: in one of your folders not to move.
-  - 🔒 with a reason: can't be removed, here or later. ⚠ with a note: something to look at before you remove it later.
+  - 🔒 with a reason: can't be removed. ⚠ with a note: something to look at before you remove it later.
 - "Showing N of M, biggest savings first" (or "sorted by …"), and **Show more**, which loads 100 more groups.
 
 ## The results: the list on the left

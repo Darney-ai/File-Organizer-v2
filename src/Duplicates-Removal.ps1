@@ -553,9 +553,9 @@ function Get-FoldersEmptiedBy($RemovedPaths) {
     return @($list | Where-Object { $inner = $_; -not @($list | Where-Object { -not $_.Equals($inner, [StringComparison]::OrdinalIgnoreCase) -and (Test-Under $inner $_) }).Count } | Sort-Object)
 }
 
-# Windows' own call that sends one item to the Recycle Bin, with no dialog but an error, for the empty folders and
-# the live duplicates. The caller checks Get-RecycleBinEligibility first: what the Recycle Bin cannot take, Windows
-# deletes for good without a word. Alone in a function so the tests can stand in for it and never fill the real one.
+# Windows' own call that sends one item to the Recycle Bin, with no dialog but an error, for the empty folders. The
+# caller checks Get-RecycleBinEligibility first: what the Recycle Bin cannot take, Windows deletes for good without a
+# word. Alone in a function so the tests can stand in for it and never fill the real one.
 # It refuses, as Send-ToBinOrParked does, an item a cloud provider keeps in sync, a folder that holds a sync root and an
 # online-only item: the last check, whichever caller sends one (each caller checks before).
 function Move-ToRecycleBin([string]$Path, [bool]$IsFolder, $ExpectedId = $null, [string[]]$KeptPaths = @()) {

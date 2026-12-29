@@ -2364,7 +2364,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             @($script:KeepInPlace) -join '|' | Should Be "$keepDrive\Loose"
             [void](& $setList @())
         }
-        It 'prefers a copy in a kept folder in the live duplicates too, never ticks it, and lists a single group' {
+        It 'prefers a copy in a kept folder in the live duplicates too, and lists a single group' {
             $saved = @{ Job = $script:Job; Files = $script:Files; Keep = $script:ScanKeepFolders }
             try {
                 $script:Files = New-Object 'System.Collections.Generic.List[object]'
@@ -2401,8 +2401,6 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 $members[0].Path | Should Be $keeper[0].Path
                 @($members | Where-Object { $_.Path.StartsWith("$other\") -and $_.KeptIn -ne $other }).Count | Should Be 0
                 @($members | Where-Object { -not $_.Path.StartsWith("$other\") -and $_.KeptIn }).Count | Should Be 0
-                # The page never ticks a copy in a kept folder for removal.
-                $script:Html.Contains('!m.Keep && !m.KeptIn && !m.LockReason && !m.Note') | Should Be $true
             } finally { $script:Job = $saved.Job; $script:Files = $saved.Files; $script:ScanKeepFolders = $saved.Keep }
         }
         It 'sorts the live duplicates for real: biggest saving first, and by name and by size' {
@@ -3622,7 +3620,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
         }
     }
 
-    Describe 'Removing empty folders: only what the Recycle Bin can take, only once a scan has finished (steps 15 and 16)' {
+    Describe 'Removing: only what the Recycle Bin can take, through a link too; empty folders only once a scan has finished (steps 15 and 16)' {
         # The fixture drive is a subst drive: the Recycle Bin can take nothing there, as on a network drive. Where a test
         # needs it to take something, $useBin stands in for the check and for Windows' call, which then moves the item to
         # $removeDrive\_bin and records it: the real Recycle Bin is never used. $beforeBin runs inside the check.
@@ -6652,8 +6650,8 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 & $send $inCloud $false | Should BeExactly (& $upper $cloudTagged)
                 & $send $onlineFile $false | Should BeExactly (& $upper $onlineReason)
                 & $send "$syncRoot\Документи\новий.txt" $false | Should BeExactly "Inside '$syncRoot\Документи', which a cloud provider keeps in sync: never moved or removed, because the provider would sync the change to the cloud and to your other devices"
-                # The same last check where empty folders and step 4's copies go (Move-ToRecycleBin). The path is not
-                # there, so nothing could reach the Recycle Bin even without the check.
+                # The same last check where empty folders go (Move-ToRecycleBin). The path is not there, so nothing
+                # could reach the Recycle Bin even without the check.
                 Update-SyncRoots $true
                 Test-Path -LiteralPath "$syncRoot\Документи\немає.txt" | Should Be $false
                 (Get-ErrorText { Move-ToRecycleBin "$syncRoot\Документи\немає.txt" $false }) | Should BeExactly (& $upper $oneDriveReason)
@@ -7951,7 +7949,6 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             $text = Get-OrganizerSourceText $projectRoot -ScriptsOnly
             $text | Should Match ([regex]::Escape('Id = $itemId'))
             $text | Should Match ([regex]::Escape('Send-ToBinOrParked $path $isFolder $member.Size $job.Stamp $item.Id @($plan.Path)'))
-            $text | Should Match ([regex]::Escape('Move-ToRecycleBin $file.Path $false $fileId @($keeperOk.Path)'))
             $text | Should Match ([regex]::Escape('Move-ToRecycleBin $path $true $folderId'))
             $text | Should Match ([regex]::Escape('Send-ToBinOrParked $c.Source $c.IsDirectory $c.Expected $c.Stamp $c.SourceId @($c.Target)'))
             $text | Should Match ([regex]::Escape('SourceId = (Get-PhysicalId $Source)'))
