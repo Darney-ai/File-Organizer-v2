@@ -565,7 +565,7 @@ function Get-ProtectedRoots {
                 }
             }
         } catch {
-            throw "Cannot inspect installed-application registry data safely at '$registryPath': $($_.Exception.Message)"
+            throw "Cannot inspect installed-application registry data safely at '$registryPath': $($_.Exception.GetBaseException().Message)"
         }
     }
     return ,$roots
