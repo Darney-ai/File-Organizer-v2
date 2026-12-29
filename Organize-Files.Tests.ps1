@@ -572,6 +572,29 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             $refused = Get-ErrorText { Invoke-Dedupe ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $pair[0].Id; delete = @($pair[0].Members[0].Path) }) }) }
             $refused | Should Match 'never removed'
         }
+        It 'reads the matches of an inside folder back from saved results, so the copy that stays is still checked before a removal' {
+            # The results the scan above saved, read again (as after a restart). From 2.0-beta.1 the matches were read back
+            # as an empty list (an empty list counts as false in Windows PowerShell), so the check of the folder that stays
+            # had nothing to check: the inside folder could go even when its copies there had changed.
+            $id = @($script:DupGroups | Where-Object { $_.Kind -eq 'contained' -and $_.Relation -eq 'INSIDE' })[0].Id
+            Import-ScanResults
+            $group = @($script:DupGroups | Where-Object { $_.Id -eq $id })[0]
+            $kept = "$($fixtureDrive)Inside\Big\p1.dat"
+            (@(foreach ($match in $group.Matches) { "$($match.Path)|$($match.Size)|$([bool]$match.Hash)" }) -join ',') | Should Be "$kept|4096|True"
+            # foreach and .Count, not @(): Checks is a List[object], and @() around one can throw "Argument types do not match"
+            # in Windows PowerShell 5.1.
+            $plan = Get-KeptCopyPlan $group @() @()
+            "$($plan.Ok) $($plan.Checks.Count) $($plan.Path)" | Should Be "True 1 $($fixtureDrive)Inside\Big"
+            # The copy that stays changed since the scan (its time here, put back after): refused, as right after a scan.
+            # (Only the check is asked: nothing is removed here, whatever it answers.)
+            $time = [IO.File]::GetLastWriteTimeUtc($kept)
+            try {
+                [IO.File]::SetLastWriteTimeUtc($kept, $time.AddMinutes(-5))
+                $changed = Get-KeptCopyPlan $group @() @()
+                "$($changed.Ok) $($changed.Reason)" | Should Be "False the kept copy '$kept' is missing or changed"
+            } finally { [IO.File]::SetLastWriteTimeUtc($kept, $time) }
+            [IO.File]::GetLastWriteTimeUtc($kept) | Should Be $time
+        }
         It 'with a lower MostlyDuplicatePercent: the overlap row is shown, its folder is locked and removal is refused' {
             $Settings.MostlyDuplicatePercent = 60
             Invoke-TestScan @($fixtureDrive)
@@ -1050,6 +1073,87 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             $response = Get-ApiResponse '/api/save-scan' 'POST' ''
             $response.Status | Should Be 200
             ($response.Body | ConvertFrom-Json).Path | Should Be ($first.Path + '-3')
+        }
+        It 'writes the dates the results show in one form on a PC with another calendar and time separator; the usual settings write the same text as before' {
+            $dateCulture = [Threading.Thread]::CurrentThread.CurrentCulture
+            $dateForm = 'yyyy-MM-dd HH:mm'; $fixed = [Globalization.CultureInfo]::InvariantCulture
+            try {
+                # Thai: the Buddhist calendar (2026 is 2569), here with "." between hours and minutes, as Finnish has.
+                $thai = New-Object Globalization.CultureInfo 'th-TH'
+                $thai.DateTimeFormat.TimeSeparator = '.'
+                [Threading.Thread]::CurrentThread.CurrentCulture = $thai
+                $dateBefore = (Get-Date).ToString($dateForm, $fixed)
+                Invoke-TestScan @($fixtureDrive)
+                $dateAfter = (Get-Date).ToString($dateForm, $fixed)
+                @($dateBefore, $dateAfter) -contains $script:ScanStarted | Should Be $true
+                # Every copy and folder of the duplicates, as the pages, the photo review and the CSV get it.
+                $dated = @($script:DupGroups | ForEach-Object { $_.Members } | Where-Object { $_.Ticks })
+                $dated.Count | Should BeGreaterThan 3
+                # Folders of both kinds are among them: a folder inside another (New-FolderMember) and a pair of folders.
+                foreach ($folderKind in 'contained', 'pair') { @($script:DupGroups | Where-Object { $_.Kind -eq $folderKind -and @($_.Members | Where-Object { $_.Ticks }).Count }).Count | Should BeGreaterThan 0 }
+                foreach ($member in $dated) {
+                    $time = ([DateTime]::new([long]$member.Ticks, [DateTimeKind]::Utc)).ToLocalTime()
+                    $member.Modified | Should BeExactly $time.ToString($dateForm, $fixed)
+                    $member.Modified | Should Not Be $time.ToString($dateForm, $thai)
+                }
+                # The items at the top of the scanned folders (the Organize page).
+                # ToArray, not @(): Windows PowerShell 5.1 throws "Argument types do not match" for @() around a List[object].
+                $scanTops = $script:Tops.ToArray()
+                $scanTops.Count | Should BeGreaterThan 0
+                foreach ($top in $scanTops) { $top.Modified | Should BeExactly ((Get-Item -LiteralPath $top.Path -Force).LastWriteTime.ToString($dateForm, $fixed)) }
+                # The CSV of every duplicate copy.
+                $csvText = [IO.File]::ReadAllText(($script:ScanReportPath -replace '\.html$', '-duplicates.csv'))
+                $csvDates = @([regex]::Matches($csvText, '\d{4}-\d\d-\d\d \d\d.\d\d') | ForEach-Object { $_.Value })
+                $csvDates.Count | Should BeGreaterThan 3
+                @($csvDates | Where-Object { $_ -notmatch '^20\d\d-\d\d-\d\d \d\d:\d\d$' }).Count | Should Be 0
+                # The times only shown, each in the fixed form and within the minutes it was written in (the form sorts as text).
+                $shownBetween = { param([string]$Text, [string]$From, [string]$To)
+                    $Text -cmatch '^\d{4}-\d\d-\d\d \d\d:\d\d$' -and [string]::CompareOrdinal($Text, $From) -ge 0 -and [string]::CompareOrdinal($Text, $To) -le 0 }
+                # The scan report's "Created".
+                $created = [regex]::Match([IO.File]::ReadAllText($script:ScanReportPath), "<p class='muted'>Created ([^&]*) &middot;").Groups[1].Value
+                "Created $created`: $(& $shownBetween $created $dateBefore $dateAfter)" | Should Be "Created $created`: True"
+                # When an unfinished scan's progress was saved ("(saved …)" on the first screen), and "Progress saved at" on the
+                # page, which has the hour and minute alone.
+                try {
+                    $stateBefore = (Get-Date).ToString($dateForm, $fixed)
+                    Save-ScanState $false
+                    $stateAfter = (Get-Date).ToString($dateForm, $fixed)
+                    $stateSaved = [string](ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $script:ScanStatePath 'summary.json')))).SavedAt
+                    "saved $stateSaved`: $(& $shownBetween $stateSaved $stateBefore $stateAfter)" | Should Be "saved $stateSaved`: True"
+                    $progressSaved = (Get-ScanProgress).SavedAt
+                    $progressSaved | Should BeExactly $script:Job.SavedAt.ToString('HH:mm', $fixed)
+                    $progressSaved | Should Not Be $script:Job.SavedAt.ToString('HH:mm', $thai)
+                } finally { Remove-ScanState }
+                # A saved copy's "this copy saved".
+                $copyBefore = (Get-Date).ToString($dateForm, $fixed)
+                $thaiCopy = Save-ScanCopy
+                $copyAfter = (Get-Date).ToString($dateForm, $fixed)
+                $copySaved = [regex]::Match([IO.File]::ReadAllText((Join-Path $thaiCopy.Path 'README.txt')), 'this copy saved ([^\r\n]*)').Groups[1].Value
+                "copy saved $copySaved`: $(& $shownBetween $copySaved $copyBefore $copyAfter)" | Should Be "copy saved $copySaved`: True"
+                # The duplicates listed while a scan runs.
+                $savedLive = @{ Job = $script:Job; Files = $script:Files; Keep = $script:ScanKeepFolders }
+                try {
+                    $script:Files = New-Object 'System.Collections.Generic.List[object]'
+                    $liveTicks = [long]636000000000000000
+                    $expected = @{}
+                    foreach ($relative in 'Photos\2019\a.jpg', 'Photos\2020\a.jpg', 'Loose\a.jpg') {
+                        $path = "$keepDrive\$relative"
+                        [void]$script:Files.Add([pscustomobject]@{ Path = $path; Name = 'a.jpg'; Dir = (Split-Path $path); Size = [long]4096; Ticks = $liveTicks; Hash = 'H11'; Category = 'Pictures' })
+                        $expected[$path] = ([DateTime]::new($liveTicks, [DateTimeKind]::Utc)).ToLocalTime().ToString($dateForm, $fixed)
+                        $liveTicks += 10000000
+                    }
+                    $count = New-Object 'System.Collections.Generic.Dictionary[string,int]'; $count['H11'] = 3
+                    $script:ScanKeepFolders = @()
+                    $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveByHash = $null; LiveTotals = $null; LiveSorted = $null; RemovedBytes = [long]0; RemovedAt = @{}
+                        Removed = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)) }
+                    $live = @((Get-LiveDuplicates ([pscustomobject]@{ category = 'All'; offset = 0; limit = 100; sort = ''; desc = $false })).Groups[0].Members)
+                    $live.Count | Should Be 3
+                    foreach ($copy in $live) { $copy.Modified | Should BeExactly $expected[[string]$copy.Path] }
+                } finally { $script:Job = $savedLive.Job; $script:Files = $savedLive.Files; $script:ScanKeepFolders = $savedLive.Keep }
+                # On a PC with the usual settings the text is the one written before: only the form is fixed.
+                $sample = [datetime]'2026-12-28T14:05:00'
+                foreach ($name in 'en-US', 'en-GB', 'uk-UA', 'ru-RU', 'de-DE', 'pl-PL') { $sample.ToString($dateForm, [Globalization.CultureInfo]::GetCultureInfo($name)) | Should BeExactly '2026-12-28 14:05' }
+            } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $dateCulture }
         }
         It 'saves a copy on a PC set to the Persian calendar, also of results saved there before on a day no Gregorian date has' {
             $faCulture = [Threading.Thread]::CurrentThread.CurrentCulture
@@ -1834,10 +1938,13 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             # As when the window is closed now: the files are closed, and nothing else happens.
             Close-CopyPart $copy $false
             [IO.File]::Exists($script:MoveJournalPath) | Should Be $true
-            $script:MoveNote = $null
+            $script:MoveNote = $null; $script:MoveNoteScanId = $null
             Read-InterruptedMove
             $script:MoveNote | Should Be "A move to another drive was cut off while copying. The original was not touched. What was copied is in a folder whose name starts with a dot; you can delete it. The original, then what was copied: $source | $($copy.Temp)"
             (Get-OrganizerState).MoveNote | Should Be $script:MoveNote
+            # The note carries the ScanId of the results shown now, so the page leaves out DRY RUN on those only.
+            $script:MoveNoteScanId -is [int] | Should Be $true
+            "$($script:MoveNoteScanId) $((Get-OrganizerState).MoveNoteScanId)" | Should Be "$($script:ScanId) $($script:ScanId)"
             [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
             [IO.File]::ReadAllText($script:LogPath) | Should Match ([regex]::Escape("Interrupted move found (started $($copy.Started)). A move to another drive was cut off while copying."))
             (& $print $source) | Should Be $before
@@ -1845,7 +1952,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             Write-MoveJournal @{ Source = $source; Target = "$moveDst\Cut here\Cut"; Temp = $copy.Temp; Started = 'then' } 'placed'
             Read-InterruptedMove
             $script:MoveNote | Should Be "A move to another drive was cut off after its copy was complete and checked. The original was not removed and is still where it was. Check both and remove one yourself. The copy, then the original: $moveDst\Cut here\Cut | $source"
-            $script:MoveNote = $null
+            $script:MoveNote = $null; $script:MoveNoteScanId = $null
         }
         It 'moves a chosen folder whole to another drive and the scan list follows it; a folder sorted item by item stays, with pause and resume on the way' {
             New-TreeFile "$moveSrc\Holder" 'Backup\docs\a.docx' 2401; New-TreeFile "$moveSrc\Holder" 'Backup\photos\p.jpg' 2402 200000; New-TreeFile "$moveSrc\Holder" 'Backup\.git\x' 2403 500
@@ -2494,7 +2601,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 $refused = @(
                     @('/api/dedupe', '{"groups":[]}', 'Nothing is selected'),
                     @('/api/remove-empty', '{"paths":[]}', ''),
-                    @('/api/live-remove', '{"groups":[]}', 'once step 3 has finished'),
+                    @('/api/live-remove', '{"groups":[]}', '^The scan has finished: its duplicates are in the results\.$'),
                     @('/api/apply', '', 'The plan changed since you reviewed it'),
                     @('/api/apply-pause', '', 'Moving is not running'),
                     @('/api/apply-stop', '', 'Moving is not running'),
@@ -3310,7 +3417,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 if (Test-Path -LiteralPath ($script:ResultsPath + '.tmp')) { Remove-Item -LiteralPath ($script:ResultsPath + '.tmp') -Recurse -Force }
                 [IO.File]::WriteAllText($script:KeepInPlacePath, '{ "Folders": [] }', $tdUtf8)
                 Sync-KeepInPlace
-                $script:MoveNote = $null; $script:ResultsNote = $null; $script:ScanDuplicatesOnly = $false
+                $script:MoveNote = $null; $script:MoveNoteScanId = $null; $script:ResultsNote = $null; $script:ScanDuplicatesOnly = $false
             }
             $script:KeepInPlaceError | Should BeNullOrEmpty
             @($script:KeepInPlace).Count | Should Be 0
@@ -4503,6 +4610,22 @@ Initialize-NameCoder
                 # What was asked early is not kept: the game is a game for the rest of the scan.
                 Get-LockReason "$moveSrc\U21\Games\Bar\assets\a.dat" $false | Should Match '^inside the game \(.*\) at .*Games\\Bar: only the whole game can be removed$'
             } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-UnitFixture }
+        }
+        It 'says why duplicates cannot be reviewed while a scan runs: the scan has finished, or step 4 has not begun (the words of the page''s tooltip)' {
+            $keepJob = $script:Job
+            try {
+                # A click that reaches the organizer just after a short scan has finished: the page shows the results next.
+                $script:Job = @{ Phase = 'done' }
+                Get-ErrorText { Get-LiveGroupList } | Should Be 'The scan has finished: its duplicates are in the results.'
+                Get-ErrorText { Remove-LiveDuplicates ([pscustomobject]@{ groups = @() }) } | Should Be 'The scan has finished: its duplicates are in the results.'
+                # Before step 4, or with no scan at all (stopped, or only saved results): what the button's tooltip says.
+                $early = 'Duplicates can be reviewed here shortly after step 4 (Compare folders) begins.'
+                foreach ($phase in @('restore', 'enumerate', 'partial', 'hash', $null)) {
+                    $script:Job = $(if ($phase) { @{ Phase = $phase } } else { $null })
+                    "$phase $(Get-ErrorText { Get-LiveGroupList })" | Should Be "$phase $early"
+                }
+                $script:Html | Should Match ([regex]::Escape('<button id="liveBtn" type="button" disabled title="Available shortly after step 4 (Compare folders) begins">'))
+            } finally { $script:Job = $keepJob }
         }
         It 'treats a chosen folder inside a game as part of it: searched for duplicates, never moved or removed' {
             Remove-UnitFixture
@@ -5802,7 +5925,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
         $qmEnd = {
             $script:QuitPressed = $false; $script:StopReason = $null; $script:CopyChunkBytes = 1MB; $script:MoveSliceMs = 150
             if ([IO.File]::Exists($script:MoveJournalPath)) { [IO.File]::Delete($script:MoveJournalPath) }
-            $script:MoveNote = $null
+            $script:MoveNote = $null; $script:MoveNoteScanId = $null
             Sync-PreventSleep
         }
         It 'writes them at Quit while a file is copied to another drive: what moved, that file left alone as it is, the rest not moved' {
@@ -8765,6 +8888,56 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
         }
         [void](& subst.exe $photoDrive /d)
         $script:PhotoTestDrive = $null
+    }
+    Describe 'The registry keys the protected-roots reading opens are closed right away' {
+        $uninstallPaths = @(
+            'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+            'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
+            'Registry::HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall')
+        It 'reads the same three values per application as the registry provider does' {
+            $checked = 0
+            foreach ($path in $uninstallPaths) {
+                $entries = Read-UninstallEntries $path
+                if ($null -eq $entries) { Test-Path -LiteralPath $path | Should Be $false; continue }
+                $providerKeys = @(Get-ChildItem -LiteralPath $path -ErrorAction Stop)
+                try {
+                    $entries.Count | Should Be $providerKeys.Count
+                    for ($i = 0; $i -lt $providerKeys.Count; $i++) {
+                        $app = Get-ItemProperty -LiteralPath $providerKeys[$i].PSPath -ErrorAction Stop
+                        [string]$entries[$i].InstallLocation | Should BeExactly ([string]$app.InstallLocation)
+                        [string]$entries[$i].DisplayIcon | Should BeExactly ([string]$app.DisplayIcon)
+                        [string]$entries[$i].UninstallString | Should BeExactly ([string]$app.UninstallString)
+                        $checked++
+                    }
+                } finally { foreach ($key in $providerKeys) { $key.Dispose() } }
+            }
+            $checked | Should BeGreaterThan 0
+        }
+        It 'answers $null for a key that does not exist and refuses a path it does not know' {
+            (Read-UninstallEntries 'Registry::HKEY_CURRENT_USER\SOFTWARE\Organizer-no-such-key-for-the-test') | Should BeNullOrEmpty
+            $threw = $false; try { [void](Read-UninstallEntries 'C:\Windows') } catch { $threw = $true }
+            $threw | Should Be $true
+        }
+        It 'leaves no registry key open behind it, without a garbage collection' {
+            [void](Read-UninstallEntries $uninstallPaths[0])
+            $me = [Diagnostics.Process]::GetCurrentProcess(); $me.Refresh(); $before = $me.HandleCount
+            for ($round = 0; $round -lt 3; $round++) { foreach ($path in $uninstallPaths) { [void](Read-UninstallEntries $path) } }
+            $me.Refresh(); $after = $me.HandleCount
+            # About 300 per call before: the provider kept one key open per application until a garbage collection.
+            ($after - $before) | Should BeLessThan 40
+        }
+        It 'Get-ProtectedRoots uses it, and a reading that fails still stops with the same message' {
+            $source = ${function:Get-ProtectedRoots}.ToString()
+            $source | Should Match 'Read-UninstallEntries'
+            $source | Should Not Match 'Get-ChildItem'
+            $source | Should Not Match 'Get-ItemProperty'
+            $saved = ${function:Read-UninstallEntries}
+            try {
+                function Read-UninstallEntries([string]$RegistryPath) { throw 'access denied (stand-in)' }
+                $message = ''; try { [void](Get-ProtectedRoots) } catch { $message = $_.Exception.Message }
+                $message | Should Match "^Cannot inspect installed-application registry data safely at 'Registry::HKEY_LOCAL_MACHINE.*Uninstall': access denied \(stand-in\)$"
+            } finally { Set-Item -Path function:Read-UninstallEntries -Value $saved }
+        }
     }
 } finally {
     if (Test-ScanRunning) { Stop-ScanJob }

@@ -546,6 +546,25 @@ setTimeout(async () => {
     ok('review & move: the block sits under the chosen folders, the cut-off move note stays last', iKeep > iRoles && iRoles >= 0 && iNote === kids.length - 1 && iKeep === iNote - 1 && /📁 Choose folders not to move…/.test(kids[iKeep].textContent) && /✕ Clear/.test(kids[iKeep].textContent), iRoles + ' < ' + iKeep + ' < ' + iNote);
     const noteO = byId.content.querySelectorAll('p').find(p => p.attrs.id === 'jobsNoteOrganize');
     ok('review & move: one line under the intro, with a scan for duplicates only said too', !!noteO && /separate jobs/.test(noteO.textContent) && /Kept in place: C:\\Photos\./.test(noteO.textContent) && /for duplicates only/.test(noteO.textContent), noteO && noteO.textContent);
+    // The DRY RUN badge on Review & move: only while nothing has been moved, so not after a cut-off move, nor once a
+    // move has started (running, paused or done).
+    const dryShown = () => byId.content.querySelectorAll('span.dry').length === 1;
+    ok('review & move: no DRY RUN badge with a cut-off note that has no stamp (a state from before the stamp)', !dryShown(), '');
+    // The note carries the ScanId of the results it was found on: no badge on those; on a new scan's results the badge
+    // is back, while the note still shows below.
+    s2.MoveNoteScanId = s2.ScanId; t.ev('renderView()');
+    ok('review & move: no DRY RUN badge on the results a move was cut off on', !dryShown(), String(s2.ScanId));
+    s2.MoveNoteScanId = 'an earlier scan'; t.ev('renderView()');
+    ok('review & move: the DRY RUN badge again on a new scan\'s results, the cut-off note still below', dryShown() && byId.content.children.some(c => c.attrs.id === 'moveNote'), '');
+    delete s2.MoveNoteScanId;
+    s2.MoveNote = null; t.ev('renderView()');
+    ok('review & move: the DRY RUN badge before any move', dryShown(), '');
+    const moveAt = phase => ({ Phase: phase, Done: 1, Total: 3, Current: 'C:\\Photos', Moved: 1, Copied: 0, LeftAlone: 0, Copy: null, Pause: phase === 'paused' ? { ByUser: true } : null });
+    for (const phase of ['moving', 'paused', 'done']) { s2.Apply = moveAt(phase); t.ev('renderView()'); ok('review & move: no DRY RUN badge with a move ' + phase, !dryShown(), ''); }
+    s2.Apply = null; s2.Finished = true; t.ev('renderView()');
+    ok('review & move: no DRY RUN badge after moving finished', !dryShown(), '');
+    s2.Finished = false; s2.MoveNote = 'A move was cut off.'; t.ev('renderView()');
+    ok('the Duplicates found so far button names the step it comes with, step 4', /id="liveBtn"[^>]*title="Available shortly after step 4 \(Compare folders\) begins"/.test(pageFileText) && !/step 3 has begun comparing folders/.test(pageFileText), '');
     ok('no per-item "Never move this folder" button anywhere', !/Never move this folder/.test(js), '');
     // Fix round: a save carries the list the page loaded; a stale page is refused and nothing changes on it.
     Object.assign(t.getState(), { KeepInPlace: ['C:\\Photos'], KeepInPlaceError: null });
@@ -841,6 +860,17 @@ async function syncedRows() {
   const noneZero = !line();
   st.DupSummary = Object.assign({}, keep.summary); delete st.DupSummary.SyncedRows; delete st.DupSummary.SyncedBytes; t.ev('renderNav()');
   ok('synced rows: no line when there are none, or in results saved before', noneZero && !line(), '');
+  // The left list: Duplicates and Needs your choice under a heading of their own, then Categories as before.
+  const heads = () => nav.children.filter(c => c.className === 'nav-heading').map(c => c.textContent);
+  const askItem = () => nav.children.find(c => /Needs your choice/.test(c.textContent));
+  const keepAsk = st.AskCount;
+  st.AskCount = 2; t.ev('renderNav()');
+  const iHead = nav.children.findIndex(c => c.className === 'nav-heading' && c.textContent === 'Needs your attention');
+  const iCats = nav.children.findIndex(c => c.className === 'nav-heading' && c.textContent === 'Categories');
+  ok('left list: "Needs your attention" heads Duplicates and Needs your choice, before Categories', iHead === 0 && nav.children.indexOf(dupsItem()) === 1 && nav.children.indexOf(askItem()) > 1 && nav.children.indexOf(askItem()) < iCats && JSON.stringify(heads()) === JSON.stringify(['Needs your attention', 'Categories', 'Finish']), JSON.stringify(heads()));
+  st.AskCount = 0; t.ev('renderNav()');
+  ok('left list: the heading stays over Duplicates when nothing needs a choice', nav.children[0].textContent === 'Needs your attention' && !askItem() && nav.children.indexOf(dupsItem()) === 1, JSON.stringify(heads()));
+  st.AskCount = keepAsk; t.ev('renderNav()');
   // The line under a row whose copies are all synced.
   const g = st.Duplicates.find(x => !x.ParentId && x.Kind === 'folders' && !x.Between);
   const sync = 'Every copy is in the OneDrive sync root, so the organizer removes none of them: delete the extra copies in OneDrive itself, and OneDrive syncs the deletion to your other devices.';

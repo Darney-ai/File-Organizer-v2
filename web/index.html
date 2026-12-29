@@ -136,7 +136,7 @@ details.empty-folders{margin-top:14px;border:1px solid var(--line);border-radius
     <div id="progressStats" class="muted"></div>
     <div id="currentPath" class="current"></div>
     <table><thead><tr><th>Category</th><th class="num">Files found</th><th class="num">Duplicate files</th><th class="num">Size of files</th><th class="num">Size of duplicate files</th></tr></thead><tbody id="progressTable"></tbody><tfoot id="progressTotal"></tfoot></table>
-    <div class="big-actions"><span class="elapsed" title="Total scan time (pauses not counted)">⏱ <span id="elapsed">00:00:00</span></span><span id="savedAt" class="muted small" style="margin-right:auto"></span><button id="liveBtn" type="button" disabled title="Available once step 3 has begun comparing folders">🗂 Duplicates found so far</button><button id="pauseScan" type="button">⏸ Pause</button><button id="cancelScan" type="button">Stop scan</button></div>
+    <div class="big-actions"><span class="elapsed" title="Total scan time (pauses not counted)">⏱ <span id="elapsed">00:00:00</span></span><span id="savedAt" class="muted small" style="margin-right:auto"></span><button id="liveBtn" type="button" disabled title="Available shortly after step 4 (Compare folders) begins">🗂 Duplicates found so far</button><button id="pauseScan" type="button">⏸ Pause</button><button id="cancelScan" type="button">Stop scan</button></div>
   </div>
   <div id="liveCard" class="card" style="margin-top:16px" hidden>
     <div class="progress-head"><h2>Duplicates found so far</h2><span id="liveInfo" class="muted"></span></div>
@@ -556,6 +556,8 @@ function navItem(id, icon, label, count, sub, alert) {
 }
 function renderNav() {
   const nav = $('nav'), s = state.DupSummary; nav.replaceChildren();
+  // Duplicates and Needs your choice are their own section: what waits for you, apart from the categories.
+  nav.append(h('div', { class: 'nav-heading', text: 'Needs your attention' }));
   nav.append(navItem('dups', '🗂️', 'Duplicates', num(s.Groups), s.Groups ? 'up to ' + bytes(s.WastedBytes) + ' to free' : 'none found', s.Groups > 0));
   // Rows whose copies are all in cloud sync roots are listed, but their space is not in "up to ... to free": the organizer removes none of those copies.
   if (s.SyncedRows) nav.append(h('div', { id: 'syncedNote', class: 'nav-note', text: '☁ Not counted above: ' + bytes(s.SyncedBytes) + ' in ' + num(s.SyncedRows) + (s.SyncedRows === 1 ? ' row' : ' rows') + ' whose copies are all in cloud sync roots. Delete those extra copies in the provider.' }));
@@ -1380,9 +1382,13 @@ async function resumeApply(action) { try { state.Apply = await api('/api/apply-r
 async function applyControl(route) { try { state.Apply = await api(route, 'POST', {}); renderOrganize(); ensureApplyPolling(); } catch (e) { notify(e.message, 'error'); } }
 // A move to another drive that a crash or a closed window cut off: what is where, at the end of Review & move.
 function moveNote(host) { if (state.MoveNote) host.append(h('div', { id: 'moveNote', class: 'amber-box', style: 'margin-top:18px', text: '⚠ ' + state.MoveNote })); }
+// Nothing has been moved yet: no move has started (running, paused or finished), and these are not the results a move
+// was cut off on before this start. A new scan has another ScanId; a note without one counts as these results.
+function cutOffHere() { return !!state.MoveNote && (state.MoveNoteScanId == null || state.MoveNoteScanId === state.ScanId); }
+function nothingMovedYet() { return !state.Finished && !cutOffHere() && !(state.Apply && ['moving', 'paused', 'done'].includes(state.Apply.Phase)); }
 function renderOrganize() {
   const host = $('content'); host.replaceChildren();
-  host.append(h('div', { class: 'view-head' }, h('h2', null, '➡️ Review & move ', state.Finished ? null : h('span', { class: 'dry', text: 'DRY RUN · nothing changed yet' })),
+  host.append(h('div', { class: 'view-head' }, h('h2', null, '➡️ Review & move ', nothingMovedYet() ? h('span', { class: 'dry', text: 'DRY RUN · nothing changed yet' }) : null),
     h('p', { class: 'muted', text: 'Top-level items move into the folder chosen for their category. Every folder moves as one unit. Categories without a destination stay where they are. A move to another drive copies and checks every file before the original goes to the Recycle Bin. If a destination drive runs too full, moving pauses and asks you.' }),
     h('p', { id: 'jobsNoteOrganize', class: 'muted small jobs-note', text: jobsNote('organize') })));
   if (state.Apply && ['moving','paused'].includes(state.Apply.Phase)) {

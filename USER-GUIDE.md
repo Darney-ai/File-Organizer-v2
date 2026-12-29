@@ -37,7 +37,7 @@ The organizer opens its page in your default browser by itself. The page's addre
 - **Sizes** count in units of 1,024: 1 KB is 1,024 bytes, 1 MB is 1,024 KB, and so on, as File Explorer counts them (strictly KiB, MiB, GiB and TiB). Under 100 they show one decimal, such as 3.2 GB; from 100 on, none, such as 125 GB; bytes have none, such as 512 B.
 - **Counts** mostly use your browser's number format, such as 1,234 or 1 234; a few, such as the ticked counts, show plain digits.
 - **In this guide,** in a quoted text N and M stand for a number, L for a limit, P and Q for a percentage, and X, Y and Z for a size.
-- **DRY RUN · nothing changed yet** shows on Duplicates and Visual compare, and on Review & move until moving finishes. It is a reminder that nothing on your disk changes until you confirm it in a Final summary.
+- **DRY RUN · nothing changed yet** shows on Duplicates and Visual compare, and on Review & move until a move starts (and not for the results a move was cut off on). It is a reminder that nothing on your disk changes until you confirm it in a Final summary.
 - **Notices** appear under the top bar:
   - blue: information; it goes after 7 seconds;
   - amber: a warning; it goes after 7 seconds;
@@ -135,7 +135,7 @@ What it shows:
   - **Total**: the sum of each column.
 - **⏱** the scan's time so far; pauses don't count.
 - **Progress saved at** a time **(every few minutes)**; while paused: "Safe to leave or close: “Continue unfinished scan” picks up from here."
-- **🗂 Duplicates found so far**: opens the card below. It works once step 4 has begun comparing folders.
+- **🗂 Duplicates found so far**: opens the card below. It turns on shortly after step 4 begins; its tooltip says so.
 - **⏸ Pause** and **▶ Resume**; **Stop scan** ends the scan: "Scan stopped. Nothing was changed." (copies you already removed from [Duplicates found so far](#duplicates-found-so-far) stay in the Recycle Bin).
 
 ## Duplicates found so far
@@ -164,7 +164,7 @@ Removing from here:
 
 ## The results: the list on the left
 
-Each entry has a name, a number on the right and a line under it.
+Each entry has a name, a number on the right and a line under it. The entries sit under three headings: **Needs your attention** (Duplicates and Needs your choice), **Categories** and **Finish**.
 
 - **🗂️ Duplicates**: the number of rows in the duplicates list. Under it: "up to X to free", or "none found".
   - A row is one match: a group of identical files, two matching folders, a folder inside another, or a pair of folders that share files. A pair counts as one row, with the duplicate files listed under it. Rows between different games, programs, projects and photo sets are not counted; they have [a section of their own](#the-three-sections-under-the-table).
@@ -445,7 +445,7 @@ Folders and files such as `.git`, `.idea`, `.vscode` or `.gitignore` hold the se
 
 ## Review & move
 
-The heading has **DRY RUN** until moving finishes. The intro: top-level items move into the folder chosen for their category; every folder moves as one unit; categories without a destination stay where they are; a move to another drive copies and checks every file before the original goes to the Recycle Bin. Then a line like the Duplicates one: "↔ Moving and removing duplicates are separate jobs: nothing here removes a copy." with your folders not to move.
+The heading has **DRY RUN** until a move starts, and not for the results a move was cut off on. The intro: top-level items move into the folder chosen for their category; every folder moves as one unit; categories without a destination stay where they are; a move to another drive copies and checks every file before the original goes to the Recycle Bin. Then a line like the Duplicates one: "↔ Moving and removing duplicates are separate jobs: nothing here removes a copy." with your folders not to move.
 
 **Before moving:**
 

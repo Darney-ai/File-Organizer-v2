@@ -123,7 +123,7 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false, [bool]$Duplicat
     }
     $script:ScanReportPath = $null
     $script:UserFolders = Get-BroadFolders
-    $script:ScanStarted = Get-Date -Format 'yyyy-MM-dd HH:mm'
+    $script:ScanStarted = Get-OrganizerStamp
     $restored = $false
     if ($Resume) {
         try { $restored = Start-ScanStateRestore }
@@ -297,7 +297,7 @@ function Add-TopLevelEntries([string]$Root) {
             Id = 't' + $job.NextTop; Path = $path; Name = $entry.Name; IsDirectory = $isDirectory
             Size = [long]0; MoveSize = [long]0; FileCount = 0; Root = $Root; RootLength = $rootLength
             UnsafeReason = $blocked; Stats = (New-TopStats); Class = $null
-            Modified = $entry.LastWriteTime.ToString('yyyy-MM-dd HH:mm')
+            Modified = $entry.LastWriteTime.ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
         }
         [void]$script:Tops.Add($top)
         $script:TopById[$top.Id] = $top
