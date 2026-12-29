@@ -1361,10 +1361,14 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             # When the organizer's files last changed, and since when it runs.
             $tdThaiInfo.Organizer.Changed | Should Match '^20\d\d-\d\d-\d\d \d\d:\d\d:\d\d$'
             $tdThaiInfo.System.OrganizerProcess.RunningSince | Should BeExactly ((Get-Process -Id $PID).StartTime.ToString('yyyy-MM-dd HH:mm:ss', $tdFixed))
-            # When each scan whose report or list of duplicates is taken finished, as the README lists them.
-            $tdFinished = @([regex]::Matches($tdThaiTexts['README.txt'], 'the scan finished at (.+?)(?: \(open it|, one line each)') | ForEach-Object { $_.Groups[1].Value })
+            # When each scan whose report or list of duplicates is taken finished, as the README lists them: the time in that
+            # report's name, in the fixed form. The name keeps the form of the PC that wrote it (the Thai scan of an earlier It
+            # names its report 2569…), so the README says 2569 there too; through the Thai calendar it said 3112, and 2569 for
+            # a report named 2026, each with ".".
+            $tdFinished = @([regex]::Matches($tdThaiTexts['README.txt'], 'reports/Scan-Report-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)\S*\s+[^\r\n]*?the scan finished at (.+?)(?: \(open it|, one line each)') |
+                    ForEach-Object { "$($_.Groups[6].Value) = $($_.Groups[1].Value)-$($_.Groups[2].Value)-$($_.Groups[3].Value) $($_.Groups[4].Value):$($_.Groups[5].Value)" })
             $tdFinished.Count | Should BeGreaterThan 0
-            @($tdFinished | Where-Object { $_ -cnotmatch '^20\d\d-\d\d-\d\d \d\d:\d\d$' }) -join ' | ' | Should Be ''
+            @($tdFinished | Where-Object { $_ -cnotmatch '^(.+) = \1$' }) -join ' | ' | Should Be ''
         }
         It 'works when no scan has finished: nothing scanned yet, then a scan that stopped' {
             $tdProbe = @'
