@@ -460,6 +460,8 @@ The heading has **DRY RUN** until a move starts, and not for the results a move 
   - **Chosen folder**; **How it moves**: **📦 Moved as one group** or **🗂️ Sorted item by item**, "(your choice)" when you switched it; **Why**: the reason, "Profile folders side by side here move together, after you choose where: …", or "⛔ It stays where it is: …"; **Switch**: **Sort item by item** or **Move as one group**, or "always moves as a whole" / "always sorted item by item" when it can't switch.
 - **Folders not to move**: the same block as on [the first screen](#the-first-screen-what-to-scan).
 - **⚠** a note, when a move to another drive was cut off (a crash, or the window closed): what is where. The page also shows it once as a notice.
+  - When a drive of that move is not connected now (an external drive, say), the note says so, and the organizer keeps the move's record until you connect that drive and start the organizer again. Meanwhile no other move to another drive starts: its row says why.
+  - **Forget this move**, by that note, drops the record once you confirm; it touches no file on any drive, and the log keeps what the record said. If the drive was connected again meanwhile, the note says what is where instead, and nothing is forgotten.
 
 **Final summary: move N items?**
 
@@ -508,7 +510,7 @@ On the results, these are at the bottom of the list on the left. On the first sc
 
 - Only the organizer's own files go: "These items are not the organizer’s own and stay, so the folder stays too: …" lists anything else in it.
 - It can be ticked once a verified copy of the testing data exists, or after you tick **I don’t need the testing data**. Otherwise "Removing the organizer is not offered now: …" with the reason, such as:
-  - a scan, a move or a removal runs, or a move to another drive was cut off;
+  - a scan, a move or a removal runs, or a move to another drive was cut off (on a drive that is not connected now, the reason names it and points to **Forget this move**);
   - the folder is in OneDrive, is a whole drive, is (or holds) a user or Windows folder, has a link on its way, or is a git checkout;
   - a newer testing zip than the copied one is in `Reports\Testing data`.
 - The button then reads **Quit and remove**.

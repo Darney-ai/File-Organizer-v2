@@ -1038,6 +1038,7 @@ function Get-OrganizerState($ResultsPart = $null) {
     $result = [ordered]@{
         ScanId = $script:ScanId; Scanned = [bool]$script:Scanned; Finished = [bool]$script:Finished; ScanFinished = $script:ScanFinished
         ScanRoots = @($script:ScanRoots); Desktop = $script:Desktop; ResultsNote = $script:ResultsNote; MoveNote = $script:MoveNote; MoveNoteScanId = $script:MoveNoteScanId
+        MoveKeptDrives = @($script:MoveKeptDrives | Where-Object { $_ })
         Progress = Get-ScanProgress; Apply = Get-ApplyStatus; PreventSleep = Get-PreventSleepState
         Report = @($script:OpLog.ToArray()); ReportPath = $script:LastReportPath; CsvPath = $script:LastCsvPath; LogPath = $script:LogPath; ScanReportPath = $script:ScanReportPath
         SavedScanPath = $script:SavedScanPath; ReportFolder = $script:ReportFolder

@@ -142,6 +142,7 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
         '/api/apply-resume' { Resume-ApplyJob ([string]$payload.action); return New-JsonResponse (Get-ApplyStatus) }
         '/api/apply-pause' { Suspend-ApplyJob; return New-JsonResponse (Get-ApplyStatus) }
         '/api/apply-stop' { Stop-ApplyJob; return New-JsonResponse (Get-ApplyStatus) }
+        '/api/forget-move' { [void](Clear-KeptMoveRecord); return New-StateResponse }
     }
     return New-JsonResponse ([pscustomobject]@{ Error = 'Not found' }) 404
 }

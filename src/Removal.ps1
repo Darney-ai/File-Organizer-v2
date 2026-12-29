@@ -29,7 +29,11 @@ function Get-OrganizerRemovalOffer([bool]$NoData = $false) {
         if (Test-ScanRunning) { [void]$reasons.Add('A scan is running; stop it or wait until it has finished.') }
         if (Test-ApplyRunning) { [void]$reasons.Add('Moving or removing duplicates is running; wait until it has finished.') }
         if (Test-DedupeRunning) { [void]$reasons.Add('Removing duplicates is running; wait until it has finished.') }
-        if ([IO.File]::Exists($script:MoveJournalPath)) { [void]$reasons.Add('A move to another drive was cut off and is not finished; Data holds the only record of how to finish it. Finish it first.') }
+        if ([IO.File]::Exists($script:MoveJournalPath)) {
+            # A record kept for a drive that is not connected (Read-InterruptedMove) names that drive, and the way to drop it.
+            if ($script:MoveKeptDrives) { [void]$reasons.Add("A move to another drive was cut off on a drive that is not connected now ($($script:MoveKeptDrives -join ', ')), and Data keeps its record until that drive is connected again. Connect it and start the organizer again, or use ""Forget this move"" by its note in Review & move.") }
+            else { [void]$reasons.Add('A move to another drive was cut off and is not finished; Data holds the only record of how to finish it. Finish it first.') }
+        }
         $real = $null
         try { $real = Get-CopyRealPath $folder } catch { [void]$reasons.Add($_.Exception.Message) }
         if ($real) {
