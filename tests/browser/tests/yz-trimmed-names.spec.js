@@ -11,13 +11,13 @@ const { readInfo, listFiles, REMOVED_FILE, readBin } = require('../support/commo
 // The made-up files are made (make-fixture.ps1 -WithTrimmed) and removed (the run folder's removal) only through \\?\ paths.
 // They are in the fixture only when FO_TRIMMED_NAMES=1 is set, because on a build without S24 they make false rows that other specs
 // would trip on: FO_TRIMMED_NAMES=1 npx.cmd playwright test yz-trimmed zz-nothing
-// @pending: needs S24. When S24 is merged, make the fixture's -WithTrimmed the default and drop this switch.
+// Needs S24 (in main since 2.0-beta.15). The made-up names stay behind FO_TRIMMED_NAMES=1 until the fixture takes them by default (whole suite to run first).
 const below = (dir, p) => path.relative(dir, p).split(path.sep).join('/');
 const REASON = "Name ends in a dot or a space, which Windows drops: opening it could reach another item (such as 'a.jpg' for 'a.jpg.'), so it is not compared, moved or removed";
 const ODD = ['Odd/a.jpg.', 'Odd/a.jpg', 'Dot./b.jpg', 'Dot/b.jpg', 'Lone./f.jpg', 'Odd/Gone./c1.jpg', 'Odd/Gone./c2.jpg'];
 const sha = p => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 
-test.describe('names ending in a dot or a space @pending', () => {
+test.describe('names ending in a dot or a space', () => {
   test.skip(!process.env.FO_TRIMMED_NAMES, 'run with FO_TRIMMED_NAMES=1 to put the made-up names in the fixture');
 
   test('they are left out with the reason, in no duplicate row, and one removal elsewhere still works', async ({ page, request }, testInfo) => {
