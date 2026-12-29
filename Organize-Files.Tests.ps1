@@ -6720,6 +6720,13 @@ public static class OrganizerTestPageLabel {
     [DllImport("advapi32.dll")] static extern bool GetSecurityDescriptorSacl(IntPtr descriptor, out bool present, out IntPtr sacl, out bool defaulted);
     [DllImport("advapi32.dll")] static extern uint SetSecurityInfo(SafeHandle handle, int objectType, uint information, IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl);
     [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool ConvertStringSidToSidW(string sid, out IntPtr binary);
+    // Makes a section's owner the SID given (this account's own, which a start may always give, run as administrator
+    // too); 0 when it took it.
+    public static uint SetOwner(SafeHandle section, string sid) {
+        IntPtr binary;
+        if (!ConvertStringSidToSidW(sid, out binary)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        try { return SetSecurityInfo(section, 6, 0x1, binary, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero); } finally { LocalFree(binary); } }
     // Gives a section the label entries of an SDDL SACL, such as (ML;;NWNR;;;LW); 0 when it took them.
     public static uint Set(SafeHandle section, string entries) {
         IntPtr descriptor; uint size;
@@ -6734,21 +6741,26 @@ public static class OrganizerTestPageLabel {
 '@
                 $ownLevel = [string](@(whoami /groups /fo csv /nh) -match '"S-1-16-[0-9]+"' -replace '^.*"(S-1-16-[0-9]+)".*$', '$1')
                 $ownLevel | Should Match '^S-1-16-[0-9]+$'
+                # This account as the owner of the memory in the two cases below, so that each is turned away for its label
+                # alone also when the tests run as administrator (memory made then has the Administrators group as owner).
+                $ownAccount = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
                 $forged = & $forge 'running'
+                [OrganizerTestPageLabel]::SetOwner($forged.SafeMemoryMappedFileHandle, $ownAccount) | Should Be 0
                 [OrganizerTestPageLabel]::Set($forged.SafeMemoryMappedFileHandle, "(ML;IO;NWNR;;;$ownLevel)") | Should Be 0
                 $logFrom = & { if ([IO.File]::Exists($script:LogPath)) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 } }
                 Read-OrganizerPage $name | Should Be $null
-                [IO.File]::ReadAllText($script:LogPath).Substring($logFrom) | Should Match 'A page for a second start from this folder was found but not read: (it has no integrity label, so no organizer left it|it does not belong to this Windows account)\.'
+                [IO.File]::ReadAllText($script:LogPath).Substring($logFrom) | Should Match 'A page for a second start from this folder was found but not read: it has no integrity label, so no organizer left it\.'
                 $second = Get-SecondStart $instance
                 "$($second.Code)|$($second.Url)|$($second.Text)" | Should Be "1||$heldText"
                 $forged.Dispose(); $forged = $null
                 # Memory labelled Low, as a program at Low integrity makes it: lower than this start's, so not read, and
                 # the second start says the text above, not the one for an organizer run without administrator rights.
                 $forged = & $forge 'running'
+                [OrganizerTestPageLabel]::SetOwner($forged.SafeMemoryMappedFileHandle, $ownAccount) | Should Be 0
                 [OrganizerTestPageLabel]::Set($forged.SafeMemoryMappedFileHandle, '(ML;;NWNR;;;LW)') | Should Be 0
                 $second = Get-SecondStart $instance
                 "$($second.Code)|$($second.Url)|$($second.Text)" | Should Be "1||$heldText"
-                $script:OrganizerPageProblem | Should Match '^(its integrity label is lower than this start''s|it does not belong to this Windows account)$'
+                $script:OrganizerPageProblem | Should Be 'its integrity label is lower than this start''s'
                 $forged.Dispose(); $forged = $null
                 # Which label is lower for which start: only Medium (or Medium Plus) for a start run as administrator
                 # (High) or above is an organizer run without administrator rights.
@@ -6810,7 +6822,10 @@ public static class OrganizerTestPageLabel {
             $second = Get-SecondStart $held
             "$($second.Code) $($second.Url)" | Should Be '1 '
             $second.Text | Should Be (Get-InstanceHeldText $held ([OrganizerPhysical]::PageOfNonAdministrator))
-            $second.Text | Should Be 'The File Organizer is already running from this folder without administrator rights, in another window, so it is not started a second time. Use that window: it shows the address of its page ("Organizer page: ..."). If that window is closing, start this one again in a moment. To run it as administrator, close that one first.'
+            # The page could have been left by another program of this account, run without administrator rights, that
+            # took its name first: the text does not say the organizer runs without them, only what this start does.
+            $second.Text | Should Be 'The File Organizer is already running from this folder, so it is not started a second time. This start runs as administrator, and does not read the page an organizer run without administrator rights leaves. If it runs in another window, use that window: it shows the address of its page ("Organizer page: ..."). If that window is closing, start this one again in a moment. To run it as administrator, close that one first.'
+            $second.Text | Should Not Match 'running from this folder without administrator rights'
             # Any other reason, and none from an earlier start: the text above.
             function Read-OrganizerPage { param([string]$Name) $script:OrganizerPageProblem = 'its integrity label is lower than this start''s'; $null }
             (Get-SecondStart $held).Text | Should Be (Get-InstanceHeldText $held)

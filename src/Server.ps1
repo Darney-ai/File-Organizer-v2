@@ -366,7 +366,9 @@ function Test-OrganizerRemoved {
 # found was not read (Read-OrganizerPage). A start run as administrator does not read the page of an organizer run
 # without it, which runs in its own window.
 function Get-InstanceHeldText($Instance, [string]$PageProblem) {
-    if ($PageProblem -and $PageProblem -eq [OrganizerPhysical]::PageOfNonAdministrator) { return 'The File Organizer is already running from this folder without administrator rights, in another window, so it is not started a second time. Use that window: it shows the address of its page ("Organizer page: ..."). If that window is closing, start this one again in a moment. To run it as administrator, close that one first.' }
+    # Its page was left by a program run without administrator rights: the organizer that runs, most likely, but another
+    # program of this account could have made memory of that name first, so the text does not say which.
+    if ($PageProblem -and $PageProblem -eq [OrganizerPhysical]::PageOfNonAdministrator) { return 'The File Organizer is already running from this folder, so it is not started a second time. This start runs as administrator, and does not read the page an organizer run without administrator rights leaves. If it runs in another window, use that window: it shows the address of its page ("Organizer page: ..."). If that window is closing, start this one again in a moment. To run it as administrator, close that one first.' }
     if ($Instance.Denied) { return 'The File Organizer is already running from this folder, as administrator or for another Windows account, so it does not start a second time. Use that one, or close it first.' }
     return 'The File Organizer is already running from this folder, or this copy of it is being removed, so it is not started a second time. If it runs in another window, that window shows the address of its page ("Organizer page: ..."). If it runs as administrator or for another Windows account, use it there. Otherwise start it again in a moment.'
 }
