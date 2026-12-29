@@ -8,5 +8,5 @@ module.exports = async () => {
   await new Promise(r => setTimeout(r, 1000));
   releaseLetter(info.letter, info.fixtureDir);
   removeRunDir(info.runDir);
-  try { fs.rmSync(RUN_INFO, { force: true }); } catch (_) {}
+  try { fs.rmSync(RUN_INFO, { force: true }); fs.rmSync(require('./common').REMOVED_FILE, { force: true }); } catch (_) {}
 };
