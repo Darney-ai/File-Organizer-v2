@@ -32,6 +32,8 @@ When [Visual compare](#visual-compare) reads a damaged JPEG, Windows' own pictur
 
 The organizer opens its page in your default browser by itself. The page's address is shown in the terminal window after `Organizer page:`. It has the form `http://127.0.0.1:<port>/<key>/`, with a new key at every start. A request without the key gets "Not found", so an address from an earlier start no longer works: use the one the window shows now. More about how it runs is in the README, under [Where it runs](README.md#where-it-runs).
 
+Started again while it runs, the organizer doesn't start a second time from the same folder, because two would share its data. The new window says so and waits for a key: use the page of the one that runs. Its address is in that one's window, after `Organizer page:`, which is also the way back to a page you closed while files were moving. Right after **Quit**, the same message can show while the organizer is still stopping: start it again in a moment.
+
 ## How to read the page
 
 - **Sizes** count in units of 1,024: 1 KB is 1,024 bytes, 1 MB is 1,024 KB, and so on, as File Explorer counts them (strictly KiB, MiB, GiB and TiB). Under 100 they show one decimal, such as 3.2 GB; from 100 on, none, such as 125 GB; bytes have none, such as 512 B.
