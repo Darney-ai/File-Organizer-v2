@@ -6455,6 +6455,88 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 $script:ooOpens | Should Be 5
             } finally { Exit-OrganizerInstance }
         }
+        It 'leaves its page where this Windows account reads it but not its programs at Low integrity, for which a second start has no page; a section another program made first is not used' {
+            $folder = Join-Path $ooRoot 'Organizer 7'; [void][IO.Directory]::CreateDirectory($folder)
+            $name = Get-OrganizerInstanceName $folder
+            $pageName = Get-InstancePageName $name
+            $pageUrl = 'http://127.0.0.1:50123/0123456789abcdef0123456789abcdef/'
+            # A copy of powershell.exe labelled Low (made below), in a folder of this test removed at its end: it runs at Low
+            # integrity.
+            $low = Join-Path $ooRoot ('low-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            $lowExe = Join-Path $low 'powershell.exe'
+            # What a second start does there, with the organizer's own functions, and whether the page opens at all.
+            $wanted = 'Get-InstancePageName', 'Open-OrganizerPage', 'Read-OrganizerPage', 'Get-SecondStart', 'Get-InstanceHeldText'
+            $functions = @([Management.Automation.Language.Parser]::ParseFile((Join-Path $copyRoot 'src\Server.ps1'), [ref]$null, [ref]$null).FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $n.Name }, $false))
+            $functions.Count | Should Be 5
+            $probe = (@($functions | ForEach-Object { $_.Extent.Text }) -join "`n") + @"
+
+'LEVEL=' + (@(whoami /groups /fo csv /nh) -match '"S-1-16-[0-9]+"' -replace '^.*"(S-1-16-[0-9]+)".*`$', '`$1')
+try { `$m = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting('$pageName', 'Read'); `$m.Dispose(); 'OPEN=yes' } catch { 'OPEN=' + `$_.Exception.InnerException.GetType().Name }
+`$s = Get-SecondStart ([pscustomobject]@{ Name = '$name'; Denied = `$false })
+'CODE=' + `$s.Code
+'URL=' + `$s.Url
+'TEXT=' + `$s.Text
+"@
+            $secondStartIn = {
+                param([string]$Exe)
+                $out = Join-Path $low ('page-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.txt')
+                [void](Start-Process -FilePath $Exe -ArgumentList (& $ooEncoded $probe) -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -WorkingDirectory $ooRoot)
+                [IO.File]::ReadAllText($out)
+            }
+            $first = $null
+            try {
+                [void][IO.Directory]::CreateDirectory($low)
+                Copy-Item -LiteralPath (Join-Path $PSHOME 'powershell.exe') -Destination $lowExe
+                [void](& icacls $lowExe /setintegritylevel low)
+                [void](Enter-OrganizerInstance $name)
+                Publish-OrganizerPage 'running' $pageUrl
+                $medium = & $secondStartIn (Join-Path $PSHOME 'powershell.exe')
+                $medium | Should Match 'LEVEL=S-1-16-(8192|8448|12288|16384)\r?\n'
+                $medium | Should Match 'OPEN=yes'
+                $medium | Should Match ('CODE=0\r?\nURL=' + [regex]::Escape($pageUrl) + '\r?\n')
+                $lowSaid = & $secondStartIn $lowExe
+                $lowSaid | Should Match 'LEVEL=S-1-16-4096\r?\n'
+                $lowSaid | Should Match 'OPEN=UnauthorizedAccessException'
+                $lowSaid | Should Match 'CODE=1\r?\nURL=\r?\n'
+                $lowSaid.Contains('TEXT=' + (Get-InstanceHeldText ([pscustomobject]@{ Denied = $false }))) | Should Be $true
+                # Once it lets go, no handle of the section is left: it is gone.
+                Exit-OrganizerInstance
+                { [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting($pageName, 'Read') } | Should Throw
+                # A second start still reading the page of the organizer before holds that section for a moment: the
+                # section is made again after a wait, here once the other lets go on the second wait.
+                $first = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateOrOpen($pageName, 4096)
+                [void](Enter-OrganizerInstance $name)
+                $script:ooSleeps = 0
+                & {
+                    function Start-Sleep { param([int]$Milliseconds) $script:ooSleeps++; if ($script:ooSleeps -eq 2) { $first.Dispose() } }
+                    Publish-OrganizerPage 'running' $pageUrl
+                }
+                $script:ooSleeps | Should Be 2
+                (Read-OrganizerPage $name).Url | Should Be $pageUrl
+                Exit-OrganizerInstance
+                { [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting($pageName, 'Read') } | Should Throw
+                # A section of that name another program made first and keeps (with default security, as a program at Low
+                # integrity can): no page is left in it, the log says why, and no handle of it is kept.
+                $first = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateOrOpen($pageName, 4096)
+                [void](Enter-OrganizerInstance $name)
+                $logFrom = if ([IO.File]::Exists($script:LogPath)) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 }
+                $problemBefore = $script:LogProblem
+                Publish-OrganizerPage 'running' $pageUrl
+                $script:LogProblem = $problemBefore
+                $script:InstancePage | Should Be $null
+                [IO.File]::ReadAllText($script:LogPath).Substring($logFrom) | Should Match 'The page of this organizer could not be left for a second start from this folder: .*another program made a section of that name first'
+                $view = $first.CreateViewAccessor(0, 0, [IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
+                try { $view.ReadInt32(0) | Should Be 0 } finally { $view.Dispose() }
+                $first.Dispose(); $first = $null
+                { [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting($pageName, 'Read') } | Should Throw
+            } finally {
+                Exit-OrganizerInstance; if ($first) { $first.Dispose() }
+                # The Low copy and what the processes wrote (they have ended: -Wait). Tried again for up to 2 seconds, as
+                # an antivirus may still be reading the copy.
+                for ($try = 0; $try -lt 20 -and [IO.Directory]::Exists($low); $try++) { try { [IO.Directory]::Delete($low, $true) } catch { Start-Sleep -Milliseconds 100 } }
+            }
+            [IO.Directory]::Exists($low) | Should Be $false
+        }
         It 'a second start opens the page of the one that runs, waits for one that stops, and says so when it starts, has no page, or left an address that is not its page' {
             $folder = Join-Path $ooRoot 'Organizer 5'; [void][IO.Directory]::CreateDirectory($folder)
             $name = Get-OrganizerInstanceName $folder

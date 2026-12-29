@@ -207,4 +207,58 @@ public static class OrganizerPhysical {
         uint result = AssocQueryStringW(0x400, appId ? 20u : 1u, extension, "open", text, ref length);
         return result == 0 && text.Length > 0 ? text.ToString() : null;
     }
+
+    // The page a running organizer leaves for a second start from its folder (Publish-OrganizerPage, src\Server.ps1): a
+    // section that only this Windows account may open, labelled with the organizer's own integrity level with no read up,
+    // so that a program of the same account at a lower level cannot read the page's key either: one at Low integrity, or,
+    // when the organizer runs as administrator (High), any program the account runs without it. Made only when no section
+    // of that name is there yet: one another program made first is its own, and it could read it. The handle returned
+    // keeps the section while the organizer opens it by name; dispose it then.
+    [StructLayout(LayoutKind.Sequential)]
+    struct SecurityAttributes { public int Length; public IntPtr Descriptor; public int Inherit; }
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool GetTokenInformation(IntPtr token, int informationClass, IntPtr information, int length, out int returned);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string sddl, uint revision, out IntPtr descriptor, out uint size);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern SectionHandle CreateFileMappingW(IntPtr file, ref SecurityAttributes security, uint protect, uint sizeHigh, uint sizeLow, string name);
+    [DllImport("kernel32.dll")]
+    static extern IntPtr LocalFree(IntPtr memory);
+    [DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr handle);
+    public sealed class SectionHandle : SafeHandleZeroOrMinusOneIsInvalid {
+        SectionHandle() : base(true) { }
+        protected override bool ReleaseHandle() { return CloseHandle(handle); }
+    }
+    // The integrity level of this process's token, as a SID (S-1-16-8192 for Medium, S-1-16-12288 for High).
+    static string IntegrityLevel(IntPtr token) {
+        int length;
+        GetTokenInformation(token, 25, IntPtr.Zero, 0, out length);    // TokenIntegrityLevel: the size first
+        if (length <= 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        IntPtr label = Marshal.AllocHGlobal(length);
+        try {
+            if (!GetTokenInformation(token, 25, label, length, out length)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            // TOKEN_MANDATORY_LABEL: its first field points to the level's SID, inside the same buffer.
+            return new System.Security.Principal.SecurityIdentifier(Marshal.ReadIntPtr(label)).Value;
+        } finally { Marshal.FreeHGlobal(label); }
+    }
+    public static SectionHandle CreatePageSection(string name, int size) {
+        string sddl;
+        using (System.Security.Principal.WindowsIdentity identity = System.Security.Principal.WindowsIdentity.GetCurrent()) {
+            sddl = "D:P(A;;GA;;;" + identity.User.Value + ")S:(ML;;NWNR;;;" + IntegrityLevel(identity.Token) + ")";
+        }
+        IntPtr descriptor; uint descriptorSize;
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, out descriptor, out descriptorSize)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        try {
+            SecurityAttributes security = new SecurityAttributes();
+            security.Length = Marshal.SizeOf(typeof(SecurityAttributes));
+            security.Descriptor = descriptor;
+            SectionHandle section = CreateFileMappingW(new IntPtr(-1), ref security, 0x04, 0, (uint)size, name);
+            int error = Marshal.GetLastWin32Error();
+            if (section.IsInvalid) throw new System.ComponentModel.Win32Exception(error);
+            // ERROR_ALREADY_EXISTS: the handle is to the section that was there, with its own security.
+            if (error == 183) { section.Dispose(); throw new System.IO.IOException("another program made a section of that name first (" + name + ")"); }
+            return section;
+        } finally { LocalFree(descriptor); }
+    }
 }

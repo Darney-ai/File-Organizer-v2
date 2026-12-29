@@ -276,13 +276,23 @@ function Exit-OrganizerInstance {
 }
 # The page of the organizer that runs, for a second start from the folder: State (starting, running, stopping), Url (the
 # page with its token, as the console window shows it) and Pid. It is kept in named shared memory of this Windows session,
-# which Windows removes with the process, so nothing of it is on disk or left behind, and only this Windows account reads it.
+# which Windows removes with the process, so nothing of it is on disk or left behind. Only this Windows account reads it,
+# and not its programs at a lower integrity level than the organizer's; when another program made a section of that name
+# first, no page is left (a second start then says the organizer runs, without opening its page).
 $script:InstancePage = $null
 function Get-InstancePageName([string]$Name) { return 'Local\' + $Name.Substring($Name.IndexOf('\') + 1) + '-page' }
 function Publish-OrganizerPage([string]$State, [string]$Url = '') {
     if (-not $script:InstanceName) { return }
     try {
-        if (-not $script:InstancePage) { $script:InstancePage = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateOrOpen((Get-InstancePageName $script:InstanceName), 4096) }
+        # Readable by this Windows account only, and not by its programs at a lower integrity level (csharp\OrganizerPhysical.cs).
+        # A section of that name still there is tried again a few times: a second start may be reading the page of the
+        # organizer that stopped just before, for a moment.
+        for ($try = 1; -not $script:InstancePage; $try++) {
+            $pageName = Get-InstancePageName $script:InstanceName
+            try { $section = [OrganizerPhysical]::CreatePageSection($pageName, 4096) }
+            catch { if ($try -ge 5 -or -not ((Get-InnerException $_.Exception) -is [IO.IOException])) { throw }; Start-Sleep -Milliseconds 100; continue }
+            try { $script:InstancePage = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting($pageName, [IO.MemoryMappedFiles.MemoryMappedFileRights]::ReadWrite) } finally { $section.Dispose() }
+        }
         $bytes = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject ([pscustomobject]@{ State = $State; Url = $Url; Pid = $PID }) -Compress))
         $view = $script:InstancePage.CreateViewAccessor()
         # The length last: a reader that comes in between reads 0 and tries again.
@@ -291,7 +301,8 @@ function Publish-OrganizerPage([string]$State, [string]$Url = '') {
 }
 function Open-OrganizerPage([string]$Name) { return [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting((Get-InstancePageName $Name), [IO.MemoryMappedFiles.MemoryMappedFileRights]::Read) }
 # The page the organizer that holds the mutex left; $null when there is none (it runs as administrator or for another
-# Windows account, or it is the remover). Tried a few times: a start that has just won the mutex leaves its page a moment
+# Windows account, it is the remover, or its page could not be left), or when this start may not read it (it runs at a
+# lower integrity level). Tried a few times: a start that has just won the mutex leaves its page a moment
 # later, and a page being written reads as empty.
 function Read-OrganizerPage([string]$Name) {
     for ($try = 0; $try -lt 5; $try++) {
