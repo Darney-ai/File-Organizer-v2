@@ -24,9 +24,10 @@ test.describe('a move across drives, Recycle Bin lines @pending', () => {
     const original = fs.readFileSync(clip);
     const dest = info.letter2 + ':\\Sorted';
     try {
-      // The plan: only Movies has a destination, on the second drive.
+      // The plan: only Movies has a destination, on the second drive; the folders that need a choice stay where they are (the
+      // Final summary waits until every question is answered).
       const st = await (await request.get('/api/state')).json();
-      const plan = { categories: st.Categories.map(c => ({ name: c.Name, destination: c.Name === 'Movies' ? dest : '', skip: !!c.Skipped })), overrides: [], skips: [], roles: [] };
+      const plan = { categories: st.Categories.map(c => ({ name: c.Name, destination: c.Name === 'Movies' ? dest : '', skip: !!c.Skipped })), overrides: [], skips: st.Items.filter(i => i.Status === 'ask').map(i => i.Id), roles: [] };   // an unclear folder is answered "leave it where it is"
       const upd = await request.post('/api/update', { data: plan });
       expect(upd.ok(), 'the plan is accepted').toBeTruthy();
 
