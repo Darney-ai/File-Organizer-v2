@@ -1814,6 +1814,14 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             while (-not $Copy.Outcome -and -not $Copy.Wait -and $slices -lt 5000) { Invoke-CopyMove $Copy ([Diagnostics.Stopwatch]::StartNew()) 0; $slices++ }
             return $slices
         }
+        # Runs a move to another drive until Done says so (given the move); one that ends, pauses or stops short of it
+        # fails the test at once rather than running on.
+        $runUntil = {
+            param($Copy, [scriptblock]$Done)
+            $slices = 0
+            while (-not (& $Done $Copy) -and -not $Copy.Outcome -and -not $Copy.Wait -and $slices -lt 5000) { Invoke-CopyMove $Copy ([Diagnostics.Stopwatch]::StartNew()) 0; $slices++ }
+            if (-not (& $Done $Copy)) { throw "The move stopped short, at stage $($Copy.Stage): $($Copy.Outcome) $($Copy.Reason)" }
+        }
         $leftovers = { @(Get-ChildItem -LiteralPath "$moveDst\" -Force -Filter '.organizer-moving-*').Count }
         $script:CopyChunkBytes = 64KB
 
@@ -1851,7 +1859,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             $source = & $newItem 'Stopped'
             $before = & $print $source
             $copy = New-CopyMove $source $true "$moveDst\Stopped" (Get-FolderSize $source) 'T2'
-            while (-not ($copy.Part -and $copy.Part.Phase -eq 'write' -and $copy.Part.Pos -gt 0)) { Invoke-CopyMove $copy ([Diagnostics.Stopwatch]::StartNew()) 0 }
+            & $runUntil $copy { param($c) $c.Part -and $c.Part.Phase -eq 'write' -and $c.Part.Pos -gt 0 }
             Stop-CopyMove $copy 'you stopped moving'
             "$($copy.Outcome) $($copy.Reason)" | Should Be 'failed you stopped moving'
             (& $print $source) | Should Be $before
@@ -1876,7 +1884,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
         It 'leaves a folder alone when a file in it changes after it was copied' {
             $source = & $newItem 'Changed'
             $copy = New-CopyMove $source $true "$moveDst\Changed" (Get-FolderSize $source) 'T4'
-            while ($copy.Stage -ne 'recheck') { Invoke-CopyMove $copy ([Diagnostics.Stopwatch]::StartNew()) 0 }
+            & $runUntil $copy { param($c) $c.Stage -eq 'recheck' }
             $bytes = New-Object byte[] 300000; (New-Object Random 9).NextBytes($bytes); [IO.File]::WriteAllBytes("$source\a.jpg", $bytes)
             $after = & $print $source
             [void](& $runCopy $copy)
@@ -1889,7 +1897,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             $source = & $newItem 'Full'
             $before = & $print $source
             $copy = New-CopyMove $source $true "$moveDst\Full" (Get-FolderSize $source) 'T5'
-            while (-not ($copy.Part -and $copy.Part.Phase -eq 'write' -and $copy.Part.Pos -gt 0)) { Invoke-CopyMove $copy ([Diagnostics.Stopwatch]::StartNew()) 0 }
+            & $runUntil $copy { param($c) $c.Part -and $c.Part.Phase -eq 'write' -and $c.Part.Pos -gt 0 }
             $partial = (Get-CopyPaths $copy $copy.List.Files[$copy.Index])[1]
             function Write-CopyChunk { throw (New-Object IO.IOException('There is not enough space on the disk.', -2147024784)) }
             [void](& $runCopy $copy)
@@ -1934,7 +1942,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             $before = & $print $source
             [void][IO.Directory]::CreateDirectory("$moveDst\Cut here")
             $copy = New-CopyMove $source $true "$moveDst\Cut here\Cut" (Get-FolderSize $source) 'T8'
-            while (-not ($copy.Part -and $copy.Part.Pos -gt 0)) { Invoke-CopyMove $copy ([Diagnostics.Stopwatch]::StartNew()) 0 }
+            & $runUntil $copy { param($c) $c.Part -and $c.Part.Pos -gt 0 }
             # As when the window is closed now: the files are closed, and nothing else happens.
             Close-CopyPart $copy $false
             [IO.File]::Exists($script:MoveJournalPath) | Should Be $true
@@ -1980,7 +1988,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             $realWrite = ${function:Write-MoveJournal}
             $written = New-Object 'System.Collections.Generic.List[string]'
             function Write-MoveJournal { param($Copy, [string]$Stage) [void]$written.Add($(if ($Copy) { "$Stage|$($Copy.Target)|$(Test-Path -LiteralPath $Copy.Temp)|$(Test-Path -LiteralPath $Copy.Target)" } else { 'end' })); & $realWrite $Copy $Stage }
-            while ($copy.Stage -ne 'place') { Invoke-CopyMove $copy ([Diagnostics.Stopwatch]::StartNew()) 0 }
+            & $runUntil $copy { param($c) $c.Stage -eq 'place' }
             # The name was taken meanwhile: the copy gets a new one, and the record names that one before.
             [void][IO.Directory]::CreateDirectory("$moveDst\Placing")
             [void](& $runCopy $copy)
