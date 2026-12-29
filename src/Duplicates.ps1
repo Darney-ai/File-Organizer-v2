@@ -1014,6 +1014,8 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             Stage = 'fingerprint'; I = 0; Order = $order
             Groups = New-Object 'System.Collections.Generic.List[object]'
             Clusters = $null; ClusterGroups = New-Object 'System.Collections.Generic.List[object]'
+            # Every folder with an identical twin, known when the folders are fingerprinted (Get-LiveGroupList).
+            TwinDirs = $null
             Covered = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
             ContainCovered = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
             Outers = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
@@ -1081,6 +1083,11 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 [void]$list.Add($record)
             }
             $f.Clusters = @($byKey.Values | Where-Object { $_.Count -ge 2 } | Sort-Object @{ Expression = { $_[0].Size }; Descending = $true }, @{ Expression = { $_[0].Depth }; Descending = $false })
+            # The folders of those matches, the ones inside them too: what is inside one is never offered on its own in
+            # "Duplicates found so far" either, which opens only after this (Get-LiveGroupList), as the final list leaves
+            # it out (FileExclude) and shows the folders as one row.
+            $f.TwinDirs = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
+            foreach ($list in $f.Clusters) { foreach ($record in $list) { [void]$f.TwinDirs.Add($record.Path) } }
             $f.Order = $null
             $f.Stage = 'zips'; $f.I = 0
             $job.FoldStage = 'Looking inside zips'; $job.FoldDone = 0; $job.FoldTotal = 0

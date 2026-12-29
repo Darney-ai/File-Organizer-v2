@@ -140,7 +140,7 @@ details.empty-folders{margin-top:14px;border:1px solid var(--line);border-radius
   </div>
   <div id="liveCard" class="card" style="margin-top:16px" hidden>
     <div class="progress-head"><h2>Duplicates found so far</h2><span id="liveInfo" class="muted"></span></div>
-    <p class="muted small">Identical files, confirmed by SHA-256. Step 4 keeps comparing folders meanwhile; folder matches appear in the final results. Ticked copies go to the Recycle Bin, each one checked again first, and one copy of every group always stays.</p>
+    <p class="muted small">Identical files, confirmed by SHA-256. Step 4 keeps comparing folders meanwhile; folder matches appear in the final results, so files inside two identical folders are not listed here. Ticked copies go to the Recycle Bin, each one checked again first, and one copy of every group always stays.</p>
     <div class="row fields"><label class="field"><span class="eyebrow">Category<span class="why"> · what kind of files</span></span><select id="liveCat" aria-label="Filter by category"></select></label><span class="spacer"></span><span id="liveSel" class="summary"></span><button id="liveRemove" class="danger-solid" type="button">🗑 Move ticked to Recycle Bin…</button></div>
     <div class="table-wrap" style="margin-top:10px"><table><thead id="liveHead"></thead><tbody id="liveBody"></tbody></table></div>
     <div class="big-actions"><span id="liveShown" class="muted small" style="margin-right:auto"></span><button id="liveMore" type="button">Show more</button></div>

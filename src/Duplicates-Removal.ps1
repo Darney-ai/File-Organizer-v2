@@ -668,12 +668,30 @@ function Get-LiveGroupList {
     if (-not $job -or $job.Phase -ne 'folders') { throw 'Duplicates can be reviewed here shortly after step 4 (Compare folders) begins.' }
     if (-not (Test-LiveReady $job)) { throw 'Comparing folders has only just begun: duplicates can be reviewed in a moment.' }
     if (-not $job.LiveGroups) {
+        # A file inside a folder that has an identical twin is not offered: in the final list the two folders are one
+        # row and nothing inside them is listed on its own, so a copy removed here would break that match. Its other
+        # copies are listed only when two are left outside such folders. Step 4 knows these folders before this list
+        # opens (Test-LiveReady); a job without them (the tests build their own) leaves nothing out.
+        $twins = if ($job.Fold) { $job.Fold.TwinDirs } else { $null }
+        $inTwin = New-Object 'System.Collections.Generic.Dictionary[string,bool]' ([StringComparer]::OrdinalIgnoreCase)
+        $leftOut = 0
         $byHash = New-Object 'System.Collections.Generic.Dictionary[string,object]'
         foreach ($file in $script:Files) {
             if ($file.Size -le 0 -or -not $file.Hash -or $job.HashCount[$file.Hash] -lt 2) { continue }
+            if ($twins -and $twins.Count) {
+                $dir = [string]$file.Dir
+                $twin = $false
+                if (-not $inTwin.TryGetValue($dir, [ref]$twin)) { $twin = Test-UnderSet $dir $twins; $inTwin[$dir] = $twin }
+                if ($twin) { $leftOut++; continue }
+            }
             $list = $byHash[$file.Hash]
             if ($null -eq $list) { $list = New-Object 'System.Collections.Generic.List[object]'; $byHash[$file.Hash] = $list }
             [void]$list.Add($file)
+        }
+        if ($leftOut) {
+            $hashes = New-Object 'string[]' $byHash.Count
+            $byHash.Keys.CopyTo($hashes, 0)
+            foreach ($hash in $hashes) { if ($byHash[$hash].Count -lt 2) { [void]$byHash.Remove($hash) } }
         }
         $groups = New-Object 'object[]' $byHash.Count
         $sortKeys = New-Object 'double[]' $byHash.Count

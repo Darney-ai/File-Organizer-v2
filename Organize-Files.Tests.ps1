@@ -5118,6 +5118,40 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-UnitFixture }
         }
     }
+    Describe 'Duplicates found so far: nothing inside two identical folders is offered, as in the final list (S21)' {
+        It 'leaves out the files of two identical folders once step 4 knows them, and the final list keeps the folder row' {
+            $s21 = "$moveSrc\S21"
+            if (Test-Path -LiteralPath $s21) { Remove-Item -LiteralPath $s21 -Recurse -Force }
+            try {
+                # Two identical folders; a loose copy of one of their photos, next to a file of its own; and two copies
+                # outside such folders, each next to a file of its own.
+                foreach ($copy in 'Trip 2019', 'Backup\Trip 2019') { New-TreeFile $s21 "$copy\sea.jpg" 9310; New-TreeFile $s21 "$copy\hills.jpg" 9311 }
+                New-TreeFile $s21 'Loose\sea.jpg' 9310; New-TreeFile $s21 'Loose\notes.txt' 9312
+                New-TreeFile $s21 'Docs\a.txt' 9313; New-TreeFile $s21 'Docs\b.txt' 9314; New-TreeFile $s21 'Mail\a.txt' 9313; New-TreeFile $s21 'Mail\c.txt' 9315
+                $relative = { param($Group) (@($Group.Members | ForEach-Object { ([string]$_.Path).Substring($s21.Length + 1) }) | Sort-Object) -join ',' }
+                Start-ScanJob @($s21) $false
+                $slices = 0
+                while ((Test-ScanRunning) -and $slices -lt 20000 -and -not (Test-LiveReady $script:Job)) { Invoke-ScanSlice 1 | Out-Null; $slices++ }
+                Test-ScanRunning | Should Be $true
+                $live = Get-LiveDuplicates ([pscustomobject]@{ category = 'All'; offset = 0; limit = 100; sort = ''; desc = $false })
+                (@($live.Groups | ForEach-Object { & $relative $_ }) -join ' | ') | Should Be 'Docs\a.txt,Mail\a.txt'
+                $live.Total | Should Be 1
+                # A removal sent anyway for a copy inside one of those folders is refused before anything is removed.
+                $hills = @($script:Files | Where-Object { $_.Path -eq "$s21\Backup\Trip 2019\hills.jpg" })[0]
+                Get-ErrorText { Remove-LiveDuplicates ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $hills.Hash; delete = @($hills.Path) }) }) } | Should Be 'A selected group is not known. Reopen the list and try again.'
+                Test-Path -LiteralPath $hills.Path | Should Be $true
+                $slices = 0
+                while ((Test-ScanRunning) -and $slices -lt 20000) { Invoke-ScanSlice 20 | Out-Null; $slices++ }
+                Test-ScanRunning | Should Be $false
+                $script:Job.Error | Should BeNullOrEmpty
+                # The final list: the two folders as one row, nothing inside them on its own, and the two a.txt.
+                $twins = @($script:DupGroups | Where-Object { $_.Kind -eq 'folders' })
+                (@($twins | ForEach-Object { & $relative $_ }) -join ' | ') | Should Be 'Backup\Trip 2019,Trip 2019'
+                @($script:DupGroups | Where-Object { $_.Kind -ne 'folders' -and @($_.Members | Where-Object { ([string]$_.Path) -like "$s21\*Trip 2019\*" }).Count }).Count | Should Be 0
+                @($script:DupGroups | Where-Object { (& $relative $_) -eq 'Docs\a.txt,Mail\a.txt' }).Count | Should Be 1
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; if (Test-Path -LiteralPath $s21) { Remove-Item -LiteralPath $s21 -Recurse -Force -ErrorAction SilentlyContinue } }
+        }
+    }
     function New-Zip22([string]$Relative, [string[]]$Entries) {
         Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
         $path = Join-Path "$moveSrc\U22" $Relative
