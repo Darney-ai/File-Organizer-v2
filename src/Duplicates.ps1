@@ -162,29 +162,39 @@ function Get-UnitWord([string]$Kind) {
     return 'unit'
 }
 
-# The music bytes and all bytes of a folder's own files (two numbers), from the scan's record of it, else from the last
-# look at the disk; $null when neither knows it or no music was found there.
+# The music bytes and all bytes of a disc folder's own files (two numbers), from the scan's record of it, else from the
+# last look at the disk (New-ProbeRecord); $null when neither knows it, or when it holds what a disc of an album does not:
+# a file other than music, pictures and the small files of an album (AlbumExtraExtensions), a folder other than one of
+# covers or scans, or a folder the scan does not list (Unlisted: a link, an online-only or dot folder).
 function Get-MusicShare([string]$Path) {
     $record = $script:Dirs[$Path]
     if (-not $record) { $share = $null; if ($script:ProbeMusic.TryGetValue($Path, [ref]$share)) { return , $share }; return $null }
+    if ($record.Unlisted -gt 0) { return $null }
+    foreach ($subPath in $record.Subdirs) { if (-not $script:AlbumArtFolderRegex.IsMatch([IO.Path]::GetFileName($subPath))) { return $null } }
     [long]$music = 0; [long]$bytes = 0
-    foreach ($file in $record.Files) { $bytes += [long]$file.Size; if ($file.Category -eq 'Music') { $music += [long]$file.Size } }
+    foreach ($file in $record.Files) {
+        $bytes += [long]$file.Size
+        if ($file.Category -eq 'Music') { $music += [long]$file.Size }
+        elseif ($file.Category -ne 'Pictures' -and -not $script:AlbumExtraExtensions.Contains([string]$file.Extension)) { return $null }
+    }
     return , ([long[]]@($music, $bytes))
 }
 
 # Why a folder is one music album, or $null. Its cover, songs and small files (.cue, .log, playlists, scans) belong to it,
 # so nothing in it is offered on its own; two copies of a whole album are still compared like any two folders.
 # - Music in two or more disc folders right inside it (CD 1, Disc 2...): music is most of each disc folder's own bytes,
-#   and of the album's (its own files and its disc folders; its folders of covers or scans left out);
+#   and of the album's (its own files and its disc folders; its folders of covers or scans left out). A disc folder holds
+#   only what the album may hold itself (Get-MusicShare);
 # - or music files of its own (at least two, most of its own bytes) with a sign of an album: a cover picture
 #   (AlbumArtRegex), a .cue file, or a folder of covers or scans.
 # Its own files are music, pictures and the small files that come with an album (AlbumExtraExtensions). It holds no other
 # folders than its disc folders and folders of covers or scans, nor one the scan does not list (a junction, an online-only
 # or dot folder: Unlisted), nor a program (an .exe or .dll in it or below: an old game on two CDs with its .wav sounds is a
 # game, not an album). So a folder of albums (an artist's, with songs of its own next to them) is not one album, each
-# album in it is; nor is a folder that holds a few songs next to photos or documents (Windows Media Player leaves a
-# folder.jpg in any folder it played), or old floppies (Disk 1, Disk 2) with a .mid among documents: an album would
-# lock them all. The reason names no file of yours: a .cue is often named after the album.
+# album in it is; nor is a folder that holds a few songs next to documents, or next to photos that weigh more than the
+# songs (Windows Media Player leaves a folder.jpg in any folder it played), or old floppies (Disk 1, Disk 2) with a
+# .mid among documents: an album would lock them all. The reason names no file of yours: a .cue is often named after
+# the album.
 function Get-AlbumSign($Record) {
     if ($Record.Exe -gt 0 -or $Record.Dll -gt 0 -or $Record.Unlisted -gt 0) { return $null }
     $music = 0; [long]$musicBytes = 0; [long]$bytes = 0; $cover = $null; $cue = $false; $artFolder = $null
@@ -200,7 +210,8 @@ function Get-AlbumSign($Record) {
     foreach ($subPath in $Record.Subdirs) {
         $leaf = [IO.Path]::GetFileName($subPath)
         if ($script:DiscFolderRegex.IsMatch($leaf)) {
-            # A disc folder that is not mostly music (a floppy of documents with one .mid on it) is another folder.
+            # A disc folder that is not mostly music, or holds what an album does not (a floppy of documents with a .mid on
+            # it, a game's CD with its .wav sounds and data files), is another folder: no album.
             $share = Get-MusicShare $subPath
             if (-not $share -or 2 * $share[0] -le $share[1]) { return $null }
             $discs++; $discMusic += $share[0]; $discBytes += $share[1]
@@ -394,19 +405,28 @@ function New-ProbeRecord([string]$Dir) {
     $ownExe = $exe -gt 0
     $binProgram = $null
     foreach ($sub in $subs) {
-        $subExe = 0; $subDll = 0; $subHint = $null; $subExeName = $null; [long]$subMusic = 0; [long]$subBytes = 0
+        $subExe = 0; $subDll = 0; $subHint = $null; $subExeName = $null; [long]$subMusic = 0; [long]$subBytes = 0; $subOther = $false
         try {
             foreach ($child in $sub.GetFileSystemInfos()) {
-                if ($child -is [IO.DirectoryInfo]) { continue }
+                # What a disc folder of an album may hold, as Get-MusicShare reads it from a scan: folders of covers or
+                # scans only (no link, online-only or dot folder), and music, pictures and the small files of an album.
+                if ($child -is [IO.DirectoryInfo]) {
+                    if (($child.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not $script:AlbumArtFolderRegex.IsMatch($child.Name)) { $subOther = $true }
+                    continue
+                }
+                # Junk (Thumbs.db, .DS_Store) and dot files: the scan does not list them either.
+                if ((Test-DotName $child.Name) -or $script:JunkSet.Contains($child.Name)) { continue }
                 $extension = $child.Extension.ToLowerInvariant()
                 if ($extension -eq '.exe') { $subExe++; if (-not $subExeName) { $subExeName = $child.Name } } elseif ($extension -eq '.dll') { $subDll++ }
                 if (-not $subHint -and (Test-GameFileName $child.Name)) { $subHint = $child.Name }
                 $subBytes += $child.Length
-                if ((Get-Category $child.Name) -eq 'Music') { $subMusic += $child.Length }
+                $category = Get-Category $child.Name
+                if ($category -eq 'Music') { $subMusic += $child.Length }
+                elseif ($category -ne 'Pictures' -and -not $script:AlbumExtraExtensions.Contains($extension)) { $subOther = $true }
             }
-        } catch {}
+        } catch { $subOther = $true }
         # Its disc folders (CD 1, CD 2) are how a music album above a chosen folder is known.
-        if ($subMusic -gt 0) { $script:ProbeMusic[$sub.FullName] = [long[]]@($subMusic, $subBytes) } else { [void]$script:ProbeMusic.Remove($sub.FullName) }
+        if ($subMusic -gt 0 -and -not $subOther) { $script:ProbeMusic[$sub.FullName] = [long[]]@($subMusic, $subBytes) } else { [void]$script:ProbeMusic.Remove($sub.FullName) }
         $exe += $subExe; $dll += $subDll
         if (-not $hint) {
             if ($subHint) { $hint = $subHint }
@@ -742,9 +762,18 @@ function New-FolderMember($DirRecord, [bool]$WithSnapshot, [bool]$CheckInside) {
     }
 }
 
+# The category of a row of folders: the first copy's, but Music when a copy is a music album or inside one, whichever copy
+# is listed first (a copy with a generic name is no album, and its scans may weigh more than its songs): the covers of
+# an album are never offered as pictures to compare.
+function Get-RowCategory($Members) {
+    foreach ($member in $Members) { if ($member.Unit -eq 'Album') { return 'Music' } }
+    return $Members[0].Category
+}
+
 function New-DupGroup([string]$Kind, [string]$Relation, $Members) {
     return [pscustomobject]@{
-        Id = ''; Kind = $Kind; Relation = $Relation; Created = [DateTime]::UtcNow.Ticks; Fingerprint = $null; Hash = $null; Category = $Members[0].Category
+        Id = ''; Kind = $Kind; Relation = $Relation; Created = [DateTime]::UtcNow.Ticks; Fingerprint = $null; Hash = $null
+        Category = $(if ($Kind -eq 'files') { $Members[0].Category } else { Get-RowCategory $Members })
         Size = [long]0; FileCount = 0; Members = $Members; Pct = 100; PctB = 100; Full = $true
         Differing = @(); DifferingCount = 0; DifferingBytes = [long]0; Matches = $null
         OnlyInB = @(); OnlyInBCount = 0; OnlyInBBytes = [long]0; CountA = 0; MatchedCountA = 0; Tie = $false; Note = $null
@@ -1381,7 +1410,7 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                     [void]$f.Overlaps.Add($A.Path)
                 }
                 $group = New-DupGroup 'contained' $relation @($innerMember, $outerMember)
-                $group.Category = $innerMember.Category; $group.Size = $A.Size; $group.FileCount = $A.Count
+                $group.Category = Get-RowCategory @($innerMember, $outerMember); $group.Size = $A.Size; $group.FileCount = $A.Count
                 $group.Pct = $pctA; $group.PctB = $pctB; $group.Full = $deletable
                 $group.Differing = @($differing | Sort-Object Path); $group.DifferingCount = $differingCount; $group.DifferingBytes = $differingBytes
                 $group.Matches = $matchList
