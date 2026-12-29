@@ -161,6 +161,7 @@ When you send the archive, a few words help:
 
 - **Duplicates found so far is for reading only.** While step 4 compared folders, copies could be ticked in **Duplicates found so far** and moved to the Recycle Bin from there. A copy removed there from one of two identical folders broke their match: the final results then never showed those two folders as one, so neither could go whole. Now that list only shows what was found, with no tick boxes and no button to remove. Remove duplicates on **Duplicates** once the scan has finished.
 - **Files inside two identical folders are left out of that list.** The final results show two identical folders as one row and list nothing inside them on its own, but **Duplicates found so far** still listed their files one by one. Now it leaves them out. Copies of those files elsewhere are still listed when there are at least two of them.
+- Prevent sleep now comes before New scan in the header.
 
 **2.0-beta.15:**
 

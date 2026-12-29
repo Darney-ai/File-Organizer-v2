@@ -718,7 +718,7 @@ async function sleepAndQuit() {
   plainTimers[0].f();
   ok('its timer hides it', notice.hidden === true, '');
   // The switch: in the top bar before Quit, a switch for screen readers too.
-  ok('Prevent sleep sits in the top bar before Quit, as a switch', /<span id="sleepNote" hidden>keeping the PC awake<\/span><button id="sleepBtn" type="button" class="switch" role="switch" aria-checked="false" disabled><span class="knob" aria-hidden="true"><\/span>Prevent sleep<\/button><button id="quitBtn"/.test(pageText), '');
+  ok('Prevent sleep sits in the top bar before New scan and Quit, as a switch', /<span class="spacer"><\/span><span id="sleepNote" hidden>keeping the PC awake<\/span><button id="sleepBtn" type="button" class="switch" role="switch" aria-checked="false" disabled><span class="knob" aria-hidden="true"><\/span>Prevent sleep<\/button><button id="newScanBtn" type="button" hidden>New scan<\/button><button id="quitBtn"/.test(pageText), '');
   const sb = document.getElementById('sleepBtn'), note = document.getElementById('sleepNote');
   const S = o => Object.assign({ On: false, Active: false, Work: '', Paused: false, OnContinue: false, Auto: true, Available: true }, o);
   t.ev('renderSleep(' + JSON.stringify(S({})) + ')');
