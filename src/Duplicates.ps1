@@ -263,9 +263,10 @@ function Get-ParentRecord($Record) {
 # A one-level listing of $Dir as a folder record: its files and folders, the names starting with a dot, and the programs
 # in it and one level below (the program inside bin\ counts), with the first sign of a game. $null when it can't be read.
 function New-ProbeRecord([string]$Dir) {
-    # A name ending in a dot or a space is never opened (Test-TrimmedName): listed, it would list the folder Windows opens
-    # in its place. Such a folder is not read, and such a name in it is left out, as the scan leaves it out.
-    if (Test-TrimmedPath $Dir) { return $null }
+    # A name ending in a dot or a space, or one Windows reserves for a device, is never opened (Test-LeftOutName):
+    # listed, it would list the folder or device Windows opens in its place. Such a folder is not read, and such a name
+    # in it is left out, as the scan leaves it out.
+    if (Test-LeftOutPath $Dir) { return $null }
     try { $entries = ([IO.DirectoryInfo]$Dir).GetFileSystemInfos() } catch { return $null }
     $record = [DirRec]::new()
     # Depth 0: the clear signs only, as for a chosen folder; the loose signs (a name like "version", .vscode, an .exe next
@@ -282,7 +283,7 @@ function New-ProbeRecord([string]$Dir) {
             $kind = $kinds[$entry.Name]
             if ($kind -eq 'link' -or ($kind -eq 'online' -and $entry -is [IO.DirectoryInfo])) { continue }
         }
-        if (Test-TrimmedName $entry.Name) { continue }
+        if (Test-LeftOutName $entry.Name) { continue }
         if ($entry.Name.StartsWith('.')) { [void]$dots.Add($entry.Name); continue }
         if ($entry -is [IO.DirectoryInfo]) { [void]$record.Subdirs.Add($entry.FullName); [void]$subs.Add($entry); continue }
         $extension = $entry.Extension.ToLowerInvariant()
@@ -517,8 +518,8 @@ function Get-ReviewReason([string]$Path, [bool]$IsFolder, $Files) {
 }
 
 # Something below a folder that stops it from being removed as a whole: a folder that is never removed, or names
-# starting with a dot, links, online-only items or names ending in a dot or a space, which are not scanned, so the
-# folder was not fully compared.
+# starting with a dot, links, online-only items, or names ending in a dot or a space or reserved by Windows for a
+# device, which are not scanned, so the folder was not fully compared.
 function Get-SubtreeBlock($DirRecord) {
     $pending = New-Object 'System.Collections.Generic.Stack[object]'
     $pending.Push($DirRecord)
@@ -531,7 +532,7 @@ function Get-SubtreeBlock($DirRecord) {
         if ($record.Dots) { return "holds '$($record.Dots.Split('|')[0])' in $($record.Path): names starting with a dot are not scanned, so this folder was not fully compared" }
         if ($record.Links) { return "holds a link or junction ($($record.Links)) that is not followed, so this folder was not fully compared" }
         if ($record.Online) { return "holds an online-only item ($($record.Online)) that is not downloaded, so this folder was not fully compared" }
-        if ($record.Trimmed) { return "holds a name ending in a dot or a space ($($record.Trimmed)), which is never opened, so this folder was not fully compared" }
+        if ($record.Trimmed) { return "holds $(Get-LeftOutWhat $record.Trimmed) ($($record.Trimmed)), which is never opened, so this folder was not fully compared" }
         foreach ($sub in $record.Subdirs) { $pending.Push($script:Dirs[$sub]) }
     }
     return $null
@@ -709,7 +710,7 @@ function Get-FolderFingerprint($record, $hashCount) {
     Update-ProgramFacts $record
     [long]$size = 0; $count = 0; [long]$shared = 0; $complete = $true
     # Something below was not scanned (a name starting with a dot, a link that is not followed, an online-only item, a
-    # name ending in a dot or a space).
+    # name ending in a dot or a space or reserved by Windows for a device).
     $hasDots = [bool]$record.Dots -or [bool]$record.Links -or [bool]$record.Online -or [bool]$record.Trimmed
     $named = New-Object 'System.Collections.Generic.List[string]'
     $content = New-Object 'System.Collections.Generic.List[string]'

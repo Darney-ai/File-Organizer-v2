@@ -228,6 +228,54 @@ function Test-TrimmedPath([string]$Path) {
     return $false
 }
 
+# Names Windows reserves for a device: CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9 and COM¹ COM² COM³ LPT¹ LPT² LPT³, in
+# any case, alone or before a dot ("con.txt", "nul.tar.gz"), with spaces before that dot or not ("COM1 .jpg"). Windows 10
+# opens the device for such a name wherever it stands in a path, Windows 11 still does for NUL, and PowerShell's own file
+# commands (Test-Path, Get-Item, Move-Item) take every one for a device, on any Windows: such a file seems missing, and a
+# move to such a name is refused. So such a file or folder is left out as a name Windows would trim is: never opened, not
+# compared, moved or removed, nor anything inside it, and the item that holds one is never moved. COM0, LPT0, CONIN$ and
+# CONOUT$ are not among them: in a full path, Windows and PowerShell open them as any other name.
+$script:DeviceNameReason = "Its name is one Windows reserves for a device, so the organizer can't check it: it is not compared, moved or removed"
+$script:DeviceNamePattern = New-Object regex '^(?:CON|PRN|AUX|NUL|COM[1-9\u00B2\u00B3\u00B9]|LPT[1-9\u00B2\u00B3\u00B9]) *(?:\..*)?\z', ([Text.RegularExpressions.RegexOptions]'IgnoreCase, CultureInvariant, Singleline')
+function Test-DeviceName([string]$Name) {
+    return $script:DeviceNamePattern.IsMatch($Name)
+}
+
+# A name the organizer leaves out: one Windows would trim, or one it reserves for a device. Which of the two it is
+# ('trimmed' first: "CON." is both), the first such name in a path, and the words for it in a reason.
+function Test-LeftOutName([string]$Name) {
+    return ((Test-TrimmedName $Name) -or (Test-DeviceName $Name))
+}
+function Get-LeftOutKind([string]$Name) {
+    if (Test-TrimmedName $Name) { return 'trimmed' }
+    if (Test-DeviceName $Name) { return 'device' }
+    return $null
+}
+function Get-LeftOutPathKind([string]$Path) {
+    foreach ($name in $Path.Split([char[]]@('\', '/'))) { $kind = Get-LeftOutKind $name; if ($kind) { return $kind } }
+    return $null
+}
+function Test-LeftOutPath([string]$Path) {
+    return [bool](Get-LeftOutPathKind $Path)
+}
+# The reason a file or folder is left out with (Add-SkippedEntry), by the first such name in its name or path.
+function Get-LeftOutReason([string]$Path) {
+    if ((Get-LeftOutPathKind $Path) -eq 'device') { return $script:DeviceNameReason }
+    return $script:TrimmedNameReason
+}
+# What a path holds, by its first such name: "a name ending in a dot or a space" or "a name Windows reserves for a device".
+function Get-LeftOutWhat([string]$Path) {
+    if ((Get-LeftOutPathKind $Path) -eq 'device') { return 'a name Windows reserves for a device' }
+    return 'a name ending in a dot or a space'
+}
+# Why such a path is refused, by its first such name: "$Subject ends in a dot or a space, which Windows drops, so
+# $Trimmed" (what could happen through the name Windows opens instead), or "$Subject is one Windows reserves for a
+# device, so the organizer can't check it".
+function Get-LeftOutWhy([string]$Path, [string]$Subject, [string]$Trimmed) {
+    if ((Get-LeftOutPathKind $Path) -eq 'device') { return "$Subject is one Windows reserves for a device, so the organizer can't check it" }
+    return "$Subject ends in a dot or a space, which Windows drops, so $Trimmed"
+}
+
 function New-TopStats {
     return @{
         CategoryBytes = @{}; AssetBytes = [long]0; ExeDllCount = 0; ExeDllBytes = [long]0; HasExe = $false
@@ -271,8 +319,9 @@ function Add-TopLevelEntries([string]$Root) {
         $kind = if ($kinds.Count) { $kinds[$entry.Name] } else { $null }
         if ($kind -eq 'link') { Add-SkippedEntry $entry.Name $path 'Link or junction (not followed)'; continue }
         if (($entry.Attributes -band [IO.FileAttributes]::Hidden) -and ($entry.Attributes -band [IO.FileAttributes]::System)) { continue }
-        # A name Windows would trim is never opened: it is not an item of this scan (Test-TrimmedName).
-        if (Test-TrimmedName $entry.Name) { Add-SkippedEntry $entry.Name $path $script:TrimmedNameReason; continue }
+        # A name Windows would trim, or one it reserves for a device, is never opened: it is not an item of this scan
+        # (Test-LeftOutName).
+        if (Test-LeftOutName $entry.Name) { Add-SkippedEntry $entry.Name $path (Get-LeftOutReason $entry.Name); continue }
         if ($kind -eq 'online') {
             if ($isDirectory) { $job.OnlineFolders += 1; Add-SkippedEntry $entry.Name $path $script:OnlineFolderReason }
             else { $job.OnlineOnly += 1; $onlineHere++ }
@@ -390,17 +439,17 @@ function Invoke-EnumerateStep {
     $frame = $job.Stack.Pop()
     $top = $frame.Top
     $job.CurrentPath = $frame.Path
-    # A folder with a name ending in a dot or a space (Test-TrimmedPath) waiting to be looked through. Step 1 never saves
-    # one (such a name found in a listing is left out below), and progress saved before such names were left out, or that
-    # holds one, is not continued (Test-SavedFormat, Start-ScanStateRestore): checked all the same. Checked first, before
-    # anything of the folder is read (Get-PathKind would read the attributes of the folder Windows opens in its place), and
-    # never opened. Its record stays, empty and marked, so the folder that holds it is never removed as a whole nor taken
-    # for empty.
-    if (Test-TrimmedPath $frame.Path) {
+    # A folder with a name ending in a dot or a space, or one Windows reserves for a device (Test-LeftOutPath), waiting to
+    # be looked through. Step 1 never saves one (such a name found in a listing is left out below), and progress saved
+    # before such names were left out, or that holds one, is not continued (Test-SavedFormat, Start-ScanStateRestore):
+    # checked all the same. Checked first, before anything of the folder is read (Get-PathKind would read the attributes
+    # of the folder or device Windows opens in its place), and never opened. Its record stays, empty and marked, so the
+    # folder that holds it is never removed as a whole nor taken for empty.
+    if (Test-LeftOutPath $frame.Path) {
         $what = if ($frame.Path.Equals($top.Path, [StringComparison]::OrdinalIgnoreCase)) { 'Its path holds' } else { 'Holds' }
-        if (-not $top.UnsafeReason) { $top.UnsafeReason = "$what a name ending in a dot or a space (not compared): $($frame.Path)" }
+        if (-not $top.UnsafeReason) { $top.UnsafeReason = "$what $(Get-LeftOutWhat $frame.Path) (not compared): $($frame.Path)" }
         if (-not $frame.Dir.Trimmed) { $frame.Dir.Trimmed = $frame.Path }
-        Add-SkippedEntry ([IO.Path]::GetFileName($frame.Path)) $frame.Path $script:TrimmedNameReason
+        Add-SkippedEntry ([IO.Path]::GetFileName($frame.Path)) $frame.Path (Get-LeftOutReason $frame.Path)
         return
     }
     # Made online-only since it was found (a provider freed up space, or step 1 goes on in a later session): not listed, so
@@ -448,12 +497,12 @@ function Invoke-EnumerateStep {
             else { $job.OnlineOnly += 1; $onlineHere++ }
             continue
         }
-        if (Test-TrimmedName $child.Name) {
-            # Never opened (Test-TrimmedName), nor anything inside it: not compared, so this folder is never removed as a
+        if (Test-LeftOutName $child.Name) {
+            # Never opened (Test-LeftOutName), nor anything inside it: not compared, so this folder is never removed as a
             # duplicate, and the item that holds it is never moved.
-            if (-not $top.UnsafeReason) { $top.UnsafeReason = "Holds a name ending in a dot or a space (not compared): $($child.FullName)" }
+            if (-not $top.UnsafeReason) { $top.UnsafeReason = "Holds $(Get-LeftOutWhat $child.Name) (not compared): $($child.FullName)" }
             if (-not $frame.Dir.Trimmed) { $frame.Dir.Trimmed = $child.FullName }
-            Add-SkippedEntry $child.Name $child.FullName $script:TrimmedNameReason
+            Add-SkippedEntry $child.Name $child.FullName (Get-LeftOutReason $child.Name)
             continue
         }
         if ($kind -eq 'cloud') {

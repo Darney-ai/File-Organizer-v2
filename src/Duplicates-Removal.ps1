@@ -42,8 +42,9 @@ function Invoke-Dedupe($Payload) {
         }
         $lockedPick = @($selected | Where-Object Locked) | Select-Object -First 1
         if ($lockedPick) { throw "'$($lockedPick.Path)' cannot be removed: $(if ($lockedPick.LockReason) { $lockedPick.LockReason } else { 'it keeps the files of the other folder' })." }
-        # A row found through a name Windows would trim (results saved before such names were left out): nothing of it is
-        # read now, as Get-SyncReason would read the item Windows opens in its place. The removal leaves it alone and says
+        # A row found through a name Windows would trim, or one it reserves for a device (results saved before such names
+        # were left out): nothing of it is read now, as Get-SyncReason would read the item or device Windows opens in its
+        # place. The removal leaves it alone and says
         # why (Invoke-DedupeStep).
         $trimmedRows[$group.Id] = [string](Get-TrimmedRowReason (Get-RowPaths $group))
         # Results saved before a lock rule existed carry no lock for it: asked again (step 21).
@@ -238,12 +239,13 @@ function Get-RowPaths($Group) {
     return ,$paths.ToArray()
 }
 
-# A row with a name Windows would trim in it (Test-TrimmedPath) was found by a scan that could have read that name through
-# another item Windows opened in its place: results saved before such names were left out. The row cannot be trusted, so
-# nothing in it goes. The reason for the first such path, or $null.
+# A row with a name Windows would trim, or one it reserves for a device, in it (Test-LeftOutPath) was found by a scan that
+# could have read that name through another item or a device Windows opened in its place: results saved before such
+# names were left out. The row cannot be trusted, so nothing in it goes. The reason for the first such path, or $null.
+# (Named for the first kind.)
 function Get-TrimmedRowReason($Paths) {
     foreach ($candidate in $Paths) {
-        if (Test-TrimmedPath ([string]$candidate)) { return "a name in '$candidate' ends in a dot or a space, which Windows drops, so the scan that found this row could have read another item in its place: the row cannot be trusted, and nothing in it is removed. Scan again" }
+        if (Test-LeftOutPath ([string]$candidate)) { return "$(Get-LeftOutWhy ([string]$candidate) "a name in '$candidate'" 'the scan that found this row could have read another item in its place'): the row cannot be trusted, and nothing in it is removed. Scan again" }
     }
     return $null
 }
@@ -389,8 +391,8 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             }
             if ($job.Halted) { throw "not removed: $($job.Halted)" }
             if (-not $job.Item) {
-                # A row found through a name Windows would trim (in results saved before such names were left out): every
-                # path of the row is looked at, the copies that stay and the files inside folders too, before anything is
+                # A row found through a name Windows would trim, or one it reserves for a device (in results saved before such
+                # names were left out): every path of the row is looked at, the copies that stay and the files inside folders too, before anything is
                 # opened. Once per row, for all its items.
                 if ($null -eq $job.Trimmed) { $job.Trimmed = @{} }
                 if (-not $job.Trimmed.ContainsKey($group.Id)) { $job.Trimmed[$group.Id] = [string](Get-TrimmedRowReason (Get-RowPaths $group)) }
@@ -549,9 +551,9 @@ function Test-FolderHasNothing([string]$Path, [int]$Depth = 0) {
     if ($Depth -eq 0 -and (Get-PathKind $Path) -eq 'online') { return $false }
     try { $info = [IO.DirectoryInfo]$Path; if (-not $info.Exists) { return $false }; $entries = $info.GetFileSystemInfos() } catch { return $false }
     foreach ($entry in $entries) {
-        # A name Windows would trim (Test-TrimmedName) is never opened: read by its name, "sub." would be "sub". The
-        # folder is not empty.
-        if (Test-TrimmedName $entry.Name) { return $false }
+        # A name Windows would trim, or one it reserves for a device (Test-LeftOutName), is never opened: read by its name,
+        # "sub." would be "sub", and "CON" the console. The folder is not empty.
+        if (Test-LeftOutName $entry.Name) { return $false }
         # A link, a synced item or an online-only one: the folder is not empty.
         if ((Get-EntryAttributes $entry) -band $script:KindBits) { return $false }
         if ($entry -is [IO.DirectoryInfo]) { if (-not (Test-FolderHasNothing $entry.FullName ($Depth + 1))) { return $false } }
@@ -643,9 +645,9 @@ function Remove-EmptyFolders($Payload) {
     $removed = 0; $leftAlone = 0
     foreach ($path in @(@($Payload.paths) | Where-Object { $_ } | ForEach-Object { [string]$_ } | Sort-Object -Unique)) {
         try {
-            # A folder Windows would reach under another name (Test-TrimmedPath): listed by a scan saved before such names
-            # were left out. Nothing is opened.
-            if (Test-TrimmedPath $path) { throw 'a name in its path ends in a dot or a space, which Windows drops, so another folder could go in its place: scan again' }
+            # A folder Windows would reach under another name, or as a device (Test-LeftOutPath): listed by a scan saved
+            # before such names were left out. Nothing is opened.
+            if (Test-LeftOutPath $path) { throw "$(Get-LeftOutWhy $path 'a name in its path' 'another folder could go in its place'): scan again" }
             if ($duringStep4 -and -not ($null -ne $job.LiveEmptied -and $job.LiveEmptied.Contains($path))) { throw 'it was not left empty by removing duplicates during this scan' }
             $block = Get-EmptyFolderBlock $path
             if ($block) { throw "it is $block" }
@@ -868,8 +870,8 @@ function Remove-LiveDuplicates($Payload) {
         $selected = @($left | Where-Object { $candidate = $_.Path; @($paths | Where-Object { $_.Equals($candidate, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0 })
         if ($selected.Count -ne $paths.Count) { throw 'A selected file is not part of its group any more. Reopen the list and try again.' }
         if ($selected.Count -ge $left.Count) { throw 'Keep at least one copy in every group.' }
-        # A group found through a name Windows would trim: nothing in it is read, opened or removed (Get-TrimmedRowReason),
-        # its locks not asked either. A scan never finds one now, and step 1 progress saved before such names were left out
+        # A group found through a name Windows would trim, or one it reserves for a device: nothing in it is read, opened
+        # or removed (Get-TrimmedRowReason), its locks not asked either. A scan never finds one now, and step 1 progress saved before such names were left out
         # is not continued: checked all the same.
         $trimmed = Get-TrimmedRowReason @($list | ForEach-Object { $_.Path })
         if (-not $trimmed) {
