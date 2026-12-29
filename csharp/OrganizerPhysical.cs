@@ -160,10 +160,12 @@ public static class OrganizerPhysical {
 
     // Has Windows write what it holds of a folder or a file onto the disk itself (FlushFileBuffers, which has the drive
     // write out its own cache too), such as a name a rename just gave to something in that folder. GENERIC_WRITE (a
-    // flush needs it), all sharing, FILE_FLAG_BACKUP_SEMANTICS (a folder opens only so) and FILE_FLAG_OPEN_REPARSE_POINT
-    // (a link at that path is not followed). 0, or the Windows error of the open or the flush.
+    // flush needs it), all sharing, and FILE_FLAG_BACKUP_SEMANTICS (a folder opens only so). A link at that path is
+    // followed, as every folder on the way to it is: a folder that is a junction, or where another drive is mounted, is
+    // where the rename happened, and its own link entry, on the drive that holds the link, is not. A flush only writes out
+    // what Windows holds; it changes nothing. 0, or the Windows error of the open or the flush.
     public static int Flush(string path) {
-        using (SafeFileHandle handle = CreateFileW(LongPath(path), 0x40000000, 7, IntPtr.Zero, 3, 0x02000000 | 0x00200000, IntPtr.Zero)) {
+        using (SafeFileHandle handle = CreateFileW(LongPath(path), 0x40000000, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
             if (handle.IsInvalid) return Marshal.GetLastWin32Error();
             if (!FlushFileBuffers(handle)) return Marshal.GetLastWin32Error();
             return 0;

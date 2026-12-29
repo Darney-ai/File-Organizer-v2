@@ -782,11 +782,18 @@ function Write-MoveJournal($Copy, [string]$Stage) {
             if ([IO.File]::Exists($temporary) -and -not ([IO.File]::GetAttributes($temporary) -band [IO.FileAttributes]::ReparsePoint)) {
                 try { [IO.File]::Delete($temporary) } catch { Write-Log "The temporary file of the record of the move that ended could not be removed ($($_.Exception.Message)), so the next start may report that move as cut off: $temporary" }
             }
+            $script:MoveJournalLeft = $null
             return $true
         }
         Write-MoveJournalFile ([pscustomobject]@{ Stage = $Stage; Source = $Copy.Source; Target = $Copy.Target; Temp = $Copy.Temp; TempId = [string]$Copy.TempId; Started = $Copy.Started; Pid = $PID; ProcessStarted = (Get-ProcessStartText $PID) })
+        $script:MoveJournalLeft = $null
         return $true
-    } catch { Write-Log "The record of the move under way could not be $(if ($Copy) { 'written' } else { 'removed' }): $($_.Exception.Message)"; return $false }
+    } catch {
+        Write-Log "The record of the move under way could not be $(if ($Copy) { 'written' } else { 'removed' }): $($_.Exception.Message)"
+        # That of a move that ended, left: this organizer's own, which the next move writes over (Test-OtherMoveRecord).
+        if (-not $Copy -and [IO.File]::Exists($script:MoveJournalPath)) { $script:MoveJournalLeft = @{ Text = $(try { [IO.File]::ReadAllText($script:MoveJournalPath) } catch { $null }) } }
+        return $false
+    }
 }
 # When the organizer stops (Stop-OrganizerWork, before it lets go of the folder's mutex): its own record of a move that is
 # left is a move cut off, also when its process lives on (a console the script was run in by hand). Without Pid and
@@ -871,20 +878,33 @@ function Get-WholeMoveJournalTemporary {
 # before the .tmp takes its name), and a power cut there, or after a write in place removed a link at the record's name,
 # leaves only the .tmp. An organizer whose move is under way may be writing that .tmp just now: its record, taken so,
 # names it (Pid), and is left for it as always. A .tmp that is not whole is removed as before (Remove-MoveJournalTemporary).
-# One that cannot be read, or cannot take the record's place, stays, and the log says why: like a record that cannot be
-# read, every move to another drive waits for it (MoveRecordUnread, Get-MoveRecordBlock), as a new move's record would be
-# written at its name, and the note says so. True when the record is there now.
+# One that cannot be read after a few tries, or cannot take the record's place, stays, and the log says why: like a
+# record that cannot be read, every move to another drive waits for it (MoveRecordUnread, Get-MoveRecordBlock), as a new
+# move's record would be written at its name, and the note says so. True when the record is there now.
 function Restore-MoveJournalFromTemporary {
     $temporary = $script:MoveJournalPath + '.tmp'
-    $whole = $null
-    try { $whole = Get-WholeMoveJournalTemporary }
-    catch {
+    $whole = $null; $problem = $null
+    # A few tries: another organizer from this folder holds its .tmp without sharing while it writes it, until the rename
+    # that makes it the record; that record, once there, is read instead.
+    for ($try = 1; ; $try++) {
+        try { $whole = Get-WholeMoveJournalTemporary; break }
+        catch {
+            if ([IO.File]::Exists($script:MoveJournalPath)) { return $true }
+            if ($try -ge 5) { $problem = (Get-InnerException $_.Exception).Message; break }
+            Start-Sleep -Milliseconds 200
+        }
+    }
+    if ($null -ne $problem) {
         $script:MoveRecordUnread = $true; $script:MoveUnderWay = $false; $script:MoveNoteScanId = $script:ScanId
         $script:MoveNote = "The organizer's Data folder holds the temporary file of a record of a move to another drive, with no record beside it, and it could not be read just now (the log says why). It may hold the record of a move that was cut off, so no move to another drive starts until it can be read: a new move's record would be written in its place. Close the program that holds it, or start the organizer again later. The file: $temporary"
-        Write-Log "There is no record of a move to another drive, and its temporary file, which may hold one whole, could not be read ($((Get-InnerException $_.Exception).Message)), so it stays and moves to another drive wait for it: $temporary"
+        Write-Log "There is no record of a move to another drive, and its temporary file, which may hold one whole, could not be read ($problem), so it stays and moves to another drive wait for it: $temporary"
         return $false
     }
-    if (-not $whole) { Remove-MoveJournalTemporary; return $false }
+    if (-not $whole) {
+        # Gone meanwhile, as that rename made it the record: the record is read.
+        if ([IO.File]::Exists($script:MoveJournalPath)) { return $true }
+        Remove-MoveJournalTemporary; return $false
+    }
     $mend = $script:MoveJournalPath + '.mend'
     # Put at the record's name only while nothing has it: another organizer from this folder may have written its own
     # record meanwhile (on FAT, exFAT or a network drive the plain rename that places it leaves a moment between), and that
@@ -893,7 +913,10 @@ function Restore-MoveJournalFromTemporary {
     catch {
         try { if ([IO.File]::Exists($mend)) { [IO.File]::Delete($mend) } } catch {}
         if ([IO.File]::Exists($script:MoveJournalPath)) {
-            Write-Log "There was no record of a move to another drive, and its temporary file held one whole, but a record was written meanwhile (another organizer from this folder), so that one is read and the temporary file was not put in its place: $($script:MoveJournalPath)"
+            # What the .tmp said stays in the log, in plain words like the other lines of the log: once that record has
+            # been read, the .tmp goes (Remove-MoveJournalTemporary -AnyAge).
+            $said = $whole.Record
+            Write-Log "There was no record of a move to another drive, and its temporary file held one whole, but a record was written meanwhile (another organizer from this folder), so that one is read and the temporary file was not put in its place. The temporary file said: stage $($said.Stage); the original, then where it goes: $($said.Source) | $($said.Target); what was copied: $($said.Temp). The record: $($script:MoveJournalPath)"
             return $true
         }
         $script:MoveRecordUnread = $true; $script:MoveUnderWay = $false; $script:MoveNoteScanId = $script:ScanId
@@ -920,6 +943,7 @@ function Restore-MoveJournalFromTemporary {
 # -NoWait: read again while moving (Get-MoveRecordBlock), so the owner of a record is not waited for.
 function Read-InterruptedMove([switch]$NoWait) {
     $script:MoveReadAt = [DateTime]::UtcNow
+    $script:MoveJournalLeft = $null
     if (-not [IO.File]::Exists($script:MoveJournalPath)) {
         $wasUnread = $script:MoveRecordUnread
         $script:MoveKeptDrives = $null; $script:MoveRecordUnread = $false
@@ -998,14 +1022,16 @@ function Read-InterruptedMove([switch]$NoWait) {
             $since = Get-ProcessStartText $owner
             # While this organizer holds the folder's mutex, no other organizer of this folder normally runs: one it took over
             # from (one that was stopping) may still be ending, so its process gets a few seconds to end; and a process whose
-            # start cannot be read (another account's, or one run as administrator) is taken for one that has ended.
+            # start cannot be read (another account's, or one run as administrator) is taken for one that has ended, at a
+            # start. Read again while moving (-NoWait), it counts as running: such a record may have been written since
+            # this one started, by an organizer without the mutex (one run as administrator, say), whose move is under way.
             if ($script:InstanceMutex) {
                 if (-not $NoWait -and $since -and $since -ne 'unreadable' -and $since -eq [string]$record.ProcessStarted) {
                     Write-Host "The organizer that ran before this one from this folder (process $owner) is still ending, and its record of a move to another drive is here. This start waits for it (up to $([int]($script:MoveOwnerWaitMs / 1000)) seconds)..."
                     try { $process = [Diagnostics.Process]::GetProcessById($owner); try { [void]$process.WaitForExit($script:MoveOwnerWaitMs) } finally { $process.Dispose() } } catch {}
                     $since = Get-ProcessStartText $owner
                 }
-                if ($since -eq 'unreadable') { $since = $null }
+                if ($since -eq 'unreadable' -and -not $NoWait) { $since = $null }
             }
             if ($since -and ($since -eq 'unreadable' -or $since -eq [string]$record.ProcessStarted)) {
                 $script:MoveNote = "A move to another drive is under way in another window of the organizer from this folder (process $owner), so its record was left as it is. Use that window, or wait until the move has finished. The original, then where it goes: $source | $target"
@@ -1073,7 +1099,11 @@ function Read-InterruptedMove([switch]$NoWait) {
         Write-Log "Interrupted move found (started $($record.Started)). $($script:MoveNote)"
         Remove-MoveJournalTemporary -AnyAge
         try { Remove-MoveJournalFile }
-        catch { Write-Log "The record of an interrupted move was read, but could not be removed ($($_.Exception.Message)), so the next start reads it again: $($script:MoveJournalPath)" }
+        catch {
+            Write-Log "The record of an interrupted move was read, but could not be removed ($($_.Exception.Message)), so the next start reads it again: $($script:MoveJournalPath)"
+            # Reported now: a move to another drive in this run writes over it rather than reporting it again.
+            $script:MoveJournalLeft = @{ Text = $text }
+        }
     } catch { Write-Log "The record of an interrupted move could not be read ($($_.Exception.Message)): $($script:MoveJournalPath)" }
 }
 
@@ -1097,12 +1127,20 @@ $script:MoveKeptWas = $null
 # Whether a record of a cut-off move is there that could not be read (Read-InterruptedMove), and when it was last tried.
 $script:MoveRecordUnread = $false
 $script:MoveReadAt = [DateTime]::MinValue
-# Whether Data holds a record of a move that is not this organizer's (one that cannot be read counts as not its own).
-# Its own is there only when the end of a move could not remove it, and the next move's record is written over it.
+# A record that this organizer has dealt with but could not remove (a program held it): that of its own move that ended
+# (Write-MoveJournal), or that of a move cut off which it read and reported (Read-InterruptedMove). @{ Text }, the record
+# as it was then ($null when it could not be read), or $null for none. The next move's record is written over it.
+$script:MoveJournalLeft = $null
+# Whether Data holds a record of a move that is not this organizer's, nor one it has dealt with (MoveJournalLeft). One
+# that cannot be read just now counts as another's, unless this organizer left one there: the program that held it so
+# that it could not be removed may hold it still.
 function Test-OtherMoveRecord {
     if (-not [IO.File]::Exists($script:MoveJournalPath)) { return $false }
+    $text = $null
+    try { $text = [IO.File]::ReadAllText($script:MoveJournalPath) } catch { return (-not $script:MoveJournalLeft) }
+    if ($script:MoveJournalLeft -and $null -ne $script:MoveJournalLeft.Text -and $script:MoveJournalLeft.Text -ceq $text) { return $false }
     $record = $null
-    try { $record = ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath)) } catch { return $true }
+    try { $record = ConvertFrom-Json $text } catch { return $true }
     return (-not $record -or [string]$record.Pid -ne [string]$PID)
 }
 # Why a new move to another drive does not start now, or $null. A record kept for a drive that is not connected, one
