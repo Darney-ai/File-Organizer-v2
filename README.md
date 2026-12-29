@@ -8,7 +8,7 @@ A scan only reads. Nothing is moved or removed until you confirm it on the page,
 
 > **Testing it?** Read the **[testers' guide](https://github.com/Darney-ai/File-Organizer-v2/blob/main/CONTRIBUTING.md)**, the **Contributing** tab next to this README on GitHub. It covers downloading and starting the organizer, what to scan, and sending the testing data.
 
-**Current version: 2.0-beta.14,** a test version. [What is new in it](https://github.com/Darney-ai/File-Organizer-v2/blob/main/CONTRIBUTING.md#8-new-in-this-version).
+**Current version: 2.0-beta.15,** a test version. [What is new in it](https://github.com/Darney-ai/File-Organizer-v2/blob/main/CONTRIBUTING.md#8-new-in-this-version).
 
 The organizer runs only on Windows, not on a Mac or Linux.
 

@@ -1746,16 +1746,17 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 Invoke-EnumerateStep; Invoke-EnumerateStep
                 Stop-ScanJob
                 $statePath = Join-Path $script:ScanStatePath 'meta.json'
-                (ConvertFrom-Json ([IO.File]::ReadAllText($statePath))).Version | Should Be 2
+                (ConvertFrom-Json ([IO.File]::ReadAllText($statePath))).Version | Should Be 3
                 [bool](Get-UnfinishedScan).OlderVersion | Should Be $false
+                # Version 2: saved before names ending in a dot or a space were left out (results of version 2 still load).
                 foreach ($path in @($statePath, (Join-Path $script:ScanStatePath 'summary.json'))) {
-                    $json = ConvertFrom-Json ([IO.File]::ReadAllText($path)); $json.Version = 1
+                    $json = ConvertFrom-Json ([IO.File]::ReadAllText($path)); $json.Version = 2
                     [IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject $json -Depth 8 -Compress))
                 }
                 [bool](Get-UnfinishedScan).OlderVersion | Should Be $true
                 Start-ScanJob @("$protectDrive\") $true
                 $script:Job.Phase | Should Be 'enumerate'
-                [IO.File]::ReadAllText($script:LogPath) | Should Match ([regex]::Escape("Saved step 1 progress was saved by an older version of the organizer, so step 1 starts again: $($script:ScanStatePath)"))
+                [IO.File]::ReadAllText($script:LogPath) | Should Match ([regex]::Escape("Saved step 1 progress was saved by an older version of the organizer, so step 1 starts again (files already read are not read again): $($script:ScanStatePath)"))
                 $slices = 0
                 while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
                 [bool]$script:Scanned | Should Be $true
@@ -11105,6 +11106,616 @@ Read-InterruptedMove
                 $message = ''; try { [void](Get-ProtectedRoots) } catch { $message = $_.Exception.Message }
                 $message | Should Match "^Cannot inspect installed-application registry data safely at 'Registry::HKEY_LOCAL_MACHINE.*Uninstall': access denied \(stand-in\)$"
             } finally { Set-Item -Path function:Read-UninstallEntries -Value $saved }
+        }
+    }
+    Describe 'Names Windows would trim: a trailing dot or space is never opened, compared, moved or removed (S24)' {
+        # Windows drops a trailing dot or space from a name it opens: "a.jpg." opens "a.jpg", "Dot.\b.jpg" opens "Dot\b.jpg".
+        # The fixtures are made and removed only through \\?\ paths (which keep such names), inside the test folder. Each
+        # twin holds other text of the same size (400 bytes), so every file is read for its hash. Nothing here reaches the
+        # Recycle Bin: the check says it takes nothing, and what would go is moved to $trimParked (stood in for _to_delete),
+        # so a test sees it.
+        $trimBase = "$moveSrc\Trimmed"
+        $trimParked = "$moveSrc\TrimmedParked"
+        $rawFile = { param([string]$Dir, [string]$Name, [string]$Text)
+            [void][IO.Directory]::CreateDirectory('\\?\' + $Dir)
+            [IO.File]::WriteAllText('\\?\' + $Dir + '\' + $Name, ($Text * 100)) }
+        # The first 4 characters of a file, read through \\?\ ('-' when it is not there).
+        $rawText = { param([string]$Path) $long = '\\?\' + $Path; if ([IO.File]::Exists($long)) { [IO.File]::ReadAllText($long).Substring(0, 4) } else { '-' } }
+        $rawRemove = { param([string]$Folder) if ([IO.Directory]::Exists('\\?\' + $Folder)) { [IO.Directory]::Delete('\\?\' + $Folder, $true) } }
+        $newTrimFixture = { param([string]$Base)
+            & $rawFile $Base 'a.jpg.' 'adot'; & $rawFile $Base 'a.jpg' 'atwn'
+            & $rawFile $Base 'c.jpg ' 'cspc'
+            & $rawFile "$Base\Dot." 'b.jpg' 'bdot'; & $rawFile "$Base\Dot" 'b.jpg' 'btwn'
+            & $rawFile "$Base\Lone." 'f.jpg' 'flon'
+            & $rawFile "$Base\Odd." 'x.jpg' 'xodd'; & $rawFile "$Base\Odd." 'y.jpg' 'yodd'
+            & $rawFile "$Base\Sub" 'd.jpg.' 'ddot'; & $rawFile "$Base\Sub" 'd.jpg' 'dtwn'; & $rawFile "$Base\Sub" 'e.jpg ' 'espc'
+            & $rawFile "$Base\Deep\Inner." 'g.jpg' 'gdep'
+            & $rawFile "$Base\Real1" 'r.jpg' 'real'; & $rawFile "$Base\Real2" 'r.jpg' 'real'
+            [void][IO.Directory]::CreateDirectory('\\?\' + "$Base\Empty."); [void][IO.Directory]::CreateDirectory('\\?\' + "$Base\Empty")
+        }
+        $parked = New-Object 'System.Collections.Generic.List[string]'
+        # What was asked about just before it would go: nothing left alone for its name gets that far.
+        $asked = New-Object 'System.Collections.Generic.List[string]'
+        $useParking = {
+            function Get-RecycleBinEligibility([string]$Path, [long]$Size) { [void]$asked.Add($Path); return [pscustomobject]@{ Eligible = $false; Reason = 'stand-in: the Recycle Bin takes nothing here' } }
+            function Get-ToDeletePath([string]$Path, [string]$Stamp) { [void]$parked.Add($Path); return "$trimParked\" + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '-' + [IO.Path]::GetFileName($Path) }
+            function Move-ToRecycleBin([string]$Path, [bool]$IsFolder, $ExpectedId = $null, [string[]]$KeptPaths = @()) { [void]$parked.Add($Path); throw 'stand-in: nothing is sent to the Recycle Bin' }
+        }
+
+        It 'knows such a name, and nothing else, in a name or anywhere in a path' {
+            # ". " and " ." are names too; "a." with a soft hyphen after the dot is not one (Windows keeps it as it is).
+            (@('a.jpg.', 'a.jpg ', 'x...', '.', '..', '.git', 'a', '', '. ', ' .', '...', ('a.' + [char]0xAD)) | ForEach-Object { [int](Test-TrimmedName $_) }) -join '' | Should Be '111000001110'
+            (@('D:\Dot.\b.jpg', 'D:/x./y', 'D:\a\..\b', '\\?\C:\x', 'D:\', '\\server\share\x ', 'D:\x.\', 'D:\x\', '\\.\C:\x', '\\.\C:\x.') | ForEach-Object { [int](Test-TrimmedPath $_) }) -join '' | Should Be '1100011001'
+            # Every path a row holds, for the check before anything in it is removed: its members, the files of a folder
+            # member, and the matching files of a container folder.
+            $snapshot = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
+            $snapshot['p.jpg'] = '1|2|h'
+            $row = [pscustomobject]@{ Members = @([pscustomobject]@{ Path = 'D:\In'; Snapshot = $snapshot }, [pscustomobject]@{ Path = 'D:\C'; Snapshot = $null }); Matches = @([pscustomobject]@{ Path = 'D:\C\p.jpg.' }) }
+            ((Get-RowPaths $row) -join '|') | Should Be 'D:\In|D:\In\p.jpg|D:\C|D:\C\p.jpg.'
+        }
+
+        It 'looks at the text of a path first, and that quick look misses no such name, in a path or in a row' {
+            # Test-TrimmedPath, Get-TrimmedPart and the checks of a row look at the text first (TrimmedHint): at a path, or at
+            # the paths of a row joined one to a line. Every path built from these names, against the rule name by name.
+            $names = @('a', 'a.', 'a ', '.', '..', 'a.b', '. ', ' .', '...', '.git', ('a.' + [char]0xAD), 'COM1.')
+            $paths = New-Object 'System.Collections.Generic.List[string]'
+            foreach ($start in @('D:\', '\\server\share\', '\\?\C:\', 'D:/')) {
+                foreach ($one in $names) {
+                    foreach ($end in @('', '\', '/')) { [void]$paths.Add($start + $one + $end) }
+                    foreach ($two in $names) { [void]$paths.Add($start + $one + '\' + $two); [void]$paths.Add($start + 'x/' + $one + '/' + $two + '\') }
+                }
+            }
+            $wrong = New-Object 'System.Collections.Generic.List[string]'
+            foreach ($path in $paths) {
+                # The path as far as its first such name, name by name.
+                $first = $null; $at = 0
+                foreach ($name in $path.Split([char[]]@('\', '/'))) {
+                    if ($null -eq $first -and (Test-TrimmedName $name)) { $first = $path.Substring(0, $at + $name.Length) }
+                    $at += $name.Length + 1
+                }
+                $joined = [string]::Join("`n", [string[]]@('D:\x\y.jpg', $path, 'D:\Photos\Set 1\IMG_0001.jpg'))
+                $missed = $null -ne $first -and -not ($script:TrimmedHint.IsMatch($path) -and $script:TrimmedHint.IsMatch($joined))
+                if ($missed -or (Test-TrimmedPath $path) -ne ($null -ne $first) -or [string](Get-TrimmedPart $path) -ne [string]$first) { [void]$wrong.Add($path) }
+            }
+            ($wrong.ToArray() -join '|') | Should Be ''
+            $paths.Count | Should Be 1296
+            # A row: the look at the row as it is kept gives what the check of its whole list of paths (Get-RowPaths) gives,
+            # wherever the name is (a member, a file of a folder member, a folder in its snapshot, a matching file, a folder
+            # above one), and with one match only, or one without a path (a saved line changed by hand).
+            $newRow = { param([string]$MemberPath, [string]$Key, [string]$MatchPath)
+                $snapshot = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
+                $snapshot['p.jpg'] = '1|2|h'; $snapshot[$Key] = '1|2|h'
+                [pscustomobject]@{ Members = @([pscustomobject]@{ Path = $MemberPath; Snapshot = $snapshot }, [pscustomobject]@{ Path = 'D:\C'; Snapshot = $null }); Matches = @([pscustomobject]@{ Path = 'D:\C\p.jpg' }, [pscustomobject]@{ Path = $MatchPath }) } }
+            $oneMatch = { param($Match)
+                $list = New-Object 'System.Collections.Generic.List[object]'; [void]$list.Add($Match)
+                [pscustomobject]@{ Members = @([pscustomobject]@{ Path = 'D:\A'; Snapshot = $null }, [pscustomobject]@{ Path = 'D:\C'; Snapshot = $null }); Matches = $list } }
+            $rows = @((& $newRow 'D:\In' 'q.jpg' 'D:\C\q.jpg'), (& $newRow 'D:\In.' 'q.jpg' 'D:\C\q.jpg'), (& $newRow 'D:\In\' 'q.jpg' 'D:\C\q.jpg'),
+                (& $newRow 'D:\In' 'q.jpg ' 'D:\C\q.jpg'), (& $newRow 'D:\In' 'Sub.\q.jpg' 'D:\C\q.jpg'), (& $newRow 'D:\In' 'q.jpg' 'D:\C\q.jpg.'),
+                (& $newRow 'D:\In' 'q.jpg' 'D:\C. \q.jpg'), (& $oneMatch ([pscustomobject]@{ Path = $null })), (& $oneMatch ([pscustomobject]@{ Path = 'D:\C\q.jpg.' })))
+            (@($rows | ForEach-Object { $whole = Get-TrimmedRowReason (Get-RowPaths $_); $quick = Get-TrimmedGroupReason $_; if ([string]$whole -cne [string]$quick) { 'x' } else { [int][bool]$quick } }) -join '') | Should Be '010111101'
+            # "Not touched" lists such a name once a scan, by the name itself, also in another case or with a character
+            # .NET refuses in a path ('|', which Linux can write).
+            $saved = @{ Job = $script:Job; Skipped = $script:Skipped }
+            try {
+                $script:Job = @{ Phase = 'restore' }; $script:Skipped = New-Object 'System.Collections.Generic.List[object]'
+                foreach ($path in @('D:\x\a|b.\c.jpg', 'D:\X\A|B.\d.jpg', 'D:\y.', 'D:\y.\e.jpg')) { [void](Add-TrimmedEntry $path) }
+                (@($script:Skipped.ToArray() | ForEach-Object { "$($_.Name)=$($_.Path)" }) -join ' ') | Should Be 'a|b.=D:\x\a|b. y.=D:\y.'
+            } finally { $script:Job = $saved.Job; $script:Skipped = $saved.Skipped }
+        }
+
+        It 'leaves out every name ending in a dot or a space, with its own reason, and never pairs a plain twin with one' {
+            $base = "$trimBase\Scan"
+            try {
+                & $newTrimFixture $base
+                Invoke-TestScan @($base)
+                $left = @($script:Skipped.ToArray() | Where-Object { $_.Reason -eq $script:TrimmedNameReason } | ForEach-Object { $_.Path.Substring($base.Length + 1) } | Sort-Object)
+                ($left -join '|') | Should Be 'a.jpg.|c.jpg |Deep\Inner.|Dot.|Empty.|Lone.|Odd.|Sub\d.jpg.|Sub\e.jpg '
+                # Nothing else is said of them: not "in use", not "could not be read".
+                @($script:Skipped.ToArray() | Where-Object { $_.Path.StartsWith($base) -and $_.Reason -ne $script:TrimmedNameReason }).Count | Should Be 0
+                # No file, item or row holds such a name: the plain twins are files of their own, in no row.
+                @($script:Files.ToArray() | Where-Object { Test-TrimmedPath $_.Path }).Count | Should Be 0
+                @($script:Tops.ToArray() | Where-Object { Test-TrimmedPath $_.Path }).Count | Should Be 0
+                $members = @($script:DupGroups | ForEach-Object { $_.Members } | ForEach-Object { $_.Path.Substring($base.Length + 1) } | Sort-Object -Unique)
+                ($members -join '|') | Should Be 'Real1|Real2'
+                # The item that holds one is never moved, and says why; a plain twin moves as any item.
+                @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$base\Sub" })[0].UnsafeReason | Should Be "Holds a name ending in a dot or a space (not compared): $base\Sub\d.jpg."
+                @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$base\Deep" })[0].UnsafeReason | Should Be "Holds a name ending in a dot or a space (not compared): $base\Deep\Inner."
+                @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$base\Dot" })[0].UnsafeReason | Should BeNullOrEmpty
+                [IO.File]::ReadAllText($script:LogPath) | Should Match 'names starting with a dot skipped, 9 names ending in a dot or a space left out \(never opened\)'
+                # The folder lists in the page leave such names out, as the scan does; browsed to or typed, such a folder is
+                # not opened, nor taken as a folder not to move. A photo with one in its path is not read, opened or shown.
+                (@((Get-BrowseState $base).Folders | ForEach-Object { $_.Name }) -join '|') | Should Be 'Deep|Dot|Empty|Real1|Real2|Sub'
+                $tree = Get-FolderListing $base
+                "$(@($tree.Dirs | ForEach-Object { $_.Name }) -join '|') / $(@($tree.Files | ForEach-Object { $_.Name }) -join '|')" | Should Be 'Deep|Dot|Empty|Real1|Real2|Sub / a.jpg'
+                (@((Get-FolderListing "$base\Sub").Files | ForEach-Object { $_.Name }) -join '|') | Should Be 'd.jpg'
+                $opened = "a name in '$base\Dot.' ends in a dot or a space, which Windows drops, so another folder could be opened in its place."
+                (Get-ErrorText { Get-BrowseState "$base\Dot." }) | Should Be "Folder: $opened"
+                (Get-ErrorText { Get-FolderListing "$base\Dot." }) | Should Be "Folder: $opened"
+                (Get-ErrorText { Resolve-ExistingFolder "$base\Dot." 'Folder not to move' }) | Should Be "Folder not to move: $opened"
+                $photo = 'a name in its path ends in a dot or a space, which Windows drops, so another file could be opened in its place: scan again'
+                "$(Get-PhotoRefusal "$base\Dot.\b.jpg") | $(Get-PhotoRefusal "$base\a.jpg.")" | Should Be "$photo | $photo"
+                # Nor read from the list of folders not to move, written by hand: the file is refused, as for any wrong entry.
+                $keepFile = "$base\keep.json"
+                [IO.File]::WriteAllText($keepFile, ('{ "Folders": ["' + ("$base\Dot." -replace '\\', '\\') + '"] }'))
+                (Read-KeepInPlaceFile $keepFile).Error | Should Be "The list of folders not to move ($keepFile): item 1 of `"Folders`" has a name ending in a dot or a space, which Windows drops, so another folder could be kept in its place: $base\Dot."
+                # Typed as a short name (such as HOLIDA~1): it resolves to the long name with its dot, refused as it resolves.
+                # With the drive's own short name when it makes one, and always with Normalize-Path stood in for, answering
+                # for the plain twin as Windows answers for a short name.
+                & $rawFile "$base\Holiday Photos." 'h.jpg' 'hdot'; & $rawFile "$base\Holiday Photos" 'h.jpg' 'htwn'
+                $long = "$base\Holiday Photos."
+                if (-not ('S24Test.ShortName' -as [type])) {
+                    Add-Type -Namespace S24Test -Name ShortName -MemberDefinition '[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern uint GetShortPathNameW(string longPath, System.Text.StringBuilder shortPath, uint size);'
+                }
+                $buffer = New-Object Text.StringBuilder 1024
+                $short = if ([S24Test.ShortName]::GetShortPathNameW('\\?\' + $long, $buffer, 1024) -gt 0) { "$base\" + [IO.Path]::GetFileName($buffer.ToString()) } else { $long }
+                if ($short -ne $long) {
+                    (Get-ErrorText { Resolve-ExistingFolder $short 'Folder not to move' }) | Should Be "Folder not to move: a name in '$long' (typed as '$short') ends in a dot or a space, which Windows drops, so another folder could be opened in its place."
+                    [IO.File]::WriteAllText($keepFile, ('{ "Folders": ["' + ($short -replace '\\', '\\') + '"] }'))
+                    (Read-KeepInPlaceFile $keepFile).Error | Should Be "The list of folders not to move ($keepFile): item 1 of `"Folders`" leads to '$long', where a name ends in a dot or a space, which Windows drops, so another folder could be kept in its place: $short"
+                }
+                $realNormalize = ${function:Normalize-Path}
+                & { function Normalize-Path([string]$Path) { if ($Path -eq "$base\Holiday Photos") { return $long }; & $realNormalize $Path }
+                    (Get-ErrorText { Get-FolderListing "$base\Holiday Photos" }) | Should Be "Folder: a name in '$long' (typed as '$base\Holiday Photos') ends in a dot or a space, which Windows drops, so another folder could be opened in its place."
+                    [IO.File]::WriteAllText($keepFile, ('{ "Folders": ["' + ("$base\Holiday Photos" -replace '\\', '\\') + '"] }'))
+                    (Read-KeepInPlaceFile $keepFile).Error | Should Be "The list of folders not to move ($keepFile): item 1 of `"Folders`" leads to '$long', where a name ends in a dot or a space, which Windows drops, so another folder could be kept in its place: $base\Holiday Photos" }
+                # The plain twin itself is taken as it is.
+                Resolve-ExistingFolder "$base\Holiday Photos" 'Folder' | Should Be "$base\Holiday Photos"
+            } finally { & $rawRemove $base }
+        }
+
+        It 'never lists or counts through such a name in a folder the scan does not look into, nor in a folder above a chosen one' {
+            $base = "$trimBase\Unseen"
+            try {
+                # ".cache" is not looked into, only measured: "Inner." in it would be measured through "Inner".
+                & $rawFile "$base\Cache\.cache\Inner." 'k.jpg' 'kdot'; & $rawFile "$base\Cache\.cache\Inner" 'k.jpg' 'ktwn'; & $rawFile "$base\Cache" 'pic.jpg' 'cpic'
+                Invoke-TestScan @($base)
+                $reason = "Holds a name ending in a dot or a space (not compared): $base\Cache\.cache\Inner."
+                @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$base\Cache" })[0].UnsafeReason | Should Be $reason
+                # And the move's own check stops at it, on the same drive too: the item that holds one is never moved.
+                (Get-ErrorText { Get-FolderSize "$base\Cache" }) | Should Be $reason
+                (Get-ErrorText { Get-FolderSize "$base\Cache\.cache\Inner." }) | Should Be "Its path holds a name ending in a dot or a space (not compared): $base\Cache\.cache\Inner."
+                # Measured itself, such a folder is not measured through its twin.
+                $measured = Measure-SkippedFolder "$base\Cache\.cache\Inner."
+                "$($measured.Bytes) $($measured.Problem)" | Should Be "0 Its path holds a name ending in a dot or a space (not compared): $base\Cache\.cache\Inner."
+                # A folder above a chosen one is read one level deep for a program: "Bin." is not read through "Bin".
+                & $rawFile "$base\Game\Bin" 'game.exe' 'gexe'; & $rawFile "$base\Game\Bin" 'x.dll' 'gdll'; [void][IO.Directory]::CreateDirectory('\\?\' + "$base\Game\Bin.")
+                $probe = New-ProbeRecord "$base\Game"
+                "$($probe.Record.Exe) $($probe.Record.Dll) $($probe.Record.Subdirs -join '|')" | Should Be "1 1 $base\Game\Bin"
+                New-ProbeRecord "$base\Game\Bin." | Should BeNullOrEmpty
+            } finally { & $rawRemove $base }
+        }
+
+        It 'never removes a folder that holds such a name, never lists it as empty, and refuses a scan folder or destination typed with one' {
+            $base = "$trimBase\Folders"
+            $saved = @{ Parked = $Settings.UseToDeleteFolder }
+            $parked.Clear(); $asked.Clear()
+            . $useParking
+            try {
+                & $rawFile "$base\Keep\Pics" 'p.jpg' 'pics'
+                & $rawFile "$base\Copy\Pics" 'p.jpg' 'pics'; & $rawFile "$base\Copy\Pics" 'q.jpg.' 'qdot'
+                & $rawFile "$base\Hold" 'z.jpg.' 'zdot'
+                # Copy holds p.jpg as Keep does, and q.jpg., which is never opened. As with a name starting with a dot, the two
+                # still make a row, but Copy is locked: only Keep can be removed, whose files Copy holds. The same after a scan
+                # whose step 1 was saved and continued.
+                $block = "holds a name ending in a dot or a space ($base\Copy\Pics\q.jpg.), which is never opened, so this folder was not fully compared"
+                $checkFolders = {
+                    $rows = @($script:DupGroups | ForEach-Object { $_.Kind + ': ' + (@($_.Members | Sort-Object Path | ForEach-Object { $_.Path.Substring($base.Length + 1) + $(if ($_.Locked) { " (locked: $($_.LockReason))" }) }) -join ' | ') })
+                    ($rows -join "`n") | Should Be "folders: Copy (locked: $block) | Keep"
+                    Get-SubtreeBlock $script:Dirs["$base\Copy\Pics"] | Should Be $block
+                    # A folder that holds only such a name is not empty: it is not listed with the empty folders.
+                    $script:Dirs["$base\Hold"].HasDots | Should Be $true
+                    @($script:EmptyFolders | Where-Object { $_.Path.StartsWith($base) }).Count | Should Be 0
+                }
+                Invoke-TestScan @($base)
+                . $checkFolders
+                Start-ScanJob @($base) $false
+                while ($script:Job.Phase -eq 'enumerate') { Invoke-EnumerateStep }
+                Stop-ScanJob
+                Start-ScanJob @($base) $true
+                $script:Job.Phase | Should Be 'restore'
+                $watch = [Diagnostics.Stopwatch]::StartNew()
+                while ($script:Job.Phase -eq 'restore') { Invoke-RestoreStep $watch 600000 }
+                $slices = 0
+                while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
+                . $checkFolders
+                # Read now, as before anything is removed: the copy that stays without the name (as the scan read it), a
+                # folder to remove not at all.
+                ((Get-LiveSnapshot "$base\Copy" $true).Keys -join '|') | Should Be 'Pics\p.jpg'
+                (Get-ErrorText { Get-LiveSnapshot "$base\Copy" }) | Should Be "Holds a name ending in a dot or a space ($base\Copy\Pics\q.jpg.), which is never opened: scan again"
+                # Keep goes (here to the stand-in for _to_delete), and Copy stays as it was.
+                $Settings.UseToDeleteFolder = $true
+                $row = @($script:DupGroups)[0]
+                [void](Invoke-Dedupe ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $row.Id; delete = @("$base\Keep") }) }))
+                $steps = 0
+                while ($script:DedupeJob.Phase -eq 'running' -and $steps -lt 1000) { [void](Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) 60000); $steps++ }
+                $script:DedupeJob.Results["$($row.Id)|$base\Keep"] | Should Match ('^Moved to ' + [regex]::Escape("$trimParked\") + '\w+-Keep$')
+                "$($parked.ToArray() -join '|') / $($asked.ToArray() -join '|')" | Should Be "$base\Keep / $base\Keep"
+                ((& $rawText "$base\Copy\Pics\p.jpg") + (& $rawText "$base\Copy\Pics\q.jpg.")) | Should Be 'picsqdot'
+                $script:DedupeJob = $null
+                # Typed with such a name, as a scan folder or a destination: refused on the text as given.
+                (Get-ErrorText { Resolve-SafeScanRoot "$base\Copy\Pics." @() }) | Should Be "A name in '$base\Copy\Pics.' ends in a dot or a space, which Windows drops, so another folder could be scanned in its place."
+                (Get-ErrorText { Resolve-SafeScanRoot "$base\Copy \Pics" @() }) | Should Be "A name in '$base\Copy \Pics' ends in a dot or a space, which Windows drops, so another folder could be scanned in its place."
+                (Get-ErrorText { Resolve-SafeDestination "$base\Copy\Pics." @() }) | Should Be "A name in '$base\Copy\Pics.' ends in a dot or a space, which Windows drops, so files could go to another folder: it cannot be used as a destination."
+                # A plain one is still taken; ".." is not a name.
+                Resolve-SafeScanRoot "$base\Hold\..\Copy" @() | Should Be "$base\Copy"
+            } finally {
+                if (Test-ScanRunning) { Stop-ScanJob }
+                $script:DedupeJob = $null; $Settings.UseToDeleteFolder = $saved.Parked
+                & $rawRemove $base; & $rawRemove $trimParked
+            }
+        }
+
+        It 'never takes a folder that holds such a name for empty, nor removes it as one' {
+            $base = "$trimBase\Emptied"
+            $parked.Clear(); $asked.Clear()
+            . $useParking
+            try {
+                # E\sub holds a copy of Other\dup.jpg; E\sub. holds the only copy of a photo.
+                & $rawFile "$base\E\sub" 'dup.jpg' 'edup'; & $rawFile "$base\E\sub." 'photo.jpg' 'ephe'; & $rawFile "$base\Other" 'dup.jpg' 'edup'
+                Invoke-TestScan @($base)
+                # The copy in E\sub goes (as removing it would): E\sub is left empty, E is not.
+                [IO.File]::Delete('\\?\' + "$base\E\sub\dup.jpg")
+                (@(Get-FoldersEmptiedBy @("$base\E\sub\dup.jpg")) -join '|') | Should Be "$base\E\sub"
+                Test-FolderHasNothing "$base\E" | Should Be $false
+                $result = Remove-EmptyFolders ([pscustomobject]@{ paths = @("$base\E") })
+                "$($result.Removed) $($result.LeftAlone) $($parked.Count) $($asked.Count)" | Should Be '0 1 0 0'
+                ($result.Lines -join '|') | Should Be "Empty folder left alone (it is not empty any more): $base\E"
+                (& $rawText "$base\E\sub.\photo.jpg") | Should Be 'ephe'
+            } finally { & $rawRemove $base }
+        }
+
+        It 'starts step 1 again when its saved progress holds such a name for an item or a folder, and never opens one' {
+            # Step 1 never saves one, and progress saved before such names were left out is not continued (the test below);
+            # a save changed by hand still could hold one: an item, a folder or a folder still to look through. Then step 1
+            # starts again, before anything of it is read: Get-PathKind would read the attributes of the folder Windows opens
+            # in its place.
+            $base = "$trimBase\Waiting"
+            $kindAsked = New-Object 'System.Collections.Generic.List[string]'
+            $realKind = ${function:Get-PathKind}
+            try {
+                & $rawFile "$base\Top\Dot." 'b.jpg' 'bdot'; & $rawFile "$base\Top\Dot" 'b.jpg' 'btwn'; & $rawFile "$base\Top\Lone." 'f.jpg' 'flon'
+                & $rawFile "$base\A." 'h.jpg' 'hdot'
+                $logBefore = [IO.File]::ReadAllText($script:LogPath).Length
+                # Step 1 with Test-TrimmedName stood in for, paused while "A." (an item of its own), "Top\Dot." and
+                # "Top\Lone." wait to be looked through; then continued.
+                Start-ScanJob @($base) $false
+                & { function Test-TrimmedName([string]$Name) { return $false }
+                    while ($script:Job.Phase -eq 'enumerate' -and @($script:Job.Stack.ToArray() | Where-Object { $_.Path -match '[. ]$' }).Count -lt 3) { Invoke-EnumerateStep } }
+                (@($script:Job.Stack.ToArray() | Where-Object { $_.Path -match '[. ]$' } | ForEach-Object { $_.Path.Substring($base.Length + 1) } | Sort-Object) -join '|') | Should Be 'A.|Top\Dot.|Top\Lone.'
+                Stop-ScanJob
+                $state = $script:ScanStatePath
+                & { function Get-PathKind([string]$Path) { [void]$kindAsked.Add($Path); & $realKind $Path }
+                    Start-ScanJob @($base) $true
+                    $script:Job.Phase | Should Be 'enumerate'
+                    $slices = 0
+                    while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ } }
+                $kindAsked.Count | Should BeGreaterThan 0
+                (@($kindAsked.ToArray() | Where-Object { Test-TrimmedPath $_ }) -join '|') | Should Be ''
+                $log = [IO.File]::ReadAllText($script:LogPath)
+                $log = $(if ($log.Length -ge $logBefore) { $log.Substring($logBefore) } else { $log })
+                $log | Should Match ([regex]::Escape("Saved step 1 progress holds a name ending in a dot or a space ($base\A.), so step 1 starts again (files already read are not read again): $state"))
+                # Found as a fresh scan finds them: left out with their own reason, not read through "Top\Dot" nor found
+                # unreadable; the twin is listed once.
+                $left = @($script:Skipped.ToArray() | Where-Object { $_.Path.StartsWith($base) } | ForEach-Object { $_.Path.Substring($base.Length + 1) + ': ' + $(if ($_.Reason -eq $script:TrimmedNameReason) { 'left out' } else { $_.Reason }) } | Sort-Object)
+                ($left -join '|') | Should Be 'A.: left out|Top\Dot.: left out|Top\Lone.: left out'
+                (@($script:Files.ToArray() | Where-Object { $_.Path.StartsWith($base) } | ForEach-Object { $_.Path.Substring($base.Length + 1) }) -join '|') | Should Be 'Top\Dot\b.jpg'
+                # The item that holds them is never moved nor removed as a whole, nor taken for empty.
+                $names = [regex]::Escape("$base\Top\") + '(Dot|Lone)\.'
+                @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$base\Top" })[0].UnsafeReason | Should Match ('^Holds a name ending in a dot or a space \(not compared\): ' + $names + '$')
+                @($script:Tops.ToArray() | Where-Object { Test-TrimmedPath $_.Path }).Count | Should Be 0
+                Get-SubtreeBlock $script:Dirs["$base\Top"] | Should Match ('^holds a name ending in a dot or a space \(' + $names + '\), which is never opened')
+                @($script:EmptyFolders | Where-Object { $_.Path.StartsWith($base) }).Count | Should Be 0
+                $log | Should Match 'names starting with a dot skipped, 3 names ending in a dot or a space left out \(never opened\)'
+
+                # Each by itself, written by hand into a save of plain names: an item, a folder still to look through (here
+                # first in the list), a folder. The file that lists the folders is read to its end all the same, so the save
+                # that follows can replace it.
+                $restartFor = { param([scriptblock]$Edit, [string]$Found)
+                    Start-ScanJob @($base) $false
+                    while ($script:Job.Phase -eq 'enumerate' -and $script:Job.Stack.Count -eq 0) { Invoke-EnumerateStep }
+                    Stop-ScanJob
+                    & $Edit
+                    $before = [IO.File]::ReadAllText($script:LogPath).Length
+                    Start-ScanJob @($base) $true
+                    $phase = $script:Job.Phase
+                    Stop-ScanJob
+                    $said = [IO.File]::ReadAllText($script:LogPath).Substring($before)
+                    "$Found $phase $($said.Contains("Saved step 1 progress holds a name ending in a dot or a space ($Found), so step 1 starts again (files already read are not read again): $state")) $($said.Contains('Step 1 progress saved: '))" | Should Be "$Found enumerate True True"
+                }
+                $editMeta = { param([scriptblock]$Change) $file = "$state\meta.json"; $json = ConvertFrom-Json ([IO.File]::ReadAllText($file)); & $Change $json; [IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject $json -Depth 8 -Compress)) }
+                & $restartFor { & $editMeta { param($Json) @($Json.Tops)[0].Path = "$base\Hand." } } "$base\Hand."
+                & $restartFor { & $editMeta { param($Json) @($Json.Stack)[0].Path = "$base\Top\Hand." } } "$base\Top\Hand."
+                & $restartFor { $file = "$state\dirs.tsv"; [IO.File]::WriteAllLines($file, [string[]](@("$base\Top\Hand.`t$base\Top`tHand.`t1`tx") + @([IO.File]::ReadAllLines($file)))) } "$base\Top\Hand."
+
+                # Should one reach step 1's list of folders to look through all the same, it is left out there, unread.
+                $kindAsked.Clear()
+                Start-ScanJob @($base) $false
+                while ($script:Job.Phase -eq 'enumerate' -and $script:Job.Stack.Count -eq 0) { Invoke-EnumerateStep }
+                $next = $script:Job.Stack.Peek()
+                $hand = "$($next.Top.Path)\Hand."
+                $script:Job.Stack.Push(@{ Path = $hand; Top = $next.Top; Dir = $next.Dir; Install = $null })
+                & { function Get-PathKind([string]$Path) { [void]$kindAsked.Add($Path); & $realKind $Path }; Invoke-EnumerateStep }
+                "$($kindAsked.Count) $($next.Top.UnsafeReason) | $($next.Dir.Trimmed)" | Should Be "0 Holds a name ending in a dot or a space (not compared): $hand | $hand"
+                @($script:Skipped.ToArray() | Where-Object { $_.Path -eq $hand -and $_.Reason -eq $script:TrimmedNameReason }).Count | Should Be 1
+                # And an item whose own name is one, as the folder to look through: its own path, said so.
+                $self = "$base\Self."
+                $selfTop = [pscustomobject]@{ Path = $self; UnsafeReason = $null }
+                $selfDir = [pscustomobject]@{ Trimmed = $null }
+                $script:Job.Stack.Push(@{ Path = $self; Top = $selfTop; Dir = $selfDir; Install = $null })
+                $kindAsked.Clear()
+                & { function Get-PathKind([string]$Path) { [void]$kindAsked.Add($Path); & $realKind $Path }; Invoke-EnumerateStep }
+                "$($kindAsked.Count) $($selfTop.UnsafeReason) | $($selfDir.Trimmed)" | Should Be "0 Its path holds a name ending in a dot or a space (not compared): $self | $self"
+                Stop-ScanJob
+            } finally {
+                if (Test-ScanRunning) { Stop-ScanJob }
+                # The step 1 progress saved here is not left for a later test.
+                Remove-ScanState
+                & $rawRemove $base
+            }
+        }
+
+        It 'leaves out a file with such a name written by hand into saved step 1 progress, as a scan does, and never hashes it' {
+            # A file line is checked as it is read back, as step 1 checks a name it lists: left out with its own reason, its
+            # folder and item marked, never opened. Read, "X\a.jpg." would be read through "X\a.jpg", whose copy is "Y\a.jpg".
+            $base = "$trimBase\Lines"
+            try {
+                & $rawFile "$base\X" 'a.jpg' 'same'; & $rawFile "$base\Y" 'a.jpg' 'same'; & $rawFile "$base\Z\In" 'b.jpg' 'zzzz'
+                Start-ScanJob @($base) $false
+                while ($script:Job.Phase -eq 'enumerate') { Invoke-EnumerateStep }
+                Stop-ScanJob
+                $state = $script:ScanStatePath
+                # Lines written in: "X\a.jpg." in a folder step 1 listed (X), and "Z\In\Gone.\b.jpg" and "Z\In\Gone.\c.jpg" in one
+                # it did not, the name in the middle of their path: the nearest folder above them that step 1 listed (Z\In) is
+                # marked, and "Not touched" names the folder "Gone." once.
+                $lines = @([IO.File]::ReadAllLines("$state\files.tsv"))
+                $xParts = @($lines | Where-Object { $_.StartsWith("$base\X\a.jpg`t") })[0].Split("`t"); $xParts[0] = "$base\X\a.jpg."
+                $zParts = @($lines | Where-Object { $_.StartsWith("$base\Z\In\b.jpg`t") })[0].Split("`t"); $zParts[0] = "$base\Z\In\Gone.\b.jpg"; $zParts[4] = "$base\Z\In\Gone."
+                $cParts = [string[]]$zParts.Clone(); $cParts[0] = "$base\Z\In\Gone.\c.jpg"
+                [IO.File]::WriteAllLines("$state\files.tsv", [string[]](@(($xParts -join "`t"), ($zParts -join "`t"), ($cParts -join "`t")) + $lines))
+                $logBefore = [IO.File]::ReadAllText($script:LogPath).Length
+                $script:OpenedFiles = New-Object 'System.Collections.Generic.List[string]'
+                try {
+                    Start-ScanJob @($base) $true
+                    $script:Job.Phase | Should Be 'restore'
+                    $watch = [Diagnostics.Stopwatch]::StartNew()
+                    while ($script:Job.Phase -eq 'restore') { Invoke-RestoreStep $watch 600000 }
+                    $slices = 0
+                    while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
+                    $opened = $script:OpenedFiles.ToArray()
+                } finally { $script:OpenedFiles = $null }
+                # The plain copies are read; nothing through a name with the dot.
+                @($opened | Where-Object { $_ -eq "$base\Y\a.jpg" }).Count | Should BeGreaterThan 0
+                (@($opened | Where-Object { Test-TrimmedPath $_ }) -join '|') | Should Be ''
+                $left = @($script:Skipped.ToArray() | Where-Object { $_.Path.StartsWith($base) } | ForEach-Object { $_.Name + ' ' + $_.Path.Substring($base.Length + 1) + ': ' + $(if ($_.Reason -eq $script:TrimmedNameReason) { 'left out' } else { $_.Reason }) } | Sort-Object)
+                ($left -join '|') | Should Be 'a.jpg. X\a.jpg.: left out|Gone. Z\In\Gone.: left out'
+                @($script:Files.ToArray() | Where-Object { Test-TrimmedPath $_.Path }).Count | Should Be 0
+                "$($script:Dirs["$base\X"].Trimmed) | $($script:Dirs["$base\Z\In"].Trimmed)" | Should Be "$base\X\a.jpg. | $base\Z\In\Gone.\b.jpg"
+                @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$base\X" })[0].UnsafeReason | Should Be "Holds a name ending in a dot or a space (not compared): $base\X\a.jpg."
+                @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$base\Z" })[0].UnsafeReason | Should Be "Holds a name ending in a dot or a space (not compared): $base\Z\In\Gone.\b.jpg"
+                # No row holds such a name; X, which holds one, is not removed as a whole.
+                @($script:DupGroups | Where-Object { Get-TrimmedRowReason (Get-RowPaths $_) }).Count | Should Be 0
+                @($script:DupGroups | Where-Object { @($_.Members | Where-Object { $_.Path -eq "$base\X" -and -not $_.Locked }).Count }).Count | Should Be 0
+                $log = [IO.File]::ReadAllText($script:LogPath)
+                $(if ($log.Length -ge $logBefore) { $log.Substring($logBefore) } else { $log }) | Should Match 'names starting with a dot skipped, 2 names ending in a dot or a space left out \(never opened\)'
+            } finally {
+                if (Test-ScanRunning) { Stop-ScanJob }
+                & $rawRemove $base
+            }
+        }
+
+        It 'starts again a scan paused before such names were left out, and leaves alone a row, an item and an empty folder from results saved before' {
+            $base = "$trimBase\Older"
+            $dest = "$moveDst\TrimmedOlder"
+            $saved = @{ Parked = $Settings.UseToDeleteFolder; Roles = $script:RoleOverrides }
+            $parked.Clear(); $asked.Clear()
+            . $useParking
+            try {
+                & $newTrimFixture $base
+                # Two folders with plain names, each with "p.jpg" and "p.jpg.": read through "p.jpg", they look the same, but
+                # Fold2's "p.jpg." holds the only copy of its text.
+                & $rawFile "$base\Fold1" 'p.jpg' 'pone'; & $rawFile "$base\Fold1" 'p.jpg.' 'pdt1'
+                & $rawFile "$base\Fold2" 'p.jpg' 'pone'; & $rawFile "$base\Fold2" 'p.jpg.' 'pdt2'
+                # And "t2.jpg.", read through "t2.jpg", in a row with two plain copies.
+                & $rawFile "$base\Tri" 't1.jpg' 'tone'; & $rawFile "$base\Tri" 't2.jpg' 'tone'; & $rawFile "$base\Tri" 't2.jpg.' 'tdot'
+                $Settings.UseToDeleteFolder = $true
+
+                # Step 1 as the organizer did it before such names were left out (Test-TrimmedName stood in for), saved as it
+                # saved it then: version 2, and 8 fields to a folder. The listing holds "a.jpg." and the rest.
+                Start-ScanJob @($base) $false
+                & { function Test-TrimmedName([string]$Name) { return $false }; while ($script:Job.Phase -eq 'enumerate') { Invoke-EnumerateStep } }
+                Stop-ScanJob
+                $state = $script:ScanStatePath
+                foreach ($name in @('meta.json', 'summary.json')) {
+                    $json = ConvertFrom-Json ([IO.File]::ReadAllText("$state\$name")); $json.Version = 2
+                    [IO.File]::WriteAllText("$state\$name", (ConvertTo-Json -InputObject $json -Depth 8 -Compress))
+                }
+                [IO.File]::WriteAllLines("$state\dirs.tsv", [string[]]@([IO.File]::ReadAllLines("$state\dirs.tsv") | ForEach-Object { $_.Substring(0, $_.LastIndexOf("`t")) }))
+                @([IO.File]::ReadAllLines("$state\files.tsv") | Where-Object { $_.StartsWith("$base\a.jpg.`t") }).Count | Should Be 1
+                [bool](Get-UnfinishedScan).OlderVersion | Should Be $true
+                # Continued: step 1 starts again, and nothing of the old listing is opened, nor read through its twin.
+                $logBefore = [IO.File]::ReadAllText($script:LogPath).Length
+                $script:OpenedFiles = New-Object 'System.Collections.Generic.List[string]'
+                try {
+                    Start-ScanJob @($base) $true
+                    $script:Job.Phase | Should Be 'enumerate'
+                    $slices = 0
+                    while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
+                    $opened = $script:OpenedFiles.ToArray()
+                } finally { $script:OpenedFiles = $null }
+                @($opened | Where-Object { $_.StartsWith($base) }).Count | Should BeGreaterThan 0
+                (@($opened | Where-Object { Test-TrimmedPath $_ }) -join '|') | Should Be ''
+                $log = [IO.File]::ReadAllText($script:LogPath)
+                $(if ($log.Length -ge $logBefore) { $log.Substring($logBefore) } else { $log }) | Should Match ([regex]::Escape("Saved step 1 progress was saved by an older version of the organizer, so step 1 starts again (files already read are not read again): $state"))
+                # Found as a fresh scan finds them: left out, and in no file, item or row.
+                @($script:Skipped.ToArray() | Where-Object { $_.Path.StartsWith($base) -and $_.Reason -eq $script:TrimmedNameReason }).Count | Should Be 12
+                @($script:Files.ToArray() | Where-Object { Test-TrimmedPath $_.Path }).Count | Should Be 0
+                @($script:Tops.ToArray() | Where-Object { Test-TrimmedPath $_.Path }).Count | Should Be 0
+                @($script:DupGroups | Where-Object { Get-TrimmedRowReason (Get-RowPaths $_) }).Count | Should Be 0
+
+                # Results found and saved before such names were left out (the whole scan with Test-TrimmedName stood in for):
+                # still loaded, and steps 2 to 4 read "a.jpg." and the rest through their twins.
+                & { function Test-TrimmedName([string]$Name) { return $false }; Invoke-TestScan @($base) }
+                # The row this makes: "a.jpg." kept, its plain twin "a.jpg" (other content) ticked.
+                $twinRow = @($script:DupGroups | Where-Object { @($_.Members | Where-Object { $_.Path -eq "$base\a.jpg" }).Count })[0]
+                (@($twinRow.Members | ForEach-Object { $_.Path.Substring($base.Length + 1) + $(if ($_.Delete) { ' ticked' }) }) -join '|') | Should Be 'a.jpg.|a.jpg ticked'
+
+                # Removing what is ticked in every such row: each is left alone, says why and to scan again, and nothing goes.
+                $rows = @($script:DupGroups | Where-Object { -not @($_.Members | Where-Object { $_.Path -like "$base\Real*" -or $_.Path -like "$base\Fold*" -or $_.Path -like "$base\Tri\*" }).Count })
+                # In the row of "Sub\d.jpg" and "Sub\d.jpg.", "Sub\d.jpg." is ticked: left alone before it is opened (which would reach "Sub\d.jpg").
+                $subRow = @($rows | Where-Object { @($_.Members | Where-Object { $_.Path -eq "$base\Sub\d.jpg." }).Count })[0]
+                $chosen = @($rows | ForEach-Object { $g = $_; [pscustomobject]@{ id = $g.Id; delete = $(if ($g -eq $subRow) { @("$base\Sub\d.jpg.") } else { @($g.Members | Where-Object { $_.Delete } | ForEach-Object { $_.Path }) }) } } | Where-Object { $_.delete.Count })
+                # Confirmed also when the plain twin of a ticked name is online-only (stood in for): nothing of such a row is read
+                # then (that would read the twin), so the confirm does not stop at it, and the row is left alone with its reason.
+                $realKind = ${function:Get-PathKind}
+                & { function Get-PathKind([string]$Path) { if ($Path -eq "$base\Sub\d.jpg") { return 'online' }; & $realKind $Path }
+                    [void](Invoke-Dedupe ([pscustomobject]@{ groups = $chosen })) }
+                $steps = 0
+                while ($script:DedupeJob.Phase -eq 'running' -and $steps -lt 1000) { [void](Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) 60000); $steps++ }
+                $script:DedupeJob.Results["$($twinRow.Id)|$base\a.jpg"] | Should Be "Left alone: a name in '$base\a.jpg.' ends in a dot or a space, which Windows drops, so the scan that found this row could have read another item in its place: the row cannot be trusted, and nothing in it is removed. Scan again"
+                $script:DedupeJob.Results["$($subRow.Id)|$base\Sub\d.jpg."] | Should Be "Left alone: a name in '$base\Sub\d.jpg.' ends in a dot or a space, which Windows drops, so the scan that found this row could have read another item in its place: the row cannot be trusted, and nothing in it is removed. Scan again"
+                @($script:DedupeJob.Results.Values | Where-Object { $_ -notlike 'Left alone: a name in *ends in a dot or a space*Scan again' }).Count | Should Be 0
+                $script:DedupeJob.Results.Count | Should Be @($chosen | ForEach-Object { $_.delete }).Count
+                $parked.Count | Should Be 0
+                ((& $rawText "$base\a.jpg") + (& $rawText "$base\a.jpg.") + (& $rawText "$base\Sub\d.jpg") + (& $rawText "$base\Sub\d.jpg.") + (& $rawText "$base\Dot\b.jpg") + (& $rawText "$base\Dot.\b.jpg")) | Should Be 'atwnadotdtwnddotbtwnbdot'
+                $script:DedupeJob = $null
+
+                # The same row in step 4's own list of duplicates, "a.jpg." ticked and "a.jpg" kept: left alone, nothing goes.
+                $count = @{}
+                foreach ($file in $script:Files.ToArray()) { if ($file.Hash) { $count[$file.Hash] = [int]$count[$file.Hash] + 1 } }
+                $hash = @($script:Files.ToArray() | Where-Object { $_.Path -eq "$base\a.jpg" })[0].Hash
+                $doneJob = $script:Job
+                try {
+                    $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveByHash = $null; LiveTotals = $null; LiveSorted = $null; RemovedBytes = [long]0; RemovedAt = @{}
+                        Removed = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase))
+                        LiveEmptied = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)) }
+                    # Nor are its locks asked (that would read through the twin).
+                    $lockAsked = New-Object 'System.Collections.Generic.List[string]'
+                    $live = & { function Get-LockReason([string]$Path, $Second) { [void]$lockAsked.Add($Path); return $null }
+                        Remove-LiveDuplicates ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $hash; delete = @("$base\a.jpg.") }) }) }
+                } finally { $script:Job = $doneJob }
+                "$($live.Recycled) $($live.LeftAlone) $($parked.Count) $($asked.Count) $($lockAsked.Count)" | Should Be '0 1 0 0 0'
+                ($live.Lines -join '|') | Should Be "Left alone (a name in '$base\a.jpg.' ends in a dot or a space, which Windows drops, so the scan that found this row could have read another item in its place: the row cannot be trusted, and nothing in it is removed. Scan again): $base\a.jpg."
+                ((& $rawText "$base\a.jpg") + (& $rawText "$base\a.jpg.")) | Should Be 'atwnadot'
+
+                # The row of Fold1 and Fold2, whose own names are plain: the files listed inside say the same, and Fold2 stays.
+                $foldRow = @($script:DupGroups | Where-Object { $_.Kind -eq 'folders' -and @($_.Members | Where-Object { $_.Path -eq "$base\Fold2" }).Count })[0]
+                (@($foldRow.Members | ForEach-Object { $_.Path.Substring($base.Length + 1) } | Sort-Object) -join '|') | Should Be 'Fold1|Fold2'
+                [void](Invoke-Dedupe ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $foldRow.Id; delete = @("$base\Fold2") }) }))
+                $steps = 0
+                while ($script:DedupeJob.Phase -eq 'running' -and $steps -lt 1000) { [void](Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) 60000); $steps++ }
+                $script:DedupeJob.Results["$($foldRow.Id)|$base\Fold2"] | Should Match ("^Left alone: a name in '" + [regex]::Escape("$base\Fold") + "[12]\\p\.jpg\.' ends in a dot or a space, which Windows drops, .* Scan again$")
+                $parked.Count | Should Be 0
+                ((& $rawText "$base\Fold2\p.jpg") + (& $rawText "$base\Fold2\p.jpg.") + (& $rawText "$base\Fold1\p.jpg.")) | Should Be 'ponepdt2pdt1'
+                $script:DedupeJob = $null
+
+                # The row of "Tri\t1.jpg", "Tri\t2.jpg" and "Tri\t2.jpg.", the plain "t2.jpg" first (the copy that stays) and
+                # "t1.jpg" ticked: neither what goes nor what stays has the name, only the row does, and the row is left alone.
+                $triRow = @($script:DupGroups | Where-Object { @($_.Members | Where-Object { $_.Path -eq "$base\Tri\t2.jpg." }).Count })[0]
+                $triRow.Members = @(@($triRow.Members | Where-Object { $_.Path -eq "$base\Tri\t2.jpg" }) + @($triRow.Members | Where-Object { $_.Path -ne "$base\Tri\t2.jpg" }))
+                (@($triRow.Members | ForEach-Object { $_.Path.Substring($base.Length + 1) }) -join '|') | Should Match '^Tri\\t2\.jpg\|Tri\\t(1\.jpg|2\.jpg\.)\|Tri\\t(1\.jpg|2\.jpg\.)$'
+                [void](Invoke-Dedupe ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $triRow.Id; delete = @("$base\Tri\t1.jpg") }) }))
+                $steps = 0
+                while ($script:DedupeJob.Phase -eq 'running' -and $steps -lt 1000) { [void](Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) 60000); $steps++ }
+                $script:DedupeJob.Results["$($triRow.Id)|$base\Tri\t1.jpg"] | Should Be "Left alone: a name in '$base\Tri\t2.jpg.' ends in a dot or a space, which Windows drops, so the scan that found this row could have read another item in its place: the row cannot be trusted, and nothing in it is removed. Scan again"
+                $parked.Count | Should Be 0
+                ((& $rawText "$base\Tri\t1.jpg") + (& $rawText "$base\Tri\t2.jpg.")) | Should Be 'tonetdot'
+                $script:DedupeJob = $null
+
+                # Moving from these results: such an item is left alone (moved on the same drive here), and so is one that holds
+                # such a name, on the same drive (the move check finds it: Deep) and when it would be copied to another drive
+                # (its list of files refuses the name, as the list itself refuses such an item: Sub). Nothing is copied or moved.
+                # Its own list of files refuses it before anything is read (here the plain twin is stood in for as synced).
+                & { function Get-PathKind([string]$Path) { if ($Path -eq "$base\a.jpg") { return 'cloud' }; & $realKind $Path }
+                    (Get-ErrorText { New-CopyListing "$base\a.jpg." $false }) | Should Be 'a name in its path ends in a dot or a space, which Windows drops, so the move could reach another item: scan again' }
+                # The move to another drive refuses it first, before it reads the times of the folder (through its twin).
+                $made = New-Object 'System.Collections.Generic.List[string]'
+                & { function New-Object { [void]$made.Add("$args"); Microsoft.PowerShell.Utility\New-Object @args }
+                    function New-CopyListing([string]$Source, [bool]$IsDirectory) { [void]$made.Add("listed $Source"); throw 'stand-in: listed' }
+                    (Get-ErrorText { New-CopyMove "$base\Dot." $true "$dest\Dot" 400 'S24' }) | Should Be 'a name in its path ends in a dot or a space, which Windows drops, so the move could reach another item: scan again' }
+                (@($made.ToArray() | Where-Object { $_ -like '*Dot*' }) -join '|') | Should Be ''
+                [void][IO.Directory]::CreateDirectory($dest)
+                $script:OpLog = New-Object 'System.Collections.Generic.List[string]'
+                $tops = @($script:Tops.ToArray() | Where-Object { $_.Name -eq 'a.jpg.' -or $_.Name -eq 'Deep' -or $_.Name -eq 'Sub' })
+                $script:ApplyJob = @{ Phase = 'moving'; Entries = @($tops | ForEach-Object { [pscustomobject]@{ Top = $_; Destination = $dest; Category = 'Pictures' } }); Index = 0
+                    Reserved = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)); Stamp = 'S24'; Copy = $null
+                    Roots = @(); Pause = $null; Moved = 0; Copied = 0; LeftAlone = 0; Csv = (New-Object 'System.Collections.Generic.List[object]') }
+                & { function Test-SameVolume([string]$Path, [string]$Folder) { return -not $Path.EndsWith('\Sub') }
+                    $n = 0
+                    while (($script:ApplyJob.Index -lt $script:ApplyJob.Entries.Count -or $script:ApplyJob.Copy) -and $script:ApplyJob.Phase -eq 'moving' -and $n -lt 5000) { [void](Invoke-ApplyStep ([Diagnostics.Stopwatch]::StartNew()) 0); $n++ } }
+                $results = @($script:ApplyJob.Csv.ToArray() | ForEach-Object { $_.Item.Substring($base.Length + 1) + ': ' + $_.Result })
+                ($results -join '|') | Should Be ("a.jpg.: Left alone: a name in its path ends in a dot or a space, which Windows drops, so the move could reach another item: scan again|" +
+                    "Deep: Left alone: Holds a name ending in a dot or a space (not compared): $base\Deep\Inner.|" +
+                    "Sub: Left alone: Holds a name ending in a dot or a space ($base\Sub\d.jpg.), which Windows drops, so a copy could copy another item in its place")
+                "$($script:ApplyJob.Moved) $($script:ApplyJob.Copied) $($parked.Count)" | Should Be '0 0 0'
+                @([IO.Directory]::GetFileSystemEntries('\\?\' + $dest)).Count | Should Be 0
+                ((& $rawText "$base\a.jpg") + (& $rawText "$base\a.jpg.") + (& $rawText "$base\Sub\d.jpg.") + (& $rawText "$base\Sub\e.jpg ") + (& $rawText "$base\Deep\Inner.\g.jpg")) | Should Be 'atwnadotddotespcgdep'
+                $script:ApplyJob = $null
+
+                # An empty folder from these results: left alone, and its plain twin stays.
+                $result = Remove-EmptyFolders ([pscustomobject]@{ paths = @("$base\Empty.") })
+                "$($result.Removed) $($result.LeftAlone) $($parked.Count)" | Should Be '0 1 0'
+                ($result.Lines -join '|') | Should Be "Empty folder left alone (a name in its path ends in a dot or a space, which Windows drops, so another folder could go in its place: scan again): $base\Empty."
+                "$([IO.Directory]::Exists('\\?\' + "$base\Empty")) $([IO.Directory]::Exists('\\?\' + "$base\Empty."))" | Should Be 'True True'
+                # Nothing above got as far as asking whether the Recycle Bin would take it.
+                $asked.Count | Should Be 0
+
+                # Loaded again, as after a restart: what is gone is left out, but such a name is kept as saved and never looked
+                # up (Windows would answer for its twin). Here "Tri\t2.jpg" and the empty folder "Empty" are gone, and "Lone."
+                # never had a twin.
+                [IO.File]::Delete('\\?\' + "$base\Tri\t2.jpg"); [IO.Directory]::Delete('\\?\' + "$base\Empty")
+                Import-ScanResults
+                $tri = @($script:DupGroups | Where-Object { @($_.Members | Where-Object { $_.Path -eq "$base\Tri\t2.jpg." }).Count })
+                (@($tri | ForEach-Object { (@($_.Members | ForEach-Object { $_.Path.Substring($base.Length + 1) } | Sort-Object) -join '|') }) -join ' / ') | Should Be 'Tri\t1.jpg|Tri\t2.jpg.'
+                @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$base\Lone." }).Count | Should Be 1
+                @($script:EmptyFolders | Where-Object { $_.Path -eq "$base\Empty." }).Count | Should Be 1
+                # And the plan, the page, the totals and the removal agree: such an item is blocked, with the reason; every
+                # copy in a row that holds such a name is locked with the row's reason, none ticked; that space is not space
+                # to free; and removing a copy says why. The chosen folder sorted item by item (it moves as one group
+                # otherwise), as you can switch it.
+                $root = @($script:RootRoles | Where-Object { $_.Path -eq $base })[0]
+                $root.CanSwitch | Should Be $true
+                $script:RoleOverrides = @{ $base = 'container' }
+                $plan = @{}
+                foreach ($entry in (Get-Plan)) { $plan[$entry.Top.Path] = $entry }
+                foreach ($name in @('a.jpg.', 'Dot.', 'Lone.')) {
+                    "$name $($plan["$base\$name"].Status) $($plan["$base\$name"].Reason)" | Should Be "$name blocked Its path holds a name ending in a dot or a space (not compared): $base\$name"
+                }
+                $twin = @($script:DupGroups | Where-Object { @($_.Members | Where-Object { $_.Path -eq "$base\a.jpg" }).Count })[0]
+                $rowReason = "a name in '$base\a.jpg.' ends in a dot or a space, which Windows drops, so the scan that found this row could have read another item in its place: the row cannot be trusted, and nothing in it is removed. Scan again"
+                $page = @((Get-ResultsPart -Fresh).Fields.Duplicates)
+                $pageTwin = @($page | Where-Object { $_.Id -eq $twin.Id })[0]
+                (@($pageTwin.Members | Sort-Object Path | ForEach-Object { $_.Path.Substring($base.Length + 1) + " $($_.Locked) $($_.Delete) $($_.LockReason)" }) -join '|') | Should Be "a.jpg True False $rowReason|a.jpg. True False $rowReason"
+                $trimmedRows = @($script:DupGroups | Where-Object { Get-TrimmedRowReason (Get-RowPaths $_) })
+                $trimmedRows.Count | Should BeGreaterThan 2
+                @($trimmedRows | Where-Object { $row = $_; -not $row.Trimmed -or @($row.Members | Where-Object { $_.Delete -or -not $_.Locked -or $_.LockReason -ne $row.Trimmed }).Count }).Count | Should Be 0
+                @($page | Where-Object { $_.Id -in @($trimmedRows | ForEach-Object { $_.Id }) } | ForEach-Object { $_.Members } | Where-Object { $_.Delete -or -not $_.Locked }).Count | Should Be 0
+                $between = Get-BetweenUnitIds -Fresh
+                [double]$free = 0
+                foreach ($group in @($script:DupGroups)) {
+                    if ($group.Trimmed -or $between.Contains([string]$(if ($group.ParentId) { $group.ParentId } else { $group.Id }))) { continue }
+                    $free += Get-ExtraBytes $group
+                }
+                $free | Should BeGreaterThan 0
+                [double](Get-ResultsPart -Fresh).Fields.DupSummary.WastedBytes | Should Be $free
+                (Get-ErrorText { Invoke-Dedupe ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $twin.Id; delete = @("$base\a.jpg") }) }) }) | Should Be "'$base\a.jpg' cannot be removed: $rowReason."
+                $script:DedupeJob | Should BeNullOrEmpty
+                # A group item (moved as one) saved with such a path: blocked too. And so is one saved unblocked that holds
+                # such an item, as a group item that holds an item never moved is blocked.
+                $metaFile = Join-Path $script:ResultsPath 'meta.json'
+                $meta = ConvertFrom-Json ([IO.File]::ReadAllText($metaFile))
+                $dotId = [string]@($script:Tops.ToArray() | Where-Object { $_.Path -eq "$base\a.jpg." })[0].Id
+                $handGroups = @([pscustomobject]@{ Id = 'S24-group'; Kind = 'set'; Path = "$base\Dot."; Name = 'Dot.'; Members = @() }
+                    [pscustomobject]@{ Id = 'S24-holds'; Kind = 'set'; Path = "$base\Real1"; Name = 'Real1'; UnsafeReason = $null; Members = @($dotId) })
+                $meta | Add-Member -NotePropertyName Groups -NotePropertyValue @(@($meta.Groups | Where-Object { $_ }) + $handGroups) -Force
+                [IO.File]::WriteAllText($metaFile, (ConvertTo-Json -InputObject $meta -Depth 12 -Compress))
+                Import-ScanResults
+                $script:TopById['S24-group'].UnsafeReason | Should Be "Its path holds a name ending in a dot or a space (not compared): $base\Dot."
+                $script:TopById['S24-holds'].UnsafeReason | Should Be "Holds an item that is never moved, a.jpg.: Its path holds a name ending in a dot or a space (not compared): $base\a.jpg."
+            } finally {
+                if (Test-ScanRunning) { Stop-ScanJob }
+                $script:ApplyJob = $null; $script:DedupeJob = $null; $Settings.UseToDeleteFolder = $saved.Parked; $script:RoleOverrides = $saved.Roles
+                & $rawRemove $base; & $rawRemove $dest; & $rawRemove $trimParked
+            }
         }
     }
 } finally {
