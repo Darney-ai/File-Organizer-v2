@@ -25,6 +25,7 @@ function Invoke-Dedupe($Payload) {
     foreach ($group in $script:DupGroups) { $groupById[$group.Id] = $group }
     $work = New-Object 'System.Collections.Generic.List[object]'
     $chosenGroups = New-Object 'System.Collections.Generic.List[object]'
+    $trimmedRows = @{}
     foreach ($entry in @($Payload.groups)) {
         if ($null -eq $entry) { continue }
         $group = $groupById[[string]$entry.id]
@@ -41,8 +42,13 @@ function Invoke-Dedupe($Payload) {
         }
         $lockedPick = @($selected | Where-Object Locked) | Select-Object -First 1
         if ($lockedPick) { throw "'$($lockedPick.Path)' cannot be removed: $(if ($lockedPick.LockReason) { $lockedPick.LockReason } else { 'it keeps the files of the other folder' })." }
+        # A row found through a name Windows would trim (results saved before such names were left out): nothing of it is
+        # read now, as Get-SyncReason would read the item Windows opens in its place. The removal leaves it alone and says
+        # why (Invoke-DedupeStep).
+        $trimmedRows[$group.Id] = [string](Get-TrimmedRowReason (Get-RowPaths $group))
         # Results saved before a lock rule existed carry no lock for it: asked again (step 21).
         foreach ($pick in $selected) {
+            if ($trimmedRows[$group.Id]) { break }
             $freshLock = Get-LockReason ([string]$pick.Path) ($group.Kind -ne 'files')
             if ($freshLock -and $freshLock -match '^(inside the (game|program|project|photo set|unit) \(|inside a running program|holds a running program|a Windows user folder)') { throw "'$($pick.Path)' cannot be removed: $freshLock." }
             # Whatever the results say (results saved before carry no such lock): an item a cloud provider keeps in sync,
@@ -66,7 +72,7 @@ function Invoke-Dedupe($Payload) {
     $script:OpLog = New-Object 'System.Collections.Generic.List[string]'
     Write-Log "Removing duplicates confirmed: $($work.Count) item(s)."
     $script:DedupeJob = @{
-        Phase = 'running'; Work = $work; Index = 0; Chosen = $chosenGroups; Item = $null; Kept = @{}
+        Phase = 'running'; Work = $work; Index = 0; Chosen = $chosenGroups; Item = $null; Kept = @{}; Trimmed = $trimmedRows
         Results = @{}; Undo = @{}; UndoByPath = @{}; Recycled = 0; Parked = 0; LeftAlone = 0; Hashed = 0; Halted = $null
         Removed = (New-Object 'System.Collections.Generic.List[string]'); Roots = (Get-GuardRoots (Get-ProtectedRoots))
         SelectedPaths = @($work | ForEach-Object { $_.Member.Path })
@@ -229,12 +235,12 @@ function Get-RowPaths($Group) {
     return ,$paths.ToArray()
 }
 
-# A row with a name Windows would trim in it (Test-TrimmedPath) was found by a scan that read that name through another
-# item Windows opened in its place: results or step 1 progress saved before such names were left out. The row cannot be
-# trusted, so nothing in it goes. The reason for the first such path, or $null.
+# A row with a name Windows would trim in it (Test-TrimmedPath) was found by a scan that could have read that name through
+# another item Windows opened in its place: results saved before such names were left out. The row cannot be trusted, so
+# nothing in it goes. The reason for the first such path, or $null.
 function Get-TrimmedRowReason($Paths) {
     foreach ($candidate in $Paths) {
-        if (Test-TrimmedPath ([string]$candidate)) { return "a name in '$candidate' ends in a dot or a space, which Windows drops, so the scan that found this row read another item in its place: the row cannot be trusted, and nothing in it is removed. Scan again" }
+        if (Test-TrimmedPath ([string]$candidate)) { return "a name in '$candidate' ends in a dot or a space, which Windows drops, so the scan that found this row could have read another item in its place: the row cannot be trusted, and nothing in it is removed. Scan again" }
     }
     return $null
 }
@@ -378,10 +384,12 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             }
             if ($job.Halted) { throw "not removed: $($job.Halted)" }
             if (-not $job.Item) {
-                # A row found through a name Windows would trim (in results or step 1 progress saved before such names were
-                # left out): every path of the row is looked at, the copies that stay and the files inside folders too,
-                # before anything is opened.
-                $trimmedRow = Get-TrimmedRowReason (Get-RowPaths $group)
+                # A row found through a name Windows would trim (in results saved before such names were left out): every
+                # path of the row is looked at, the copies that stay and the files inside folders too, before anything is
+                # opened. Once per row, for all its items.
+                if ($null -eq $job.Trimmed) { $job.Trimmed = @{} }
+                if (-not $job.Trimmed.ContainsKey($group.Id)) { $job.Trimmed[$group.Id] = [string](Get-TrimmedRowReason (Get-RowPaths $group)) }
+                $trimmedRow = $job.Trimmed[$group.Id]
                 if ($trimmedRow) { throw $trimmedRow }
                 # Checks that need no hashing, then the list of files to hash again.
                 if (-not (Test-Path -LiteralPath $path)) { throw 'no longer exists' }
@@ -856,8 +864,9 @@ function Remove-LiveDuplicates($Payload) {
             $lock = Get-LockReason $file.Path $false
             if ($lock) { throw "'$($file.Path)' cannot be removed on its own: $lock." }
         }
-        # A group found through a name Windows would trim (step 1 progress saved before such names were left out, then
-        # continued): nothing in it is opened or removed (Get-TrimmedRowReason).
+        # A group found through a name Windows would trim: nothing in it is opened or removed (Get-TrimmedRowReason). A scan
+        # never finds one now, and step 1 progress saved before such names were left out is not continued: checked all
+        # the same.
         [void]$work.Add([pscustomobject]@{ Left = $left; Selected = $selected; Trimmed = (Get-TrimmedRowReason @($list | ForEach-Object { $_.Path })) })
     }
     foreach ($group in $work) {

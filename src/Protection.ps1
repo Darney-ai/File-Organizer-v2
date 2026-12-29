@@ -421,6 +421,9 @@ function Measure-SkippedFolder([string]$Path) {
             $kinds = Get-ListingKinds $folder $children
             foreach ($child in $children) {
                 if ($kinds.Count -and $kinds.ContainsKey($child.Name)) { return [pscustomobject]@{ Bytes = $total; Problem = (Get-KindStop $kinds[$child.Name] $child.FullName) } }
+                # A name ending in a dot or a space is never opened (Test-TrimmedName): listed, a folder with one would list
+                # the folder Windows opens in its place. The move check stops at it too (Get-FolderSize).
+                if (Test-TrimmedName $child.Name) { return [pscustomobject]@{ Bytes = $total; Problem = "Holds a name ending in a dot or a space (not compared): $($child.FullName)" } }
                 if ($child -is [IO.DirectoryInfo]) { $pending.Push($child.FullName) } else { $total += [long]$child.Length }
             }
         }

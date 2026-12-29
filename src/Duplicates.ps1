@@ -263,6 +263,9 @@ function Get-ParentRecord($Record) {
 # A one-level listing of $Dir as a folder record: its files and folders, the names starting with a dot, and the programs
 # in it and one level below (the program inside bin\ counts), with the first sign of a game. $null when it can't be read.
 function New-ProbeRecord([string]$Dir) {
+    # A name ending in a dot or a space is never opened (Test-TrimmedName): listed, it would list the folder Windows opens
+    # in its place. Such a folder is not read, and such a name in it is left out, as the scan leaves it out.
+    if (Test-TrimmedPath $Dir) { return $null }
     try { $entries = ([IO.DirectoryInfo]$Dir).GetFileSystemInfos() } catch { return $null }
     $record = [DirRec]::new()
     # Depth 0: the clear signs only, as for a chosen folder; the loose signs (a name like "version", .vscode, an .exe next
@@ -279,6 +282,7 @@ function New-ProbeRecord([string]$Dir) {
             $kind = $kinds[$entry.Name]
             if ($kind -eq 'link' -or ($kind -eq 'online' -and $entry -is [IO.DirectoryInfo])) { continue }
         }
+        if (Test-TrimmedName $entry.Name) { continue }
         if ($entry.Name.StartsWith('.')) { [void]$dots.Add($entry.Name); continue }
         if ($entry -is [IO.DirectoryInfo]) { [void]$record.Subdirs.Add($entry.FullName); [void]$subs.Add($entry); continue }
         $extension = $entry.Extension.ToLowerInvariant()

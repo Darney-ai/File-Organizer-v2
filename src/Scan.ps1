@@ -215,8 +215,12 @@ function Get-OnlineFilesReason([int]$Count) {
 # removed, nor anything inside it, and the item that holds one is never moved (a copy would copy through the names).
 # "." and ".." are a folder itself and the one above, not names.
 $script:TrimmedNameReason = "Name ends in a dot or a space, which Windows drops: opening it could reach another item (such as 'a.jpg' for 'a.jpg.'), so it is not compared, moved or removed"
+# The last character itself (EndsWith with a string compares by culture, and would take "a." with an invisible soft
+# hyphen after the dot for one); "." and ".." compared ordinally too.
 function Test-TrimmedName([string]$Name) {
-    return ($Name.Length -gt 0 -and ($Name.EndsWith('.') -or $Name.EndsWith(' ')) -and $Name -ne '.' -and $Name -ne '..')
+    if ($Name.Length -eq 0 -or $Name.Equals('.') -or $Name.Equals('..')) { return $false }
+    $last = $Name[$Name.Length - 1]
+    return ($last -eq [char]'.' -or $last -eq [char]' ')
 }
 # The same for each name in a path (as typed, or as a scan saved it); a drive, a share and \\?\ have no such names.
 function Test-TrimmedPath([string]$Path) {
@@ -386,6 +390,18 @@ function Invoke-EnumerateStep {
     $frame = $job.Stack.Pop()
     $top = $frame.Top
     $job.CurrentPath = $frame.Path
+    # A folder with a name ending in a dot or a space (Test-TrimmedPath) waiting to be looked through. Step 1 never saves
+    # one (such a name found in a listing is left out below), and progress saved before such names were left out is not
+    # continued (Test-SavedFormat); a save changed by hand still could hold one. Checked first, before anything of the
+    # folder is read (Get-PathKind would read the attributes of the folder Windows opens in its place), and never opened.
+    # Its record stays, empty and marked, so the folder that holds it is never removed as a whole nor taken for empty.
+    if (Test-TrimmedPath $frame.Path) {
+        $what = if ($frame.Path.Equals($top.Path, [StringComparison]::OrdinalIgnoreCase)) { 'Its path holds' } else { 'Holds' }
+        if (-not $top.UnsafeReason) { $top.UnsafeReason = "$what a name ending in a dot or a space (not compared): $($frame.Path)" }
+        if (-not $frame.Dir.Trimmed) { $frame.Dir.Trimmed = $frame.Path }
+        Add-SkippedEntry ([IO.Path]::GetFileName($frame.Path)) $frame.Path $script:TrimmedNameReason
+        return
+    }
     # Made online-only since it was found (a provider freed up space, or step 1 goes on in a later session): not listed, so
     # nothing in it is downloaded. It holds what was not compared, as an online-only folder found in a listing does.
     if ((Get-PathKind $frame.Path) -eq 'online') {
@@ -393,15 +409,6 @@ function Invoke-EnumerateStep {
         if (-not $frame.Dir.Online) { $frame.Dir.Online = $frame.Path }
         $job.OnlineFolders += 1
         Add-SkippedEntry ([IO.Path]::GetFileName($frame.Path)) $frame.Path $script:OnlineFolderReason
-        return
-    }
-    # Still to look through in step 1 progress saved before names ending in a dot or a space were left out
-    # (Test-TrimmedPath): never opened, as such a name found below is not. Its record stays, empty and marked, so the
-    # folder that holds it is never removed as a whole nor taken for empty.
-    if (Test-TrimmedPath $frame.Path) {
-        if (-not $top.UnsafeReason) { $top.UnsafeReason = "Holds a name ending in a dot or a space (not compared): $($frame.Path)" }
-        if (-not $frame.Dir.Trimmed) { $frame.Dir.Trimmed = $frame.Path }
-        Add-SkippedEntry ([IO.Path]::GetFileName($frame.Path)) $frame.Path $script:TrimmedNameReason
         return
     }
     try { $children = ([IO.DirectoryInfo]$frame.Path).GetFileSystemInfos() }

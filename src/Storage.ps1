@@ -174,6 +174,10 @@ function Get-WholeFileHash([string]$Path) {
 }
 
 function Get-FolderSize([string]$Path) {
+    # A name ending in a dot or a space, in the folder's path or anywhere inside it (in a dot folder too, which the scan does
+    # not look into): the move check stops, so the item that holds one is never moved. Listed, such a folder would list the
+    # folder Windows opens in its place.
+    if (Test-TrimmedPath $Path) { throw "Its path holds a name ending in a dot or a space (not compared): $Path" }
     [long]$total = 0
     $pending = New-Object 'System.Collections.Generic.Stack[string]'
     $pending.Push($Path)
@@ -184,6 +188,7 @@ function Get-FolderSize([string]$Path) {
         foreach ($child in $children) {
             # A link, a synced item or an online-only one: the move check stops (moving would follow, upload or download it).
             if ($kinds.Count -and $kinds.ContainsKey($child.Name)) { throw (Get-KindStop $kinds[$child.Name] $child.FullName) }
+            if (Test-TrimmedName $child.Name) { throw "Holds a name ending in a dot or a space (not compared): $($child.FullName)" }
             if ($child -is [IO.DirectoryInfo]) { $pending.Push($child.FullName) } else { $total += [long]$child.Length }
         }
     }
@@ -755,6 +760,9 @@ function Get-UniqueDestination([string]$Folder, [string]$Name, [System.Collectio
 
 function Resolve-ExistingFolder([string]$Path, [string]$What) {
     if ([string]::IsNullOrWhiteSpace($Path)) { throw "$What is required." }
+    # On the text as given, for every folder chosen, typed or browsed to (a scan folder, a destination, a folder not to
+    # move, the folder lists): resolved, a name ending in a dot or a space could lose it, and lead to another folder.
+    if (Test-TrimmedPath $Path.Trim().Trim('"')) { throw "$($What): a name in '$Path' ends in a dot or a space, which Windows drops, so another folder could be opened in its place." }
     try {
         $resolved = (Resolve-Path -LiteralPath $Path.Trim().Trim('"') -ErrorAction Stop).ProviderPath
         if (-not (Test-Path -LiteralPath $resolved -PathType Container)) { throw 'Not a folder.' }
@@ -765,8 +773,8 @@ function Resolve-ExistingFolder([string]$Path, [string]$What) {
 }
 
 function Resolve-SafeDestination([string]$Path, $Roots) {
-    # On the text as given: resolved, a name ending in a dot or a space would lose it, and lead to another folder.
-    if ($Path -and (Test-TrimmedPath $Path.Trim().Trim('"'))) { throw "A name in '$Path' ends in a dot or a space, which Windows drops, so files would go to another folder: it cannot be used as a destination." }
+    # On the text as given: resolved, a name ending in a dot or a space could lose it, and lead to another folder.
+    if ($Path -and (Test-TrimmedPath $Path.Trim().Trim('"'))) { throw "A name in '$Path' ends in a dot or a space, which Windows drops, so files could go to another folder: it cannot be used as a destination." }
     $resolved = Resolve-ExistingFolder $Path 'Destination folder'
     # Not by drive letter: the root of any Windows installation (C:\, an older Windows on another drive, a copied PC)
     # or boot or recovery partition.
@@ -800,8 +808,8 @@ function Resolve-SafeDestination([string]$Path, $Roots) {
 }
 
 function Resolve-SafeScanRoot([string]$Path, $Roots) {
-    # On the text as given: resolved, a name ending in a dot or a space would lose it, and lead to another folder.
-    if ($Path -and (Test-TrimmedPath $Path.Trim().Trim('"'))) { throw "A name in '$Path' ends in a dot or a space, which Windows drops, so another folder would be scanned in its place." }
+    # On the text as given: resolved, a name ending in a dot or a space could lose it, and lead to another folder.
+    if ($Path -and (Test-TrimmedPath $Path.Trim().Trim('"'))) { throw "A name in '$Path' ends in a dot or a space, which Windows drops, so another folder could be scanned in its place." }
     $resolved = Resolve-ExistingFolder $Path 'Scan folder'
     # Any drive can be chosen, the Windows drive too; what belongs to Windows is left out by the scan itself.
     $system = Get-SystemPathReason $resolved $true
@@ -831,6 +839,8 @@ function Get-BrowseState([string]$Path) {
         $kinds = Get-ListingKinds $current $entries
         foreach ($entry in $entries) {
             if ($kinds.Count -and $kinds.ContainsKey($entry.Name) -and $kinds[$entry.Name] -ne 'cloud') { continue }
+            # A name ending in a dot or a space is left out, as the scan leaves it out: opened, it could reach another folder.
+            if (Test-TrimmedName $entry.Name) { continue }
             if (($entry.Attributes -band [IO.FileAttributes]::System) -and ($entry.Attributes -band [IO.FileAttributes]::Hidden)) { continue }
             # What a scan leaves out is not offered (the same rule as the scan, Get-ScanSkip).
             if (Get-ScanSkip $current $entry.Name $true $context) { continue }
@@ -870,12 +880,13 @@ function Get-FolderListing([string]$Path) {
     if ((Get-PathKind $folder) -eq 'online') { throw 'Online-only folders (not stored on this PC) cannot be opened here: opening one would download it.' }
     $dirs = New-Object 'System.Collections.Generic.List[object]'
     $files = New-Object 'System.Collections.Generic.List[object]'
-    # Every entry is listed (no limit); the page shows them 500 at a time. Synced items are listed; a link or an
-    # online-only item is not, as the scan leaves them out.
+    # Every entry is listed (no limit); the page shows them 500 at a time. Synced items are listed; a link, an
+    # online-only item or a name ending in a dot or a space is not, as the scan leaves them out.
     $children = ([IO.DirectoryInfo]$folder).GetFileSystemInfos()
     $kinds = Get-ListingKinds $folder $children
     foreach ($child in $children) {
         if ($kinds.Count -and $kinds.ContainsKey($child.Name) -and $kinds[$child.Name] -ne 'cloud') { continue }
+        if (Test-TrimmedName $child.Name) { continue }
         if ($child -is [IO.DirectoryInfo]) {
             $dirRecord = $script:Dirs[$child.FullName]
             [void]$dirs.Add([pscustomobject]@{
@@ -958,7 +969,7 @@ function Get-UnfinishedScan {
         $summary = if (Test-Path -LiteralPath $summaryPath) { ConvertFrom-Json ([IO.File]::ReadAllText($summaryPath)) } else { $null }
         # Progress saved by an older version is not continued (Start-ScanStateRestore): the page says so instead of
         # the count (which the testing zip still reports as it was saved).
-        $older = [bool]($summary -and -not (Test-SavedFormat $summary))
+        $older = [bool]($summary -and -not (Test-SavedFormat $summary $script:ProgressFormatVersion))
         return [pscustomobject]@{
             Roots = @($record.Roots); Started = $record.Started; OlderVersion = $older
             SavedFiles = if ($summary) { [long]$summary.FilesFound } else { 0 }
@@ -1030,9 +1041,10 @@ function Save-ScanState([bool]$Complete) {
                 FileCount = $top.FileCount; Root = $top.Root; RootLength = $top.RootLength; UnsafeReason = $top.UnsafeReason; Modified = $top.Modified; Stats = $top.Stats
             }
         }
-        # Version 2: sizes and protection worked out by step 10 and step 13 (state saved before is not continued).
+        # Version 3 (Test-SavedFormat): names ending in a dot or a space left out; 2: sizes and protection worked out by
+        # step 10 and step 13. Progress saved with a lower version is not continued.
         $meta = [pscustomobject]@{
-            Version = $script:SavedFormatVersion; Roots = @($job.Roots); Complete = $Complete; Started = $script:ScanStarted; StepStart = $job.StepStart
+            Version = $script:ProgressFormatVersion; Roots = @($job.Roots); Complete = $Complete; Started = $script:ScanStarted; StepStart = $job.StepStart
             InstallRoots = @($script:InstallRoots.ToArray())
             DuplicatesOnly = [bool]$script:ScanDuplicatesOnly; KeepInPlace = @($script:ScanKeepFolders)
             RootIndex = $job.RootIndex; NextTop = $job.NextTop; DirsScanned = $job.DirsScanned; FilesFound = $job.FilesFound; Elapsed = [int](Get-ScanElapsed)
@@ -1042,7 +1054,7 @@ function Save-ScanState([bool]$Complete) {
             SyncRoots = @(Get-SavedSyncRoots $script:ScanSyncRoots.ToArray()); OnlineOnly = [int]$job.OnlineOnly; OnlineFolders = [int]$job.OnlineFolders
         }
         [IO.File]::WriteAllText((Join-Path $temporary 'meta.json'), (ConvertTo-Json -InputObject $meta -Depth 6 -Compress), $encoding)
-        $summary = [pscustomobject]@{ Version = $script:SavedFormatVersion; FilesFound = $job.FilesFound; Complete = $Complete; SavedAt = (Get-OrganizerStamp) }
+        $summary = [pscustomobject]@{ Version = $script:ProgressFormatVersion; FilesFound = $job.FilesFound; Complete = $Complete; SavedAt = (Get-OrganizerStamp) }
         [IO.File]::WriteAllText((Join-Path $temporary 'summary.json'), (ConvertTo-Json -InputObject $summary -Compress), $encoding)
         if (Test-Path -LiteralPath $script:ScanStatePath) { Remove-Item -LiteralPath $script:ScanStatePath -Recurse -Force }
         Rename-Item -LiteralPath $temporary -NewName (Split-Path $script:ScanStatePath -Leaf)
@@ -1058,11 +1070,16 @@ function Save-ScanState([bool]$Complete) {
 # only the small top-level list is JSON. On load, copies that no longer exist are left out.
 
 $script:ResultsPath = Join-Path (Split-Path $script:HashCachePath) 'results'
-# The version written into saved results and saved step 1 progress. Anything saved with a lower one (or none) is not
-# loaded: its sizes and protection were worked out by older rules, so a new scan is needed.
+# The version written into saved results. Results saved with a lower one (or none) are not loaded: their sizes and
+# protection were worked out by older rules, so a new scan is needed.
 $script:SavedFormatVersion = 2
-function Test-SavedFormat($Meta) {
-    return [bool]($Meta -and $Meta.PSObject.Properties['Version'] -and [int]$Meta.Version -ge $script:SavedFormatVersion)
+# Saved step 1 progress has a version of its own: 3 since names ending in a dot or a space are left out. Progress saved
+# before holds such names, which steps 2 to 4 would read through the items Windows opens in their place, so it is not
+# continued: step 1 starts again, and files already read come from the hash cache. Finished results keep version 2:
+# what they hold is checked again before anything in them is moved, removed or opened.
+$script:ProgressFormatVersion = 3
+function Test-SavedFormat($Meta, [int]$Needed = $script:SavedFormatVersion) {
+    return [bool]($Meta -and $Meta.PSObject.Properties['Version'] -and [int]$Meta.Version -ge $Needed)
 }
 
 function Save-DotItems([string]$Path) {
@@ -1252,12 +1269,14 @@ function Import-ScanResults {
             if (-not $group.KeepReason -or $group.KeepReason -eq 'nothing is removed automatically in an overlap') { $group.KeepReason = $script:OverlapKeepReason }
         }
 
-        # Leave out copies removed or moved since the results were saved.
+        # Leave out copies removed or moved since the results were saved. A name ending in a dot or a space (results saved
+        # before such names were left out) is not looked up, here or below: Windows would answer for the item it opens in its
+        # place. It is kept as saved, and the checks before removing, moving or opening anything leave it alone.
         $kept = New-Object 'System.Collections.Generic.List[object]'
         $gone = 0
         foreach ($group in $order) {
             $isFolder = $group.Kind -ne 'files'
-            $present = @($group.Members | Where-Object { if ($isFolder) { [IO.Directory]::Exists($_.Path) } else { [IO.File]::Exists($_.Path) } })
+            $present = @($group.Members | Where-Object { (Test-TrimmedPath $_.Path) -or $(if ($isFolder) { [IO.Directory]::Exists($_.Path) } else { [IO.File]::Exists($_.Path) }) })
             $gone += $group.Members.Count - $present.Count
             if ($present.Count -lt 2) { continue }
             if (Test-InOneUnit $present) { continue }
@@ -1287,7 +1306,7 @@ function Import-ScanResults {
         $script:Tops = New-Object 'System.Collections.Generic.List[object]'
         $script:TopById = @{}
         foreach ($saved in @($meta.Tops)) {
-            if (-not (Test-Path -LiteralPath ([string]$saved.Path))) { continue }
+            if (-not (Test-TrimmedPath ([string]$saved.Path)) -and -not (Test-Path -LiteralPath ([string]$saved.Path))) { continue }
             $class = $saved.Class
             if ($class) { $class.Reasons = @($class.Reasons); $class.Choices = @($class.Choices) }
             $top = [pscustomobject]@{
@@ -1298,11 +1317,11 @@ function Import-ScanResults {
             [void]$script:Tops.Add($top)
             $script:TopById[$top.Id] = $top
         }
-        $script:EmptyFolders = @(@($meta.EmptyFolders) | Where-Object { $_ -and [IO.Directory]::Exists([string]$_.Path) })
+        $script:EmptyFolders = @(@($meta.EmptyFolders) | Where-Object { $_ -and ((Test-TrimmedPath ([string]$_.Path)) -or [IO.Directory]::Exists([string]$_.Path)) })
         $script:Skipped = New-Object 'System.Collections.Generic.List[object]'
         foreach ($item in @($meta.Skipped)) { if ($item) { [void]$script:Skipped.Add($item) } }
         # The games and programs found (results saved before have none).
-        $script:AppUnits = if ($meta.PSObject.Properties['Units']) { @(@($meta.Units) | Where-Object { $_ -and [IO.Directory]::Exists([string]$_.Path) }) } else { @() }
+        $script:AppUnits = if ($meta.PSObject.Properties['Units']) { @(@($meta.Units) | Where-Object { $_ -and ((Test-TrimmedPath ([string]$_.Path)) -or [IO.Directory]::Exists([string]$_.Path)) }) } else { @() }
         $script:InstallRoots = New-Object 'System.Collections.Generic.List[string]'
         foreach ($installRoot in @($meta.InstallRoots)) { if ($installRoot) { [void]$script:InstallRoots.Add([string]$installRoot) } }
         $script:ScanRoots = @($meta.ScanRoots | ForEach-Object { [string]$_ })
@@ -1321,7 +1340,7 @@ function Import-ScanResults {
         $script:RootRoles = New-Object 'System.Collections.Generic.List[object]'
         if ($meta.PSObject.Properties['Groups']) {
             foreach ($saved in @($meta.Groups)) {
-                if (-not $saved -or -not [IO.Directory]::Exists([string]$saved.Path)) { continue }
+                if (-not $saved -or (-not (Test-TrimmedPath ([string]$saved.Path)) -and -not [IO.Directory]::Exists([string]$saved.Path))) { continue }
                 $class = $saved.Class
                 if ($class) { $class.Reasons = @($class.Reasons); $class.Choices = @($class.Choices) }
                 $members = @(@($saved.Members) | ForEach-Object { [string]$_ } | Where-Object { $script:TopById.ContainsKey($_) })
@@ -1378,9 +1397,10 @@ function Start-ScanStateRestore {
     $metaPath = Join-Path $script:ScanStatePath 'meta.json'
     if (-not (Test-Path -LiteralPath $metaPath)) { return $false }
     $meta = ConvertFrom-Json ([IO.File]::ReadAllText($metaPath))
-    # Step 1 progress saved by an older version carries sizes and protection worked out by older rules: start again.
-    if (-not (Test-SavedFormat $meta)) {
-        Write-Log "Saved step 1 progress was saved by an older version of the organizer, so step 1 starts again: $($script:ScanStatePath)"
+    # Step 1 progress saved by an older version holds what older rules found (sizes, protection, names ending in a dot or
+    # a space): start again.
+    if (-not (Test-SavedFormat $meta $script:ProgressFormatVersion)) {
+        Write-Log "Saved step 1 progress was saved by an older version of the organizer, so step 1 starts again (files already read are not read again): $($script:ScanStatePath)"
         return $false
     }
     $savedRoots = (@($meta.Roots) | Sort-Object) -join '|'
@@ -1410,7 +1430,6 @@ function Start-ScanStateRestore {
         if ($parts.Length -gt 5 -and $parts[5]) { $record.Dots = $parts[5] }
         if ($parts.Length -gt 6 -and $parts[6]) { $record.Links = $parts[6] }
         if ($parts.Length -gt 7 -and $parts[7]) { $record.Online = $parts[7] }
-        # Not in step 1 progress saved before names ending in a dot or a space were left out: none was left out then.
         if ($parts.Length -gt 8 -and $parts[8]) { $record.Trimmed = $parts[8] }
         $record.Volume = Get-VolumeId $record.Path
         $script:Dirs[$record.Path] = $record
@@ -1425,7 +1444,10 @@ function Start-ScanStateRestore {
         $frameDir = $script:Dirs[[string]$frames[$i].Path]
         if ($frameTop -and $frameDir) {
             $framePath = [string]$frames[$i].Path
-            $job.Stack.Push(@{ Path = $framePath; Top = $frameTop; Dir = $frameDir; Install = (Get-InstallRootOf ([IO.Path]::GetDirectoryName($framePath))) })
+            # A folder with a name ending in a dot or a space in its path (a save changed by hand) is not looked into for a
+            # Windows installation either: Invoke-EnumerateStep leaves it out unread.
+            $install = if (Test-TrimmedPath $framePath) { $null } else { Get-InstallRootOf ([IO.Path]::GetDirectoryName($framePath)) }
+            $job.Stack.Push(@{ Path = $framePath; Top = $frameTop; Dir = $frameDir; Install = $install })
         }
     }
     foreach ($installRoot in @($meta.InstallRoots)) { if ($installRoot -and -not $script:InstallRoots.Contains([string]$installRoot)) { [void]$script:InstallRoots.Add([string]$installRoot) } }

@@ -1039,6 +1039,8 @@ function Read-KeepInPlaceFile([string]$Path) {
     for ($i = 0; $i -lt $items.Length; $i++) {
         $item = $items[$i]
         if ($item -isnot [string] -or $item -notmatch '^[A-Za-z]:\\') { $result.Error = "$lead`: item $($i + 1) of `"Folders`" must be a full path in double quotes, such as `"D:\\Photos`" or `"C:\\`""; return $result }
+        # Read as written: normalized, a name ending in a dot or a space would lose it, and another folder be kept in its place.
+        if (Test-TrimmedPath $item) { $result.Error = "$lead`: item $($i + 1) of `"Folders`" has a name ending in a dot or a space, which Windows drops, so another folder could be kept in its place: $item"; return $result }
         try { $normalized = Normalize-Path $item } catch { $result.Error = "$lead`: item $($i + 1) of `"Folders`" is not a valid path: $item"; return $result }
         if ($seen.Add($normalized)) { [void]$folders.Add($normalized) }
     }

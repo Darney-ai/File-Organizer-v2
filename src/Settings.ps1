@@ -575,7 +575,7 @@ class DirRec {
     # An online-only file or folder found directly inside (not downloaded, so not compared), or empty.
     [string]$Online
     # A name ending in a dot or a space found directly inside (Test-TrimmedName: never opened, so not compared), the
-    # folder's own path when its name is one (left in step 1 progress saved before such names were left out), or empty.
+    # folder's own path when its path holds one (a saved step 1 changed by hand: Invoke-EnumerateStep), or empty.
     [string]$Trimmed
     # Step 4 only: 1 = suggested for removal by a match, 2 = keeps the files of a folder suggested for removal,
     # 3 = the copy kept in a group of matching folders, 4 = reported as an overlap.
