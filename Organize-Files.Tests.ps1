@@ -6454,21 +6454,43 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             }
         }
         It 'a stop marks its own record as cut off, so the next start reports it at once while that process lives on; the record of another organizer (another mutex name) stays' {
-            $mvSaved = @{ Path = $script:MoveJournalPath; Note = $script:MoveNote; Scan = $script:MoveNoteScanId; Wait = $script:MoveOwnerWaitMs; Quit = $script:QuitPressed; UnderWay = $script:MoveUnderWay }
+            $mvSaved = @{ Path = $script:MoveJournalPath; Note = $script:MoveNote; Scan = $script:MoveNoteScanId; Wait = $script:MoveOwnerWaitMs; UnderWay = $script:MoveUnderWay }
             $script:MoveJournalPath = Join-Path $mvFolder 'moving.json'
-            $other = $null
+            $other = $null; $stopper = $null
             try {
-                # Its own record, as a move under way writes it; the stop (Quit) leaves it without Pid and ProcessStarted.
+                # An organizer of its own, in a process of its own (so the stop acts on its state only, not on what other tests
+                # left in this one): its record, as a move under way writes it; the stop (Quit) leaves it without Pid and
+                # ProcessStarted; then its process lives on, as a console it was run in by hand would.
                 $part = Join-Path $mvFolder 'Other drive\Films\.organizer-moving-T3-Trip'
-                Write-MoveJournal @{ Source = $mvSource; Target = $mvTarget; Temp = $part; Started = 'then' } 'copying'
-                [string](ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath))).Pid | Should Be ([string]$PID)
-                $script:QuitPressed = $true
-                Stop-OrganizerWork
+                $stopCase = Join-Path $runRoot ('case-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+                [void][IO.Directory]::CreateDirectory($stopCase)
+                Copy-OrganizerTree $stopCase
+                $stopped = Join-Path $stopCase 'stopped.txt'
+                $quote = { param([string]$Text) "'" + $Text.Replace("'", "''") + "'" }
+                $stopProbe = @"
+. $(& $quote (Join-Path $stopCase 'Organize-Files.ps1')) -TestMode
+`$script:PartitionTypeReader = { @() }
+`$script:MoveJournalPath = $(& $quote $script:MoveJournalPath)
+Write-MoveJournal @{ Source = $(& $quote $mvSource); Target = $(& $quote $mvTarget); Temp = $(& $quote $part); Started = 'then' } 'copying'
+`$written = (ConvertFrom-Json ([IO.File]::ReadAllText(`$script:MoveJournalPath))).Pid
+`$script:QuitPressed = `$true
+Stop-OrganizerWork
+[IO.File]::WriteAllText($(& $quote ($stopped + '.part')), "`$written `$PID")
+[IO.File]::Move($(& $quote ($stopped + '.part')), $(& $quote $stopped))
+Start-Sleep -Seconds 60
+"@
+                [IO.File]::WriteAllText((Join-Path $stopCase 'stop.ps1'), $stopProbe, (New-Object System.Text.UTF8Encoding($true)))
+                # Its output and errors go to files of its own (the marker is written whole, under another name first).
+                $stopper = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f (Join-Path $stopCase 'stop.ps1')) -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $stopCase 'stdout.txt') -RedirectStandardError (Join-Path $stopCase 'stderr.txt')
+                for ($i = 0; $i -lt 600 -and -not [IO.File]::Exists($stopped) -and -not $stopper.HasExited; $i++) { Start-Sleep -Milliseconds 100 }
+                [IO.File]::Exists($stopped) | Should Be $true
+                # The record named that process while the move was under way.
+                [IO.File]::ReadAllText($stopped) | Should Be "$($stopper.Id) $($stopper.Id)"
                 $record = ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath))
                 (@($record.PSObject.Properties | ForEach-Object Name) -join ',') | Should Be 'Stage,Source,Target,Temp,Started'
                 "$($record.Stage)|$($record.Source)|$($record.Target)|$($record.Temp)|$($record.Started)" | Should Be "copying|$mvSource|$mvTarget|$part|then"
-                # The next start, in a process of its own that holds the folder's mutex, while this process (which wrote the
-                # record, as a console it was run in by hand would) lives on: cut off, at once.
+                # The next start, in a process of its own that holds the folder's mutex, while the process that wrote the
+                # record lives on: cut off, at once.
                 $probe = @"
 `$script:MoveJournalPath = '$($script:MoveJournalPath.Replace("'", "''"))'
 [void](Enter-OrganizerInstance (Get-OrganizerInstanceName '$($mvFolder.Replace("'", "''"))'))
@@ -6482,11 +6504,13 @@ Read-InterruptedMove
 "@
                 $next = Invoke-SettingsCase $null $probe
                 $next.ExitCode | Should Be 0
+                $next.Output | Should Match 'MS=\d+\r?\n'
                 [int]([regex]::Match($next.Output, 'MS=(\d+)').Groups[1].Value) | Should BeLessThan 5000
                 $next.Output | Should Match 'LEFT=False'
                 $next.Output | Should Match 'UNDERWAY=False'
                 $next.Output.Contains("NOTE=$mvCutOff") | Should Be $true
                 [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
+                $stopper.HasExited | Should Be $false
                 [void](Enter-OrganizerInstance (Get-OrganizerInstanceName $mvFolder))
                 # The record of another organizer that runs from this folder under another mutex name (through a link, when
                 # the real path cannot be read): the stop leaves it as it is, and a start keeps it, the paths in the log.
@@ -6505,8 +6529,9 @@ Read-InterruptedMove
             } finally {
                 Exit-OrganizerInstance
                 if ($other -and -not $other.HasExited) { $other.Kill() }
+                if ($stopper -and -not $stopper.HasExited) { $stopper.Kill(); [void]$stopper.WaitForExit(10000) }
                 if ([IO.File]::Exists((Join-Path $mvFolder 'moving.json'))) { [IO.File]::Delete((Join-Path $mvFolder 'moving.json')) }
-                $script:MoveJournalPath = $mvSaved.Path; $script:MoveNote = $mvSaved.Note; $script:MoveNoteScanId = $mvSaved.Scan; $script:MoveOwnerWaitMs = $mvSaved.Wait; $script:QuitPressed = $mvSaved.Quit; $script:MoveUnderWay = $mvSaved.UnderWay
+                $script:MoveJournalPath = $mvSaved.Path; $script:MoveNote = $mvSaved.Note; $script:MoveNoteScanId = $mvSaved.Scan; $script:MoveOwnerWaitMs = $mvSaved.Wait; $script:MoveUnderWay = $mvSaved.UnderWay
             }
         }
     }
