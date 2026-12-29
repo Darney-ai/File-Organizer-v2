@@ -655,6 +655,7 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
             $relative = $file.FullName.Substring($dataFolder.TrimEnd('\').Length + 1)
             $why = switch -regex ($relative) {
                 '^hash-cache\.tsv\.tmp$' { 'the hash cache, left while it was being written' }
+                '^moving\.json\.tmp$' { 'the record of a move to another drive, left while it was being written' }
                 '^scan-state(\.tmp)?\\' { 'progress of an unfinished scan, left while it was being written' }
                 '^results\.tmp\\' { 'results left while they were being written' }
                 '^results\\(groups|members|matches|differing|snapshots|onlyinother|dots)\.tsv$' { "saved results that were not loaded$(if ($script:ResultsNote) { ' (saved by an older version)' }), so the names in them are not known" }

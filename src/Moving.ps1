@@ -684,12 +684,40 @@ function Get-ProcessStartText([int]$Id) {
     try { return [string]$process.StartTime.ToUniversalTime().Ticks } catch { return 'unreadable' } finally { $process.Dispose() }
 }
 
+# Writes the record whole: to moving.json.tmp first, onto the disk itself (not only into Windows' cache, so a power cut
+# does not empty it either), which then takes the record's place; so a process killed meanwhile (a window closed, a logoff
+# or a shutdown during a move) leaves the record as it was, never empty or half written. A program that holds the record or
+# a .tmp left before without letting it be replaced (some backup, antivirus or sync tools do) gets a few tries; after them
+# the record is written in place, as before. A .tmp left by a kill is the organizer's own, and a later start removes it
+# (Read-InterruptedMove).
+function Write-MoveJournalFile($Record) {
+    $temporary = $script:MoveJournalPath + '.tmp'
+    $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes((ConvertTo-Json -InputObject $Record -Compress))
+    for ($try = 1; $true; $try++) {
+        try {
+            Write-FlushedFile $temporary $bytes ([IO.FileShare]::None)
+            # A failed Replace can leave the record gone and the .tmp under its own name: the next try moves it.
+            if ([IO.File]::Exists($script:MoveJournalPath)) { [IO.File]::Replace($temporary, $script:MoveJournalPath, [NullString]::Value) } else { [IO.File]::Move($temporary, $script:MoveJournalPath) }
+            return
+        } catch {
+            if ($try -lt 5) { Start-Sleep -Milliseconds 100; continue }
+        }
+        # Shared for reading, as File.WriteAllBytes does, so a holder that lets others write does not stop it either.
+        Write-FlushedFile $script:MoveJournalPath $bytes ([IO.FileShare]::Read)
+        try { [IO.File]::Delete($temporary) } catch {}
+        return
+    }
+}
+# Writes a file whole and onto the disk itself, not only into Windows' cache.
+function Write-FlushedFile([string]$Path, [byte[]]$Bytes, [IO.FileShare]$Share) {
+    $stream = New-Object IO.FileStream($Path, [IO.FileMode]::Create, [IO.FileAccess]::Write, $Share)
+    try { $stream.Write($Bytes, 0, $Bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
+}
 # What is under way, in Data\moving.json; $null when nothing is. Pid and ProcessStarted: the organizer it belongs to.
 function Write-MoveJournal($Copy, [string]$Stage) {
     try {
         if (-not $Copy) { if ([IO.File]::Exists($script:MoveJournalPath)) { [IO.File]::Delete($script:MoveJournalPath) }; return }
-        $record = [pscustomobject]@{ Stage = $Stage; Source = $Copy.Source; Target = $Copy.Target; Temp = $Copy.Temp; Started = $Copy.Started; Pid = $PID; ProcessStarted = (Get-ProcessStartText $PID) }
-        [IO.File]::WriteAllText($script:MoveJournalPath, (ConvertTo-Json -InputObject $record -Compress), (New-Object System.Text.UTF8Encoding($false)))
+        Write-MoveJournalFile ([pscustomobject]@{ Stage = $Stage; Source = $Copy.Source; Target = $Copy.Target; Temp = $Copy.Temp; Started = $Copy.Started; Pid = $PID; ProcessStarted = (Get-ProcessStartText $PID) })
     } catch { Write-Log "The record of the move under way could not be written: $($_.Exception.Message)" }
 }
 # When the organizer stops (Stop-OrganizerWork, before it lets go of the folder's mutex): its own record of a move that is
@@ -701,16 +729,26 @@ function Set-MoveJournalCutOff {
     if ([string]$record.Pid -ne [string]$PID) { return }
     $left = [ordered]@{}
     foreach ($property in $record.PSObject.Properties) { if ($property.Name -notin 'Pid', 'ProcessStarted') { $left[$property.Name] = $property.Value } }
-    [IO.File]::WriteAllText($script:MoveJournalPath, (ConvertTo-Json -InputObject ([pscustomobject]$left) -Compress), (New-Object System.Text.UTF8Encoding($false)))
+    Write-MoveJournalFile ([pscustomobject]$left)
 }
 
 # How long a start that holds the folder's mutex gives the process a record of a move names to end (Read-InterruptedMove).
 $script:MoveOwnerWaitMs = 10000
 # Whether $script:MoveNote is about a move under way in another organizer, not one cut off (the testing data says which).
 $script:MoveUnderWay = $false
+# A moving.json.tmp left by an organizer stopped while it wrote the record (Write-MoveJournalFile): the record is as it was
+# before, so the .tmp is not read, only removed; once it is a minute old, as another organizer from this folder (one under
+# another mutex name) may be writing its own record just now. A younger one stays for a later start; it holds up nothing.
+function Remove-MoveJournalTemporary {
+    $temporary = $script:MoveJournalPath + '.tmp'
+    if (-not [IO.File]::Exists($temporary)) { return }
+    if (([DateTime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($temporary)).TotalSeconds -lt 60) { return }
+    try { [IO.File]::Delete($temporary); Write-Log "A record of a move left half written by an organizer that was stopped while it wrote it was removed: $temporary" }
+    catch { Write-Log "A record of a move left half written could not be removed ($($_.Exception.Message)): $temporary" }
+}
 # At start: a move to another drive that a crash or a closed window cut off. The log and the page say what is where.
 function Read-InterruptedMove {
-    if (-not [IO.File]::Exists($script:MoveJournalPath)) { return }
+    if (-not [IO.File]::Exists($script:MoveJournalPath)) { Remove-MoveJournalTemporary; return }
     try {
         $record = ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath))
         $source = [string]$record.Source; $target = [string]$record.Target; $temp = [string]$record.Temp
@@ -735,6 +773,7 @@ function Read-InterruptedMove {
                 $script:MoveNote = "A move to another drive is under way in another window of the organizer from this folder (process $owner), so its record was left as it is. Use that window, or wait until the move has finished. The original, then where it goes: $source | $target"
                 $script:MoveNoteScanId = $script:ScanId; $script:MoveUnderWay = $true
                 Write-Log "WARNING: A move to another drive is under way in another organizer from this folder (process $owner; the move started $($record.Started)), so its record was left as it is: $($script:MoveJournalPath). The original: $source. Where it goes: $target. What is copied so far: $temp"
+                # Its moving.json.tmp too: that organizer may be writing it now.
                 return
             }
         }
@@ -748,6 +787,7 @@ function Read-InterruptedMove {
         # Read after the saved results (Organize-Files.ps1): the note belongs to them. A new scan has another ScanId.
         $script:MoveNoteScanId = $script:ScanId; $script:MoveUnderWay = $false
         Write-Log "Interrupted move found (started $($record.Started)). $($script:MoveNote)"
+        Remove-MoveJournalTemporary
         [IO.File]::Delete($script:MoveJournalPath)
     } catch { Write-Log "The record of an interrupted move could not be read ($($_.Exception.Message)): $($script:MoveJournalPath)" }
 }

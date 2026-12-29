@@ -6534,6 +6534,87 @@ Read-InterruptedMove
                 $script:MoveJournalPath = $mvSaved.Path; $script:MoveNote = $mvSaved.Note; $script:MoveNoteScanId = $mvSaved.Scan; $script:MoveOwnerWaitMs = $mvSaved.Wait; $script:MoveUnderWay = $mvSaved.UnderWay
             }
         }
+        It 'writes the record whole, never in place, so a process killed meanwhile leaves it as it was; a .tmp left so is removed at a later start once a minute old, unless another organizer''s move is under way or the record cannot be read' {
+            $mvSaved = @{ Path = $script:MoveJournalPath; Note = $script:MoveNote; Scan = $script:MoveNoteScanId; UnderWay = $script:MoveUnderWay }
+            $script:MoveJournalPath = Join-Path $mvFolder 'moving.json'
+            $temporary = $script:MoveJournalPath + '.tmp'
+            $reader = $null; $other = $null
+            # A reader that had the record open before a rewrite (sharing it, so the rewrite may go on): what it reads then.
+            $openRecord = { New-Object IO.FileStream($script:MoveJournalPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)) }
+            $readOpen = { param($Stream) $Stream.Position = 0; $text = New-Object IO.StreamReader($Stream, (New-Object Text.UTF8Encoding($false)), $false, 1024, $true); try { $text.ReadToEnd() } finally { $text.Dispose() } }
+            $copy = @{ Source = $mvSource; Target = $mvTarget; Temp = (Join-Path $mvFolder 'Other drive\Films\.organizer-moving-T3-Trip'); Started = 'then' }
+            try {
+                Write-MoveJournal $copy 'copying'
+                $copying = [IO.File]::ReadAllText($script:MoveJournalPath)
+                (ConvertFrom-Json $copying).Stage | Should Be 'copying'
+                [IO.File]::Exists($temporary) | Should Be $false
+                # Each rewrite takes the record's place whole: up to that moment the record that was there is all there,
+                # unchanged (a write in place would have emptied it first, and the reader would see the new text).
+                $reader = & $openRecord
+                Write-MoveJournal $copy 'placed'
+                & $readOpen $reader | Should Be $copying
+                $placed = [IO.File]::ReadAllText($script:MoveJournalPath)
+                (ConvertFrom-Json $placed).Stage | Should Be 'placed'
+                [IO.File]::Exists($temporary) | Should Be $false
+                $reader.Dispose(); $reader = & $openRecord
+                Set-MoveJournalCutOff
+                & $readOpen $reader | Should Be $placed
+                (@((ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath))).PSObject.Properties | ForEach-Object Name) -join ',') | Should Be 'Stage,Source,Target,Temp,Started'
+                [IO.File]::Exists($temporary) | Should Be $false
+                $reader.Dispose(); $reader = $null
+                # A program that holds the record open without letting it be replaced (no delete sharing, as some backup,
+                # antivirus or sync tools do): after a few tries the record is written in place, as before; no .tmp is left.
+                $reader = New-Object IO.FileStream($script:MoveJournalPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+                Write-MoveJournal $copy 'placed'
+                $reader.Dispose(); $reader = $null
+                $record = ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath))
+                "$($record.Stage) $($record.Pid)" | Should Be "placed $PID"
+                [IO.File]::Exists($temporary) | Should Be $false
+                # A .tmp left before and held so by such a program: the record is written in place too; the .tmp stays as it is.
+                [IO.File]::WriteAllText($temporary, 'left')
+                $reader = New-Object IO.FileStream($temporary, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+                Set-MoveJournalCutOff
+                $reader.Dispose(); $reader = $null
+                (@((ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath))).PSObject.Properties | ForEach-Object Name) -join ',') | Should Be 'Stage,Source,Target,Temp,Started'
+                [IO.File]::ReadAllText($temporary) | Should Be 'left'
+                # A .tmp left half written by an organizer stopped while it wrote the record, a minute old or more: the next
+                # start reads the record as it was, removes the .tmp and says so in the log; also when there is no record.
+                $leave = { [IO.File]::WriteAllText($temporary, '{"Stage":"cop'); [IO.File]::SetLastWriteTimeUtc($temporary, [DateTime]::UtcNow.AddMinutes(-2)) }
+                & $leave
+                $script:MoveNote = $null
+                $logFrom = & $mvLogLength
+                Read-InterruptedMove
+                [IO.File]::Exists($temporary) | Should Be $false
+                [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
+                $script:MoveNote | Should Match '^A move to another drive was cut off after its copy was complete and checked'
+                [IO.File]::ReadAllText($script:LogPath).Substring($logFrom) | Should Match ([regex]::Escape("A record of a move left half written by an organizer that was stopped while it wrote it was removed: $temporary"))
+                & $leave
+                Read-InterruptedMove
+                [IO.File]::Exists($temporary) | Should Be $false
+                # A younger one stays for a later start: another organizer from this folder may be writing its record just now.
+                [IO.File]::WriteAllText($temporary, '{"Stage":"cop')
+                Read-InterruptedMove
+                [IO.File]::Exists($temporary) | Should Be $true
+                # Nor is it removed, however old, while the record cannot be read: the .tmp may be the newer of the two.
+                [IO.File]::WriteAllText($script:MoveJournalPath, '{"Stage":')
+                & $leave
+                Read-InterruptedMove
+                [IO.File]::ReadAllText($script:MoveJournalPath) | Should Be '{"Stage":'
+                [IO.File]::Exists($temporary) | Should Be $true
+                # While another organizer's move is under way, its .tmp stays, however old: that organizer may be writing it.
+                $other = & $mvSleeper 60
+                & $mvRecord $other.Id ([string]$other.StartTime.ToUniversalTime().Ticks)
+                & $leave
+                Read-InterruptedMove
+                $script:MoveUnderWay | Should Be $true
+                [IO.File]::Exists($temporary) | Should Be $true
+            } finally {
+                if ($reader) { $reader.Dispose() }
+                if ($other -and -not $other.HasExited) { $other.Kill() }
+                foreach ($file in @($script:MoveJournalPath, $temporary)) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
+                $script:MoveJournalPath = $mvSaved.Path; $script:MoveNote = $mvSaved.Note; $script:MoveNoteScanId = $mvSaved.Scan; $script:MoveUnderWay = $mvSaved.UnderWay
+            }
+        }
     }
     # Real organizers, each started from a copy in this run's test folder with -NoBrowser, as in the test of why the server stops.
     Describe 'One organizer per folder: real organizers in processes of their own' {
