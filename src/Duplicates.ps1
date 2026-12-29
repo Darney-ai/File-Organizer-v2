@@ -375,6 +375,9 @@ function New-RootRecords {
         $onDisk = $record.Subdirs.Count
         try { $onDisk = [IO.Directory]::GetDirectories($record.Path).Length } catch {}
         $record.Unlisted = [Math]::Max(0, $onDisk - $record.Subdirs.Count)
+        # A link in it (to a file too), as the scan notes one in the folders below it (Links): no music album.
+        $listing = Read-ProbeFolder $record.Path
+        if ($listing -and $listing.Link) { $record.Links = $listing.Link }
     }
     return , $records
 }
@@ -405,13 +408,15 @@ function Get-ParentRecord($Record) {
 # that is not seen for a folder above a chosen folder; the folders the scan holds keep the full rules.
 
 # A folder read from the disk as the scan would list it, for a folder the scan holds no record of (New-ProbeRecord):
-# Files, the files the scan would list (no link, online-only, junk or dot file); Online, the online-only files, whose
-# names alone count as the signs of a program; Folders, the folders it would list; Unlisted, how many it would leave out
-# (a link, an online-only or dot folder); Link, the first link (to a file too: the scan's Links); Dots, the names starting
-# with a dot. Names only, nothing is opened, and an online-only folder is not listed (that would fetch its listing from
-# the cloud). $null when it can't be read.
-function Read-ProbeFolder([string]$Dir) {
+# Files, the files the scan would list (no link, online-only, junk or dot file, nor a hidden system file inside a Windows
+# installation: all of C:\); Online, the online-only files, whose names alone count as the signs of a program; Folders,
+# the folders it would list; Unlisted, how many it would leave out (a link, an online-only, dot or hidden system folder);
+# Link, the first link (to a file too: the scan's Links); Dots, the names starting with a dot. $InWindows: whether $Dir is
+# inside a Windows installation (Get-InstallRootOf), when known already. Names only, nothing is opened, and an online-only
+# folder is not listed (that would fetch its listing from the cloud). $null when it can't be read.
+function Read-ProbeFolder([string]$Dir, $InWindows = $null) {
     try { $entries = ([IO.DirectoryInfo]$Dir).GetFileSystemInfos() } catch { return $null }
+    if ($null -eq $InWindows) { $InWindows = [bool](Get-InstallRootOf $Dir) }
     $kinds = Get-ListingKinds $Dir $entries
     $listing = [pscustomobject]@{
         Files = New-Object 'System.Collections.Generic.List[object]'; Online = New-Object 'System.Collections.Generic.List[object]'
@@ -423,6 +428,12 @@ function Read-ProbeFolder([string]$Dir) {
         $kind = if ($kinds.Count -and $kinds.ContainsKey($entry.Name)) { $kinds[$entry.Name] } else { $null }
         if ($kind -eq 'link') { if (-not $listing.Link) { $listing.Link = $entry.FullName }; if ($isFolder) { $listing.Unlisted++ }; continue }
         if ($kind -eq 'online') { if ($isFolder) { $listing.Unlisted++ } else { [void]$listing.Online.Add($entry) }; continue }
+        # Inside a Windows installation, hidden system files and folders are Windows' own, and the scan leaves them out:
+        # Windows Media Player writes its Folder.jpg and AlbumArtSmall.jpg so.
+        if ($InWindows -and ($entry.Attributes -band [IO.FileAttributes]::Hidden) -and ($entry.Attributes -band [IO.FileAttributes]::System)) {
+            if ($isFolder) { $listing.Unlisted++ }
+            continue
+        }
         if ($isFolder) {
             if (Test-DotName $entry.Name) { [void]$listing.Dots.Add($entry.Name); $listing.Unlisted++ } else { [void]$listing.Folders.Add($entry) }
             continue
@@ -436,15 +447,16 @@ function Read-ProbeFolder([string]$Dir) {
 }
 
 # Test-AlbumArtFolder for a folder read from the disk: it and every folder in it hold only pictures and the small files of
-# an album, with nothing the scan would leave out. $Listing is its own listing when read already. A folder with more than
-# 2000 folders in it is no folder of covers.
-function Test-ArtTreeOnDisk([string]$Dir, $Listing = $null) {
+# an album, with nothing the scan would leave out. $Listing is its own listing and $InWindows as for Read-ProbeFolder, when
+# known already. A folder with more than 2000 folders in it is no folder of covers.
+function Test-ArtTreeOnDisk([string]$Dir, $Listing = $null, $InWindows = $null) {
+    if ($null -eq $InWindows) { $InWindows = [bool](Get-InstallRootOf $Dir) }
     $pending = New-Object 'System.Collections.Generic.Stack[string]'
     $pending.Push($Dir)
     $read = 0
     while ($pending.Count -gt 0) {
         $folder = $pending.Pop()
-        $here = if ($Listing -and $read -eq 0) { $Listing } else { Read-ProbeFolder $folder }
+        $here = if ($Listing -and $read -eq 0) { $Listing } else { Read-ProbeFolder $folder $InWindows }
         $read++
         if (-not $here -or $here.Unlisted -gt 0 -or $here.Link -or $read -gt 2000) { return $false }
         foreach ($file in $here.Files) { if (-not (Test-AlbumExtraFile (Get-Category $file.Name) $file.Extension.ToLowerInvariant())) { return $false } }
@@ -459,7 +471,8 @@ function Test-ArtTreeOnDisk([string]$Dir, $Listing = $null) {
 # music, when it holds only what a disc of an album may (Get-MusicShare), is kept in ProbeMusic; which of its folders of
 # covers or scans hold only what one does, in ProbeArt. $null when it can't be read.
 function New-ProbeRecord([string]$Dir) {
-    $listing = Read-ProbeFolder $Dir
+    $inWindows = [bool](Get-InstallRootOf $Dir)
+    $listing = Read-ProbeFolder $Dir $inWindows
     if (-not $listing) { return $null }
     $record = [DirRec]::new()
     # Depth 0: the clear signs only, as for a chosen folder; the loose signs (a name like "version", .vscode, an .exe next
@@ -482,7 +495,8 @@ function New-ProbeRecord([string]$Dir) {
     $binProgram = $null
     foreach ($sub in $listing.Folders) {
         [void]$record.Subdirs.Add($sub.FullName)
-        $inner = Read-ProbeFolder $sub.FullName
+        $inner = Read-ProbeFolder $sub.FullName $inWindows
+        $isDisc = $script:DiscFolderRegex.IsMatch($sub.Name)
         $subExe = 0; $subDll = 0; $subHint = $null; $subExeName = $null; [long]$subMusic = 0; [long]$subBytes = 0
         # What a disc folder of an album may hold, as Get-MusicShare reads it from a scan: music, pictures and the small
         # files of an album, folders of covers or scans that hold only what one does, and nothing the scan leaves out.
@@ -501,15 +515,16 @@ function New-ProbeRecord([string]$Dir) {
                 if ($category -eq 'Music') { $subMusic += $child.Length }
                 elseif (-not (Test-AlbumExtraFile $category $child.Extension.ToLowerInvariant())) { $subOther = $true }
             }
-            if (-not $subOther) {
+            # Only a disc folder's share is ever read (Get-MusicShare), so only a disc folder's folders of covers are read.
+            if (-not $subOther -and $isDisc) {
                 foreach ($folder in $inner.Folders) {
-                    if (-not ($script:AlbumArtFolderRegex.IsMatch($folder.Name) -and (Test-ArtTreeOnDisk $folder.FullName))) { $subOther = $true; break }
+                    if (-not ($script:AlbumArtFolderRegex.IsMatch($folder.Name) -and (Test-ArtTreeOnDisk $folder.FullName $null $inWindows))) { $subOther = $true; break }
                 }
             }
         }
         # Its disc folders (CD 1, CD 2) are how a music album above a chosen folder is known.
-        if ($subMusic -gt 0 -and -not $subOther) { $script:ProbeMusic[$sub.FullName] = [long[]]@($subMusic, $subBytes) } else { [void]$script:ProbeMusic.Remove($sub.FullName) }
-        if ($inner -and $script:AlbumArtFolderRegex.IsMatch($sub.Name) -and (Test-ArtTreeOnDisk $sub.FullName $inner)) { [void]$script:ProbeArt.Add($sub.FullName) }
+        if ($isDisc -and $subMusic -gt 0 -and -not $subOther) { $script:ProbeMusic[$sub.FullName] = [long[]]@($subMusic, $subBytes) } else { [void]$script:ProbeMusic.Remove($sub.FullName) }
+        if ($inner -and $script:AlbumArtFolderRegex.IsMatch($sub.Name) -and (Test-ArtTreeOnDisk $sub.FullName $inner $inWindows)) { [void]$script:ProbeArt.Add($sub.FullName) }
         else { [void]$script:ProbeArt.Remove($sub.FullName) }
         $exe += $subExe; $dll += $subDll
         if (-not $hint) {

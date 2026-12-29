@@ -377,6 +377,8 @@ function Invoke-EnumerateStep {
         if (-not $frame.Dir.Online) { $frame.Dir.Online = $frame.Path }
         $job.OnlineFolders += 1
         Add-SkippedEntry ([IO.Path]::GetFileName($frame.Path)) $frame.Path $script:OnlineFolderReason
+        # Nothing in it is listed: no folder of covers or disc of a music album (Test-AlbumArtFolder, Get-MusicShare).
+        $frame.Dir.Unlisted = 1
         return
     }
     try { $children = ([IO.DirectoryInfo]$frame.Path).GetFileSystemInfos() }
@@ -386,6 +388,8 @@ function Invoke-EnumerateStep {
         Add-SkippedEntry ([IO.Path]::GetFileName($frame.Path)) $frame.Path "Folder could not be read, so it was not compared: $($_.Exception.Message)"
         # A line of its own, like steps 2 and 3 write for a file; the path in quotes, so the testing zip codes it whole.
         Write-Log "Could not read the folder '$($frame.Path)': $($_.Exception.Message)"
+        # Nothing in it is listed: no folder of covers or disc of a music album (Test-AlbumArtFolder, Get-MusicShare).
+        $frame.Dir.Unlisted = 1
         return
     }
     $job.DirsScanned += 1

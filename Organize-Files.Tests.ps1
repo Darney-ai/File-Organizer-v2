@@ -5022,7 +5022,7 @@ Initialize-NameCoder
             }
             "Mixed $((Get-OutermostUnit "$albumDrive\Mixed").Kind)" | Should Not Be 'Mixed Album'
         }
-        It 'files a row with an album under Music when its scans weigh more than its songs, whichever copy comes first, a pair too, so Visual compare shows no row of it' {
+        It 'files a row with an album under Music when its scans weigh more than its songs, whichever copy comes first, so Visual compare shows no row of it; a pair with an album copy is Music too' {
             $plates = "$albumDrive\Albums\Heavy scans\2010 - Plates"
             $rows = @(& $rowsWith $plates)
             $rows.Count | Should Be 1
@@ -5040,7 +5040,7 @@ Initialize-NameCoder
             $pairs = @($script:DupGroups | Where-Object { $_.Kind -eq 'pair' -and @($_.Members | Where-Object { $_.Path -eq $pairAlbum }).Count })
             "$($pairs.Count) $($pairs[0].Category) $(@($pairs[0].Members | ForEach-Object { "$($_.Unit):$($_.Category)" } | Sort-Object) -join ',')" | Should Be '1 Music :Pictures,Album:Music'
         }
-        It 'keeps the albums after the results are read again, and Visual compare shows no row of an album''s own covers' {
+        It 'keeps the albums after the results are read again and after a restart, and Visual compare shows no row of an album''s own covers' {
             $before = @($script:DupGroups | ForEach-Object { $_.Members | ForEach-Object { "$($_.Path)|$($_.Unit)|$($_.UnitPath)|$([bool]$_.Locked)" } }) -join "`n"
             Import-ScanResults
             (@($script:DupGroups | ForEach-Object { $_.Members | ForEach-Object { "$($_.Path)|$($_.Unit)|$($_.UnitPath)|$([bool]$_.Locked)" } }) -join "`n") | Should Be $before
@@ -5048,10 +5048,26 @@ Initialize-NameCoder
             foreach ($album in $endless, $glass, $lanterns) {
                 "$album $(@($photoGroups | Where-Object { @($_.Members | Where-Object { ([string]$_.Path).StartsWith($album + '\', [StringComparison]::OrdinalIgnoreCase) }).Count }).Count)" | Should Be "$album 0"
             }
-            # The two real shapes are still albums once the results are read again, and their covers still locked.
+            # Read again: the scan's records say so.
             foreach ($part in "$glass\CD-2", "$glass\Scans", "$lanterns\CD``1", "$lanterns\Cover") { "$part $((Get-OutermostUnit $part).Path)" | Should Be "$part $(if ($part.StartsWith($glass)) { $glass } else { $lanterns })" }
-            Get-LockReason "$glass\CD-2\Cover.jpg" $false | Should BeExactly (& $albumLock 'music in 2 disc folders' $glass)
-            Get-LockReason "$lanterns\CD``2\folder.jpg" $false | Should BeExactly (& $albumLock 'music in 3 disc folders' $lanterns)
+            # After a restart nothing of the scan's folders is known: the check before a removal reads the disk
+            # (New-ProbeRecord), and the covers of the two real shapes are still locked with their whole album.
+            $saved = @{ Dirs = $script:Dirs; Roots = $script:RootRecs; Unit = $script:UnitCache; Outer = $script:OuterUnitCache; Ancestor = $script:AncestorCache }
+            $ic = [StringComparer]::OrdinalIgnoreCase
+            try {
+                $script:Dirs = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal); $script:RootRecs = $null
+                $script:UnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ($ic)
+                $script:OuterUnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ($ic)
+                $script:AncestorCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ($ic)
+                $script:ProbeMusic.Clear(); $script:ProbeArt.Clear()
+                foreach ($file in "$glass\CD-2\Cover.jpg", "$glass\Scans\Front.jpg", "$lanterns\CD``1\folder.jpg", "$lanterns\Cover\front.jpg") {
+                    $album = if ($file.StartsWith($glass)) { $glass } else { $lanterns }
+                    $why = if ($album -eq $glass) { 'music in 2 disc folders' } else { 'music in 3 disc folders' }
+                    "$file $(Get-LockReason $file $false)" | Should BeExactly "$file $(& $albumLock $why $album)"
+                }
+            } finally {
+                $script:Dirs = $saved.Dirs; $script:RootRecs = $saved.Roots; $script:UnitCache = $saved.Unit; $script:OuterUnitCache = $saved.Outer; $script:AncestorCache = $saved.Ancestor
+            }
             $front = @($photoGroups | Where-Object { @($_.Members | Where-Object { $_.Path -eq "$albumDrive\Downloads\front.jpg" }).Count })
             $front.Count | Should Be 1
             [bool]@($front[0].Members | Where-Object { $_.Path -eq "$design\front.jpg" })[0].Locked | Should Be $true
