@@ -3,8 +3,8 @@ const { readInfo, listFiles } = require('../support/common');
 const { holdStep4 } = require('../support/helpers');
 
 // While step 4 (Compare folders) runs, "Duplicates found so far" is read-only: just for looking at what was found.
-// @pending: runs once step S21 (live-list-identical) is on main. Until then: npx.cmd playwright test --grep-invert @pending
-test.describe('Duplicates found so far, during step 4 @pending', () => {
+// Needs S21 (live-list-identical, checked on d3fc7d8): the live list is read-only and leaves out files inside two identical folders.
+test.describe('Duplicates found so far, during step 4', () => {
   test.setTimeout(120000);
 
   test('the list is read-only, lists nothing inside two identical folders, and a removal request is refused', async ({ page, request }) => {
