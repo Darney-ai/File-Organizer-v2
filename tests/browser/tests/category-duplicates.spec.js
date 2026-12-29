@@ -9,7 +9,8 @@ const REFRESH = 15000;
 
 // The category page, from the left list.
 const openCategory = async (page, name) => {
-  await page.goto('/');
+  // From another page of the same tab by a click (a reload would forget the ticks and filters kept in the page).
+  if (!(await page.locator('#results').isVisible().catch(() => false))) await page.goto('/');
   await expect(page.locator('#results')).toBeVisible();
   await page.locator('#nav .nav-item').filter({ has: page.locator('.nav-label', { hasText: new RegExp('^' + name + '$') }) }).first().click();
   await expect(page.locator('#content h2', { hasText: name })).toBeVisible();
@@ -77,13 +78,13 @@ test.describe('category pages show their own duplicates @pending', () => {
     // Pictures: untick all there, so a Tick all on Documents that leaked would show.
     await openDuplicates(page);
     await filterCategory(page, 'Pictures');
-    await page.getByRole('button', { name: 'Untick all' }).click();
+    await page.getByRole('button', { name: 'Untick all', exact: true }).click();
     expect(await tickedOnDuplicates(page, 'Pictures'), 'Pictures start with no ticks').toBe(0);
     const musicBefore = await tickedOnDuplicates(page, 'Music');
     await openCategory(page, 'Documents');
     await page.locator('#catDups').getByRole('button', { name: 'Untick all' }).click();
     expect(await tickedHere(page), 'Untick all clears this page').toBe(0);
-    await page.locator('#catDups').getByRole('button', { name: 'Tick all' }).click();
+    await page.locator('#catDups').getByRole('button', { name: 'Tick all', exact: true }).click();
     const documentsTicked = await tickedHere(page);
     expect(documentsTicked, 'Tick all ticks the Documents rows').toBeGreaterThan(0);
     expect(await tickedOnDuplicates(page, 'Pictures'), 'Tick all on Documents ticked no picture').toBe(0);
