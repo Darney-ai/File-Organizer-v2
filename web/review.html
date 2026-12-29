@@ -15,13 +15,14 @@ main{padding:14px 20px 40px;max-width:1500px;margin:0 auto}
 .muted{color:var(--muted)}.small{font-size:12.5px}.path{font:12.5px Consolas,monospace;color:#3d5063;overflow-wrap:anywhere}
 button{font:inherit;font-weight:600;border:1px solid #b8c4cf;background:#fff;border-radius:6px;padding:5px 10px;cursor:pointer;color:var(--ink)}
 button:hover{background:#f0f4f8}button:disabled{opacity:.45;cursor:not-allowed}button.link{border:0;background:none;color:var(--blue);padding:0}
+button.primary{background:var(--blue);border-color:var(--blue);color:#fff}button.primary:hover{background:#0f4f97}
 input[type=checkbox]{width:16px;height:16px;cursor:pointer;accent-color:var(--red);vertical-align:-3px}
 .notice{margin:12px 0 0;padding:9px 12px;border-radius:6px;background:var(--blue-soft);color:#174a7c}
 .notice.error{background:var(--red-soft);color:var(--red)}.notice.warn{background:var(--amber-soft);color:var(--amber)}
 .box{border-radius:6px;padding:9px 12px;margin:10px 0}.box.amber{background:var(--amber-soft);color:var(--amber)}.box.red{background:var(--red-soft);color:var(--red)}
 .summary{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:10px 0}
 .summary .spacer{flex:1}
-.pager{display:flex;gap:8px;align-items:center;margin:10px 0}
+.pager{display:flex;gap:8px;align-items:center;margin:10px 0}.pager .spacer{flex:1}
 .group{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:12px 0}
 .group-head{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin-bottom:8px}.group-head b{font-size:14.5px}
 .tiles{display:flex;gap:12px;flex-wrap:wrap}
@@ -85,7 +86,9 @@ details.between{margin-top:18px;border:1px solid var(--line);border-radius:8px;p
 'use strict';
 const base = '/__SESSION__';
 const $ = id => document.getElementById(id);
-const PER_PAGE = 30;
+// Groups a page, as the Duplicates page's rows per page: chosen above or below the list, held while the tab is open.
+const PAGE_SIZES = [25, 50, 100, 200];
+let pageSize = 50;
 // The tab's own id, for the organizer's count of open review tabs (it keeps running while one is open).
 const tabId = (() => { const a = new Uint8Array(12); try { crypto.getRandomValues(a); } catch (_) { for (let i = 0; i < a.length; i++) a[i] = Math.floor(Math.random() * 256); } return Array.from(a, b => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join(''); })();
 let data = null, page = 0, closed = false, stale = false, busy = null, pingFailures = 0;
@@ -191,19 +194,26 @@ async function load() {
 }
 const mainGroups = () => data.Groups.filter(g => !g.Between);
 const betweenGroups = () => data.Groups.filter(g => g.Between);
+// The groups of the page shown, at the rows per page chosen.
+const pageGroups = () => mainGroups().slice(page * pageSize, (page + 1) * pageSize);
 function render() {
   tiles.clear(); queue.length = 0; built = []; folderRows = []; folderViews.clear();
-  const groups = mainGroups(), pages = Math.max(1, Math.ceil(groups.length / PER_PAGE));
+  const groups = mainGroups(), pages = Math.max(1, Math.ceil(groups.length / pageSize));
   page = Math.min(page, pages - 1);
   renderSummary();
   const host = $('groups'); host.replaceChildren();
   if (!groups.length) host.append(h('div', { class: 'box amber', text: 'No group of identical photos can be changed here: none of the duplicates is a group of photos only, or every one is between photo sets (below).' }));
-  for (const g of groups.slice(page * PER_PAGE, (page + 1) * PER_PAGE)) host.append(groupBox(g, false));
+  for (const g of pageGroups()) host.append(groupBox(g, false));
   for (const id of ['pagerTop', 'pagerBottom']) {
     const p = $(id); p.replaceChildren();
     if (pages > 1) p.append(h('button', { type: 'button', text: '◀ Previous', disabled: page === 0, onclick: () => goPage(page - 1) }),
       h('span', { class: 'muted', text: 'Page ' + (page + 1) + ' of ' + pages + ' · ' + plural(groups.length, 'group') }),
       h('button', { type: 'button', text: 'Next ▶', disabled: page >= pages - 1, onclick: () => goPage(page + 1) }));
+    // Rows per page whenever there are more groups than the smallest size, even on one page, so a smaller one can be
+    // chosen. The first group shown stays on the new page.
+    if (groups.length > PAGE_SIZES[0]) p.append(h('span', { class: 'spacer' }), h('span', { class: 'muted small', text: 'Rows per page:' }),
+      ...PAGE_SIZES.map(n => h('button', { type: 'button', class: n === pageSize ? 'primary' : null, 'aria-pressed': n === pageSize ? 'true' : 'false', text: String(n),
+        onclick: () => { page = Math.floor(page * pageSize / n); pageSize = n; render(); } })));
   }
   // Between different photo sets: view only, in a section that stays closed until opened.
   const between = betweenGroups(), box = $('betweenBox');
@@ -440,7 +450,7 @@ async function openPhoto(m, how) {
 /* ---------- the large view ---------- */
 // The photos of the page shown, in order: every copy of a group of files, and the photos shown of each open folder row.
 function openViewer(g, m) {
-  const view = g.Between ? betweenGroups() : mainGroups().slice(page * PER_PAGE, (page + 1) * PER_PAGE);
+  const view = g.Between ? betweenGroups() : pageGroups();
   viewerList = [];
   for (const x of view) {
     if (!isFolder(x)) { for (const y of x.Members) viewerList.push({ g: x, m: y }); continue; }

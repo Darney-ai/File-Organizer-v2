@@ -14,8 +14,8 @@ const end = js.lastIndexOf('})();');
 js = js.slice(0, end) + 'globalThis.__r = { ev: s => eval(s) };\n' + js.slice(end);
 const ok = (name, cond, detail) => console.log((cond ? 'PASS  ' : 'FAIL  ') + name + (detail ? '  ' + detail : ''));
 
-// Made-up photo groups: 40 of the main list (two pages of 30), one with a locked copy and a HEIC photo, and one between
-// two photo sets (view only).
+// Made-up photo groups: 60 of the main list (two pages, 50 and 10, at the 50 rows a page shown first), one with a
+// locked copy and a HEIC photo, and one between two photo sets (view only).
 const member = (pid, path, extra) => Object.assign({ Pid: pid, Path: path, Name: path.split('\\').pop(), Location: path.slice(0, path.lastIndexOf('\\')), Size: 2400000, Modified: '2019-07-14 18:03', Delete: false, Keep: false, Locked: false, LockReason: null, Note: null, Unit: '', UnitPath: '' }, extra || {});
 const groups = [];
 let pid = 0;
@@ -24,7 +24,7 @@ groups.push({ Id: 'g1', Relation: 'IDENTICAL', Category: 'Pictures', Size: 24000
 groups.push({ Id: 'g2', Relation: 'IDENTICAL', Category: 'Pictures', Size: 1800000, Between: false, Tie: true, Members: [
   member(pid++, 'Z:\\Photos\\Sea\\Shell.heic', { Keep: true, Modified: '2021-02-03 09:00' }), member(pid++, 'Z:\\Photos\\Album Kyiv\\Shell.heic', { Locked: true, LockReason: 'inside the photo set Z:\\Photos\\Album Kyiv: only the whole photo set can be removed', Unit: 'Photos', UnitPath: 'Z:\\Photos\\Album Kyiv' }),
   member(pid++, 'Z:\\Old\\Shell.heic', { Delete: true, Note: 'a name a person may have chosen' })] });
-for (let i = 3; i <= 40; i++) groups.push({ Id: 'g' + i, Relation: 'IDENTICAL', Category: 'Pictures', Size: 1000, Between: false, Members: [
+for (let i = 3; i <= 60; i++) groups.push({ Id: 'g' + i, Relation: 'IDENTICAL', Category: 'Pictures', Size: 1000, Between: false, Members: [
   member(pid++, 'Z:\\Pics\\A\\p' + i + '.png', { Keep: true, Size: 1000 }), member(pid++, 'Z:\\Pics\\B\\p' + i + '.png', { Delete: true, Size: 1000 })] });
 groups.push({ Id: 'g99', Relation: 'IDENTICAL', Category: 'Pictures', Size: 5000, Between: true, Members: [
   member(pid++, 'Z:\\Sets\\Wedding\\DSC_7.jpg', { Locked: true, LockReason: 'inside the photo set Z:\\Sets\\Wedding', Unit: 'Photos', UnitPath: 'Z:\\Sets\\Wedding' }),
@@ -95,7 +95,7 @@ const posts = () => calls.filter(c => c.method === 'POST' && c.route === '/api/p
     ok('review: the tab tells the organizer it is open, with an id of its own', /^[a-z0-9]{8,40}$/.test(tabId) && sandbox.__intervals.some(i => i.ms === 10000), tabId);
     ok('review: it reads the photos and the ticks', calls.some(c => c.route === '/api/photos') && calls.some(c => c.route === '/api/photo-ticks'), calls.map(c => c.route).join(' '));
     const sections = all(byId.groups, 'section');
-    ok('review: 30 groups on the first page of two, a pager above and below', sections.length === 30 && /Page 1 of 2 · 40 groups/.test(byId.pagerTop.textContent) && /Page 1 of 2/.test(byId.pagerBottom.textContent), `${sections.length} ${byId.pagerTop.textContent}`);
+    ok('review: 50 groups on the first page of two, a pager above and below', sections.length === 50 && /Page 1 of 2 · 60 groups/.test(byId.pagerTop.textContent) && /Page 1 of 2/.test(byId.pagerBottom.textContent), `${sections.length} ${byId.pagerTop.textContent}`);
     ok('review: the scan the results come from is in the header', byId.scanStamp.textContent === 'Scan of 2026-12-23 21:40', byId.scanStamp.textContent);
     // 2. One tile per copy: the mark, the date as yy-mm-dd and the folder.
     const t0 = tileOf(0), t1 = tileOf(1), t3 = tileOf(3);
@@ -104,7 +104,7 @@ const posts = () => calls.filter(c => c.method === 'POST' && c.route === '/api/p
     ok('tile: a locked copy shows 🔒 with its reason, and has no tick box and no Keep this one', markText(3) === '🔒 LOCKED' && t3.className === 'tile lock' && t3.textContent.includes('only the whole photo set can be removed') && all(t3, 'input').length === 0 && !t3.textContent.includes('Keep this one'), t3.textContent.slice(0, 200));
     ok('tile: a note on a copy is shown', tileOf(4).textContent.includes('⚠ a name a person may have chosen'), '');
     ok('group: a tie says so', all(byId.groups, 'section')[1].textContent.includes('TIE'), '');
-    ok('summary: what is ticked and what it frees, counting the main list only; the removal is confirmed on the Duplicates tab', byId.summary.textContent.includes('40 groups of identical photos · 81 copies') && byId.summary.textContent.includes('40 ticked for removal · frees') && byId.summary.textContent.includes('Confirm the removal on the Duplicates tab.'), byId.summary.textContent);
+    ok('summary: what is ticked and what it frees, counting the main list only; the removal is confirmed on the Duplicates tab', byId.summary.textContent.includes('60 groups of identical photos · 121 copies') && byId.summary.textContent.includes('60 ticked for removal · frees') && byId.summary.textContent.includes('Confirm the removal on the Duplicates tab.'), byId.summary.textContent);
     // 3. Pictures two at a time, by number and version, never by path.
     const started = () => imgs().filter(i => i.src);
     // The stand-in's isConnected is false until a tile is appended to the page (as in a browser): a picture asked for
@@ -122,7 +122,7 @@ const posts = () => calls.filter(c => c.method === 'POST' && c.route === '/api/p
     calls.length = 0;
     const cb1 = all(tileOf(1), 'input')[0]; cb1.checked = false; cb1.dispatch('change'); await settle();
     ok('tick: unticking a copy sends it (key, off, these results) and its mark becomes KEEP', posts().length === 1 && posts()[0].body.scanId === '3' && JSON.stringify(posts()[0].body.changes) === JSON.stringify([{ key: 'g1|Z:\\Backup\\Phone\\IMG_0001.jpg', on: false }]) && markText(1) === 'KEEP', JSON.stringify(posts()[0] && posts()[0].body));
-    ok('tick: the summary follows', byId.summary.textContent.includes('39 ticked for removal'), byId.summary.textContent);
+    ok('tick: the summary follows', byId.summary.textContent.includes('59 ticked for removal'), byId.summary.textContent);
     cb1.checked = true; cb1.dispatch('change'); await settle();
     calls.length = 0;
     const cb0 = all(tileOf(0), 'input')[0]; cb0.checked = true; cb0.dispatch('change'); await settle();
@@ -176,11 +176,11 @@ const posts = () => calls.filter(c => c.method === 'POST' && c.route === '/api/p
     const bb = byId.betweenBox;
     ok('between photo sets: a closed section of its own with the count, filled only when opened', bb.hidden === false && /Copies in different photo sets \(1\) — view only/.test(byId.betweenTitle.textContent) && byId.betweenList.children.length === 0, byId.betweenTitle.textContent);
     bb.open = true; bb.dispatch('toggle'); await settle();
-    const tb = tileOf(81);
-    ok('between photo sets: view only: locked marks with the reason, no tick box, no Keep this one, both actions there', !!tb && markText(81) === '🔒 LOCKED' && all(byId.betweenList, 'input').length === 0 && !byId.betweenList.textContent.includes('Keep this one') && tb.textContent.includes('📂 Show in folder'), tb ? tb.textContent.slice(0, 120) : 'no tile');
+    const tb = tileOf(121);
+    ok('between photo sets: view only: locked marks with the reason, no tick box, no Keep this one, both actions there', !!tb && markText(121) === '🔒 LOCKED' && all(byId.betweenList, 'input').length === 0 && !byId.betweenList.textContent.includes('Keep this one') && tb.textContent.includes('📂 Show in folder'), tb ? tb.textContent.slice(0, 120) : 'no tile');
     const setImgs = all(byId.betweenList, 'img'), waiting = ev('queue').map(item => item.img);
     ok('between photo sets: opening it asks for its pictures, after the ones of the page above', setImgs.length === 2 && setImgs.every(i => i.isConnected && waiting.includes(i)) && waiting.indexOf(setImgs[0]) === waiting.length - 2, `${setImgs.filter(i => waiting.includes(i)).length} of ${setImgs.length} waiting, ${waiting.length} in all`);
-    ok('between photo sets: not counted as copies or space to free', byId.summary.textContent.includes('40 groups of identical photos · 81 copies'), byId.summary.textContent);
+    ok('between photo sets: not counted as copies or space to free', byId.summary.textContent.includes('60 groups of identical photos · 121 copies'), byId.summary.textContent);
     // 9. Ticks changed on the Duplicates tab: the ping says so, the review reads them.
     calls.length = 0; sandbox.__serverKeys = ['g1|Z:\\Backup\\Phone\\IMG_0001.jpg']; seq = 50; sandbox.__tseq = 50;
     await sandbox.__intervals.find(i => i.ms === 10000).f(); await settle();
@@ -212,7 +212,7 @@ const posts = () => calls.filter(c => c.method === 'POST' && c.route === '/api/p
       for (const i of loading) { loaded.add(i); i.dispatch('load'); }
       await settle();
     }
-    ok('pages: every picture on the page shown is asked for, two at a time', page2.length === 20 && shown.length === 22 && shown.every(i => i.src) && most === 2 && page2[0].src === '/__SESSION__/photo/7/61/thumb', `${shown.filter(i => i.src).length} of ${shown.length}, at most ${most} at a time, first ${page2[0] && page2[0].src}`);
+    ok('pages: every picture on the page shown is asked for, two at a time', page2.length === 20 && shown.length === 22 && shown.every(i => i.src) && most === 2 && page2[0].src === '/__SESSION__/photo/7/101/thumb', `${shown.filter(i => i.src).length} of ${shown.length}, at most ${most} at a time, first ${page2[0] && page2[0].src}`);
     ok('pages: a picture whose tile left the page is never asked for', page1Loading.length === 2 && page1Waiting.length > 50 && page1Waiting.every(i => !i.src) && retriedAgain === 0, `${page1Waiting.filter(i => i.src).length} of page 1's waiting ones asked for; the failed one asked for again ${retriedAgain} times`);
     // Back to page 1 for what follows.
     all(byId.pagerTop, 'button').find(b => b.textContent === '◀ Previous').click(); await settle();
@@ -237,11 +237,12 @@ const posts = () => calls.filter(c => c.method === 'POST' && c.route === '/api/p
     ok('organizer gone: said after two pings without an answer', byId.goneBox.hidden === false, '');
   } catch (e) { console.log('FAIL  exception: ' + e.stack); }
   await folderChecks();
+  await sizeChecks();
 })();
 
 // 15. Folder rows: a whole folder of photos the same as another (identical folders, here three copies with 70 photos),
-// or inside another (A INSIDE B, the other with 2 more files), on a page of their own: with 30 groups of files, two
-// pages (30 and 2), and one more folder row between photo sets. Each check stands on its own, so each shows on its own
+// or inside another (A INSIDE B, the other with 2 more files), on a page of their own: with 50 groups of files, two
+// pages (50 and 2), and one more folder row between photo sets. Each check stands on its own, so each shows on its own
 // whether it holds.
 async function folderChecks() {
   let fp = 0;
@@ -254,7 +255,7 @@ async function folderChecks() {
   fg.push({ Id: 'g3', Kind: 'contained', Relation: 'INSIDE', Category: 'Pictures', Size: 500000, FileCount: 5, Between: false, Full: true, DifferingCount: 0, DifferingBytes: 0, OnlyInBCount: 2, PhotoCount: 5, OtherCount: 0, Source: 'Y:\\Photos\\Sea', Members: [
     folder('Y:\\Phone\\Sea picks', { Role: 'inside', Delete: true, Size: 500000, FileCount: 5 }),
     folder('Y:\\Photos\\Sea', { Role: 'container', Keep: true, Locked: true, LockReason: 'keeps the files of the other folder, so it always stays', Size: 700000, FileCount: 7 })] });
-  for (let i = 4; i <= 32; i++) fg.push(filesGroup('g' + i));
+  for (let i = 4; i <= 52; i++) fg.push(filesGroup('g' + i));
   fg.push({ Id: 'g90', Kind: 'folders', Relation: 'IDENTICAL', Category: 'Pictures', Size: 9000, FileCount: 2, Between: true, PhotoCount: 2, OtherCount: 0, Source: 'Y:\\Sets\\Wedding\\Day', Members: [
     folder('Y:\\Sets\\Wedding\\Day', { Locked: true, LockReason: 'inside the photo set Y:\\Sets\\Wedding: only the whole photo set can be removed', Unit: 'Photos', Size: 9000, FileCount: 2 }),
     folder('Y:\\Sets\\Family\\Day', { Locked: true, LockReason: 'inside the photo set Y:\\Sets\\Family: only the whole photo set can be removed', Unit: 'Photos', Size: 9000, FileCount: 2 })] });
@@ -301,9 +302,9 @@ async function folderChecks() {
     const sent = posts(), after = byId.summary.textContent, mark = rowMark(rowsOf('g2')[1]) + ' ' + rowsOf('g2')[1].className;
     sandbox.__serverKeys = sandbox.__serverKeys.concat('g2|Y:\\Backup\\Trip 2019 (2)'); seq += 5; sandbox.__tseq = seq;
     await sandbox.__intervals.find(i => i.ms === 10000).f(); await settle();
-    return [before.includes('30 groups of identical photos · 60 copies · 2 folder groups of photos') && before.includes('33 ticked for removal (3 folders) · frees 4.3 MB')
+    return [before.includes('50 groups of identical photos · 100 copies · 2 folder groups of photos') && before.includes('53 ticked for removal (3 folders) · frees 4.3 MB')
       && sent.length === 1 && JSON.stringify(sent[0].body.changes) === JSON.stringify([{ key: 'g2|Y:\\Backup\\Trip 2019 (2)', on: false }]) && mark === 'KEEP folder-row keep'
-      && after.includes('32 ticked for removal (2 folders) · frees 2.4 MB') && rowMark(rowsOf('g2')[1]) === 'REMOVE' && all(rowsOf('g2')[1], 'input')[0].checked === true, before + ' → ' + after];
+      && after.includes('52 ticked for removal (2 folders) · frees 2.4 MB') && rowMark(rowsOf('g2')[1]) === 'REMOVE' && all(rowsOf('g2')[1], 'input')[0].checked === true, before + ' → ' + after];
   });
   await check('folders: one copy of identical folders stays: ticking the last one is refused here; Keep this one unticks this folder and ticks the others', async () => {
     calls.length = 0;
@@ -349,12 +350,12 @@ async function folderChecks() {
   });
   await check('folders: a folder row counts as one group on a page; an open one is still open on the next page and back, with no new list', async () => {
     const p1 = all(byId.groups, 'section');
-    const first = p1.length === 30 && p1.filter(s => s.className === 'group folder').length === 2 && /Page 1 of 2 · 32 groups/.test(byId.pagerTop.textContent);
+    const first = p1.length === 50 && p1.filter(s => s.className === 'group folder').length === 2 && /Page 1 of 2 · 52 groups/.test(byId.pagerTop.textContent);
     calls.length = 0;
     all(byId.pagerTop, 'button').find(b => b.textContent === 'Next ▶').click(); await settle();
     const p2 = all(byId.groups, 'section').map(s => s.dataset.group).join(',');
     all(byId.pagerTop, 'button').find(b => b.textContent === '◀ Previous').click(); await settle();
-    return [first && p2 === 'g31,g32' && photoTiles('g2').length === 70 && foldOf('g2').getAttribute('aria-expanded') === 'true' && listCalls().length === 0, `${p1.length} sections, ${byId.pagerTop.textContent}; page 2: ${p2}`];
+    return [first && p2 === 'g51,g52' && photoTiles('g2').length === 70 && foldOf('g2').getAttribute('aria-expanded') === 'true' && listCalls().length === 0, `${p1.length} sections, ${byId.pagerTop.textContent}; page 2: ${p2}`];
   });
   await check('folders: the large view walks the photos shown of an open row, says the folder, and its mark line shows every folder of the row', async () => {
     all(photoTiles('g2')[0], 'button').find(b => b.className === 'thumb').click(); await settle();
@@ -374,5 +375,67 @@ async function folderChecks() {
     foldOf('g90').click(); await settle();
     return [!!s && s.className === 'group folder' && rows.length === 2 && rows.every(d => rowMark(d) === '🔒 LOCKED') && all(s, 'input').length === 0 && !s.textContent.includes('Keep this one')
       && listCalls().length === 1 && photoTiles('g90').length === 2 && byId.summary.textContent.includes('2 folder groups of photos'), s ? s.textContent.slice(0, 160) : 'no row'];
+  });
+}
+
+// 16. Rows per page, as on the Duplicates page: 25 · 50 · 100 · 200 above and below the list, 50 at first, held while
+// the tab is open. The first group shown stays on the page when the size changes, and the large view walks the page
+// as it is shown. 120 groups of files, on a page of their own; each check stands on its own.
+async function sizeChecks() {
+  let sp = 0;
+  const sg = [];
+  for (let i = 1; i <= 120; i++) sg.push({ Id: 'g' + i, Relation: 'IDENTICAL', Category: 'Pictures', Size: 1000, Between: false, Members: [
+    member(sp++, 'X:\\Pics\\A\\s' + i + '.png', { Keep: true, Size: 1000 }), member(sp++, 'X:\\Pics\\B\\s' + i + '.png', { Delete: true, Size: 1000 })] });
+  const keys = sg.map(g => g.Id + '|' + g.Members[1].Path);
+  const results = list => ({ Rv: 7, ScanId: '3', ScanFinished: '2026-12-23 21:40', Busy: null, Groups: list });
+  openPage(results(sg), keys);
+  await settle();
+  const check = async (name, fn) => { let cond = false, detail = ''; try { [cond, detail] = await fn(); } catch (e) { detail = 'exception: ' + e.message; } ok(name, cond, detail); };
+  const shown = () => all(byId.groups, 'section').map(s => s.dataset.group);
+  const sizes = bar => all(bar, 'button').filter(b => /^[0-9]+$/.test(b.textContent));
+  const choose = (bar, n) => sizes(bar).find(b => b.textContent === String(n)).click();
+  const pressed = bar => sizes(bar).filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent + ' ' + b.className).join(',');
+  const key = k => document.listeners.keydown.forEach(f => f({ key: k, preventDefault() {} }));
+
+  await check('rows per page: 25 · 50 · 100 · 200 above and below the list, 50 chosen at first', async () => {
+    const bars = [byId.pagerTop, byId.pagerBottom], s = shown();
+    return [bars.every(b => b.textContent.includes('Rows per page:') && sizes(b).map(x => x.textContent).join(' ') === '25 50 100 200' && pressed(b) === '50 primary'
+      && sizes(b).filter(x => x.getAttribute('aria-pressed') === 'false').length === 3)
+      && s.length === 50 && s[0] === 'g1' && s[49] === 'g50' && /Page 1 of 3 · 120 groups/.test(byId.pagerTop.textContent), `${s.length} groups; ${byId.pagerTop.textContent}`];
+  });
+  await check('rows per page: choosing 100 shows groups 1-100, page 1 of 2, with 100 marked above and below; no tick sent and nothing asked again', async () => {
+    calls.length = 0;
+    choose(byId.pagerTop, 100); await settle();
+    const s = shown();
+    return [s.length === 100 && s[0] === 'g1' && s[99] === 'g100' && /Page 1 of 2 · 120 groups/.test(byId.pagerTop.textContent) && pressed(byId.pagerTop) === '100 primary'
+      && pressed(byId.pagerBottom) === '100 primary' && !calls.some(c => c.route === '/api/photos' || c.method === 'POST'), `${s.length} groups, ${s[0]}-${s[s.length - 1]}; ${byId.pagerTop.textContent}; ${calls.map(c => c.route).join(' ')}`];
+  });
+  await check('rows per page: the first group shown stays on the page when the size changes, above or below the list; one page still offers the sizes', async () => {
+    choose(byId.pagerTop, 25); await settle();
+    const a = shown();
+    for (let k = 0; k < 3; k++) { all(byId.pagerTop, 'button').find(b => b.textContent === 'Next ▶').click(); await settle(); }
+    const b = shown();
+    choose(byId.pagerBottom, 50); await settle();
+    const c = shown(), cText = byId.pagerTop.textContent;
+    choose(byId.pagerTop, 200); await settle();
+    const d = shown(), top = byId.pagerTop;
+    return [a.length === 25 && a[0] === 'g1' && b.length === 25 && b[0] === 'g76' && c.length === 50 && c[0] === 'g51' && c.includes('g76') && /Page 2 of 3/.test(cText)
+      && d.length === 120 && !all(top, 'button').some(x => x.textContent === 'Next ▶') && sizes(top).length === 4 && pressed(top) === '200 primary',
+      `25: ${a[0]}, then ${b[0]}; 50: ${c[0]} (${cText}); 200: ${d.length} groups (${top.textContent})`];
+  });
+  await check('rows per page: the large view walks the page as shown, at the size chosen', async () => {
+    choose(byId.pagerTop, 100); await settle();
+    // The first copy of the 80th group: past the 30 a page shown before.
+    const tile = all(byId.groups, 'div').find(d => d.className.startsWith('tile') && d.dataset.pid === '158');
+    all(tile, 'button').find(b => b.className === 'thumb').click(); await settle();
+    const stage = () => (all(byId.viewerStage, 'img')[0] || {}).src;
+    const first = stage(), count = ev('viewerList.length');
+    key('PageDown'); await settle(); const next = stage();
+    key('Escape'); await settle();
+    return [first === '/__SESSION__/photo/7/158/view' && next === '/__SESSION__/photo/7/160/view' && count === 200 && byId.viewer.hidden === true, `${first} ${next}; ${count} copies in the view`];
+  });
+  await check('rows per page: 25 groups or fewer show no pager at all', async () => {
+    openPage(results(sg.slice(0, 25)), keys.slice(0, 25)); await settle();
+    return [byId.pagerTop.children.length === 0 && byId.pagerBottom.children.length === 0 && shown().length === 25, byId.pagerTop.textContent];
   });
 }
