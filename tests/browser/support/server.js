@@ -31,6 +31,13 @@ if (!letter) { console.error('No free drive letter between M and Z: the run stop
 const mapped = spawnSync('subst', [letter + ':', fixtureDir], { encoding: 'utf8' });
 if (mapped.status !== 0) { console.error('subst ' + letter + ': failed: ' + mapped.stdout + mapped.stderr); cleanup(); process.exit(1); }
 const scanRoot = letter + ':\\';
+// A second made-up drive, for moves that cross drives: another empty folder under the run folder, behind its own letter.
+const destDir = path.join(runDir, 'second-drive');
+fs.mkdirSync(path.join(destDir, 'Sorted'), { recursive: true });
+const letter2 = freeLetter();
+if (!letter2) { console.error('No second free drive letter between M and Z: the run stops.'); cleanup(); process.exit(1); }
+const mapped2 = spawnSync('subst', [letter2 + ':', destDir], { encoding: 'utf8' });
+if (mapped2.status !== 0) { console.error('subst ' + letter2 + ': failed: ' + mapped2.stdout + mapped2.stderr); cleanup(); process.exit(1); }
 
 // FO_CULTURE (for example th-TH) runs the organizer under that culture: dates, numbers and calendars of a PC set up that way.
 const script = path.join(appDir, 'Organize-Files.ps1');
@@ -49,6 +56,7 @@ const target = new Promise((resolve, reject) => {
 
 function cleanup() {
   try { if (organizer && organizer.pid) spawnSync('taskkill', ['/PID', String(organizer.pid), '/T', '/F']); } catch (_) {}
+  try { if (typeof letter2 !== 'undefined' && letter2) releaseLetter(letter2, destDir); } catch (_) {}
   try { if (typeof letter !== 'undefined') releaseLetter(letter, fixtureDir); } catch (_) {}
   removeRunDir(runDir);
 }
@@ -56,7 +64,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK']) process.on(sig, () => { cle
 process.on('exit', cleanup);
 
 target.then(({ port, token }) => {
-  fs.writeFileSync(RUN_INFO, JSON.stringify({ runDir, fixtureDir, letter, scanRoot, organizerPid: organizer.pid, organizerPort: port, token }, null, 2));
+  fs.writeFileSync(RUN_INFO, JSON.stringify({ runDir, fixtureDir, letter, scanRoot, letter2, destDir, organizerPid: organizer.pid, organizerPort: port, token }, null, 2));
   const proxy = http.createServer((req, res) => {
     // The page asks for '/' and '/api/...'; the organizer wants its secret path in front of them.
     const url = req.url.startsWith(token + '/') || req.url === token ? req.url : token + (req.url === '/' ? '/' : req.url);
