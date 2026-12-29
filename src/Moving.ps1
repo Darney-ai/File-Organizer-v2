@@ -1231,7 +1231,7 @@ function Step-CopyMove($Copy, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds)
                 Set-CopyStamp $c.Temp $c.Root $true
             }
             if (Test-Path -LiteralPath $c.Target) { $c.Target = Get-UniqueDestination ([IO.Path]::GetDirectoryName($c.Target)) ([IO.Path]::GetFileName($c.Source.TrimEnd('\'))) $c.Reserved }
-            # The record names that name before the copy gets it, and the copy's file ID, which the rename keeps: a stop in
+            # The record names that name before the copy gets it, and the copy's file ID, unchanged by the rename: a stop in
             # between finds the copy under one name or the other, and an item another program put at that name meanwhile is
             # not taken for it. A record that cannot say so stops the move here, the original untouched: one that still
             # said 'copying' would have a later start call the original untouched and nothing copied once it had gone.

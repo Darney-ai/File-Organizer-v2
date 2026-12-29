@@ -6430,6 +6430,9 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 & $qmRunUntil { $job.Copy -and $job.Copy.Stage -eq 'place' }
                 $c = $job.Copy; $source = $c.Source; $copyTarget = $c.Target
                 $c.Placed | Should Be $false
+                # The job reads the copy's file ID before the rename, as Step-CopyMove does; the stop takes the item at
+                # that name for the copy only when it has that ID.
+                $c.TempId = (Get-PhysicalId $c.Temp).Id
                 [IO.File]::Move($c.Temp, $c.Target)
                 Stop-OrganizerWork
                 "$($job.Moved) $($job.Copied) $($job.LeftAlone)" | Should Be '0 1 0'
