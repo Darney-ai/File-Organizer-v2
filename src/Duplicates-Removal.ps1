@@ -190,6 +190,9 @@ function Get-KeptCopyPlan($Group, $SelectedPaths, $SelectedFolders) {
             [void]$tasks.Add([pscustomobject]@{ Path = $match.Path; Hash = $match.Hash; Kept = $true })
             [void]$checks.Add([pscustomobject]@{ Path = $match.Path; Size = $match.Size; Ticks = $match.Ticks })
         }
+        # No matching file listed (results saved without the list, or with an empty one): nothing could be checked in
+        # the folder that keeps its files, so the folder inside it is not removed.
+        if ($checks.Count -eq 0) { return @{ Ok = $false; Reason = 'no list of its files in the folder that keeps them was kept: scan again first' } }
         return @{ Ok = $true; Path = $container.Path; Tasks = $tasks; Checks = $checks; Hashed = $false }
     }
     foreach ($keeper in $Group.Members) {
@@ -229,6 +232,8 @@ function Test-KeptStill($Plan) {
     try {
         if (Get-KeptLink $Plan) { return $false }
         if ($Plan.Snapshot) { return (Test-Path -LiteralPath $Plan.Path -PathType Container) -and (Test-SameSnapshot $Plan.Snapshot (Get-LiveSnapshot $Plan.Path $true)) }
+        # A plan with nothing to check proves nothing: it is never taken as the copy still there.
+        if ($null -eq $Plan.Checks -or $Plan.Checks.Count -eq 0) { return $false }
         foreach ($check in $Plan.Checks) {
             $file = Get-Item -LiteralPath $check.Path -ErrorAction SilentlyContinue
             if (-not $file -or $file.Length -ne $check.Size -or $file.LastWriteTimeUtc.Ticks -ne $check.Ticks) { return $false }
@@ -676,12 +681,15 @@ function Get-LiveGroupList {
     return ,$job.LiveGroups
 }
 
-# Names compare the way File Explorer does ("file2" before "file10").
+# Names compare the way File Explorer does ("file2" before "file10"): Windows' StrCmpLogicalW, declared inside the
+# comparer itself. (Declared in a type of its own, it was never found: that type's assembly is made in memory, so its
+# Location is '' and the Add-Type that referenced it failed with "String cannot have zero length"; names then sorted
+# "file10" before "file2".) If it still fails, names sort letter by letter, and the reason is kept here.
+$script:NaturalComparerError = $null
 try {
-    Add-Type -Namespace Organizer -Name Natural -MemberDefinition '[System.Runtime.InteropServices.DllImport("shlwapi.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern int StrCmpLogicalW(string a, string b);'
-    Add-Type -TypeDefinition 'public class OrganizerNaturalComparer : System.Collections.Generic.IComparer<string>, System.Collections.IComparer { public int Compare(string a, string b) { return Organizer.Natural.StrCmpLogicalW(a ?? "", b ?? ""); } public int Compare(object a, object b) { return Compare(a as string, b as string); } }' -ReferencedAssemblies ([Organizer.Natural].Assembly.Location)
+    Add-Type -TypeDefinition 'public class OrganizerNaturalComparer : System.Collections.Generic.IComparer<string>, System.Collections.IComparer { [System.Runtime.InteropServices.DllImport("shlwapi.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern int StrCmpLogicalW(string a, string b); public int Compare(string a, string b) { return StrCmpLogicalW(a ?? "", b ?? ""); } public int Compare(object a, object b) { return Compare(a as string, b as string); } }'
     $script:NaturalComparer = New-Object OrganizerNaturalComparer
-} catch { $script:NaturalComparer = [StringComparer]::OrdinalIgnoreCase }
+} catch { $script:NaturalComparer = [StringComparer]::OrdinalIgnoreCase; $script:NaturalComparerError = $_.Exception.Message }
 
 # The duplicate groups in the order of one column, kept once worked out.
 function Get-LiveOrder([string]$Sort) {
