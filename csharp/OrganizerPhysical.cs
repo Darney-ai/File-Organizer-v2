@@ -282,12 +282,14 @@ public static class OrganizerPhysical {
                 int own = LevelOf(IntegrityLevel(identity.Token));
                 int level = -1;
                 if (sacl != IntPtr.Zero) {
-                    // ACL: AceCount at offset 4, the entries from offset 8. Each entry: its type (byte 0) and size (bytes 2-3);
-                    // a mandatory label (type 0x11) has its level's SID at offset 8.
+                    // ACL: AceCount at offset 4, the entries from offset 8. Each entry: its type (byte 0), flags (byte 1)
+                    // and size (bytes 2-3); a mandatory label (type 0x11) has its level's SID at offset 8. One with
+                    // INHERIT_ONLY_ACE (0x08) is only for what is made inside the object, not the section's own label:
+                    // Windows does not apply it to the section, so it is passed over.
                     int count = Marshal.ReadInt16(sacl, 4);
                     IntPtr ace = IntPtr.Add(sacl, 8);
                     for (int i = 0; i < count; i++) {
-                        if (Marshal.ReadByte(ace, 0) == 0x11) { level = LevelOf(new System.Security.Principal.SecurityIdentifier(IntPtr.Add(ace, 8)).Value); break; }
+                        if (Marshal.ReadByte(ace, 0) == 0x11 && (Marshal.ReadByte(ace, 1) & 0x08) == 0) { level = LevelOf(new System.Security.Principal.SecurityIdentifier(IntPtr.Add(ace, 8)).Value); break; }
                         ace = IntPtr.Add(ace, (ushort)Marshal.ReadInt16(ace, 2));
                     }
                 }

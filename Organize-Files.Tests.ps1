@@ -6578,6 +6578,38 @@ try { `$m = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting('$pageName', '
                 $script:InstanceMutex | Should Be $null
                 $holder.Kill(); [void]$holder.WaitForExit(10000); $holder = $null
                 $forged.Dispose(); $forged = $null
+                # A label entry of this start's own level that is only for what is made inside the memory (inherit-only),
+                # as the program that made the memory can give it afterwards: Windows does not apply it to the memory, so
+                # it is no label, and the page is not read.
+                Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class OrganizerTestPageLabel {
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string sddl, uint revision, out IntPtr descriptor, out uint size);
+    [DllImport("advapi32.dll")] static extern bool GetSecurityDescriptorSacl(IntPtr descriptor, out bool present, out IntPtr sacl, out bool defaulted);
+    [DllImport("advapi32.dll")] static extern uint SetSecurityInfo(SafeHandle handle, int objectType, uint information, IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl);
+    [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
+    // Gives a section the label entries of an SDDL SACL, such as (ML;;NWNR;;;LW); 0 when it took them.
+    public static uint Set(SafeHandle section, string entries) {
+        IntPtr descriptor; uint size;
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW("S:" + entries, 1, out descriptor, out size)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        try {
+            bool present, defaulted; IntPtr sacl;
+            if (!GetSecurityDescriptorSacl(descriptor, out present, out sacl, out defaulted)) return 1;
+            // SE_KERNEL_OBJECT, LABEL_SECURITY_INFORMATION
+            return SetSecurityInfo(section, 6, 0x10, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, sacl);
+        } finally { LocalFree(descriptor); } }
+}
+'@
+                $ownLevel = [string](@(whoami /groups /fo csv /nh) -match '"S-1-16-[0-9]+"' -replace '^.*"(S-1-16-[0-9]+)".*$', '$1')
+                $ownLevel | Should Match '^S-1-16-[0-9]+$'
+                $forged = & $forge 'running'
+                [OrganizerTestPageLabel]::Set($forged.SafeMemoryMappedFileHandle, "(ML;IO;NWNR;;;$ownLevel)") | Should Be 0
+                $logFrom = & { if ([IO.File]::Exists($script:LogPath)) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 } }
+                Read-OrganizerPage $name | Should Be $null
+                [IO.File]::ReadAllText($script:LogPath).Substring($logFrom) | Should Match 'A page for a second start from this folder was found but not read: (it has no integrity label, so no organizer left it|it does not belong to this Windows account)\.'
+                $second = Get-SecondStart $instance
+                "$($second.Code)|$($second.Url)|$($second.Text)" | Should Be "1||$heldText"
+                $forged.Dispose(); $forged = $null
                 # The page an organizer leaves itself is read and opened.
                 [void](Enter-OrganizerInstance $name)
                 Publish-OrganizerPage 'running' $pageUrl
