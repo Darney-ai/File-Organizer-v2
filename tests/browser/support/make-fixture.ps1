@@ -130,6 +130,8 @@ if ($WithTrimmed) {
     PutRaw 'Odd\a.jpg.' 'adot'; PutRaw 'Odd\a.jpg' 'atwn'
     PutRaw 'Dot.\b.jpg' 'bsam'; PutRaw 'Dot\b.jpg' 'bsam'
     PutRaw 'Lone.\f.jpg' 'flon'
+    # A trimmed FOLDER below a folder, two files inside (2d28e0c: "Not touched" names the folder once, not each file).
+    PutRaw 'Odd\Gone.\c1.jpg' 'gon1'; PutRaw 'Odd\Gone.\c2.jpg' 'gon2'
 }
 $count = @([IO.Directory]::EnumerateFiles('\\?\' + $Root, '*', [IO.SearchOption]::AllDirectories)).Count
 "fixture: $count files at $Root"

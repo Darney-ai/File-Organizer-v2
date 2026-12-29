@@ -14,7 +14,7 @@ const { readInfo, listFiles, REMOVED_FILE, readBin } = require('../support/commo
 // @pending: needs S24. When S24 is merged, make the fixture's -WithTrimmed the default and drop this switch.
 const below = (dir, p) => path.relative(dir, p).split(path.sep).join('/');
 const REASON = "Name ends in a dot or a space, which Windows drops: opening it could reach another item (such as 'a.jpg' for 'a.jpg.'), so it is not compared, moved or removed";
-const ODD = ['Odd/a.jpg.', 'Odd/a.jpg', 'Dot./b.jpg', 'Dot/b.jpg', 'Lone./f.jpg'];
+const ODD = ['Odd/a.jpg.', 'Odd/a.jpg', 'Dot./b.jpg', 'Dot/b.jpg', 'Lone./f.jpg', 'Odd/Gone./c1.jpg', 'Odd/Gone./c2.jpg'];
 const sha = p => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 
 test.describe('names ending in a dot or a space @pending', () => {
@@ -34,6 +34,9 @@ test.describe('names ending in a dot or a space @pending', () => {
     const left = (state.Skipped || []).filter(s => s.Reason === REASON);
     const leftPaths = left.map(s => s.Path.replace(/\//g, '\\')).sort();
     for (const p of [root + 'Odd\\a.jpg.', root + 'Dot.', root + 'Lone.']) expect(leftPaths, 'left out: ' + p).toContain(p);
+    // 2d28e0c: a trimmed folder inside a folder is listed once by its own name, never as the files inside it.
+    expect(leftPaths.filter(p => p === root + 'Odd\\Gone.').length, 'Odd\\Gone. is listed once').toBe(1);
+    expect(leftPaths.filter(p => p.startsWith(root + 'Odd\\Gone.\\')), 'no file inside Gone. is listed').toEqual([]);
     expect(left.find(s => s.Path === root + 'Odd\\a.jpg.').Name, 'listed under its own name').toBe('a.jpg.');
     expect((state.Skipped || []).filter(s => /^(a\.jpg|Dot|Lone|Odd)$/.test(s.Name)).length, 'the plain twins are not left out').toBe(0);
     testInfo.annotations.push({ type: 'left out', description: leftPaths.join(' | ') });
