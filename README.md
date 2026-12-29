@@ -8,7 +8,7 @@ A scan only reads. Nothing is moved or removed until you confirm it on the page,
 
 > **Testing it?** Read the **[testers' guide](https://github.com/Darney-ai/File-Organizer-v2/blob/main/CONTRIBUTING.md)**, the **Contributing** tab next to this README on GitHub. It covers downloading and starting the organizer, what to scan, and sending the testing data.
 
-**Current version: 2.0-beta.12,** a test version. [What is new in it](https://github.com/Darney-ai/File-Organizer-v2/blob/main/CONTRIBUTING.md#8-new-in-this-version).
+**Current version: 2.0-beta.14,** a test version. [What is new in it](https://github.com/Darney-ai/File-Organizer-v2/blob/main/CONTRIBUTING.md#8-new-in-this-version).
 
 The organizer runs only on Windows, not on a Mac or Linux.
 
@@ -54,7 +54,7 @@ Every step runs in short slices, so the page keeps answering. **⏸ Pause** and 
   1. a copy that can't be removed anyway, such as one inside a game, program, project or photo set (the reason is shown);
   2. a copy in one of your **Folders not to move**;
   3. a copy inside the internals of a project, game or program (`bin`, `saves`, `src`…), over a loose copy;
-  4. the better-described path: a year, an event or a descriptive name scores over `New folder`, `Downloads`, `(1)` or `- Copy`; your preferred drives (`KeepDrivePreference`) add to the score;
+  4. the better-described path: a year, an event or a descriptive name scores over `New folder`, `Downloads`, `(1)` or `- Copy`, and a name marked as a copy (`- Copy`, `Copy of`, `Копия`, `копія`, `copy 2`) scores below the same name without the mark; your preferred drives (`KeepDrivePreference`) add to the score;
   5. for a book, the ZIP archive, because it takes less space;
   6. the newest copy, then the one closest to the top of its drive.
 
@@ -118,7 +118,7 @@ Two things go elsewhere: the verified copy of the testing data, in your Download
 
 ## The settings file
 
-`Organize-Files.settings.json` holds the organizer's rules: names, patterns and limits, with the lists of names kept per language (`en`, `ua`, `ru`, and `any` for what is the same in every language). It is read strictly: a stray comma, a wrong type or a value out of range stops the organizer with a message that names the line or the setting, never a silent fall-back to the defaults. It is read again when a scan starts, if it changed. Names that start with `_` are comments. The defaults, with what each setting does, are at the top of `Organize-Files.ps1`; delete the settings file to get them back.
+`Organize-Files.settings.json` holds the organizer's rules: names, patterns and limits, with the lists of names kept per language (`en`, `ua`, `ru`, and `any` for what is the same in every language). It is read strictly: a stray comma, a wrong type or a value out of range stops the organizer with a message that names the line or the setting, never a silent fall-back to the defaults. It is read again when a scan starts, if it changed. Names that start with `_` are comments. The copy marks of older Windows and macOS ("Копия X", "Copy (2) of X", "X copy 2") are built in: `CopyNamePatterns` can add marks, not take these away. The defaults, with what each setting does, are at the top of `Organize-Files.ps1`; delete the settings file to get them back.
 
 ## Versions and download
 

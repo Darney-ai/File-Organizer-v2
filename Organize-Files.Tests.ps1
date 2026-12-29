@@ -554,6 +554,67 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             (Test-ProtectedFolderName 'Windows') | Should Be $true
             foreach ($name in @('src', 'lib', 'include', 'plugins', 'resources', 'res', 'sound', 'sounds', 'maps', 'models', 'materials', 'textures', 'cfg', 'gfx', 'engine')) { $script:ProtectedSegmentSet.Contains($name) | Should Be $true }
         }
+        # The copy names of older Windows and macOS (built in: $script:StandingCopyMarks). Before them, "Копия DSC00332.JPG"
+        # scored as a word over a camera's name and was kept, with the plain "DSC00332.JPG" ticked.
+        It 'reads the copy marks of older Windows and macOS, and leaves names that only start or end like one' {
+            $bare = { param([string]$Name) if ($script:CopyNameRegex.IsMatch($Name)) { $script:CopyNameRegex.Replace($Name, '').Trim() } else { '-' } }
+            (@('Копия DSC00332', 'Копия (2) DSC00332', 'Копія IMG_1234', 'Copy of IMG_1234', 'Copy (2) of IMG_1234', 'IMG_1234 copy', 'IMG_1234 copy 2', 'DSC00332 копия 2', 'Фото копія 3') | ForEach-Object { & $bare $_ }) -join '|' |
+                Should Be 'DSC00332|DSC00332|IMG_1234|IMG_1234|IMG_1234|IMG_1234|IMG_1234|DSC00332|Фото'
+            # The newer Windows marks of the settings file still come off whole, with their dash.
+            (@('IMG_1234 - Copy', 'IMG_1234 - Copy (2)', 'Фото - копія', 'Фото - копия (3)', 'PhotosCopy', 'Photos (2)') | ForEach-Object { & $bare $_ }) -join '|' |
+                Should Be 'IMG_1234|IMG_1234|Фото|Фото|Photos|Photos'
+            # A copy's number has at most 3 digits: a year or a phone number after "copy" is part of the name.
+            (@('Копійка', 'Копировальная техника', 'Копиязаказ', 'Копії документів', 'Copyright 2019', 'Copywriting', 'Copy editing notes', 'Копия', 'copy', 'Photos (2019)', 'Photos copy 2019', 'Downloads copy 0501234567') | ForEach-Object { & $bare $_ }) -join '|' |
+                Should Be '-|-|-|-|-|-|-|-|-|-|-|-'
+        }
+        It 'keeps the plain name over the same file named as a copy in one folder; a copy whose name says more still stays' {
+            $folder = 'Q:\Фото\на диплом'
+            $member = { param([string]$Name) [pscustomobject]@{ Path = "$folder\$Name"; Name = $Name; Location = $folder; Score = (Get-PathScore "$folder\$Name" $false); Ticks = 1; Depth = 3; Locked = $false; KeptIn = $null; Protected = $false; Synced = $false; Note = $null; Keep = $false; Tie = $false; Delete = $false } }
+            $kept = foreach ($pair in @(@('Копия DSC00332.JPG', 'DSC00332.JPG'), @('Копия (2) DSC00332.JPG', 'DSC00332.JPG'), @('Копія IMG_1234.jpg', 'IMG_1234.jpg'), @('Copy (2) of IMG_1234.jpg', 'IMG_1234.jpg'), @('DSC00332 копия 2.JPG', 'DSC00332.JPG'), @('Копия Свадьба 2019.jpg', 'IMG_1234.jpg'))) {
+                $group = [pscustomobject]@{ Kind = 'files'; Relation = 'IDENTICAL'; Members = @((& $member $pair[0]), (& $member $pair[1])); Tie = $false; KeepReason = $null; Note = $null }
+                Set-GroupKeeper $group $null $true
+                "$(@($group.Members | Where-Object { $_.Keep })[0].Name) > $(@($group.Members | Where-Object { $_.Delete })[0].Name)"
+            }
+            # The last pair: the copy's name says more (an event and a year) than a camera's, so it stays, as decided.
+            ($kept -join '|') | Should Be 'DSC00332.JPG > Копия DSC00332.JPG|DSC00332.JPG > Копия (2) DSC00332.JPG|IMG_1234.jpg > Копія IMG_1234.jpg|IMG_1234.jpg > Copy (2) of IMG_1234.jpg|DSC00332.JPG > DSC00332 копия 2.JPG|Копия Свадьба 2019.jpg > IMG_1234.jpg'
+        }
+        It 'uses the built-in copy marks whatever the settings file lists: the list written by 2.0-beta.1 to beta.11, or one that leaves them out' {
+            $probe = "foreach (`$name in 'Копия DSC00332', 'Copy (2) of IMG_1234', 'DSC00332 копия 2', 'PhotosCopy') { 'BARE ' + `$script:CopyNameRegex.Replace(`$name, '').Trim() }"
+            $written = '{"CopyNamePatterns": {"any": ["\\s?\\(\\d{1,2}\\)$"], "en": ["\\s-\\s?copy(\\s?\\(\\d+\\))?$", "^copy of\\s", "[\\s_-]copy$", "\\scopy\\s?\\(\\d+\\)$", "(?-i:(?<=\\p{Ll})Copy\\d*)$"], "ua": ["\\s-\\s?копія(\\s?\\(\\d+\\))?$"], "ru": ["\\s-\\s?копия(\\s?\\(\\d+\\))?$"]}}'
+            $bareOf = { param($Case) (@(($Case.Output -split "`r?`n") | Where-Object { $_ -like 'BARE *' }) -join '|') }
+            & $bareOf (Invoke-SettingsCase $written $probe) | Should Be 'BARE DSC00332|BARE IMG_1234|BARE DSC00332|BARE Photos'
+            # Only "(n)" in the file: its own marks are the file's to keep or leave out ("PhotosCopy" is not one then), and
+            # the built-in marks stay.
+            & $bareOf (Invoke-SettingsCase '{"CopyNamePatterns": {"any": ["\\s?\\(\\d{1,2}\\)$"]}}' $probe) | Should Be 'BARE DSC00332|BARE IMG_1234|BARE DSC00332|BARE PhotosCopy'
+            # An option a pattern of the file sets, such as (?-i), holds only inside that pattern: the built-in marks still
+            # read "Copy of" and "Копия" in any case.
+            $own = & $script:RuleRegexBuilders.CopyNamePatterns ([ordered]@{ en = @('(?-i)Kopie$') })
+            "$($own.IsMatch('Copy of IMG_1234')) $($own.Replace('Копия DSC00332', '').Trim()) $($own.IsMatch('Fotos kopie'))" | Should Be 'True DSC00332 False'
+        }
+        It 'leaves a copy of a readable name readable in the testing zip, and codes a copy of a private one' {
+            $coder = New-NameCoder
+            (@('Копия IMG_1234', 'Copy (2) of DSC00332', 'DSC00332 копия 2') | Where-Object { -not $coder.IsReadable($_) }) -join '|' | Should Be ''
+            (@('Копия паспорта Петра', 'Копія Ганна', 'Ганна copy 2', 'Downloads copy 0501234567', 'Копия (0501234567) Documents') | Where-Object { $coder.IsReadable($_) }) -join '|' | Should Be ''
+        }
+        It 'keeps the plain name in a scan: "DSC00332.JPG" stays and "Копия DSC00332.JPG" in the same folder is ticked' {
+            $copyLetter = Get-FreeDriveLetter
+            $copyNames = Join-Path $runRoot 'copy-names'
+            [void][IO.Directory]::CreateDirectory("$copyNames\Фото")
+            $bytes = New-Object byte[] 4096
+            (New-Object Random 1919).NextBytes($bytes)
+            foreach ($name in 'Копия DSC00332.JPG', 'DSC00332.JPG') { [IO.File]::WriteAllBytes("$copyNames\Фото\$name", $bytes) }
+            [void](& subst.exe "$($copyLetter):" $copyNames)
+            try {
+                Invoke-TestScan @("$($copyLetter):\")
+                $group = @($script:DupGroups | Where-Object { $_.Kind -eq 'files' -and @($_.Members | Where-Object { $_.Name -eq 'DSC00332.JPG' }).Count })
+                $group.Count | Should Be 1
+                "$(@($group[0].Members | Where-Object { $_.Keep })[0].Name) > $(@($group[0].Members | Where-Object { $_.Delete })[0].Name) $([bool]$group[0].Tie)" | Should Be 'DSC00332.JPG > Копия DSC00332.JPG False'
+                $group[0].KeepReason | Should Match '^better described by its name or drive'
+            } finally {
+                if (Test-ScanRunning) { Stop-ScanJob }
+                [void](& subst.exe "$($copyLetter):" /D)
+            }
+        }
     }
 
     Describe 'A folder is a duplicate only when 100% of it is in the other folder' {
@@ -594,6 +655,25 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
                 "$($changed.Ok) $($changed.Reason)" | Should Be "False the kept copy '$kept' is missing or changed"
             } finally { [IO.File]::SetLastWriteTimeUtc($kept, $time) }
             [IO.File]::GetLastWriteTimeUtc($kept) | Should Be $time
+        }
+        It 'never removes an inside folder when nothing was listed to check in the folder that keeps its files' {
+            # Results saved without the list of matching files, or with an empty one: the plan had nothing to check, and the
+            # check right before the removal then found nothing wrong, so the inside folder could go unchecked.
+            $real = @($script:DupGroups | Where-Object { $_.Kind -eq 'contained' -and $_.Relation -eq 'INSIDE' })[0]
+            $withEmpty = [pscustomobject]@{ Id = $real.Id; Kind = 'contained'; Relation = 'INSIDE'; Members = $real.Members; Matches = (New-Object 'System.Collections.Generic.List[object]') }
+            $withNull = [pscustomobject]@{ Id = $real.Id; Kind = 'contained'; Relation = 'INSIDE'; Members = $real.Members; Matches = $null }
+            $without = [pscustomobject]@{ Id = $real.Id; Kind = 'contained'; Relation = 'INSIDE'; Members = $real.Members }
+            foreach ($made in $withEmpty, $withNull, $without) {
+                $plan = Get-KeptCopyPlan $made @() @()
+                "$($plan.Ok) $($plan.Reason)" | Should Be 'False no list of its files in the folder that keeps them was kept: scan again first'
+            }
+            # The check right before and after each removal: a plan with nothing to check is never taken as the copy still there.
+            $outer = @($real.Members | Where-Object { $_.Role -eq 'container' })[0].Path
+            Test-KeptStill @{ Path = $outer; Checks = (New-Object 'System.Collections.Generic.List[object]') } | Should Be $false
+            Test-KeptStill @{ Path = $outer } | Should Be $false
+            # The real row, with its one file to check, still passes both.
+            $plan = Get-KeptCopyPlan $real @() @()
+            "$($plan.Ok) $($plan.Checks.Count) $(Test-KeptStill $plan)" | Should Be 'True 1 True'
         }
         It 'with a lower MostlyDuplicatePercent: the overlap row is shown, its folder is locked and removal is refused' {
             $Settings.MostlyDuplicatePercent = 60
@@ -1074,7 +1154,7 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             $response.Status | Should Be 200
             ($response.Body | ConvertFrom-Json).Path | Should Be ($first.Path + '-3')
         }
-        It 'writes the dates the results show in one form on a PC with another calendar and time separator; the usual settings write the same text as before' {
+        It 'writes every date it shows or saves in one form on a PC with another calendar and time separator: the results, the CSV, the scan report, the saved progress, a saved copy and the duplicates found so far; the usual settings write the same text as before' {
             $dateCulture = [Threading.Thread]::CurrentThread.CurrentCulture
             $dateForm = 'yyyy-MM-dd HH:mm'; $fixed = [Globalization.CultureInfo]::InvariantCulture
             try {
@@ -1130,6 +1210,9 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
                 $copyAfter = (Get-Date).ToString($dateForm, $fixed)
                 $copySaved = [regex]::Match([IO.File]::ReadAllText((Join-Path $thaiCopy.Path 'README.txt')), 'this copy saved ([^\r\n]*)').Groups[1].Value
                 "copy saved $copySaved`: $(& $shownBetween $copySaved $copyBefore $copyAfter)" | Should Be "copy saved $copySaved`: True"
+                # In the same README, when the organizer's script last changed.
+                $scriptChanged = [regex]::Match([IO.File]::ReadAllText((Join-Path $thaiCopy.Path 'README.txt')), 'Organizer script: last changed ([^\r\n]*)').Groups[1].Value
+                $scriptChanged | Should BeExactly ((Get-Item -LiteralPath $script:OrganizerFiles[0]).LastWriteTime.ToString($dateForm, $fixed))
                 # The duplicates listed while a scan runs.
                 $savedLive = @{ Job = $script:Job; Files = $script:Files; Keep = $script:ScanKeepFolders }
                 try {
@@ -1319,6 +1402,34 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             $tdResponse.Status | Should Be 200
             ($tdResponse.Body | ConvertFrom-Json).Path | Should Match '\\Testing-data-\d{8}-\d{6}(-\d+)?\.zip$'
             (Get-OrganizerState).TestingZip.Path | Should Be ($tdResponse.Body | ConvertFrom-Json).Path
+        }
+        It 'writes the times of the testing data in one form on a PC with another calendar and time separator' {
+            $tdCulture = [Threading.Thread]::CurrentThread.CurrentCulture
+            $tdFixed = [Globalization.CultureInfo]::InvariantCulture
+            $tdNow = [datetime]'2026-12-22 01:10:00'
+            try {
+                # Thai: the Buddhist calendar (2026 is 2569), here with "." between hours and minutes, as Finnish has.
+                $tdThai = New-Object Globalization.CultureInfo 'th-TH'
+                $tdThai.DateTimeFormat.TimeSeparator = '.'
+                [Threading.Thread]::CurrentThread.CurrentCulture = $tdThai
+                $tdThaiZip = New-TestingDataZip $null $tdNow
+            } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $tdCulture }
+            $tdThaiTexts = Read-ZipTexts $tdThaiZip.Path
+            $tdThaiInfo = $tdThaiTexts['run-info.json'] | ConvertFrom-Json
+            # When it was collected, in the facts and in the README.
+            $tdThaiInfo.Collected | Should BeExactly '2026-12-22 01:10:00'
+            $tdThaiTexts['README.txt'] | Should Match 'Collected 2026-12-22 01:10:00\. Send this zip to us as it is\.'
+            # When the organizer's files last changed, and since when it runs.
+            $tdThaiInfo.Organizer.Changed | Should Match '^20\d\d-\d\d-\d\d \d\d:\d\d:\d\d$'
+            $tdThaiInfo.System.OrganizerProcess.RunningSince | Should BeExactly ((Get-Process -Id $PID).StartTime.ToString('yyyy-MM-dd HH:mm:ss', $tdFixed))
+            # When each scan whose report or list of duplicates is taken finished, as the README lists them: the time in that
+            # report's name, in the fixed form. The name keeps the form of the PC that wrote it (the Thai scan of an earlier It
+            # names its report 2569…), so the README says 2569 there too; through the Thai calendar it said 3112, and 2569 for
+            # a report named 2026, each with ".".
+            $tdFinished = @([regex]::Matches($tdThaiTexts['README.txt'], 'reports/Scan-Report-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)\S*\s+[^\r\n]*?the scan finished at (.+?)(?: \(open it|, one line each)') |
+                    ForEach-Object { "$($_.Groups[6].Value) = $($_.Groups[1].Value)-$($_.Groups[2].Value)-$($_.Groups[3].Value) $($_.Groups[4].Value):$($_.Groups[5].Value)" })
+            $tdFinished.Count | Should BeGreaterThan 0
+            @($tdFinished | Where-Object { $_ -cnotmatch '^(.+) = \1$' }) -join ' | ' | Should Be ''
         }
         It 'works when no scan has finished: nothing scanned yet, then a scan that stopped' {
             $tdProbe = @'
@@ -2060,6 +2171,27 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             # What the page lists first is what frees the most.
             $pageState = Get-OrganizerState
             (@($pageState.Duplicates | Where-Object { -not $_.ParentId } | ForEach-Object { $_.Size }) -join ',') | Should Be '40000,15000,5000'
+        }
+        It 'sorts names and folders the way File Explorer does in Duplicates found so far: "IMG_2" before "IMG_10"' {
+            # Before, the comparer never loaded (its Add-Type failed with "String cannot have zero length"), so names sorted
+            # letter by letter: "IMG_10" before "IMG_2", and "Trip 10" before "trip 1".
+            "$($script:NaturalComparer.GetType().Name)|$script:NaturalComparerError" | Should Be 'OrganizerNaturalComparer|'
+            $savedLive = @{ Job = $script:Job; Files = $script:Files }
+            try {
+                # Three groups of two identical copies each, as the list is built while folders are being compared.
+                $script:Files = New-Object 'System.Collections.Generic.List[object]'
+                $hashCount = @{}
+                $n = 0
+                foreach ($pair in @(@('IMG_10.jpg', 'Q:\Фото\Trip 9'), @('IMG_2.jpg', 'Q:\Фото\Trip 10'), @('img_1.jpg', 'Q:\Фото\trip 1'))) {
+                    $n++
+                    foreach ($copy in 'a', 'b') { [void]$script:Files.Add([pscustomobject]@{ Name = $pair[0]; Dir = "$($pair[1])\$copy"; Size = 1000 * $n; Hash = "H$n"; Ticks = 0 }) }
+                    $hashCount["H$n"] = 2
+                }
+                $script:Job = @{ Phase = 'folders'; HashCount = $hashCount }
+                # foreach, not a pipeline: Get-LiveOrder returns the list as one object (a pipeline would get it whole).
+                (@(foreach ($group in (Get-LiveOrder 'name')) { $group[0].Name }) -join ',') | Should Be 'img_1.jpg,IMG_2.jpg,IMG_10.jpg'
+                (@(foreach ($group in (Get-LiveOrder 'location')) { $group[0].Dir }) -join ',') | Should Be 'Q:\Фото\trip 1\a,Q:\Фото\Trip 9\a,Q:\Фото\Trip 10\a'
+            } finally { $script:Job = $savedLive.Job; $script:Files = $savedLive.Files }
         }
     }
 
@@ -7489,6 +7621,26 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 [IO.File]::ReadAllText($script:LogPath) | Should Match 'Testing data copy verified \(SHA-256 [0-9a-f]{64}, .*\): .*File Organizer testing data'
                 (Get-OrganizerState).TestingCopy.Zip | Should Be $copy.Zip
             } finally { $script:TestingZip = $saved }
+        }
+        It 'records when the copy was saved in one form on a PC with another calendar and time separator' {
+            . $bStand; . $bReset
+            $m = & $bNew; $script:BDownloads = $m.Downloads
+            $saved = $script:TestingZip
+            $culture = [Threading.Thread]::CurrentThread.CurrentCulture
+            $form = 'yyyy-MM-dd HH:mm:ss'; $fixed = [Globalization.CultureInfo]::InvariantCulture
+            try {
+                # Thai: the Buddhist calendar (2026 is 2569), here with "." between hours and minutes, as Finnish has.
+                $thai = New-Object Globalization.CultureInfo 'th-TH'
+                $thai.DateTimeFormat.TimeSeparator = '.'
+                [Threading.Thread]::CurrentThread.CurrentCulture = $thai
+                $script:TestingZip = [pscustomobject]@{ Path = $m.Zip; KeyPath = $m.Key }
+                $before = (Get-Date).ToString($form, $fixed)
+                $copy = Copy-TestingDataToDownloads $script:TestingZip
+                $after = (Get-Date).ToString($form, $fixed)
+            } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $culture; $script:TestingZip = $saved }
+            $copy.Verified | Should Be $true
+            $inForm = $copy.SavedAt -cmatch '^20\d\d-\d\d-\d\d \d\d:\d\d:\d\d$' -and [string]::CompareOrdinal($copy.SavedAt, $before) -ge 0 -and [string]::CompareOrdinal($copy.SavedAt, $after) -le 0
+            "saved $($copy.SavedAt): $inForm" | Should Be "saved $($copy.SavedAt): True"
         }
         It 'never writes over a file: a taken name gives the pair -2, then -3, and a foreign file stays' {
             . $bStand; . $bReset

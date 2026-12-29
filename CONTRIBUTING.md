@@ -4,7 +4,7 @@ This guide is for friends who test the File Organizer: how to download and start
 
 You got this link from a friend who is building it. Thank you for testing it. No programming, installation or setting changes are needed.
 
-**This is test version 2.0-beta.12.** What is new in it is [at the end of this page](#8-new-in-this-version).
+**This is test version 2.0-beta.14.** What is new in it is [at the end of this page](#8-new-in-this-version).
 
 **The short version**
 
@@ -156,6 +156,16 @@ When you send the archive, a few words help:
 - **If you moved or removed anything,** those items are in the Windows Recycle Bin. A folder named `_to_delete` may also be on a drive. Delete these yourself when you no longer need them.
 
 ## 8. New in this version
+
+**2.0-beta.14:**
+
+- **Names with numbers sort as in File Explorer.** In **Duplicates found so far**, a click on **Name** or **Location** put "IMG_10" before "IMG_2" and "Trip 10" before "Trip 9". Now the numbers in names count as numbers: IMG_2 comes before IMG_10, as in File Explorer. The photos of a folder group in Visual compare (**▸ Show the photos**) come in the same order.
+- **The last dates in one form.** A few dates were still written in the PC's own calendar and time form: "Organizer script: last changed" in a saved copy of a scan, and in the testing data the time it was collected, when the organizer started and when its files last changed, and when the copy in your Downloads folder was saved. A PC set to the Thai calendar wrote 2569 as the year, and a Finnish one 14.05 for 14:05. Now they are written like 2026-12-29 14:05, as the page, the CSV and the scan report are since 2.0-beta.11.
+- **A folder inside another is never removed unchecked.** Before an **A INSIDE B** or **SAME FILES** folder goes, the organizer checks the files the scan matched in the folder that stays. If saved results ever hold no list of those files (results saved by an older version, say), there was nothing to check, and the folder could go anyway. Now it stays, and the list after the removal says "no list of its files in the folder that keeps them was kept: scan again first".
+
+**2.0-beta.13:**
+
+- **The plain name is kept over a copy named the old way.** When a folder held "Копия DSC00332.JPG" and "DSC00332.JPG", the same photo, the organizer kept the "Копия" one and ticked the plain one. The copy names of older Windows and of macOS weren't known as copies: "Копия X", "Копия (2) X", "Копія X", "Copy (2) of X", "X copy 2" and "X копия 2". Now they are, like "X - Copy" and "Copy of X" before, so in one folder the file without the mark stays and the one with it is ticked. A copy whose name says more still stays: "Копия Свадьба 2019.jpg" is kept over "IMG_1234.jpg". These marks are built in: a settings file can add copy marks (`CopyNamePatterns`) but not take these away, and a settings file written by an earlier version gets them too. In the testing data, a copy of a camera's name ("Копия IMG_1234") stays readable, and a copy of a private name ("Копия скан паспорта") is coded.
 
 **2.0-beta.12:**
 
