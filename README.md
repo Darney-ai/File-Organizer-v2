@@ -8,7 +8,7 @@ A scan only reads. Nothing is moved or removed until you confirm it on the page,
 
 > **Testing it?** Read the **[testers' guide](https://github.com/Darney-ai/File-Organizer-v2/blob/main/CONTRIBUTING.md)**, the **Contributing** tab next to this README on GitHub. It covers downloading and starting the organizer, what to scan, and sending the testing data.
 
-**Current version: 2.0-beta.12,** a test version. [What is new in it](https://github.com/Darney-ai/File-Organizer-v2/blob/main/CONTRIBUTING.md#8-new-in-this-version).
+**Current version: 2.0-beta.13,** a test version. [What is new in it](https://github.com/Darney-ai/File-Organizer-v2/blob/main/CONTRIBUTING.md#8-new-in-this-version).
 
 The organizer runs only on Windows, not on a Mac or Linux.
 
@@ -118,7 +118,7 @@ Two things go elsewhere: the verified copy of the testing data, in your Download
 
 ## The settings file
 
-`Organize-Files.settings.json` holds the organizer's rules: names, patterns and limits, with the lists of names kept per language (`en`, `ua`, `ru`, and `any` for what is the same in every language). It is read strictly: a stray comma, a wrong type or a value out of range stops the organizer with a message that names the line or the setting, never a silent fall-back to the defaults. It is read again when a scan starts, if it changed. Names that start with `_` are comments. The defaults, with what each setting does, are at the top of `Organize-Files.ps1`; delete the settings file to get them back.
+`Organize-Files.settings.json` holds the organizer's rules: names, patterns and limits, with the lists of names kept per language (`en`, `ua`, `ru`, and `any` for what is the same in every language). It is read strictly: a stray comma, a wrong type or a value out of range stops the organizer with a message that names the line or the setting, never a silent fall-back to the defaults. It is read again when a scan starts, if it changed. Names that start with `_` are comments. The copy marks of older Windows and macOS ("Копия X", "Copy (2) of X", "X copy 2") are built in: `CopyNamePatterns` can add marks, not take these away. The defaults, with what each setting does, are at the top of `Organize-Files.ps1`; delete the settings file to get them back.
 
 ## Versions and download
 
