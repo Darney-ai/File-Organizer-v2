@@ -107,7 +107,7 @@ details.empty-folders{margin-top:14px;border:1px solid var(--line);border-radius
 </style>
 </head>
 <body>
-<header><h1>📂 Local File Organizer</h1><span id="scanStamp" class="tag" hidden></span><span class="spacer"></span><button id="newScanBtn" type="button" hidden>New scan</button><span id="sleepNote" hidden>keeping the PC awake</span><button id="sleepBtn" type="button" class="switch" role="switch" aria-checked="false" disabled><span class="knob" aria-hidden="true"></span>Prevent sleep</button><button id="quitBtn" type="button">Quit</button></header>
+<header><h1>📂 Local File Organizer</h1><span id="scanStamp" class="tag" hidden></span><span class="spacer"></span><span id="sleepNote" hidden>keeping the PC awake</span><button id="sleepBtn" type="button" class="switch" role="switch" aria-checked="false" disabled><span class="knob" aria-hidden="true"></span>Prevent sleep</button><button id="newScanBtn" type="button" hidden>New scan</button><button id="quitBtn" type="button">Quit</button></header>
 <div id="notice" class="notice" hidden></div>
 <div id="fatalBox" class="notice error fatal" hidden></div>
 <div id="settingsBanner" class="notice warn" hidden></div>
@@ -140,8 +140,8 @@ details.empty-folders{margin-top:14px;border:1px solid var(--line);border-radius
   </div>
   <div id="liveCard" class="card" style="margin-top:16px" hidden>
     <div class="progress-head"><h2>Duplicates found so far</h2><span id="liveInfo" class="muted"></span></div>
-    <p class="muted small">Identical files, confirmed by SHA-256. Step 4 keeps comparing folders meanwhile; folder matches appear in the final results. Ticked copies go to the Recycle Bin, each one checked again first, and one copy of every group always stays.</p>
-    <div class="row fields"><label class="field"><span class="eyebrow">Category<span class="why"> · what kind of files</span></span><select id="liveCat" aria-label="Filter by category"></select></label><span class="spacer"></span><span id="liveSel" class="summary"></span><button id="liveRemove" class="danger-solid" type="button">🗑 Move ticked to Recycle Bin…</button></div>
+    <p class="muted small">Identical files, confirmed by SHA-256. Step 4 keeps comparing folders meanwhile; folder matches appear in the final results, so files inside two identical folders are not listed here. The final results may show some of these files as a folder row instead. This list is for reading only: remove duplicates on the Duplicates page once the scan has finished.</p>
+    <div class="row fields"><label class="field"><span class="eyebrow">Category<span class="why"> · what kind of files</span></span><select id="liveCat" aria-label="Filter by category"></select></label></div>
     <div class="table-wrap" style="margin-top:10px"><table><thead id="liveHead"></thead><tbody id="liveBody"></tbody></table></div>
     <div class="big-actions"><span id="liveShown" class="muted small" style="margin-right:auto"></span><button id="liveMore" type="button">Show more</button></div>
   </div>
@@ -1614,93 +1614,47 @@ function sortGroups(groups, st) {
   return groups.slice().sort((a, b) => st.desc ? cmp(b, a) : cmp(a, b));
 }
 
-/* ---------- duplicates reviewed while step 4 runs ---------- */
-const live = { cat: 'All', groups: [], total: 0, extra: 0, checks: new Map(), loading: false, sort: { key: null, desc: false } };
-const liveKey = (g, m) => g.Id + '|' + m.Path;
+/* ---------- duplicates found so far, while step 4 runs: for reading only ---------- */
+const live = { cat: 'All', groups: [], total: 0, extra: 0, loading: false, sort: { key: null, desc: false } };
 async function loadLive(reset) {
   if (live.loading) return;
   live.loading = true; $('liveMore').disabled = true;
   if (reset) { live.groups = []; $('liveInfo').textContent = 'Loading…'; }
   try {
     const r = await api('/api/live-dups', 'POST', { category: live.cat, offset: live.groups.length, limit: 100, sort: live.sort.key || '', desc: !!live.sort.desc });
-    live.total = r.Total; live.extra = r.ExtraBytes; live.removed = r.RemovedCount; live.removedBytes = r.RemovedBytes;
-    for (const g of r.Groups) { live.groups.push(g); for (const m of g.Members) if (!live.checks.has(liveKey(g, m))) live.checks.set(liveKey(g, m), !m.Keep && !m.KeptIn && !m.LockReason && !m.Note); }
+    live.total = r.Total; live.extra = r.ExtraBytes;
+    for (const g of r.Groups) live.groups.push(g);
     renderLive();
   } catch (e) { $('liveInfo').textContent = ''; notify(e.message, 'error'); }
   finally { live.loading = false; $('liveMore').disabled = false; }
 }
-function liveSelected() {
-  const out = [];
-  for (const g of live.groups) { const del = g.Members.filter(m => !m.LockReason && live.checks.get(liveKey(g, m))); if (del.length) out.push({ group: g, members: del }); }
-  return out;
-}
-function updateLiveSel() {
-  let n = 0, size = 0; for (const s of liveSelected()) { n += s.members.length; size += s.members.reduce((a, m) => a + m.Size, 0); }
-  $('liveSel').textContent = n ? n + ' ticked · frees ' + bytes(size) : 'Nothing ticked';
-  $('liveRemove').disabled = !n;
-}
 function renderLive() {
-  $('liveInfo').textContent = plural(live.total, 'group') + ' · ' + bytes(live.extra) + ' in extra copies' + (live.removed ? ' · ' + num(live.removed) + ' removed so far (' + bytes(live.removedBytes) + ')' : '');
+  $('liveInfo').textContent = plural(live.total, 'group') + ' · ' + bytes(live.extra) + ' in extra copies';
   const sel = $('liveCat');
   if (!sel.options.length) { sel.append(h('option', { value: 'All', text: 'All categories' }), ...CATS.map(c => h('option', { value: c, text: ICON[c] + ' ' + c }))); }
   sel.value = live.cat;
   const resort = () => loadLive(true);
-  $('liveHead').replaceChildren(h('tr', null, h('th', { class: 'check-cell', text: 'Remove' }), sortHeader('Name', 'name', live.sort, resort), sortHeader('Location', 'location', live.sort, resort),
+  $('liveHead').replaceChildren(h('tr', null, sortHeader('Name', 'name', live.sort, resort), sortHeader('Location', 'location', live.sort, resort),
     sortHeader('Size', 'size', live.sort, resort, 'num'), sortHeader('Modified', 'modified', live.sort, resort)));
   const body = $('liveBody'); body.replaceChildren();
   for (const g of live.groups) {
-    body.append(h('tr', { class: 'group-row' }, h('td', { colspan: '5', text: '📄 Identical files · ' + plural(g.Members.length, 'copy').replace('copys', 'copies') + ' · ' + bytes(g.Size) + ' each · ' + ICON[g.Category] + ' ' + g.Category })));
+    body.append(h('tr', { class: 'group-row' }, h('td', { colspan: '4', text: '📄 Identical files · ' + plural(g.Members.length, 'copy').replace('copys', 'copies') + ' · ' + bytes(g.Size) + ' each · ' + ICON[g.Category] + ' ' + g.Category })));
     for (const m of g.Members) {
-      const box = m.LockReason ? h('span', { title: m.LockReason, text: '🔒' }) : h('input', { type: 'checkbox', checked: !!live.checks.get(liveKey(g, m)), 'aria-label': 'Remove ' + m.Name,
-        onchange: e => {
-          if (e.target.checked && g.Members.every(x => x === m || (!x.LockReason && live.checks.get(liveKey(g, x))))) { e.target.checked = false; notify('Keep at least one copy in every group.', 'error'); return; }
-          live.checks.set(liveKey(g, m), e.target.checked); updateLiveSel();
-          if (e.target.checked && m.Note) notify('⚠ ' + m.Note, 'warn');
-        } });
-      body.append(h('tr', null, h('td', { class: 'check-cell' }, box),
+      body.append(h('tr', null,
         h('td', null, h('span', { text: m.Name }), m.Keep ? h('span', { class: 'muted small', text: '  (suggested keep)' }) : null,
-          m.KeptIn ? h('span', { class: 'badge warn', title: 'In ' + m.KeptIn + ', a folder you keep in place: ' + (m.Keep ? 'kept for that reason' : 'never ticked for you; tick it by hand to remove it'), text: '📌 in a folder you keep in place' }) : null,
+          m.KeptIn ? h('span', { class: 'badge warn', title: 'In ' + m.KeptIn + ', a folder you keep in place' + (m.Keep ? ': kept for that reason' : ''), text: '📌 in a folder you keep in place' }) : null,
           m.LockReason ? h('div', { class: 'muted small', text: '🔒 ' + m.LockReason }) : null, m.Note ? h('div', { class: 'small', style: 'color:var(--amber)', text: '⚠ ' + m.Note }) : null),
         h('td', { class: 'path', text: m.Location }), h('td', { class: 'num', text: bytes(m.Size) }), h('td', { class: 'nowrap', text: m.Modified })));
     }
   }
-  if (!live.groups.length) body.append(h('tr', null, h('td', { colspan: '5', class: 'muted', text: 'No duplicate files here.' })));
+  if (!live.groups.length) body.append(h('tr', null, h('td', { colspan: '4', class: 'muted', text: 'No duplicate files here.' })));
   const order = live.sort.key ? 'sorted by ' + live.sort.key + (live.sort.desc ? ' (descending)' : ' (ascending)') : 'biggest savings first';
   $('liveShown').textContent = 'Showing ' + num(live.groups.length) + ' of ' + num(live.total) + ', ' + order;
   $('liveMore').hidden = live.groups.length >= live.total;
-  updateLiveSel();
-}
-function confirmLiveRemove() {
-  const sel = liveSelected(); if (!sel.length) return;
-  let n = 0, size = 0; const list = h('div', { class: 'modal-list' });
-  for (const s of sel) for (const m of s.members) { n++; size += m.Size; list.append(h('div', { class: 'path', text: '📄 ' + m.Path })); }
-  openModal('Move ' + plural(n, 'file') + ' to the Recycle Bin?', [
-    h('p', { text: 'This frees about ' + bytes(size) + '. Each file is checked again first (same SHA-256, not in use, the kept copy still there); anything that fails a check is left alone. The scan keeps running.' }), list],
-    [{ label: 'Cancel' }, { label: 'Confirm: move to Recycle Bin', cls: 'danger-solid', action: doLiveRemove }]);
-}
-async function doLiveRemove() {
-  const sel = liveSelected();
-  openModal('Removing duplicates…', [h('p', { text: 'Checking each file again and moving it to the Recycle Bin.' }), h('div', { class: 'bar indeterminate' }, h('div'))], []);
-  try {
-    const r = await api('/api/live-remove', 'POST', { groups: sel.map(s => ({ id: s.group.Id, delete: s.members.map(m => m.Path) })) });
-    const empties = r.EmptyAfter || [];
-    const ticks = empties.map(p => h('input', { type: 'checkbox', checked: true, 'data-path': p }));
-    const emptyBox = empties.length ? h('div', { class: 'amber-box' }, h('strong', { text: '📭 ' + plural(empties.length, 'folder') + ' left empty by this removal' }),
-      h('div', { class: 'modal-list', style: 'margin-top:6px' }, ...empties.map((p, i) => h('label', { class: 'path', style: 'display:flex;gap:6px' }, ticks[i], h('span', { text: p }))))) : null;
-    const removeEmpty = async () => {
-      const paths = ticks.filter(t => t.checked).map(t => t.dataset.path); if (!paths.length) return;
-      try { const e = await api('/api/remove-empty', 'POST', { paths }); notify(e.Removed + ' empty folders moved to the Recycle Bin, ' + e.LeftAlone + ' left alone.'); } catch (err) { notify(err.message, 'error'); }
-    };
-    openModal('Done', [h('p', { text: r.Recycled + ' moved to the Recycle Bin, ' + r.LeftAlone + ' left alone.' }), emptyBox, h('div', { class: 'modal-list' }, ...r.Lines.map(l => h('div', { text: l })))],
-      empties.length ? [{ label: 'Keep the empty folders' }, { label: 'Move ticked empty folders to Recycle Bin', cls: 'danger-solid', action: removeEmpty }] : [{ label: 'OK', cls: 'primary' }]);
-    for (const k of [...live.checks.keys()]) live.checks.delete(k);
-    await loadLive(true);
-  } catch (e) { closeModal(); notify(e.message, 'error'); }
 }
 $('liveBtn').addEventListener('click', () => { const card = $('liveCard'); card.hidden = !card.hidden; if (!card.hidden) { loadLive(true); card.scrollIntoView({ behavior: 'smooth', block: 'start' }); } });
 $('liveCat').addEventListener('change', e => { live.cat = e.target.value; loadLive(true); });
 $('liveMore').addEventListener('click', () => loadLive(false));
-$('liveRemove').addEventListener('click', confirmLiveRemove);
 
 $('pauseScan').addEventListener('click', async () => {
   const btn = $('pauseScan'); btn.disabled = true;

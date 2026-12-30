@@ -1624,14 +1624,3 @@ function Stop-PreventSleep {
     Set-KeepAwake $false
 }
 
-# A removal from "Duplicates found so far" runs inside one request, so the server loop never sees it as a run. While the
-# scan runs, the scan's switch covers it. While the scan is paused, the removal is the work that runs: the PC is kept
-# awake for that request as the switch would be if the scan ran (so not when the user turned it off in this scan).
-function Invoke-KeepingAwake([scriptblock]$Work) {
-    Sync-PreventSleep
-    $ps = $script:PreventSleep
-    $hold = [bool]($ps.Paused -and $ps.Resume -and -not $ps.Active -and $script:PowerReady)
-    if ($hold) { Set-KeepAwake $true }
-    try { return (& $Work) } finally { if ($hold) { Set-KeepAwake $false } }
-}
-
