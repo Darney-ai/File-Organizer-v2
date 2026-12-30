@@ -6,6 +6,92 @@ function New-JsonResponse($Object, [int]$Status = 200) {
     return [pscustomobject]@{ Status = $Status; Type = 'application/json; charset=utf-8'; Body = (ConvertTo-JsonResponse $Object) }
 }
 
+# Requests read while the organizer waited for Windows (Invoke-WindowsQuery), answered in order once the wait has ended,
+# before any new one; and the connections taken during the wait, until a request arrives on them.
+$script:HeldRequests = New-Object 'System.Collections.Generic.Queue[object]'
+$script:WaitConnections = New-Object 'System.Collections.Generic.List[object]'
+
+# The route of a request under this run's token (/api/state), or $null when it is not under it.
+function Get-RequestRoute($Request) {
+    $rawPath = ($Request.Target -split '\?', 2)[0]
+    $decodedPath = [Uri]::UnescapeDataString($rawPath)
+    $prefix = '/' + $script:Token
+    if (-not $decodedPath.StartsWith($prefix, [StringComparison]::Ordinal) -or
+        ($decodedPath.Length -gt $prefix.Length -and $decodedPath[$prefix.Length] -ne '/')) { return $null }
+    $route = $decodedPath.Substring($prefix.Length)
+    if ([string]::IsNullOrEmpty($route)) { $route = '/' }
+    return $route
+}
+
+# Answers one request and closes its connection. $ReadError: why it could not be read (answered "Bad request"); no
+# request and no error: the browser closed the connection without one.
+function Complete-HttpRequest($Client, $Request, $ReadError = $null) {
+    try {
+        if ($ReadError) { throw $ReadError }
+        if ($null -eq $Request) { return }
+        $route = Get-RequestRoute $Request
+        if ($null -eq $route) {
+            Write-HttpResponse $Request.Stream 404 'application/json; charset=utf-8' '{"error":"Not found"}'
+            return
+        }
+        try {
+            $response = Get-ApiResponse $route $Request.Method $Request.Body
+            Write-HttpResponse $Request.Stream $response.Status $response.Type $response.Body $response.Policy
+        } catch {
+            $message = $_.Exception.Message
+            Write-Host "Request failed: $message"
+            Write-Log "Request $route failed: $message"
+            Write-HttpResponse $Request.Stream 400 'application/json; charset=utf-8' (ConvertTo-JsonResponse ([pscustomobject]@{ Error = $message; Fatal = [bool]$script:SettingsFatal }))
+        }
+    } catch {
+        Write-Host "Local request error: $($_.Exception.Message)"
+        try { Write-HttpResponse $Client.GetStream() 400 'application/json; charset=utf-8' '{"error":"Bad request"}' } catch {}
+    } finally {
+        $Client.Close()
+        $script:LastHeartbeat = Get-Date
+    }
+}
+
+# What is answered while the organizer waits for Windows: the page's ping, a photo review tab's ping and the waiting line.
+# They only read the state, so a held request can never see a change half made.
+function Test-AnsweredWhileWaiting($Request) {
+    if ($Request.Method -ne 'GET') { return $false }
+    $route = Get-RequestRoute $Request
+    return [bool]($route -and ($route -eq '/api/ping' -or $route -eq '/api/waiting' -or $route -cmatch '^/api/photo-ping/[A-Za-z0-9]{8,40}$'))
+}
+
+# While Windows is waited for: new connections are taken, and a request is read only once it has arrived (a browser's
+# spare connection that sends nothing never holds the wait; a request that stops halfway gives up after a second). What
+# Test-AnsweredWhileWaiting names is answered at once; any other request is held (Complete-HttpRequest after the wait).
+function Receive-RequestsWhileWaiting {
+    $listener = $script:Listener
+    if ($null -eq $listener) { return }
+    while ($listener.Pending()) {
+        $client = $listener.AcceptTcpClient()
+        $client.ReceiveTimeout = 1000
+        [void]$script:WaitConnections.Add($client)
+    }
+    $i = 0
+    while ($i -lt $script:WaitConnections.Count) {
+        $client = $script:WaitConnections[$i]
+        $arrived = $true
+        try { $arrived = $client.Available -gt 0 } catch {}
+        if (-not $arrived) { $i++; continue }
+        $script:WaitConnections.RemoveAt($i)
+        $request = $null; $readError = $null
+        try { $request = Read-HttpRequest $client } catch { $readError = $_ }
+        if ($readError -or $null -eq $request -or (Test-AnsweredWhileWaiting $request)) { Complete-HttpRequest $client $request $readError }
+        else { $script:HeldRequests.Enqueue(@{ Client = $client; Request = $request }) }
+    }
+}
+
+# When a wait ends: a connection that has sent nothing yet goes to the main loop, after the requests held, which reads
+# it as any other.
+function Close-WaitConnections {
+    foreach ($client in $script:WaitConnections) { $script:HeldRequests.Enqueue(@{ Client = $client; Request = $null }) }
+    $script:WaitConnections.Clear()
+}
+
 function Read-JsonBody([string]$Body) {
     if ([string]::IsNullOrWhiteSpace($Body)) { return [pscustomobject]@{} }
     return ConvertFrom-Json -InputObject $Body -ErrorAction Stop
@@ -57,6 +143,8 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
             # TicksSeq: the version of the ticks (Photos.ps1), so the page reads them again after the photo review changed them.
             '/api/ping' { return New-JsonResponse ([pscustomobject]@{ ok = $true; PreventSleep = Get-PreventSleepState; TestingWorth = Test-TestingWorth; TicksSeq = $script:SelectionSeq }) }
             '/api/state' { return New-StateResponse }
+            # The line the page shows while a request waits for Windows (S41); answered during the wait as well.
+            '/api/waiting' { return New-JsonResponse ([pscustomobject]@{ Waiting = Get-WaitingText }) }
             '/api/progress' { return New-JsonResponse (Add-PreventSleepState (Get-ScanProgress)) }
             '/api/apply-status' { return New-JsonResponse (Add-PreventSleepState (Get-ApplyStatus)) }
             '/api/dedupe-status' { return New-JsonResponse (Add-PreventSleepState (Get-DedupeStatus)) }

@@ -13217,6 +13217,92 @@ Read-InterruptedMove
                 Clear-StoppedPartitionReads
             }
         }
+        It 'asks Windows with a time limit: its rows, its own error, given up at the limit and at once while that one runs (S41)' {
+            $saved = @{ Runner = $script:WindowsQueryRunner; Limit = $script:WindowsQueryLimitMs }
+            try {
+                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) @([pscustomobject]@{ C = $ClassName; F = $Filter; S = $Seconds }, [pscustomobject]@{ C = 'two' }) }
+                $rows = @(Invoke-WindowsQuery 'list the running programs' 'Win32_Process' 'ProcessId=1')
+                "$($rows.Count) $($rows[0].C) $($rows[0].F) $($rows[0].S) [$($script:WindowsWait)]" | Should Be '2 Win32_Process ProcessId=1 120 []'
+                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) throw 'Access is denied.' }
+                Get-ErrorText { Get-ProtectedRoots } | Should Be 'Cannot inspect running processes safely: Access is denied.'
+                # No answer within the limit (a short one here): given up, and a new question fails at once while it runs.
+                $script:WindowsQueryLimitMs = 1000
+                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) [Threading.Thread]::Sleep(3000); @('late') }
+                $watch = [Diagnostics.Stopwatch]::StartNew()
+                Get-ErrorText { Invoke-WindowsQuery 'list the running programs' 'Win32_Process' } | Should Be 'Windows did not list the running programs within 1 seconds: its management service (WMI) is busy or stuck. Nothing was changed; try again later, or restart Windows if it keeps happening.'
+                ($watch.ElapsedMilliseconds -lt 2000) | Should Be $true
+                "$($script:WindowsQueryStopped.Count) [$($script:WindowsQueryRunspace)]" | Should Be '1 []'
+                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) @('quick') }
+                $watch.Restart()
+                Get-ErrorText { Get-ProtectedRoots } | Should Match '^Cannot inspect running processes safely: Windows did not list the running programs within 1 seconds'
+                ($watch.ElapsedMilliseconds -lt 500) | Should Be $true
+                # Once it has ended, it is let go of with its runspace, and questions work again.
+                Start-Sleep -Milliseconds 2500
+                @(Invoke-WindowsQuery 'describe the drives' 'Win32_Volume') -join ',' | Should Be 'quick'
+                $script:WindowsQueryStopped.Count | Should Be 0
+            } finally {
+                $script:WindowsQueryRunner = $saved.Runner; $script:WindowsQueryLimitMs = $saved.Limit
+            }
+        }
+        It 'answers the ping and the waiting line during a wait, holds other requests in order and reads no silent connection (S41)' {
+            $saved = @{ Runner = $script:WindowsQueryRunner; Listener = $script:Listener; Token = $script:Token; ClosingAt = $script:ClosingAt; MainClosed = $script:MainClosed; Heartbeat = $script:LastHeartbeat }
+            $fake = { param([string]$Text, [string]$Name)
+                $stream = New-Object IO.MemoryStream
+                $bytes = [Text.Encoding]::ASCII.GetBytes($Text); $stream.Write($bytes, 0, $bytes.Length); $stream.Position = 0
+                $client = New-Object PSObject -Property @{ Stream = $stream; Size = $bytes.Length; Closed = $false; ReceiveTimeout = 0; Available = $bytes.Length; Name = $Name }
+                $client | Add-Member ScriptMethod GetStream { $this.Stream }
+                $client | Add-Member ScriptMethod Close { $this.Closed = $true }
+                $client
+            }
+            $answer = { param($Client) $all = $Client.Stream.ToArray(); if ($all.Length -le $Client.Size) { '' } else { [Text.Encoding]::UTF8.GetString($all, $Client.Size, $all.Length - $Client.Size) } }
+            $queue = New-Object 'System.Collections.Generic.Queue[object]'
+            $listener = New-Object PSObject -Property @{ Q = $queue }
+            $listener | Add-Member ScriptMethod Pending { $this.Q.Count -gt 0 }
+            $listener | Add-Member ScriptMethod AcceptTcpClient { $this.Q.Dequeue() }
+            try {
+                $script:Token = 'tok123'
+                $ping = & $fake "GET /tok123/api/ping HTTP/1.1`r`nHost: x`r`n`r`n" 'ping'
+                $progress = & $fake "GET /tok123/api/progress HTTP/1.1`r`n`r`n" 'progress'
+                $silent = & $fake '' 'silent'; $silent.Available = 0
+                $waiting = & $fake "GET /tok123/api/waiting HTTP/1.1`r`n`r`n" 'waiting'
+                $wrong = & $fake "GET /other/api/ping HTTP/1.1`r`n`r`n" 'wrong'
+                foreach ($client in $ping, $progress, $silent, $waiting, $wrong) { $queue.Enqueue($client) }
+                $script:Listener = $listener
+                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) [Threading.Thread]::Sleep(1200); @('done') }
+                $watch = [Diagnostics.Stopwatch]::StartNew()
+                @(Invoke-WindowsQuery 'list the running programs' 'Win32_Process') -join ',' | Should Be 'done'
+                ($watch.ElapsedMilliseconds -lt 2500) | Should Be $true
+                "$((& $answer $ping) -match '^HTTP/1.1 200') $($ping.Closed)" | Should Be 'True True'
+                (& $answer $waiting) | Should Match '"Waiting":"Waiting for Windows to list the running programs... [0-9] s"'
+                "$((& $answer $progress) -eq '') $($progress.Closed) $((& $answer $wrong) -eq '')" | Should Be 'True False True'
+                (@($script:HeldRequests.ToArray() | ForEach-Object { "$($_.Client.Name):$([bool]$_.Request)" }) -join ' ') | Should Be 'progress:True wrong:True silent:False'
+                "$($script:WaitConnections.Count) [$(Get-WaitingText)]" | Should Be '0 []'
+                # The main loop's turn: each held one answered as any other (the silent one is read there, as before).
+                while ($script:HeldRequests.Count) { $held = $script:HeldRequests.Dequeue(); if ($held.Request) { Complete-HttpRequest $held.Client $held.Request } }
+                "$((& $answer $progress) -match '^HTTP/1.1 200') $((& $answer $wrong) -match '^HTTP/1.1 404') $($progress.Closed) $($wrong.Closed)" | Should Be 'True True True True'
+                # Outside a wait, the waiting line is empty.
+                (Get-ApiResponse '/api/waiting' 'GET' '').Body | Should Be '{"Waiting":null}'
+            } finally {
+                $script:WindowsQueryRunner = $saved.Runner; $script:Listener = $saved.Listener; $script:Token = $saved.Token
+                $script:ClosingAt = $saved.ClosingAt; $script:MainClosed = $saved.MainClosed; $script:LastHeartbeat = $saved.Heartbeat
+                $script:HeldRequests.Clear(); $script:WaitConnections.Clear()
+            }
+        }
+        It 'reads each drive''s facts again after a scan start, and as before on an answer or a failure (S41)' {
+            $saved = @{ Runner = $script:WindowsQueryRunner; Facts = $script:VolumeFacts; Volumes = $script:RecycleVolumes }
+            try {
+                $script:VolumeFacts = @{}
+                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) if ($ClassName -eq 'Win32_LogicalDisk') { @([pscustomobject]@{ VolumeSerialNumber = 'ABCD1234' }) } else { @([pscustomobject]@{ BlockSize = 8192 }) } }
+                "$((Get-VolumeFacts 'Q:' 'Id').Id) $((Get-VolumeFacts 'Q:' 'ClusterBytes').ClusterBytes)" | Should Be 'Q: ABCD1234 8192'
+                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) throw 'no' }
+                (Get-VolumeFacts 'Q:' 'Id').Id | Should Be 'Q: ABCD1234'
+                Clear-VolumeFacts
+                "$((Get-VolumeFacts 'Q:' 'Id').Id) $((Get-VolumeFacts 'Q:' 'ClusterBytes').ClusterBytes)" | Should Be 'Q: 4096'
+                Get-ErrorText { Get-VolumeList } | Should Be 'no'
+            } finally {
+                $script:WindowsQueryRunner = $saved.Runner; $script:VolumeFacts = $saved.Facts; $script:RecycleVolumes = $saved.Volumes
+            }
+        }
         It 'says what runs in one place, as each place decided it before, in every phase of each job (A10)' {
             $saved = @{ Job = $script:Job; ApplyJob = $script:ApplyJob; DedupeJob = $script:DedupeJob }
             # The conditions as each place wrote them before (A10), for one job at a time: only one can run.

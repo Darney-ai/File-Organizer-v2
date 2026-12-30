@@ -47,6 +47,17 @@ const sandbox = {
     }
     const route = url.replace(/^.*?(\/api\/[\w-]+)$/, '$1');
     let body = {};
+    // A request the organizer holds while it waits for Windows (S41), answered when the check lets it go; and the waiting
+    // line, with how many of those were open at once (held too, when the check says so).
+    if (sandbox.__holdRoute === route) await new Promise(r => { sandbox.__release = r; });
+    if (route === '/api/waiting') {
+      sandbox.__waitingAsked = (sandbox.__waitingAsked || 0) + 1; sandbox.__waitingOpen = (sandbox.__waitingOpen || 0) + 1;
+      sandbox.__waitingMaxOpen = Math.max(sandbox.__waitingMaxOpen || 0, sandbox.__waitingOpen);
+      if (sandbox.__waitingHold) await new Promise(r => { sandbox.__waitingRelease = r; });
+      sandbox.__waitingOpen--;
+      const b = { Waiting: sandbox.__waitingText || null };
+      return { ok: true, status: 200, json: async () => b, text: async () => JSON.stringify(b) };
+    }
     if (route === '/api/scan' && sandbox.__fatal) return { ok: false, status: 400, json: async () => ({ Error: 'The organizer stopped before scanning: line 2, position 25: a stray comma', Fatal: true }) };
     // The state: the fixture's, or the one a check gives (the organizer's after a removal, say).
     if (route === '/api/state') body = sandbox.__stateReply || state;
@@ -90,6 +101,31 @@ const t = sandbox.__t;
 const ok = (name, cond, detail) => console.log((cond ? 'PASS  ' : 'FAIL  ') + name + (detail ? '  ' + detail : ''));
 setTimeout(async () => {
   try {
+    // S41: a request not answered within a second shows the organizer's waiting line (it may wait for Windows), asked
+    // once a second and never twice at once, and the line goes when the answer comes. A quick request asks nothing.
+    {
+      const settleW = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
+      const waitTimers = () => [...sandbox.__timeouts.entries()].filter(([, x]) => x.ms === 1000 && x.f.name === 'askWaiting');
+      const runWaitTimer = () => { const [id, x] = waitTimers()[0] || []; if (!x) return false; sandbox.__timeouts.delete(id); x.f(); return true; };
+      sandbox.__waitingAsked = 0; sandbox.__waitingMaxOpen = 0;
+      await t.ev('api("/api/progress")');
+      ok('waiting line: a quick answer leaves no timer and asks nothing', waitTimers().length === 0 && sandbox.__waitingAsked === 0 && byId.waitBox.hidden, '');
+      sandbox.__holdRoute = '/api/validate'; sandbox.__waitingText = 'Waiting for Windows to list the running programs... 3 s';
+      const held = t.ev('api("/api/validate", "POST", { paths: ["D:\\\\Photos"] })');
+      await settleW();
+      const timerSet = waitTimers().length === 1, hiddenBefore = byId.waitBox.hidden;
+      runWaitTimer(); await settleW();
+      ok('waiting line: after a second without an answer, the organizer\'s line shows', timerSet && hiddenBefore && !byId.waitBox.hidden && byId.waitBox.textContent === sandbox.__waitingText && sandbox.__waitingAsked === 1, byId.waitBox.textContent);
+      // The next ask is held by the organizer: no second one starts while it is open.
+      sandbox.__waitingHold = true; sandbox.__waitingText = 'Waiting for Windows to list the running programs... 4 s';
+      runWaitTimer(); await settleW();
+      const noTimerWhileOpen = waitTimers().length === 0, openNow = sandbox.__waitingOpen;
+      sandbox.__waitingHold = false; sandbox.__waitingRelease(); await settleW();
+      ok('waiting line: one ask at a time, the next a second after the last answer, the line counting up', noTimerWhileOpen && openNow === 1 && sandbox.__waitingMaxOpen === 1 && waitTimers().length === 1 && /4 s$/.test(byId.waitBox.textContent), byId.waitBox.textContent);
+      sandbox.__holdRoute = null; sandbox.__release(); await held; await settleW();
+      ok('waiting line: gone with the answer, and nothing more is asked', byId.waitBox.hidden && waitTimers().length === 0 && sandbox.__waitingAsked === 2, String(sandbox.__waitingAsked));
+      sandbox.__waitingText = null;
+    }
     t.setView('dups');
     t.renderDups();
     const content = byId.content;

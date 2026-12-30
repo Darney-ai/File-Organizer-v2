@@ -45,6 +45,7 @@ Started again while it runs, the organizer doesn't start a second time from the 
   - amber: a warning; it goes after 7 seconds;
   - red: an error; it stays until the next notice.
   - A notice with a button in it stays until you click it or the next notice comes.
+  - "Waiting for Windows to list the running programs... N s" (or "to describe the drives"), amber, while the organizer waits for Windows' management service (WMI), which can be busy; it goes when the answer comes. After 2 minutes the organizer gives up, and what you asked for is refused with "Windows did not list the running programs within 2 minutes: its management service (WMI) is busy or stuck. Nothing was changed; try again later, or restart Windows if it keeps happening."
 - **Hover** over a button, a badge, a tier or a column header: many of them say more in a tooltip.
 - **Icons:**
   - 🔒 can't be removed or ticked; the reason follows;

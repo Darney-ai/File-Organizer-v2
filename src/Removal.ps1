@@ -88,7 +88,7 @@ function Start-OrganizerRemoval([bool]$NoData = $false, [hashtable]$Options = @{
     else {
         [void]$waitPids.Add($PID)
         try {
-            $parentId = [int](Get-CimInstance Win32_Process -Filter "ProcessId=$PID" -ErrorAction Stop).ParentProcessId
+            $parentId = [int](@(Invoke-WindowsQuery 'list the running programs' 'Win32_Process' "ProcessId=$PID") | Select-Object -First 1).ParentProcessId
             $parent = Get-ProcessInfo $parentId
             if ($parent -and $parent.Name -eq 'cmd') { [void]$waitPids.Add($parentId) }
         } catch {}

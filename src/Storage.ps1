@@ -280,8 +280,8 @@ function Test-FileInUse([string]$Path) {
 
 function Get-VolumeRoot([string]$Path) { return [IO.Path]::GetPathRoot((Normalize-Path $Path)) }
 
-# What Windows says about one drive, asked once per drive and kept for the session, each fact the first time it is
-# needed ($Need): Id, the drive letter plus the volume serial number ("F: 1A2B3C4D"; the letter alone when Windows does
+# What Windows says about one drive, asked once per drive and kept until the next scan starts, each fact the first time
+# it is needed ($Need): Id, the drive letter plus the volume serial number ("F: 1A2B3C4D"; the letter alone when Windows does
 # not say), and ClusterBytes, what one small file takes at least (4096 when it cannot be read). Keyed by the root as
 # given. The list of every volume (Get-VolumeList) is the other thing asked of Windows about drives; Clear-VolumeFacts
 # lets it go at each scan start.
@@ -293,7 +293,7 @@ function Get-VolumeFacts([string]$Root, [string]$Need) {
     if ($Need -eq 'Id' -and $null -eq $facts.Id) {
         $id = $letter
         try {
-            $disk = Get-CimInstance Win32_LogicalDisk -Filter ("DeviceID='{0}'" -f $letter) -ErrorAction Stop
+            $disk = @(Invoke-WindowsQuery 'describe the drives' 'Win32_LogicalDisk' ("DeviceID='{0}'" -f $letter)) | Select-Object -First 1
             if ($disk -and $disk.VolumeSerialNumber) { $id = $id + ' ' + $disk.VolumeSerialNumber }
         } catch {}
         $facts.Id = $id
@@ -301,7 +301,7 @@ function Get-VolumeFacts([string]$Root, [string]$Need) {
     if ($Need -eq 'ClusterBytes' -and $null -eq $facts.ClusterBytes) {
         [long]$size = 4096
         try {
-            $volume = @(Get-CimInstance Win32_Volume -Filter ("DriveLetter='{0}'" -f $letter) -ErrorAction Stop)
+            $volume = @(Invoke-WindowsQuery 'describe the drives' 'Win32_Volume' ("DriveLetter='{0}'" -f $letter))
             if ($volume.Count -and [long]$volume[0].BlockSize -gt 0) { $size = [long]$volume[0].BlockSize }
         } catch {}
         $facts.ClusterBytes = $size
@@ -315,13 +315,13 @@ function Get-KnownVolumeIds { return @($script:VolumeFacts.Values | Where-Object
 # Every volume Windows lists (Win32_Volume: Name, DriveType, DeviceID), asked once and again after Clear-VolumeFacts.
 # A failure is not kept: it throws, and the next call asks again.
 function Get-VolumeList {
-    if ($null -eq $script:RecycleVolumes) { $script:RecycleVolumes = @(Get-CimInstance -ClassName Win32_Volume -ErrorAction Stop) }
+    if ($null -eq $script:RecycleVolumes) { $script:RecycleVolumes = @(Invoke-WindowsQuery 'describe the drives' 'Win32_Volume') }
     return $script:RecycleVolumes
 }
 
-# At each scan start: the volume list is asked again (drives come and go between scans). The per-drive facts stay for the
-# session, as they always have.
-function Clear-VolumeFacts { $script:RecycleVolumes = $null }
+# At each scan start: the volume list and each drive's facts are asked again (drives come and go between scans, and a USB
+# stick back under the same letter may be another one).
+function Clear-VolumeFacts { $script:RecycleVolumes = $null; $script:VolumeFacts = @{} }
 
 # Drive letter plus volume serial number (for example "F: 1A2B3C4D"), looked up once per drive.
 function Get-VolumeId([string]$Path) {
