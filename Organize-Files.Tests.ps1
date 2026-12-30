@@ -3256,7 +3256,15 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             $switches = @($function.FindAll({ param($n) $n -is [System.Management.Automation.Language.SwitchStatementAst] }, $true) | Where-Object { @($_.Clauses | Where-Object { $_.Item1.Extent.Text -eq "'/api/quit'" }).Count })
             $switches.Count | Should Be 1
             $routes = New-Object 'System.Collections.Generic.SortedSet[string]' ([StringComparer]::Ordinal)
-            foreach ($clause in $switches[0].Clauses) { [void]$routes.Add([string]$clause.Item1.Value) }
+            # A clause is a route, or a script block for a route with two names: the names it compares with $_ -eq, and
+            # nothing else in it.
+            foreach ($clause in $switches[0].Clauses) {
+                if ($clause.Item1 -is [System.Management.Automation.Language.StringConstantExpressionAst]) { [void]$routes.Add($clause.Item1.Value); continue }
+                $names = @($clause.Item1.FindAll({ param($n) $n -is [System.Management.Automation.Language.BinaryExpressionAst] -and $n.Operator -eq 'Ieq' -and $n.Left.Extent.Text -eq '$_' -and $n.Right -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Right.Value })
+                $names.Count | Should BeGreaterThan 1
+                $clause.Item1.Extent.Text | Should BeExactly ('{ ' + (@($names | ForEach-Object { "`$_ -eq '$_'" }) -join ' -or ') + ' }')
+                foreach ($name in $names) { [void]$routes.Add($name) }
+            }
             # Every POST route, so that a new one is noticed here and classified.
             (@($routes) -join ', ') | Should Be ('/api/apply, /api/apply-pause, /api/apply-resume, /api/apply-stop, /api/browse, /api/dedupe, /api/export-selection, /api/forget-move, /api/keep-in-place, ' +
                 '/api/list, /api/live-dups, /api/onedrive-ack, /api/open-folder, /api/photo-open, /api/photo-ticks, /api/prevent-sleep, /api/quit, /api/removal-check, /api/remove-empty, /api/review, /api/save-scan, /api/scan, /api/scan-cancel, ' +
