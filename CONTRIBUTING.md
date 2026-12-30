@@ -4,7 +4,7 @@ This guide is for friends who test the File Organizer: how to download and start
 
 You got this link from a friend who is building it. Thank you for testing it. No programming, installation or setting changes are needed.
 
-**This is test version 2.0-beta.14.** What is new in it is [at the end of this page](#8-new-in-this-version).
+**This is test version 2.0-beta.17.** What is new in it is [at the end of this page](#8-new-in-this-version).
 
 **The short version**
 
@@ -156,6 +156,29 @@ When you send the archive, a few words help:
 - **If you moved or removed anything,** those items are in the Windows Recycle Bin. A folder named `_to_delete` may also be on a drive. Delete these yourself when you no longer need them.
 
 ## 8. New in this version
+
+**2.0-beta.17:**
+
+- **One organizer per folder.** Started again from the same folder while it ran (a second double-click on `Start File Organizer.bat`, say), the organizer ran a second time beside the first, and the two shared the saved results, the settings and the record of a move to another drive. Now a second start opens the page of the one that runs, and its new window closes. That is also the way back to the page if you closed it while files were moving. A start through a link to the folder counts as the same folder.
+  - If the one that runs is still starting, the new window says its page opens by itself. If it is stopping, the new window waits for it, up to a minute, and then starts. When the new window can't open that page (the one that runs was started as administrator, say), it says why and waits for a key.
+  - A closed window or a crash leaves nothing behind: Windows lets go of the lock when the organizer ends.
+  - **Quit and remove** removes nothing if the organizer was started again from that folder in the meantime.
+- **A cut-off move with a drive that is not connected.** When a crash or a closed window cuts off a move to another drive, a note at the end of **Review & move** says what is where. If the drive the move came from or went to was not connected at the next start (an external drive, say), the note said the original was no longer where it was and might be in the Recycle Bin, and the organizer dropped the move's record, while the original was still whole on that drive. Now the note says the drive is not connected, and the organizer keeps the record until you connect that drive and start it again. Meanwhile no other move to another drive starts, and its row says why. **Forget this move**, by the note, drops the record once you confirm. It touches no file on any drive, and the log keeps what the record said.
+- **The record of a move to another drive survives a power cut.** The organizer writes it whole, next to the old one first and then in its place. A damaged or missing record is mended from that whole copy when there is one. Otherwise a damaged record is set aside in `Data` and kept, and the note says to look in the folder the move went to for an item whose name starts with `.organizer-moving-`: that is what was copied. Check that its original is still where it was before you delete it. The testing data takes such a record too, coded like the rest.
+- **A moved file keeps its name after a power cut.** On a move to another drive, the organizer now has Windows write the copy's name onto the disk before it sends the original to the Recycle Bin. Before, a power cut just then could leave the copy under its temporary name, or, on a FAT or exFAT drive (as many USB sticks are), under no name at all, while the original was already in the Recycle Bin.
+
+**2.0-beta.16:**
+
+- **Duplicates found so far is for reading only.** While step 4 compared folders, copies could be ticked in **Duplicates found so far** and moved to the Recycle Bin from there. A copy removed there from one of two identical folders broke their match: the final results then never showed those two folders as one, so neither could go whole. Now that list only shows what was found, with no tick boxes and no button to remove. Remove duplicates on **Duplicates** once the scan has finished.
+- **Files inside two identical folders are left out of that list.** The final results show two identical folders as one row and list nothing inside them on its own, but **Duplicates found so far** still listed their files one by one. Now it leaves them out. Copies of those files elsewhere are still listed when there are at least two of them.
+- Prevent sleep now comes before New scan in the header.
+
+**2.0-beta.15:**
+
+- **A name that ends in a dot or a space is never opened, moved or removed.** Windows drops a dot or a space at the end of a name when a program opens it, so "photo.jpg." opens "photo.jpg", and the folder "Trip." opens "Trip". Such names can come from a Mac, from Linux or from an archive tool. Before, the organizer read such a file or folder through the other one: two different photos could look identical, and removing or moving one could reach the other one instead, perhaps the only copy of its photo. Now such a file or folder is left out of the scan with everything inside it, and is never compared, moved or removed. **⏭️ Not touched** lists it with a reason that starts "Name ends in a dot or a space".
+  - The item that holds one is never moved, and a folder that holds one is never removed as a whole nor listed as an empty folder.
+  - The folder chooser and the folder lists leave such names out. A folder typed with one is refused as a folder to scan, a destination or a folder not to move, and so is a short name (such as HOLIDA~1) that leads to such a folder.
+- **Scans and results from an earlier version:** a scan paused in an earlier version starts again from the beginning when you continue it; files already checked are not read again. Results saved by an earlier version can still hold such a name. A row of duplicates that holds one is then locked: every copy shows 🔒 with the reason, nothing in it is ticked or removed, and its space is not counted as space to free; such an item is not moved, such an empty folder is not removed, and such a photo is not shown. Scan again to get results without them.
 
 **2.0-beta.14:**
 

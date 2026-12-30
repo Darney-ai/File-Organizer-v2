@@ -594,6 +594,9 @@ class DirRec {
     # How many folders found directly inside the scan does not list: links, online-only and dot folders, the folders it
     # leaves out. A folder that holds one is no music album (Get-AlbumSign).
     [int]$Unlisted
+    # A name ending in a dot or a space found directly inside (Test-TrimmedName: never opened, so not compared), the
+    # folder's own path when its path holds one (a saved step 1 changed by hand: Invoke-EnumerateStep), or empty.
+    [string]$Trimmed
     # Step 4 only: 1 = suggested for removal by a match, 2 = keeps the files of a folder suggested for removal,
     # 3 = the copy kept in a group of matching folders, 4 = reported as an overlap.
     [int]$Mark

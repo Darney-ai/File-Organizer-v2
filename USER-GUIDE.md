@@ -32,6 +32,8 @@ When [Visual compare](#visual-compare) reads a damaged JPEG, Windows' own pictur
 
 The organizer opens its page in your default browser by itself. The page's address is shown in the terminal window after `Organizer page:`. It has the form `http://127.0.0.1:<port>/<key>/`, with a new key at every start. A request without the key gets "Not found", so an address from an earlier start no longer works: use the one the window shows now. More about how it runs is in the README, under [Where it runs](README.md#where-it-runs).
 
+Started again while it runs, the organizer doesn't start a second time from the same folder, because two would share its data. It opens the page of the one that runs instead, and its new window closes. That is also the way back to a page you closed while files were moving. If the one that runs is still starting, the new window says its page opens by itself; if it is stopping, the new window waits for it, up to a minute, and then starts (or, if it is still stopping then, says so: start it again in a moment). When the new window can't open that page, it says why and waits for a key.
+
 ## How to read the page
 
 - **Sizes** count in units of 1,024: 1 KB is 1,024 bytes, 1 MB is 1,024 KB, and so on, as File Explorer counts them (strictly KiB, MiB, GiB and TiB). Under 100 they show one decimal, such as 3.2 GB; from 100 on, none, such as 125 GB; bytes have none, such as 512 B.
@@ -60,12 +62,12 @@ The organizer opens its page in your default browser by itself. The page's addre
 
 - **📂 Local File Organizer**: the page's title.
 - **Scan finished on** a date **at** a time: when the results shown were made. The browser tab shows the short form, such as "Local File Organizer · Dec 20, 23:32", so several open pages can be told apart; during a scan, it shows "· scanning…".
-- **New scan** (on the results only): back to the first screen, to choose what to scan next.
 - **Prevent sleep**: a switch that keeps Windows from going to sleep by itself while the organizer works. You can still put the PC to sleep from Start.
   - It turns on by itself when a scan, a move or a removal starts, and off when it pauses or ends. With `KeepAwakeWhileScanning` set to false in the settings file, it starts off, and you can turn it on while one runs.
   - It is greyed out while nothing runs, while the work is paused, and when Windows doesn't let the organizer ask for it ("Not available: …" in its tooltip).
   - **keeping the PC awake** shows next to it while it is on.
   - Its tooltip says what it does now, such as "On: the PC stays awake until this scan ends or pauses."
+- **New scan** (on the results only): back to the first screen, to choose what to scan next.
 - **Quit**: closes the organizer, after a question ([Quit](#quit-and-when-the-organizer-stops)).
 
 Under the top bar, a box can show on every screen:
@@ -136,31 +138,21 @@ What it shows:
 - **⏱** the scan's time so far; pauses don't count.
 - **Progress saved at** a time **(every few minutes)**; while paused: "Safe to leave or close: “Continue unfinished scan” picks up from here."
 - **🗂 Duplicates found so far**: opens the card below. It turns on shortly after step 4 begins; its tooltip says so.
-- **⏸ Pause** and **▶ Resume**; **Stop scan** ends the scan: "Scan stopped. Nothing was changed." (copies you already removed from [Duplicates found so far](#duplicates-found-so-far) stay in the Recycle Bin).
+- **⏸ Pause** and **▶ Resume**; **Stop scan** ends the scan: "Scan stopped. Nothing was changed."
 
 ## Duplicates found so far
 
-A card that lists the identical files found by step 3, while step 4 still compares folders. You can remove copies from here without waiting for the end.
+A card that lists the identical files found by step 3, while step 4 still compares folders. It is for reading only: nothing can be removed here. You remove duplicates on [Duplicates](#duplicates), once the scan has finished.
 
-- **Its header**: "N groups · X in extra copies", then "· N removed so far (X)" once you removed some. A group is a set of identical files; the extra copies are all but one of each group. With a category chosen, the groups and extra copies count that category; "removed so far" always counts all of them.
-- **Its text**: the files are identical by SHA-256; folder matches appear only in the final results; one copy of every group always stays.
+- **Its header**: "N groups · X in extra copies". A group is a set of identical files; the extra copies are all but one of each group. With a category chosen, they count that category.
+- **Its text**: the files are identical by SHA-256; folder matches appear only in the final results, so files inside two identical folders are not listed here (they are compared as whole folders, in the final results), and the final results may show some of these files as a folder row instead.
 - **Category** · what kind of files: **All categories** or one category.
-- **The table**: **Remove**, **Name**, **Location**, **Size**, **Modified**; each group starts with a line "📄 Identical files · N copies · X each · " and its category.
-  - The copies other than the suggested keeper are ticked already, except a locked copy, a copy with a note and a copy in a folder you keep in place.
+- **The table**: **Name**, **Location**, **Size**, **Modified**; each group starts with a line "📄 Identical files · N copies · X each · " and its category.
   - "No duplicate files here." when the category has none yet.
-  - **(suggested keep)**: the copy suggested to stay.
-  - **📌 in a folder you keep in place**: in one of your folders not to move; never ticked for you.
-  - 🔒 with a reason: can't be removed. ⚠ with a note: look before you tick it.
-- **N ticked · frees X** (or "Nothing ticked") and **🗑 Move ticked to Recycle Bin…**.
+  - **(suggested keep)**: the copy the organizer suggests keeping.
+  - **📌 in a folder you keep in place**: in one of your folders not to move.
+  - 🔒 with a reason: can't be removed. ⚠ with a note: something to look at before you remove it later.
 - "Showing N of M, biggest savings first" (or "sorted by …"), and **Show more**, which loads 100 more groups.
-- If ticking a copy would leave no copy of its group: "Keep at least one copy in every group." in red, and the tick is refused.
-
-Removing from here:
-
-- **Move N files to the Recycle Bin?**: the list of files, what it frees, and that each file is checked again first (same SHA-256, not in use, the kept copy still there). Anything that fails a check is left alone, and the scan keeps running. **Cancel** or **Confirm: move to Recycle Bin**.
-- **Removing duplicates…**, then **Done**: "N moved to the Recycle Bin, N left alone.", with a line per file.
-- If the removal left folders empty: **📭 N folders left empty by this removal**, each with a tick box, then **Keep the empty folders** or **Move ticked empty folders to Recycle Bin**. Otherwise **OK** closes it.
-- During a scan, an item the Recycle Bin can't take stays where it is; it isn't moved to `_to_delete`.
 
 ## The results: the list on the left
 
@@ -435,6 +427,8 @@ Each category (Movies, Music, Pictures, Documents, Books, Games, Applications, O
 
 "These items are never moved, for the reason shown: protected Windows folders, running programs, installed apps, files in use, links." The table: **Name**, **Location** (its full path) and **Why**. It holds what the scan left out (protected folders, online-only files, links, what couldn't be read) and the items that never move (📌 for your own choice). "Nothing was left out." when it is empty.
 
+A name that ends in a dot or a space (such as `a.jpg.`, often made on a Mac, on Linux or by an archive tool) is left out too: Windows drops that dot or space when a program opens the name, so reading it could reach another item (`a.jpg` for `a.jpg.`). Such a file or folder is never compared, moved or removed, nor anything inside it. The item that holds one is never moved, also when the name sits in a folder whose name starts with a dot, which the scan doesn't look into; a folder that holds one is never removed as a whole nor taken for an empty folder. Its reason starts "Name ends in a dot or a space". The folder chooser and the folder lists leave such names out, and a folder typed with one is refused as a scan folder, a destination or a folder not to move. So is a short name (8.3, such as `HOLIDA~1` for `Holiday Photos.`) that leads to such a folder.
+
 ## Names starting with a dot
 
 Folders and files such as `.git`, `.idea`, `.vscode` or `.gitignore` hold the settings and data of tools and programs. They are never scanned, compared, moved or removed, on any drive; a folder that holds one is never removed as a duplicate, because it wasn't fully compared. The intro gives "N folders, N files".
@@ -459,6 +453,9 @@ The heading has **DRY RUN** until a move starts, and not for the results a move 
   - A chosen folder that is one game, program, project or music album moves as one group with no switch: "one music album (has folder.jpg): it moves only as a whole". A chosen folder inside one, such as a disc folder (CD 2) of a music album, is a group that stays where it is: "inside the music album (music in 3 disc folders) at …: it stays where it is; it is still searched for duplicates".
 - **Folders not to move**: the same block as on [the first screen](#the-first-screen-what-to-scan).
 - **⚠** a note, when a move to another drive was cut off (a crash, or the window closed): what is where. The page also shows it once as a notice.
+  - When a drive of that move is not connected now (an external drive, say), the note says so, and the organizer keeps the move's record until you connect that drive and start the organizer again. Meanwhile no other move to another drive starts: its row says why.
+  - **Forget this move**, by that note, drops the record once you confirm; it touches no file on any drive, and the log keeps what the record said. If the drive was connected again meanwhile, the note says what is where instead (or that the record could not be read just now), and nothing is forgotten.
+  - When the record can't be read (another program holds it), the note says so, and no move to another drive starts until it can be read. A damaged record (after a power cut, say), or a missing one, is mended from the whole copy the organizer keeps beside it while it writes, when there is one; while that copy can't be read or put in the record's place, the note says so, and moves to another drive wait for it too. Otherwise a damaged record is set aside in `Data` and kept, and the note says to look in the folder the move went to for an item whose name starts with `.organizer-moving-`: that is what was copied. Check that its original is still where it was before you delete it.
 
 **Final summary: move N items?**
 
@@ -507,7 +504,7 @@ On the results, these are at the bottom of the list on the left. On the first sc
 
 - Only the organizer's own files go: "These items are not the organizer’s own and stay, so the folder stays too: …" lists anything else in it.
 - It can be ticked once a verified copy of the testing data exists, or after you tick **I don’t need the testing data**. Otherwise "Removing the organizer is not offered now: …" with the reason, such as:
-  - a scan, a move or a removal runs, or a move to another drive was cut off;
+  - a scan, a move or a removal runs, or a move to another drive was cut off (on a drive that is not connected now, the reason names it and points to **Forget this move**);
   - the folder is in OneDrive, is a whole drive, is (or holds) a user or Windows folder, has a link on its way, or is a git checkout;
   - a newer testing zip than the copied one is in `Reports\Testing data`.
 - The button then reads **Quit and remove**.
@@ -537,11 +534,12 @@ A 🔒 copy can't be ticked; it stays where it is. The common kinds of reason:
 - "inside a running program or installed app (…): never removed", or "holds a running program or installed app (…)";
 - "inside the … at …: only the whole … can be removed": inside a game, program, project, photo set or music album;
 - "in the … sync root '…': never moved or removed, because … would sync the change to the cloud and to your other devices", or "holds the … sync root '…': …" for a folder that holds one. It names OneDrive or another provider, or says "a cloud sync root" and "the cloud provider";
-- a folder that wasn't fully compared, so it is never removed as a whole: "holds '…' (…), which is never removed", "holds a folder named '…' (…), and nothing in a folder with that name is removed", "holds a folder you chose to scan on its own, so this folder was not compared as a whole: …", or "holds …, so this folder was not fully compared" (a name starting with a dot, a link or junction, or an online-only item);
+- a folder that wasn't fully compared, so it is never removed as a whole: "holds '…' (…), which is never removed", "holds a folder named '…' (…), and nothing in a folder with that name is removed", "holds a folder you chose to scan on its own, so this folder was not compared as a whole: …", or "holds …, so this folder was not fully compared" (a name starting with a dot, a link or junction, an online-only item, or a name ending in a dot or a space);
+- "a name in '…' ends in a dot or a space, which Windows drops, so the scan that found this row could have read another item in its place: the row cannot be trusted, and nothing in it is removed. Scan again": every copy of a row from results saved before such names were left out, when the row holds one (see the end of this section);
 - "ALIAS: '…' and '…' are the same item on disk (…)", or "ALIAS: '…' is really inside '…' (…)": two paths lead to the same place, through a link, a junction or a `subst` drive;
 - "not a duplicate folder: N of its M files are not in the other folder. …": a folder only partly inside another; tick the duplicate files under its row instead.
 
-When moving or removing, the organizer checks each item on the disk again. It can then still leave an item alone, with "kept in sync by a cloud provider: …", "online-only (not stored on this PC): never opened, moved or removed, so nothing is downloaded" or "inside '…', which a cloud provider keeps in sync: …". The log and the report say so.
+When moving or removing, the organizer checks each item on the disk again. It can then still leave an item alone, with "kept in sync by a cloud provider: …", "online-only (not stored on this PC): never opened, moved or removed, so nothing is downloaded" or "inside '…', which a cloud provider keeps in sync: …". The log and the report say so. Results saved before names ending in a dot or a space were left out can still hold one: such a row is locked (every copy 🔒 with the reason above, nothing in it ticked); such an item or empty folder is left alone, and such a photo is not shown or opened. Scan again to get results without them. A scan paused before then starts again from the beginning when you continue it (files already checked are not read again).
 
 ### Notes (⚠)
 

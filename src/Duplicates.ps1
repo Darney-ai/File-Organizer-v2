@@ -433,11 +433,15 @@ function Get-ParentRecord($Record) {
 # A folder read from the disk as the scan would list it, for a folder the scan holds no record of (New-ProbeRecord):
 # Files, the files the scan would list (no link, online-only, junk or dot file, nor a hidden system file inside a Windows
 # installation: all of C:\); Online, the online-only files, whose names alone count as the signs of a program; Folders,
-# the folders it would list; Unlisted, how many it would leave out (a link, an online-only, dot or hidden system folder);
+# the folders it would list; Unlisted, how many it would leave out (a link, an online-only, dot or hidden system folder,
+# or one whose name ends in a dot or a space);
 # Link, the first link (to a file too: the scan's Links); Dots, the names starting with a dot. $InWindows: whether $Dir is
 # inside a Windows installation (Get-InstallRootOf), when known already. Names only, nothing is opened, and an online-only
 # folder is not listed (that would fetch its listing from the cloud). $null when it can't be read.
 function Read-ProbeFolder([string]$Dir, $InWindows = $null) {
+    # A name ending in a dot or a space is never opened (Test-TrimmedName): listed, it would list the folder Windows opens
+    # in its place. Such a folder is not read, and such a name in it is left out, as the scan leaves it out.
+    if (Test-TrimmedPath $Dir) { return $null }
     try { $entries = ([IO.DirectoryInfo]$Dir).GetFileSystemInfos() } catch { return $null }
     if ($null -eq $InWindows) { $InWindows = [bool](Get-InstallRootOf $Dir) }
     $kinds = Get-ListingKinds $Dir $entries
@@ -451,6 +455,8 @@ function Read-ProbeFolder([string]$Dir, $InWindows = $null) {
         $kind = if ($kinds.Count -and $kinds.ContainsKey($entry.Name)) { $kinds[$entry.Name] } else { $null }
         if ($kind -eq 'link') { if (-not $listing.Link) { $listing.Link = $entry.FullName }; if ($isFolder) { $listing.Unlisted++ }; continue }
         if ($kind -eq 'online') { if ($isFolder) { $listing.Unlisted++ } else { [void]$listing.Online.Add($entry) }; continue }
+        # The scan counts such a folder among those it does not list (Unlisted), and leaves such a file out.
+        if (Test-TrimmedName $entry.Name) { if ($isFolder) { $listing.Unlisted++ }; continue }
         # Inside a Windows installation, hidden system files and folders are Windows' own, and the scan leaves them out:
         # Windows Media Player writes its Folder.jpg and AlbumArtSmall.jpg so.
         if ($InWindows -and ($entry.Attributes -band [IO.FileAttributes]::Hidden) -and ($entry.Attributes -band [IO.FileAttributes]::System)) {
@@ -765,8 +771,9 @@ function Get-ReviewReason([string]$Path, [bool]$IsFolder, $Files) {
     return Get-PaperNote $Path $Files
 }
 
-# Something below a folder that stops it from being removed as a whole: a folder that is never removed,
-# or names starting with a dot, which are not scanned, so the folder was not fully compared.
+# Something below a folder that stops it from being removed as a whole: a folder that is never removed, or names
+# starting with a dot, links, online-only items or names ending in a dot or a space, which are not scanned, so the
+# folder was not fully compared.
 function Get-SubtreeBlock($DirRecord) {
     $pending = New-Object 'System.Collections.Generic.Stack[object]'
     $pending.Push($DirRecord)
@@ -779,6 +786,7 @@ function Get-SubtreeBlock($DirRecord) {
         if ($record.Dots) { return "holds '$($record.Dots.Split('|')[0])' in $($record.Path): names starting with a dot are not scanned, so this folder was not fully compared" }
         if ($record.Links) { return "holds a link or junction ($($record.Links)) that is not followed, so this folder was not fully compared" }
         if ($record.Online) { return "holds an online-only item ($($record.Online)) that is not downloaded, so this folder was not fully compared" }
+        if ($record.Trimmed) { return "holds a name ending in a dot or a space ($($record.Trimmed)), which is never opened, so this folder was not fully compared" }
         foreach ($sub in $record.Subdirs) { $pending.Push($script:Dirs[$sub]) }
     }
     return $null
@@ -977,8 +985,9 @@ function Update-ClusterMarks($Group) {
 function Get-FolderFingerprint($record, $hashCount) {
     Update-ProgramFacts $record
     [long]$size = 0; $count = 0; [long]$shared = 0; $complete = $true
-    # Something below was not scanned (a name starting with a dot, a link that is not followed, an online-only item).
-    $hasDots = [bool]$record.Dots -or [bool]$record.Links -or [bool]$record.Online
+    # Something below was not scanned (a name starting with a dot, a link that is not followed, an online-only item, a
+    # name ending in a dot or a space).
+    $hasDots = [bool]$record.Dots -or [bool]$record.Links -or [bool]$record.Online -or [bool]$record.Trimmed
     $named = New-Object 'System.Collections.Generic.List[string]'
     $content = New-Object 'System.Collections.Generic.List[string]'
     foreach ($file in $record.Files) {
@@ -1289,6 +1298,8 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             Stage = 'fingerprint'; I = 0; Order = $order
             Groups = New-Object 'System.Collections.Generic.List[object]'
             Clusters = $null; ClusterGroups = New-Object 'System.Collections.Generic.List[object]'
+            # Every folder with an identical twin, known when the folders are fingerprinted (Get-LiveGroupList).
+            TwinDirs = $null
             Covered = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
             ContainCovered = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
             Outers = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
@@ -1356,6 +1367,14 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 [void]$list.Add($record)
             }
             $f.Clusters = @($byKey.Values | Where-Object { $_.Count -ge 2 } | Sort-Object @{ Expression = { $_[0].Size }; Descending = $true }, @{ Expression = { $_[0].Depth }; Descending = $false })
+            # Every folder of those matches, the ones inside them too: what is inside one is never listed on its own in
+            # "Duplicates found so far", which opens only after this (Get-LiveGroupList), since the final list compares
+            # such folders as whole folders. All of them, not only those the rows will list (Covered): a folder with
+            # identical twins can also sit inside a folder matched later (an "inside" row). The final list (FileExclude)
+            # can still list a few of their files, next to a copy outside, when no row takes their folder: those wait
+            # for the end.
+            $f.TwinDirs = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
+            foreach ($list in $f.Clusters) { foreach ($record in $list) { [void]$f.TwinDirs.Add($record.Path) } }
             $f.Order = $null
             $f.Stage = 'zips'; $f.I = 0
             $job.FoldStage = 'Looking inside zips'; $job.FoldDone = 0; $job.FoldTotal = 0
@@ -1440,7 +1459,6 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                     if ($null -eq $copies) { continue }
                     $seen = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
                     foreach ($copy in $copies) {
-                        if ($job.Removed.Contains($copy.Path)) { continue }
                         if ($copy.Dir.Equals($inner.Path, [StringComparison]::OrdinalIgnoreCase) -or $copy.Dir.StartsWith($innerPrefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
                         # A copy inside a folder that is itself suggested for removal does not count.
                         $chain.Clear(); $blocked = $false
@@ -1631,8 +1649,6 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 $picked = New-Object 'System.Collections.Generic.List[object]'
                 $states = New-Object 'System.Collections.Generic.List[string]'
                 foreach ($file in (Get-FileGroupSource $f $job $key)) {
-                    # Already sent to the Recycle Bin from the list shown during step 4.
-                    if ($job.Removed.Contains($file.Path)) { continue }
                     # A copy of a book (a zip, or a plain file checked with one) is grouped under the hash of the book only.
                     if ($file.Ident -and $file.Ident -ne $key) { continue }
                     $state = Get-DirState $file.Dir $f
@@ -1740,14 +1756,6 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             }
             $job.FoldDone = $f.I
             if ($f.I -lt $f.Ordered.Length) { return }
-            # Folder groups found before a file inside them was removed during step 4 no longer hold.
-            if ($job.Removed.Count) {
-                $removedList = @($job.RemovedAt.GetEnumerator())
-                $f.Ordered = @($f.Ordered | Where-Object {
-                    $group = $_
-                    $group.Kind -eq 'files' -or -not @($group.Members | Where-Object { $memberPath = $_.Path; @($removedList | Where-Object { $_.Value -gt $group.Created -and (Test-Under $_.Key $memberPath) }).Count }).Count
-                })
-            }
             # Rows inside a pair or an overlap: link them to it, add up what they free, and pick the category
             # with the most bytes. A row whose pair went away stands on its own.
             $present = New-Object 'System.Collections.Generic.HashSet[object]'

@@ -125,7 +125,6 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
         '/api/remove-empty' { return New-JsonResponse (Remove-EmptyFolders $payload) }
         '/api/live-dups' { return New-JsonResponse (Get-LiveDuplicates $payload) }
         '/api/export-selection' { return New-JsonResponse (Export-Selection $payload) }
-        '/api/live-remove' { return New-JsonResponse (Invoke-KeepingAwake { Remove-LiveDuplicates $payload }) }
         '/api/review' { return New-JsonResponse (Get-ReviewSummary) }
         '/api/save-scan' { return New-JsonResponse (Save-ScanCopy) }
         '/api/open-folder' { return New-JsonResponse (Open-ReportFolder ([string]$payload.path)) }
@@ -142,6 +141,7 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
         '/api/apply-resume' { Resume-ApplyJob ([string]$payload.action); return New-JsonResponse (Get-ApplyStatus) }
         '/api/apply-pause' { Suspend-ApplyJob; return New-JsonResponse (Get-ApplyStatus) }
         '/api/apply-stop' { Stop-ApplyJob; return New-JsonResponse (Get-ApplyStatus) }
+        '/api/forget-move' { [void](Clear-KeptMoveRecord); return New-StateResponse }
     }
     return New-JsonResponse ([pscustomobject]@{ Error = 'Not found' }) 404
 }
@@ -218,8 +218,159 @@ function Stop-OrganizerWork {
         try { Stop-DedupeJob $(if ($script:QuitPressed) { 'Quit' } else { 'the organizer stopping' }) }
         catch { Write-Log "Removing duplicates stopped; its report could not be written: $($_.Exception.Message)" }
     }
+    # Its own record of a move that is left is one cut off now (src\Moving.ps1), before the folder's mutex is let go.
+    Invoke-StopPart 'marking the record of the move as cut off' { Set-MoveJournalCutOff }
     Invoke-StopPart 'letting the PC sleep again' { Stop-PreventSleep }
     Write-Log 'Server stopped.'
+}
+
+# ---------------------------------------------------------------- one organizer per folder
+# Two organizers from one folder would share everything in Data: each start reads the record of a move to another drive
+# and deletes it (Read-InterruptedMove), even while the other organizer is still copying, and the results, the settings
+# and a removal of the folder would be the other's too. So the organizer holds a named mutex for its folder while it runs,
+# and a second start from the folder does not run (Organize-Files.ps1). Windows lets go of the mutex when the process
+# ends, after a crash or a closed console window too, so nothing is left behind. Global: one organizer per folder on this
+# PC, whichever Windows account runs it. The name is made from the folder's real path (links, junctions and subst drives
+# resolved), so another way to the same folder finds the same organizer. -TestMode never takes it.
+$script:InstanceMutex = $null
+$script:InstanceName = $null
+function Get-OrganizerInstanceName([string]$Folder) {
+    $real = $Folder
+    try { $real = Get-CopyRealPath $Folder -Loose } catch {}
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($real.TrimEnd('\').ToUpperInvariant()))).Replace('-', '').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+    return 'Global\FileOrganizer-' + $hash.Substring(0, 32)
+}
+# Takes the folder's mutex for this organizer. Runs: whether this organizer may run. Owned: it holds the mutex. Held:
+# another one has it (an organizer from this folder, or the remover while it removes the folder); Denied: one that runs as
+# administrator or for another Windows account has it. Abandoned: the one before ended while it held the mutex (Windows
+# hands it on). Error: why the mutex could not be made; the organizer then runs without it, with a warning in the log.
+function Enter-OrganizerInstance([string]$Name, [int]$WaitMs = 0) {
+    $result = [pscustomobject]@{ Name = $Name; Runs = $false; Owned = $false; Held = $false; Denied = $false; Abandoned = $false; Error = $null }
+    $created = $false
+    try { $mutex = New-Object System.Threading.Mutex($false, $Name, [ref]$created) }
+    catch {
+        $inner = Get-InnerException $_.Exception
+        if ($inner -is [UnauthorizedAccessException]) { $result.Held = $true; $result.Denied = $true }
+        else { $result.Runs = $true; $result.Error = $inner.Message }
+        return $result
+    }
+    try { $result.Owned = $mutex.WaitOne($WaitMs) }
+    catch {
+        $inner = Get-InnerException $_.Exception
+        if ($inner -is [Threading.AbandonedMutexException]) { $result.Owned = $true; $result.Abandoned = $true }
+        else { $mutex.Dispose(); $result.Runs = $true; $result.Error = $inner.Message; return $result }
+    }
+    if ($result.Owned) { $script:InstanceMutex = $mutex; $script:InstanceName = $Name; $result.Runs = $true }
+    else { $mutex.Dispose(); $result.Held = $true }
+    return $result
+}
+# Lets go of the folder's mutex and its page: last, when the server stops (on the thread that took the mutex). A process
+# that ends lets go of both anyway.
+function Exit-OrganizerInstance {
+    $mutex = $script:InstanceMutex; $page = $script:InstancePage
+    $script:InstanceMutex = $null; $script:InstanceName = $null; $script:InstancePage = $null
+    if ($page) { try { $page.Dispose() } catch {} }
+    if ($mutex) { try { $mutex.ReleaseMutex() } catch {}; $mutex.Dispose() }
+}
+# The page of the organizer that runs, for a second start from the folder: State (starting, running, stopping), Url (the
+# page with its token, as the console window shows it) and Pid. It is kept in named shared memory of this Windows session,
+# which Windows removes with the process, so nothing of it is on disk or left behind. Only this Windows account reads it,
+# and not its programs at a lower integrity level than the organizer's; when another program made a section of that name
+# first, no page is left (a second start then says the organizer runs, without opening its page).
+$script:InstancePage = $null
+$script:OrganizerPageProblem = $null
+function Get-InstancePageName([string]$Name) { return 'Local\' + $Name.Substring($Name.IndexOf('\') + 1) + '-page' }
+function Publish-OrganizerPage([string]$State, [string]$Url = '') {
+    if (-not $script:InstanceName) { return }
+    try {
+        # Readable by this Windows account only, and not by its programs at a lower integrity level (csharp\OrganizerPhysical.cs).
+        # A section of that name still there is tried again a few times: a second start may be reading the page of the
+        # organizer that stopped just before, for a moment.
+        for ($try = 1; -not $script:InstancePage; $try++) {
+            $pageName = Get-InstancePageName $script:InstanceName
+            try { $section = [OrganizerPhysical]::CreatePageSection($pageName, 4096) }
+            catch { if ($try -ge 5 -or -not ((Get-InnerException $_.Exception) -is [IO.IOException])) { throw }; Start-Sleep -Milliseconds 100; continue }
+            try { $script:InstancePage = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting($pageName, [IO.MemoryMappedFiles.MemoryMappedFileRights]::ReadWrite) } finally { $section.Dispose() }
+        }
+        $bytes = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject ([pscustomobject]@{ State = $State; Url = $Url; Pid = $PID }) -Compress))
+        $view = $script:InstancePage.CreateViewAccessor()
+        # The length last: a reader that comes in between reads 0 and tries again.
+        try { $view.Write(0, [int]0); $view.WriteArray(4, $bytes, 0, $bytes.Length); $view.Write(0, [int]$bytes.Length) } finally { $view.Dispose() }
+    } catch { Write-Log "The page of this organizer could not be left for a second start from this folder: $($_.Exception.Message)" }
+}
+# Read, with the right to read the memory's security: whose it is is checked before the page is read (Read-OrganizerPage).
+function Open-OrganizerPage([string]$Name) { return [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting((Get-InstancePageName $Name), ([IO.MemoryMappedFiles.MemoryMappedFileRights]::Read -bor [IO.MemoryMappedFiles.MemoryMappedFileRights]::ReadPermissions)) }
+# The page the organizer that holds the mutex left; $null when there is none (it runs as administrator or for another
+# Windows account, it is the remover, or its page could not be left), when this start may not read it (it runs at a
+# lower integrity level), or when that memory is not one an organizer of this account left at this start's level or
+# higher (another program made memory of that name first: the log says why). Tried a few times: a start that has just won
+# the mutex leaves its page a moment later, and a page being written reads as empty.
+function Read-OrganizerPage([string]$Name) {
+    for ($try = 0; $try -lt 5; $try++) {
+        if ($try) { Start-Sleep -Milliseconds 100 }
+        try { $map = Open-OrganizerPage $Name } catch { continue }
+        try {
+            # Whose it is first (csharp\OrganizerPhysical.cs): what another program left is not read, so its address is not
+            # opened and its "stopping" not waited for.
+            $problem = [OrganizerPhysical]::PageSectionProblem($map.SafeMemoryMappedFileHandle)
+            if ($problem) {
+                # Kept for what a second start says (Get-SecondStart).
+                $script:OrganizerPageProblem = $problem
+                Write-Log "A page for a second start from this folder was found but not read: $problem."; return $null
+            }
+            $view = $map.CreateViewAccessor(0, 0, [IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
+            try {
+                $length = $view.ReadInt32(0)
+                if ($length -gt 0 -and $length -le 4092) {
+                    $bytes = New-Object byte[] $length
+                    [void]$view.ReadArray(4, $bytes, 0, $length)
+                    $page = ConvertFrom-Json ([Text.Encoding]::UTF8.GetString($bytes))
+                    if ($page.State) { return $page }
+                }
+            } finally { $view.Dispose() }
+        } catch {} finally { $map.Dispose() }
+    }
+    return $null
+}
+# A second start from the folder while another holds the mutex: what it does, by the page that one left. Code: the exit
+# code, or $null when that one stopped meanwhile and this start goes on (it holds the mutex then). Url: the page to open,
+# only an address of this PC's own organizer with its token. Text: what the console window says.
+function Get-SecondStart($Instance, [int]$StoppingWaitMs = 60000) {
+    # Why a page that was found was not read, if one was (Read-OrganizerPage sets it): for the text at the end.
+    $script:OrganizerPageProblem = $null
+    $page = if ($Instance.Denied) { $null } else { Read-OrganizerPage $Instance.Name }
+    $state = if ($page) { [string]$page.State } else { '' }
+    if ($state -eq 'running' -and [string]$page.Url -cmatch '^http://127\.0\.0\.1:[0-9]{1,5}/[0-9a-f]{32}/\z') {
+        return [pscustomobject]@{ Code = 0; Url = [string]$page.Url; Text = 'The File Organizer is already running from this folder, in another window, so this start opens its page instead of starting a second one.' }
+    }
+    if ($state -eq 'starting') { return [pscustomobject]@{ Code = 1; Url = $null; Text = 'The File Organizer is starting from this folder in another window, and its page opens by itself in a moment, so it is not started a second time.' } }
+    if ($state -eq 'stopping') {
+        Write-Host 'The File Organizer from this folder is stopping in another window. This start waits for it (up to a minute)...'
+        $again = Enter-OrganizerInstance $Instance.Name $StoppingWaitMs
+        if ($again.Runs) { $script:Instance = $again; return [pscustomobject]@{ Code = $null; Url = $null; Text = 'It has stopped, so this start goes on.' } }
+        return [pscustomobject]@{ Code = 1; Url = $null; Text = 'The File Organizer from this folder is still stopping in another window. Start it again in a moment.' }
+    }
+    return [pscustomobject]@{ Code = 1; Url = $null; Text = (Get-InstanceHeldText $Instance $script:OrganizerPageProblem) }
+}
+# Whether this copy is being removed, or was: the remover holds the folder's mutex while it removes the folder, and marks
+# the folder before it removes anything (src\Remover.ps1). Asked once the mutex was tried, as the mark may have come while
+# this start was loading (the check at the top of Organize-Files.ps1 was before), or the files may be gone.
+function Test-OrganizerRemoved {
+    return ((Test-Path -LiteralPath (Join-Path $script:AppRoot $script:RemovalMarkerName) -PathType Leaf) -or -not [IO.File]::Exists($script:AppScript))
+}
+# What a second start from the folder says when it does not run and has no page to open: the one that holds the mutex
+# runs as administrator or for another account (its page is not looked for, or not seen), is the remover of this copy,
+# or is an organizer whose page could not be left (Publish-OrganizerPage logged why). PageProblem: why the page that was
+# found was not read (Read-OrganizerPage). A start run as administrator does not read the page of an organizer run
+# without it, which runs in its own window.
+function Get-InstanceHeldText($Instance, [string]$PageProblem) {
+    # Its page was left by a program run without administrator rights: the organizer that runs, most likely, but another
+    # program of this account could have made memory of that name first, so the text does not say which.
+    if ($PageProblem -and $PageProblem -eq [OrganizerPhysical]::PageOfNonAdministrator) { return 'The File Organizer is already running from this folder, so it is not started a second time. This start runs as administrator, and does not read the page an organizer run without administrator rights leaves. If it runs in another window, use that window: it shows the address of its page ("Organizer page: ..."). If that window is closing, start this one again in a moment. To run it as administrator, close that one first.' }
+    if ($Instance.Denied) { return 'The File Organizer is already running from this folder, as administrator or for another Windows account, so it does not start a second time. Use that one, or close it first.' }
+    return 'The File Organizer is already running from this folder, or this copy of it is being removed, so it is not started a second time. If it runs in another window, that window shows the address of its page ("Organizer page: ..."). If it runs as administrator or for another Windows account, use it there. Otherwise start it again in a moment.'
 }
 
 function Read-HttpRequest($Client) {

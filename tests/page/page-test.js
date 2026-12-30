@@ -63,6 +63,8 @@ const sandbox = {
     else if (route === '/api/ping') { if (sandbox.__pingFail) throw new TypeError('Failed to fetch'); sandbox.__pings = (sandbox.__pings || 0) + 1; body = { ok: true, PreventSleep: sandbox.__pingSleep || null, TestingWorth: sandbox.__pingWorth, TicksSeq: sandbox.__pingTicks }; }
     else if (route === '/api/prevent-sleep') { const p = JSON.parse(opts.body); sandbox.__sleepPosted = p; body = { On: !!p.on, Active: !!p.on, Work: 'scan', Paused: false, OnContinue: false, Auto: true, Available: true }; }
     else if (route === '/api/apply-status') body = sandbox.__applyStatus || null;
+    // "Forget this move": the organizer drops the record and answers with the state, without the note.
+    else if (route === '/api/forget-move') { sandbox.__forgot = (sandbox.__forgot || 0) + 1; body = sandbox.__t.getState(); body.MoveNote = null; body.MoveNoteScanId = null; body.MoveKeptDrives = []; }
     else if (route === '/api/removal-check') { const p = JSON.parse(opts.body); (sandbox.__removalChecks = sandbox.__removalChecks || []).push(p);
       body = sandbox.__offerFor ? sandbox.__offerFor(p) : { Available: false, Reasons: ['No verified copy of the testing data was saved.'], Folder: 'C:\\org', Unknown: [], NeedsNoData: true, Real: 'C:\\org' }; }
     else if (route === '/api/quit') {
@@ -563,6 +565,29 @@ setTimeout(async () => {
     for (const phase of ['moving', 'paused', 'done']) { s2.Apply = moveAt(phase); t.ev('renderView()'); ok('review & move: no DRY RUN badge with a move ' + phase, !dryShown(), ''); }
     s2.Apply = null; s2.Finished = true; t.ev('renderView()');
     ok('review & move: no DRY RUN badge after moving finished', !dryShown(), '');
+    // A cut-off move whose record waits for a drive that is not connected: "Forget this move" by its note, only then. Its
+    // confirmation names the drive and says no file is touched; declined, the organizer is asked nothing; confirmed, the
+    // record goes and so does the note.
+    {
+      const settleForget = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
+      const noteBox = () => byId.content.children.find(c => c.attrs.id === 'moveNote');
+      const forgetBtn = () => { const box = noteBox(); return box ? box.querySelectorAll('button').find(b => b.textContent === 'Forget this move') : undefined; };
+      s2.Finished = false; s2.MoveNote = 'A move to another drive was cut off, and the drive E:\\ is not connected now.'; s2.MoveKeptDrives = []; t.ev('renderView()');
+      ok('review & move: no "Forget this move" by a note whose record waits for no drive', !!noteBox() && !forgetBtn(), '');
+      s2.MoveKeptDrives = ['E:\\']; t.ev('renderView()');
+      ok('review & move: "Forget this move" by the note of a record that waits for a drive', !!forgetBtn(), '');
+      sandbox.__forgot = 0; sandbox.__confirmAnswer = false;
+      forgetBtn().click(); await settleForget();
+      ok('forget this move: the confirmation names the drive as it was when the record was read, says no file is touched, and that a drive back means the record is read instead', /Its drive E:\\ was not connected when the organizer read its record/.test(sandbox.__confirmText || '') && /If it is connected now, the record is read instead, and nothing is forgotten\./.test(sandbox.__confirmText || '') && /no file is touched, on any drive/.test(sandbox.__confirmText || ''), sandbox.__confirmText);
+      ok('forget this move, declined: the organizer is asked nothing and the note stays', sandbox.__forgot === 0 && !!forgetBtn(), '');
+      s2.MoveKeptDrives = ['E:\\', 'F:\\']; t.ev('renderView()');
+      forgetBtn().click(); await settleForget();
+      ok('forget this move: two drives are named, and neither is called not connected now', /Its drives E:\\ and F:\\ were not connected when the organizer read its record/.test(sandbox.__confirmText || '') && /If they are all connected now/.test(sandbox.__confirmText || '') && !/are not connected/.test(sandbox.__confirmText || ''), sandbox.__confirmText);
+      sandbox.__confirmAnswer = true;
+      forgetBtn().click(); await settleForget();
+      ok('forget this move, confirmed: asked once, and the note and the button go', sandbox.__forgot === 1 && !noteBox() && /was forgotten\. No file was touched\./.test(byId.notice.textContent), byId.notice.textContent);
+      delete sandbox.__confirmAnswer; delete s2.MoveKeptDrives;
+    }
     s2.Finished = false; s2.MoveNote = 'A move was cut off.'; t.ev('renderView()');
     ok('the Duplicates found so far button names the step it comes with, step 4', /id="liveBtn"[^>]*title="Available shortly after step 4 \(Compare folders\) begins"/.test(pageFileText) && !/step 3 has begun comparing folders/.test(pageFileText), '');
     ok('no per-item "Never move this folder" button anywhere', !/Never move this folder/.test(js), '');
@@ -611,19 +636,20 @@ setTimeout(async () => {
     sU.KeepInPlaceError = null; t.ev('renderSetup()');
     ok('"Continue unfinished scan" is off while the list file is broken, on again once fixed', offWhenBroken && contBtn().disabled === false, 'broken: ' + offWhenBroken);
     sU.Unfinished = savedU;
-    // Live duplicates while step 4 runs: a copy in a kept folder is never ticked for you, and has the badge.
-    sandbox.__live = { Total: 1, ExtraBytes: 8192, RemovedCount: 0, RemovedBytes: 0, Groups: [{ Id: 'H1', Category: 'Pictures', Size: 4096, Members: [
+    // Live duplicates while step 4 runs, for reading only: no tick box, no remove button, nothing "removed so far"; a
+    // copy in a kept folder has the badge.
+    sandbox.__live = { Total: 1, ExtraBytes: 8192, Groups: [{ Id: 'H1', Category: 'Pictures', Size: 4096, Members: [
       { Path: 'C:\\Photos\\a.jpg', Name: 'a.jpg', Location: 'C:\\Photos', Size: 4096, Modified: '2026-01-01 10:00', Keep: true, LockReason: null, KeptIn: 'C:\\Photos', Note: null },
       { Path: 'C:\\Photos\\b\\a.jpg', Name: 'a.jpg', Location: 'C:\\Photos\\b', Size: 4096, Modified: '2026-01-01 10:00', Keep: false, LockReason: null, KeptIn: 'C:\\Photos', Note: null },
       { Path: 'D:\\Loose\\a.jpg', Name: 'a.jpg', Location: 'D:\\Loose', Size: 4096, Modified: '2026-02-01 10:00', Keep: false, LockReason: null, KeptIn: '', Note: null }] }] };
     byId.liveCat = byId.liveCat || document.getElementById('liveCat'); Object.defineProperty(byId.liveCat, 'options', { get() { return this.children; }, configurable: true });
-    t.ev('live.checks.clear()');
     await t.ev('loadLive(true)'); await settle();
-    const liveTicks = t.ev('JSON.stringify(live.groups[0].Members.map(m => live.checks.get(liveKey(live.groups[0], m))))');
     const liveRows = byId.liveBody.querySelectorAll('tr').filter(r => !r.className.includes('group-row'));
     const badges = liveRows.map(r => r.textContent.includes('📌 in a folder you keep in place'));
-    ok('live duplicates: a copy in a kept folder is never ticked for you; the other copy is', liveTicks === '[false,false,true]', liveTicks);
-    ok('live duplicates: copies in a kept folder have the 📌 badge, the other not', JSON.stringify(badges) === '[true,true,false]' && liveRows[1].children[0].children[0].checked === false && liveRows[2].children[0].children[0].checked === true, JSON.stringify(badges));
+    const liveHeads = byId.liveHead.querySelectorAll('th').map(x => x.textContent.replace(/[▲▼ ]+$/, ''));
+    ok('live duplicates: for reading only, with no tick box and no Remove column', liveRows.length === 3 && byId.liveBody.querySelectorAll('input').length === 0 && liveHeads.join(',') === 'Name,Location,Size,Modified', liveHeads.join(','));
+    ok('live duplicates: no remove button, no "removed so far" and no live removal request in the page', !/id="liveRemove"|id="liveSel"|\/api\/live-remove|removed so far|Move ticked to Recycle Bin/.test(pageFileText) && /^1 group · /.test(byId.liveInfo.textContent), byId.liveInfo.textContent);
+    ok('live duplicates: copies in a kept folder have the 📌 badge, the other not', JSON.stringify(badges) === '[true,true,false]', JSON.stringify(badges));
     s2.MoveNote = null; s2.DuplicatesOnly = false;
     }
     const box = t.treeNode('Z:\\big');
@@ -717,7 +743,7 @@ async function sleepAndQuit() {
   plainTimers[0].f();
   ok('its timer hides it', notice.hidden === true, '');
   // The switch: in the top bar before Quit, a switch for screen readers too.
-  ok('Prevent sleep sits in the top bar before Quit, as a switch', /<span id="sleepNote" hidden>keeping the PC awake<\/span><button id="sleepBtn" type="button" class="switch" role="switch" aria-checked="false" disabled><span class="knob" aria-hidden="true"><\/span>Prevent sleep<\/button><button id="quitBtn"/.test(pageText), '');
+  ok('Prevent sleep sits in the top bar before New scan and Quit, as a switch', /<span class="spacer"><\/span><span id="sleepNote" hidden>keeping the PC awake<\/span><button id="sleepBtn" type="button" class="switch" role="switch" aria-checked="false" disabled><span class="knob" aria-hidden="true"><\/span>Prevent sleep<\/button><button id="newScanBtn" type="button" hidden>New scan<\/button><button id="quitBtn"/.test(pageText), '');
   const sb = document.getElementById('sleepBtn'), note = document.getElementById('sleepNote');
   const S = o => Object.assign({ On: false, Active: false, Work: '', Paused: false, OnContinue: false, Auto: true, Available: true }, o);
   t.ev('renderSleep(' + JSON.stringify(S({})) + ')');

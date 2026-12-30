@@ -25,6 +25,7 @@ function Invoke-Dedupe($Payload) {
     foreach ($group in $script:DupGroups) { $groupById[$group.Id] = $group }
     $work = New-Object 'System.Collections.Generic.List[object]'
     $chosenGroups = New-Object 'System.Collections.Generic.List[object]'
+    $trimmedRows = @{}
     foreach ($entry in @($Payload.groups)) {
         if ($null -eq $entry) { continue }
         $group = $groupById[[string]$entry.id]
@@ -41,8 +42,13 @@ function Invoke-Dedupe($Payload) {
         }
         $lockedPick = @($selected | Where-Object Locked) | Select-Object -First 1
         if ($lockedPick) { throw "'$($lockedPick.Path)' cannot be removed: $(if ($lockedPick.LockReason) { $lockedPick.LockReason } else { 'it keeps the files of the other folder' })." }
+        # A row found through a name Windows would trim (results saved before such names were left out): nothing of it is
+        # read now, as Get-SyncReason would read the item Windows opens in its place. The removal leaves it alone and says
+        # why (Invoke-DedupeStep).
+        $trimmedRows[$group.Id] = [string](Get-TrimmedGroupReason $group)
         # Results saved before a lock rule existed carry no lock for it: asked again (step 21).
         foreach ($pick in $selected) {
+            if ($trimmedRows[$group.Id]) { break }
             $freshLock = Get-LockReason ([string]$pick.Path) ($group.Kind -ne 'files')
             if ($freshLock -and $freshLock -match '^(inside the (game|program|project|photo set|music album|unit) \(|inside a running program|holds a running program|a Windows user folder)') { throw "'$($pick.Path)' cannot be removed: $freshLock." }
             # Whatever the results say (results saved before carry no such lock): an item a cloud provider keeps in sync,
@@ -66,7 +72,7 @@ function Invoke-Dedupe($Payload) {
     $script:OpLog = New-Object 'System.Collections.Generic.List[string]'
     Write-Log "Removing duplicates confirmed: $($work.Count) item(s)."
     $script:DedupeJob = @{
-        Phase = 'running'; Work = $work; Index = 0; Chosen = $chosenGroups; Item = $null; Kept = @{}
+        Phase = 'running'; Work = $work; Index = 0; Chosen = $chosenGroups; Item = $null; Kept = @{}; Trimmed = $trimmedRows
         Results = @{}; Undo = @{}; UndoByPath = @{}; Recycled = 0; Parked = 0; LeftAlone = 0; Hashed = 0; Halted = $null
         Removed = (New-Object 'System.Collections.Generic.List[string]'); Roots = (Get-GuardRoots (Get-ProtectedRoots))
         SelectedPaths = @($work | ForEach-Object { $_.Member.Path })
@@ -220,6 +226,51 @@ function Get-KeptCopyPlan($Group, $SelectedPaths, $SelectedFolders) {
     return @{ Ok = $false; Reason = 'the copy you keep is missing, changed, or also being removed' }
 }
 
+# Every path a row holds, as the scan listed it: its members, the files of a folder member (its snapshot) and the
+# matching files of a container folder.
+function Get-RowPaths($Group) {
+    $paths = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($member in $Group.Members) {
+        [void]$paths.Add([string]$member.Path)
+        if ($member.Snapshot) { foreach ($key in $member.Snapshot.Keys) { [void]$paths.Add(([string]$member.Path).TrimEnd('\') + '\' + $key) } }
+    }
+    foreach ($match in $Group.Matches) { if ($match) { [void]$paths.Add([string]$match.Path) } }
+    return ,$paths.ToArray()
+}
+
+# A row with a name Windows would trim in it (Test-TrimmedPath) was found by a scan that could have read that name through
+# another item Windows opened in its place: results saved before such names were left out. The row cannot be trusted, so
+# nothing in it goes. The reason for the first such path, or $null. The quick look (TrimmedHint) first, at all the paths
+# of the row joined one to a line: loading saved results checks every row, and most hold no such name.
+function Get-TrimmedRowReason($Paths) {
+    if (-not $Paths) { return $null }
+    $all = [string[]]$Paths
+    if (-not $script:TrimmedHint.IsMatch([string]::Join("`n", $all))) { return $null }
+    foreach ($candidate in $all) {
+        if ($script:TrimmedHint.IsMatch($candidate) -and (Test-TrimmedPath $candidate)) { return "a name in '$candidate' ends in a dot or a space, which Windows drops, so the scan that found this row could have read another item in its place: the row cannot be trusted, and nothing in it is removed. Scan again" }
+    }
+    return $null
+}
+
+# The same for a row (Get-RowPaths), with the quick look at the row as it is kept, before the list of its paths is built
+# (that costs a call for each file): its members, the names in each folder member's snapshot (joined, by .NET) and its
+# matching files. Loading saved results and removing what is ticked check every row; most hold no such name.
+function Get-TrimmedGroupReason($Group) {
+    $look = $false
+    foreach ($member in $Group.Members) {
+        if ($script:TrimmedHint.IsMatch([string]$member.Path)) { $look = $true; break }
+        if ($member.Snapshot -and $member.Snapshot.Count) {
+            $keys = New-Object string[] $member.Snapshot.Count
+            $member.Snapshot.Keys.CopyTo($keys, 0)
+            if ($script:TrimmedHint.IsMatch([string]::Join("`n", $keys))) { $look = $true; break }
+        }
+    }
+    # @(): one match, or none with a path (a saved line changed by hand), still gives a list to join.
+    if (-not $look -and $Group.Matches) { $look = $script:TrimmedHint.IsMatch([string]::Join("`n", [string[]]@($Group.Matches.Path))) }
+    if (-not $look) { return $null }
+    return Get-TrimmedRowReason (Get-RowPaths $Group)
+}
+
 # "size|ticks" of a file as it is on the disk now, or '' when it is gone.
 function Get-FileStamp([string]$Path) {
     $info = New-Object IO.FileInfo($Path)
@@ -361,6 +412,13 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             }
             if ($job.Halted) { throw "not removed: $($job.Halted)" }
             if (-not $job.Item) {
+                # A row found through a name Windows would trim (in results saved before such names were left out): every
+                # path of the row is looked at, the copies that stay and the files inside folders too, before anything is
+                # opened. Once per row, for all its items.
+                if ($null -eq $job.Trimmed) { $job.Trimmed = @{} }
+                if (-not $job.Trimmed.ContainsKey($group.Id)) { $job.Trimmed[$group.Id] = [string](Get-TrimmedGroupReason $group) }
+                $trimmedRow = $job.Trimmed[$group.Id]
+                if ($trimmedRow) { throw $trimmedRow }
                 # Checks that need no hashing, then the list of files to hash again.
                 if (-not (Test-Path -LiteralPath $path)) { throw 'no longer exists' }
                 if (-not $job.Kept.ContainsKey($group.Id)) { $job.Kept[$group.Id] = Get-KeptCopyPlan $group $job.SelectedPaths $job.SelectedFolders }
@@ -514,6 +572,9 @@ function Test-FolderHasNothing([string]$Path, [int]$Depth = 0) {
     if ($Depth -eq 0 -and (Get-PathKind $Path) -eq 'online') { return $false }
     try { $info = [IO.DirectoryInfo]$Path; if (-not $info.Exists) { return $false }; $entries = $info.GetFileSystemInfos() } catch { return $false }
     foreach ($entry in $entries) {
+        # A name Windows would trim (Test-TrimmedName) is never opened: read by its name, "sub." would be "sub". The
+        # folder is not empty.
+        if (Test-TrimmedName $entry.Name) { return $false }
         # A link, a synced item or an online-only one: the folder is not empty.
         if ((Get-EntryAttributes $entry) -band $script:KindBits) { return $false }
         if ($entry -is [IO.DirectoryInfo]) { if (-not (Test-FolderHasNothing $entry.FullName ($Depth + 1))) { return $false } }
@@ -558,9 +619,9 @@ function Get-FoldersEmptiedBy($RemovedPaths) {
     return @($list | Where-Object { $inner = $_; -not @($list | Where-Object { -not $_.Equals($inner, [StringComparison]::OrdinalIgnoreCase) -and (Test-Under $inner $_) }).Count } | Sort-Object)
 }
 
-# Windows' own call that sends one item to the Recycle Bin, with no dialog but an error, for the empty folders and
-# the live duplicates. The caller checks Get-RecycleBinEligibility first: what the Recycle Bin cannot take, Windows
-# deletes for good without a word. Alone in a function so the tests can stand in for it and never fill the real one.
+# Windows' own call that sends one item to the Recycle Bin, with no dialog but an error, for the empty folders. The
+# caller checks Get-RecycleBinEligibility first: what the Recycle Bin cannot take, Windows deletes for good without a
+# word. Alone in a function so the tests can stand in for it and never fill the real one.
 # It refuses, as Send-ToBinOrParked does, an item a cloud provider keeps in sync, a folder that holds a sync root and an
 # online-only item: the last check, whichever caller sends one (each caller checks before).
 function Move-ToRecycleBin([string]$Path, [bool]$IsFolder, $ExpectedId = $null, [string[]]$KeptPaths = @()) {
@@ -592,12 +653,8 @@ function Get-FolderJunk([string]$Path) {
 }
 
 function Remove-EmptyFolders($Payload) {
-    if (Test-ApplyRunning) { throw 'Wait until the current task has finished.' }
-    # While step 4 compares folders (step 16), only the folders that removing duplicates left empty in this scan may
-    # go, and step 4's lists are brought up to date for each one. Steps 1 to 3 still wait.
-    $job = $script:Job
-    $duringStep4 = Test-ScanRunning
-    if ($duringStep4 -and $job.Phase -ne 'folders') { throw 'Wait until the current task has finished.' }
+    # The folders come from the results of a finished scan: not while a scan runs, or while something is moved or removed.
+    if ((Test-ApplyRunning) -or (Test-ScanRunning)) { throw 'Wait until the current task has finished.' }
     Sync-PartitionTypes $script:PartitionTypeWaitMs.Job
     Update-SyncRoots $true
     Add-Type -AssemblyName Microsoft.VisualBasic
@@ -605,7 +662,9 @@ function Remove-EmptyFolders($Payload) {
     $removed = 0; $leftAlone = 0
     foreach ($path in @(@($Payload.paths) | Where-Object { $_ } | ForEach-Object { [string]$_ } | Sort-Object -Unique)) {
         try {
-            if ($duringStep4 -and -not ($null -ne $job.LiveEmptied -and $job.LiveEmptied.Contains($path))) { throw 'it was not left empty by removing duplicates during this scan' }
+            # A folder Windows would reach under another name (Test-TrimmedPath): listed by a scan saved before such names
+            # were left out. Nothing is opened.
+            if (Test-TrimmedPath $path) { throw 'a name in its path ends in a dot or a space, which Windows drops, so another folder could go in its place: scan again' }
             $block = Get-EmptyFolderBlock $path
             if ($block) { throw "it is $block" }
             $folderId = Get-PhysicalId $path
@@ -618,43 +677,19 @@ function Remove-EmptyFolders($Payload) {
             Add-Report "Empty folder moved to Recycle Bin: $path"
             foreach ($file in $junk.Files) { Add-Report "Junk file moved to the Recycle Bin with its folder: $file" }
             $removed++
-            if ($duringStep4) {
-                # It is in the Recycle Bin now: whatever happens below, it is not reported as left alone.
-                try { Update-ScanAfterEmptyFolder $path }
-                catch { Add-Report "WARNING: moved to the Recycle Bin, but the lists of this scan could not be updated for it ($($_.Exception.Message)); scan again before you remove more: $path" }
-            }
         } catch {
             Add-Report "Empty folder left alone ($($_.Exception.Message)): $path"
             $leftAlone++
         }
     }
-    if ($duringStep4) { Write-Log "Empty folders removed during step 4: $removed moved to the Recycle Bin, $leftAlone left alone." }
-    else { Write-Log "Empty folders after removal: $removed moved to the Recycle Bin, $leftAlone left alone." }
+    Write-Log "Empty folders after removal: $removed moved to the Recycle Bin, $leftAlone left alone."
     return [pscustomobject]@{ Removed = $removed; LeftAlone = $leftAlone; Lines = @($script:OpLog.ToArray()) }
 }
 
-# Step 16: an empty folder went to the Recycle Bin while step 4 runs (after its first stage, since duplicates can be
-# removed only then). It leaves the subfolders of its parent, and it and what was below it leave the list of empty
-# folders (a new array, so the stored part of the page state is built again; the route has called Update-ResultsVersion
-# too). Nothing else changes: the files that were in it were removed by Remove-LiveDuplicates, which already cleared
-# the fingerprints from there up and put each file in RemovedAt, so a folder group found before them is dropped. The
-# folder itself gets no RemovedAt entry: it would also drop the groups of the folders above it that still hold.
-function Update-ScanAfterEmptyFolder([string]$Path) {
-    $record = $script:Dirs[$Path]
-    # A folder right inside a chosen folder has no parent record of its own: its parent is the chosen folder's record,
-    # made when step 4 starts (Get-DirRecord finds either).
-    $parent = Get-DirRecord $(if ($record -and $record.Parent) { $record.Parent } else { [IO.Path]::GetDirectoryName($Path) })
-    if ($parent) {
-        for ($i = $parent.Subdirs.Count - 1; $i -ge 0; $i--) { if ($parent.Subdirs[$i].Equals($Path, [StringComparison]::OrdinalIgnoreCase)) { $parent.Subdirs.RemoveAt($i) } }
-    }
-    $left = @($script:EmptyFolders | Where-Object { -not (Test-Under ([string]$_.Path) $Path) })
-    if ($left.Count -ne @($script:EmptyFolders).Count) { $script:EmptyFolders = $left }
-}
-
-# ---------------------------------------------------------------- duplicates reviewed while step 4 runs
-# After step 3 every duplicate file is known (same SHA-256), so they can be reviewed and removed while
-# step 4 still compares folders. Removed files are remembered in $job.Removed and left out of step 4's
-# file groups. Folder groups found later are protected by the usual check before each removal.
+# ---------------------------------------------------------------- duplicates found so far, while step 4 runs
+# After step 3 every duplicate file is known (same SHA-256), so they can be looked at while step 4 still compares
+# folders. The list is for reading only: nothing is removed from it. Duplicates are removed from the results, once the
+# scan has finished and its folders are compared too.
 
 # True when the duplicates of a running scan can be reviewed: step 4 has begun and its folders have their program facts
 # (the fingerprint stage). Before that, what is a game or a program is not worked out, so no lock can be trusted
@@ -673,12 +708,30 @@ function Get-LiveGroupList {
     if (-not $job -or $job.Phase -ne 'folders') { throw 'Duplicates can be reviewed here shortly after step 4 (Compare folders) begins.' }
     if (-not (Test-LiveReady $job)) { throw 'Comparing folders has only just begun: duplicates can be reviewed in a moment.' }
     if (-not $job.LiveGroups) {
+        # A file inside a folder that has an identical twin is not listed: the final list compares such folders as whole
+        # folders and lists nothing inside them on its own. Its other copies are listed only when two are left outside
+        # such folders. Step 4 knows these folders before this list opens (Test-LiveReady, TwinDirs); a job without them
+        # (the tests build their own) leaves nothing out.
+        $twins = if ($job.Fold) { $job.Fold.TwinDirs } else { $null }
+        $inTwin = New-Object 'System.Collections.Generic.Dictionary[string,bool]' ([StringComparer]::OrdinalIgnoreCase)
+        $leftOut = 0
         $byHash = New-Object 'System.Collections.Generic.Dictionary[string,object]'
         foreach ($file in $script:Files) {
             if ($file.Size -le 0 -or -not $file.Hash -or $job.HashCount[$file.Hash] -lt 2) { continue }
+            if ($twins -and $twins.Count) {
+                $dir = [string]$file.Dir
+                $twin = $false
+                if (-not $inTwin.TryGetValue($dir, [ref]$twin)) { $twin = Test-UnderSet $dir $twins; $inTwin[$dir] = $twin }
+                if ($twin) { $leftOut++; continue }
+            }
             $list = $byHash[$file.Hash]
             if ($null -eq $list) { $list = New-Object 'System.Collections.Generic.List[object]'; $byHash[$file.Hash] = $list }
             [void]$list.Add($file)
+        }
+        if ($leftOut) {
+            $hashes = New-Object 'string[]' $byHash.Count
+            $byHash.Keys.CopyTo($hashes, 0)
+            foreach ($hash in $hashes) { if ($byHash[$hash].Count -lt 2) { [void]$byHash.Remove($hash) } }
         }
         $groups = New-Object 'object[]' $byHash.Count
         $sortKeys = New-Object 'double[]' $byHash.Count
@@ -687,7 +740,6 @@ function Get-LiveGroupList {
         # Typed: with untyped arguments PowerShell 5.1 picks the generic overload, which sorts only the keys.
         [Array]::Sort([Array]$sortKeys, [Array]$groups)
         $job.LiveGroups = $groups
-        $job.LiveByHash = $byHash
     }
     # The comma keeps a list of one group a list: without it PowerShell unrolls it into that group's files.
     return ,$job.LiveGroups
@@ -724,7 +776,7 @@ function Get-LiveOrder([string]$Sort) {
 }
 
 # True when one of $Files can be removed on its own: a group whose every copy is locked (inside a game, a program, a
-# folder that is never removed...) is not offered, as in the final results. A lock depends on the folder only, so each
+# folder that is never removed...) is not listed, as in the final results. A lock depends on the folder only, so each
 # folder is worked out once (step 21).
 function Test-LiveFree($Job, $Files) {
     if ($null -eq $Job.LiveDirLock) { $Job.LiveDirLock = @{} }
@@ -744,16 +796,13 @@ function Get-LiveDuplicates($Payload) {
     $offset = [Math]::Max([int]0, [int]$Payload.offset)
     $limit = [Math]::Min([int]500, [Math]::Max([int]1, [int]$Payload.limit))
     if (-not $category) { $category = 'All' }
-    # Totals per category are counted once and kept until something is removed.
+    # Totals per category are counted once and kept.
     if (-not $job.LiveTotals) {
         $totals = @{ All = @{ Count = 0; Extra = 0.0 } }
         foreach ($list in $groups) {
-            $leftCount = 0; $first = $null
-            $leftFiles = New-Object 'System.Collections.Generic.List[object]'
-            foreach ($file in $list) { if (-not $job.Removed.Contains($file.Path)) { $leftCount++; [void]$leftFiles.Add($file); if (-not $first) { $first = $file } } }
-            if ($leftCount -lt 2) { continue }
-            if (-not (Test-LiveFree $job $leftFiles)) { continue }
-            $extraHere = [double]$first.Size * ($leftCount - 1)
+            if ($list.Count -lt 2 -or -not (Test-LiveFree $job $list)) { continue }
+            $first = $list[0]
+            $extraHere = [double]$first.Size * ($list.Count - 1)
             if (-not $totals.ContainsKey($first.Category)) { $totals[$first.Category] = @{ Count = 0; Extra = 0.0 } }
             $totals[$first.Category].Count++; $totals[$first.Category].Extra += $extraHere
             $totals.All.Count++; $totals.All.Extra += $extraHere
@@ -768,28 +817,26 @@ function Get-LiveDuplicates($Payload) {
     for ($n = 0; $n -lt $groups.Length; $n++) {
         $list = if ($descending) { $groups[$groups.Length - 1 - $n] } else { $groups[$n] }
         if ($page.Count -ge $limit) { break }
-        $left = New-Object 'System.Collections.Generic.List[object]'
-        foreach ($file in $list) { if (-not $job.Removed.Contains($file.Path)) { [void]$left.Add($file) } }
-        if ($left.Count -lt 2) { continue }
-        if (-not (Test-LiveFree $job $left)) { continue }
-        if ($category -ne 'All' -and $left[0].Category -ne $category) { continue }
+        if ($list.Count -lt 2 -or -not (Test-LiveFree $job $list)) { continue }
+        if ($category -ne 'All' -and $list[0].Category -ne $category) { continue }
         $position++
         if ($position -le $offset) { continue }
         # Same order as the final keeper choice: a copy that cannot be removed anyway, then a copy in a folder
         # you keep in place, then the best-described path, then the newest, then the shallowest.
-        $rows = foreach ($file in $left) {
+        $rows = foreach ($file in $list) {
             $lock = Get-LockReason $file.Path $false
             $kept = if ($script:ScanKeepFolders.Count) { Get-KeptInFolder $file.Path $false } else { '' }
             [pscustomobject]@{ File = $file; Lock = $lock; KeptIn = [string]$kept; Score = (Get-PathScore $file.Path $false) }
         }
         $scored = @($rows | Sort-Object @{ Expression = { [int][bool]$_.Lock }; Descending = $true }, @{ Expression = { [int][bool]$_.KeptIn }; Descending = $true }, @{ Expression = { [double]$_.Score }; Descending = $true }, @{ Expression = { [long]$_.File.Ticks }; Descending = $true }, @{ Expression = { $_.File.Path.Split('\').Length }; Descending = $false }, @{ Expression = { $_.File.Path }; Descending = $false })
-        $groupCategory = $left[0].Category
+        $groupCategory = $list[0].Category
         $keeperPath = $scored[0].File.Path
-        # The kept copy is in a cloud provider's sync root: the other copies are never ticked for you.
+        # The kept copy is in a cloud provider's sync root: the note on the other copies says why the results never tick
+        # them for you.
         $keeperSynced = Get-SyncProvider $keeperPath $false
         $syncNote = if ($keeperSynced) { Get-SyncedKeeperNote $keeperSynced } else { $null }
         [void]$page.Add([pscustomobject]@{
-            Id = $list[0].Hash; Category = $groupCategory; Size = $left[0].Size
+            Id = $list[0].Hash; Category = $groupCategory; Size = $list[0].Size
             Members = @($scored | ForEach-Object {
                 $note = Get-PaperNote $_.File.Path $null
                 if ($syncNote -and $_.File.Path -ne $keeperPath -and -not $_.Lock) { $note = if ($note) { $note + '; ' + $syncNote } else { $syncNote } }
@@ -799,108 +846,5 @@ function Get-LiveDuplicates($Payload) {
             })
         })
     }
-    return [pscustomobject]@{ Total = $total; ExtraBytes = $extra; Offset = $offset; Groups = @($page.ToArray()); RemovedCount = $job.Removed.Count; RemovedBytes = $job.RemovedBytes }
+    return [pscustomobject]@{ Total = $total; ExtraBytes = $extra; Offset = $offset; Groups = @($page.ToArray()) }
 }
-
-function Remove-LiveDuplicates($Payload) {
-    $job = $script:Job
-    [void](Get-LiveGroupList)
-    if (Test-ApplyRunning) { throw 'Wait until moving or removing has finished.' }
-    Sync-PartitionTypes $script:PartitionTypeWaitMs.Job
-    Update-SyncRoots $true
-    Add-Type -AssemblyName Microsoft.VisualBasic
-    $roots = Get-GuardRoots (Get-ProtectedRoots)
-    $script:OpLog = New-Object 'System.Collections.Generic.List[string]'
-    $recycled = 0; $leftAlone = 0
-    $removedNow = New-Object 'System.Collections.Generic.List[string]'
-    # Every group is checked before anything is removed, as when removing duplicates after the scan: a
-    # mistake in any group stops them all, and none is half done.
-    $work = New-Object 'System.Collections.Generic.List[object]'
-    $seen = New-Object 'System.Collections.Generic.HashSet[string]'
-    foreach ($entry in @($Payload.groups)) {
-        if ($null -eq $entry) { continue }
-        $list = $job.LiveByHash[[string]$entry.id]
-        if ($null -eq $list) { throw 'A selected group is not known. Reopen the list and try again.' }
-        if (-not $seen.Add([string]$entry.id)) { throw 'A group was sent twice. Reopen the list and try again.' }
-        $left = @($list | Where-Object { -not $job.Removed.Contains($_.Path) })
-        $paths = @(@($entry.delete) | Where-Object { $_ } | ForEach-Object { [string]$_ })
-        $selected = @($left | Where-Object { $candidate = $_.Path; @($paths | Where-Object { $_.Equals($candidate, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0 })
-        if ($selected.Count -ne $paths.Count) { throw 'A selected file is not part of its group any more. Reopen the list and try again.' }
-        if ($selected.Count -ge $left.Count) { throw 'Keep at least one copy in every group.' }
-        foreach ($file in $selected) {
-            $lock = Get-LockReason $file.Path $false
-            if ($lock) { throw "'$($file.Path)' cannot be removed on its own: $lock." }
-        }
-        [void]$work.Add([pscustomobject]@{ Left = $left; Selected = $selected })
-    }
-    foreach ($group in $work) {
-        $left = $group.Left; $selected = $group.Selected
-        # One copy that stays must still be there and unchanged since the scan: same size and time, and
-        # hashed again now.
-        $keepers = @($left | Where-Object { $selected -notcontains $_ })
-        $keeperOk = $null; $keeperStop = $null
-        foreach ($keeper in $keepers) {
-            # A copy that stays which became a link is never read through: the whole group is left alone, as after the scan.
-            if ((Get-PathKind $keeper.Path) -eq 'link') { $keeperStop = Get-KeptLinkReason $keeper.Path '' 'so nothing in this group is removed'; break }
-            $info = Get-Item -LiteralPath $keeper.Path -ErrorAction SilentlyContinue
-            if (-not $info -or $info.Length -ne $keeper.Size -or $info.LastWriteTimeUtc.Ticks -ne $keeper.Ticks) { continue }
-            try { if ((Get-WholeFileHash $keeper.Path) -eq $keeper.Hash) { $keeperOk = $keeper; break } } catch {}
-        }
-        # It is checked again (size and time) right before each removal; once it fails, nothing more in this
-        # group is removed.
-        $kept = if ($keeperOk) { @{ Path = $keeperOk.Path; Checks = @([pscustomobject]@{ Path = $keeperOk.Path; Size = $keeperOk.Size; Ticks = $keeperOk.Ticks }) } }
-        $stopped = $null
-        foreach ($file in $selected) {
-            try {
-                if ($stopped) { throw $stopped }
-                if (-not $keeperOk) { throw $(if ($keeperStop) { $keeperStop } else { 'the copy that stays is missing or changed' }) }
-                if (-not (Test-Path -LiteralPath $file.Path)) { throw 'no longer exists' }
-                $alias = Get-AliasReason @($file.Path, $keeperOk.Path)
-                if ($alias) { throw $alias }
-                $reason = Get-ProtectionReason $file.Path $false $roots $true
-                if ($reason) { throw $reason }
-                # A link, or a reparse point whose tag cannot be read, is never removed (as when removing duplicates after
-                # the scan): the scan read a plain file there.
-                if ((Get-PathKind $file.Path) -eq 'link') { throw "Is a link or junction (not followed): $($file.Path)" }
-                if (Test-FileInUse $file.Path) { throw 'file is in use' }
-                $fileId = Get-PhysicalId $file.Path
-                if ((Get-WholeFileHash $file.Path) -ne $file.Hash) { throw 'file changed since the scan' }
-                $bin = Get-RecycleBinEligibility $file.Path $file.Size
-                if (-not $bin.Eligible) { throw "$($bin.Reason), so it could not go to the Recycle Bin" }
-                if (-not (Test-KeptStill $kept)) {
-                    $link = Get-KeptLink $kept
-                    $stopped = if ($link) { Get-KeptLinkReason $link '' 'so nothing more in this group is removed' } else { "the kept copy '$($keeperOk.Path)' is missing or changed, so nothing more in this group is removed" }
-                    throw $stopped
-                }
-                Move-ToRecycleBin $file.Path $false $fileId @($keeperOk.Path)
-                # It is in the Recycle Bin now: said and counted first, so nothing below can make it look left alone.
-                Add-Report "Moved to Recycle Bin: $($file.Path)  | undo: restore '$($file.Name)' from the Recycle Bin (it goes back to $($file.Path))"
-                $recycled++
-                $removedNow.Add($file.Path)
-                try {
-                    [void]$job.Removed.Add($file.Path)
-                    $job.RemovedAt[$file.Path] = [DateTime]::UtcNow.Ticks
-                    $job.RemovedBytes += $file.Size
-                    $job.LiveTotals = $null
-                    # Step 4 must not treat its folder as it was: take the file out, and clear the folder
-                    # fingerprints from here up (a folder not fingerprinted yet is simply worked out again).
-                    $dirRecord = $script:Dirs[$file.Dir]
-                    if ($dirRecord) { [void]$dirRecord.Files.Remove($file) }
-                    while ($dirRecord) { $dirRecord.Fp = $null; $dirRecord.Cp = $null; $dirRecord = if ($dirRecord.Parent) { $script:Dirs[$dirRecord.Parent] } else { $null } }
-                    if ($keeperOk -and -not (Test-Path -LiteralPath $keeperOk.Path -PathType Leaf)) { Add-Report "WARNING: the kept copy '$($keeperOk.Path)' is gone after this removal; restore '$($file.Name)' from the Recycle Bin" }
-                } catch {
-                    Add-Report "WARNING: moved to the Recycle Bin, but the lists of this scan could not be updated for it ($($_.Exception.Message)); scan again before you remove more: $($file.Path)"
-                }
-            } catch {
-                Add-Report "Left alone ($($_.Exception.Message)): $($file.Path)"
-                $leftAlone++
-            }
-        }
-    }
-    Write-Log "Duplicates removed during step 4: $recycled moved to the Recycle Bin, $leftAlone left alone."
-    $emptyAfter = @(Get-FoldersEmptiedBy $removedNow)
-    # Only these may go to the Recycle Bin while step 4 runs (Remove-EmptyFolders); each is checked again then.
-    if ($null -ne $job.LiveEmptied) { foreach ($folder in $emptyAfter) { [void]$job.LiveEmptied.Add($folder) } }
-    return [pscustomobject]@{ Recycled = $recycled; LeftAlone = $leftAlone; Lines = @($script:OpLog.ToArray()); EmptyAfter = $emptyAfter }
-}
-
