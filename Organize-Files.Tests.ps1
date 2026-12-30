@@ -11210,6 +11210,49 @@ Read-InterruptedMove
             $loaded = @($script:PartFiles | ForEach-Object { $_.Substring($script:AppRoot.Length + 1).ToLowerInvariant() } | Sort-Object)
             (@($script:RemovalCodeFiles | ForEach-Object { $_.ToLowerInvariant() } | Sort-Object) -join '|') | Should Be ($loaded -join '|')
         }
+        # The remover runs alone, as a script of its own, so it keeps its own copies of three of the organizer's rules.
+        # Each must give the organizer's answer, so neither copy can drift from the other unseen.
+        It 'gives the organizer''s answers with its own copies: inside a folder, the Windows user folders, a file''s SHA-256' {
+            # Inside: every pair from a set of paths as Test-Under takes them (normalized): drive roots, a share, a name
+            # that starts as another one, a dot at the end, another case.
+            $paths = @('C:\', 'C:\Foo', 'C:\foo\Bar', 'C:\FooBar', 'C:\Fo', 'C:\Foo\Bar\baz.txt', 'c:\FOO\bar', 'C:\Foo.', 'D:\', 'D:\Foo',
+                '\\server\share', '\\server\share\x', '\\server\shared')
+            $pairs = 0
+            $differ = @(foreach ($path in $paths) { foreach ($folder in $paths) { $pairs++; if ((Test-RemovalInside $path $folder) -ne (Test-Under $path $folder)) { "$path in $folder" } } })
+            $pairs | Should Be 169
+            ($differ -join '; ') | Should BeNullOrEmpty
+            # The folders the organizer never removes as a whole because they are, or hold, a Windows user folder (the
+            # profile, Desktop, Downloads, Documents, Pictures, Music, Videos: Get-BroadFolders; and the folder that holds
+            # the profiles) are all on the remover's list of folders never removed. A plain folder is on neither.
+            $never = @(Get-RemovalNeverFolders)
+            $onNever = { param([string]$Folder) @($never | Where-Object { $_.Equals($Folder, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0 }
+            # Get-BroadFolders returns its list as one object: taken into a variable first, it is the folders one by one.
+            $broad = Get-BroadFolders
+            $profiles = [IO.Path]::GetDirectoryName($env:USERPROFILE.TrimEnd('\'))
+            $userFolders = @(@($broad) + @($profiles) | Where-Object { $_ } | ForEach-Object { ([string]$_).TrimEnd('\') } | Select-Object -Unique)
+            $userFolders.Count | Should BeGreaterThan 5
+            (@($userFolders | Where-Object { -not (Get-UserFolderReason $_) }) -join '; ') | Should BeNullOrEmpty
+            (@($userFolders | Where-Object { -not (& $onNever $_) }) -join '; ') | Should BeNullOrEmpty
+            $plain = Join-Path $runRoot 'plain folder'
+            Get-UserFolderReason $plain | Should BeNullOrEmpty
+            & $onNever $plain | Should Be $false
+            # SHA-256: the remover's lower-case text is Get-WholeFileHash's, for an empty file, sizes around the 4 KB and
+            # 64 KB a stream reads at a time, a larger file, and a name with Cyrillic and a space.
+            $hashDir = Join-Path $runRoot ('hash-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            [void][IO.Directory]::CreateDirectory($hashDir)
+            $random = New-Object Random 9
+            $files = foreach ($size in 0, 1, 4095, 4096, 4097, 65535, 65536, 65537, 1048579) {
+                $bytes = New-Object byte[] $size; $random.NextBytes($bytes)
+                $file = Join-Path $hashDir "$size.bin"; [IO.File]::WriteAllBytes($file, $bytes); $file
+            }
+            $named = Join-Path $hashDir 'фото й звіт.bin'; [IO.File]::WriteAllBytes($named, [byte[]](1..200)); $files = @($files) + $named
+            foreach ($file in $files) {
+                $removal = Get-RemovalFileHash $file
+                $removal | Should BeExactly ((Get-WholeFileHash $file).ToLowerInvariant())
+                $removal | Should Match '^[0-9a-f]{64}$'
+            }
+            Get-RemovalFileHash (Join-Path $hashDir '0.bin') | Should BeExactly 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+        }
         It 'takes everything a real session of the organizer wrote as its own: nothing in the test run''s own organizer folder is unknown' {
             # The test run's own organizer folder has had the scans, reports, saved results, testing data, settings backups, hash cache
             # and move records of every test written into it by the organizer's own code.
