@@ -3267,14 +3267,14 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             }
             # Every POST route, so that a new one is noticed here and classified.
             (@($routes) -join ', ') | Should Be ('/api/apply, /api/apply-pause, /api/apply-resume, /api/apply-stop, /api/browse, /api/dedupe, /api/export-selection, /api/forget-move, /api/keep-in-place, ' +
-                '/api/list, /api/live-dups, /api/onedrive-ack, /api/open-folder, /api/photo-open, /api/photo-ticks, /api/prevent-sleep, /api/quit, /api/removal-check, /api/remove-empty, /api/review, /api/save-scan, /api/scan, /api/scan-cancel, ' +
+                '/api/list, /api/live-dups, /api/onedrive-ack, /api/open-folder, /api/photo-dedupe, /api/photo-open, /api/photo-prevent-sleep, /api/photo-remove-empty, /api/photo-ticks, /api/prevent-sleep, /api/quit, /api/removal-check, /api/remove-empty, /api/review, /api/save-scan, /api/scan, /api/scan-cancel, ' +
                 '/api/scan-pause, /api/settings-ack, /api/testing-data, /api/ticks, /api/update, /api/validate')
             $readOnly = New-Object 'System.Collections.Generic.SortedSet[string]' ([StringComparer]::Ordinal)
             foreach ($route in $script:ReadOnlyRoutes) { [void]$readOnly.Add($route) }
             (@($readOnly) -join ', ') | Should Be ('/api/browse, /api/export-selection, /api/keep-in-place, /api/list, /api/live-dups, /api/onedrive-ack, /api/open-folder, /api/photo-open, /api/photo-ticks, /api/quit, /api/removal-check, /api/review, ' +
                 '/api/save-scan, /api/settings-ack, /api/testing-data, /api/ticks, /api/update, /api/validate')
             $readOnly.IsSubsetOf($routes) | Should Be $true
-            (@($routes | Where-Object { -not $readOnly.Contains($_) }) -join ', ') | Should Be '/api/apply, /api/apply-pause, /api/apply-resume, /api/apply-stop, /api/dedupe, /api/forget-move, /api/prevent-sleep, /api/remove-empty, /api/scan, /api/scan-cancel, /api/scan-pause'
+            (@($routes | Where-Object { -not $readOnly.Contains($_) }) -join ', ') | Should Be '/api/apply, /api/apply-pause, /api/apply-resume, /api/apply-stop, /api/dedupe, /api/forget-move, /api/photo-dedupe, /api/photo-prevent-sleep, /api/photo-remove-empty, /api/prevent-sleep, /api/remove-empty, /api/scan, /api/scan-cancel, /api/scan-pause'
             # A route the organizer does not know yet counts as a change; a read-only one does not.
             $version = $script:ResultsVersion
             (Get-ApiResponse '/api/not-yet-classified' 'POST' '').Status | Should Be 404
@@ -3282,6 +3282,38 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             [void](Get-ApiResponse '/api/validate' 'POST' '{"paths":[]}')
             [void](Get-ApiResponse '/api/settings-ack' 'POST' '')
             $script:ResultsVersion | Should Be ($version + 1)
+        }
+        It 'gives the photo review its own names for removing, the empty folders after it, the status and Prevent sleep: one clause with the Duplicates tab''s, review routes, changes like them' {
+            $function = (Get-Command Get-ApiResponse).ScriptBlock.Ast
+            $clauses = @($function.FindAll({ param($n) $n -is [System.Management.Automation.Language.SwitchStatementAst] }, $true) | ForEach-Object { $_.Clauses })
+            $pairs = @(@('/api/dedupe', '/api/photo-dedupe'), @('/api/remove-empty', '/api/photo-remove-empty'), @('/api/prevent-sleep', '/api/photo-prevent-sleep'), @('/api/dedupe-status', '/api/photo-dedupe-status'))
+            foreach ($pair in $pairs) {
+                # One clause names both, and no other clause names either.
+                $naming = @($clauses | Where-Object { $_.Item1.Extent.Text.Contains("'$($pair[0])'") -or $_.Item1.Extent.Text.Contains("'$($pair[1])'") })
+                "$($pair[1]): $($naming.Count)" | Should Be "$($pair[1]): 1"
+                $naming[0].Item1.Extent.Text | Should BeExactly "{ `$_ -eq '$($pair[0])' -or `$_ -eq '$($pair[1])' }"
+                "$($pair[1]): $(Test-ReviewRoute $pair[1]) $(Test-ReviewRoute $pair[0]) $($script:ReadOnlyRoutes -contains $pair[1])" | Should Be "$($pair[1]): True False False"
+            }
+            $saved = @{ MainClosed = $script:MainClosed; ClosingAt = $script:ClosingAt }
+            try {
+                # The same answer through either name. A POST through the review's name is a change like the Duplicates
+                # tab's (the stored part of the state is built again), and leaves the seconds after a closed Duplicates tab
+                # running; the Duplicates tab's name stops them.
+                $answer = {
+                    param([string]$Route, [string]$Method, [string]$Body)
+                    $script:MainClosed = $true; $script:ClosingAt = [datetime]'2026-01-02'
+                    $version = $script:ResultsVersion
+                    $text = try { (Get-ApiResponse $Route $Method $Body).Body } catch { 'refused: ' + $_.Exception.Message }
+                    "$text | $($script:ResultsVersion - $version) $($script:MainClosed) $(if ($script:ClosingAt) { $script:ClosingAt.Year } else { 'none' })"
+                }
+                $calls = @(@('/api/dedupe-status', 'GET', '', 0), @('/api/prevent-sleep', 'POST', '{"on":false}', 1), @('/api/dedupe', 'POST', '{"groups":[]}', 1), @('/api/remove-empty', 'POST', '{"paths":[]}', 1))
+                foreach ($call in $calls) {
+                    $main = & $answer $call[0] $call[1] $call[2]
+                    $review = & $answer ($call[0] -replace '^/api/', '/api/photo-') $call[1] $call[2]
+                    $main | Should Match (" \| $($call[3]) False none$")
+                    $review | Should BeExactly ($main -replace ' False none$', ' True 2026')
+                }
+            } finally { $script:MainClosed = $saved.MainClosed; $script:ClosingAt = $saved.ClosingAt }
         }
         It 'gives the organizer''s own callers the full state, and leaves the stored part as it was after a review, a saved copy and a testing zip' {
             & $holdFree
@@ -7128,6 +7160,57 @@ Restore-OrganizerConsole $quiet
                 Remove-Fixture22
                 Remove-Item -LiteralPath "$moveSrc\U22-bin" -Recurse -Force -ErrorAction SilentlyContinue
             }
+        }
+        It 'takes a removal through the photo review''s name with the very same checks: never every copy of a row, never a locked copy, never a pair row; nothing starts' {
+            $root = Join-Path $s31 ('p-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            foreach ($rel in 'A\one.jpg', 'B\one.jpg', 'C\two.jpg', 'D\two.jpg') { [void](& $s31File $root $rel) }
+            $locked = & $s31Copy "$root\D\two.jpg" $false $false 'Pictures'
+            $locked.Locked = $true; $locked.LockReason = 'stand-in lock'
+            $rows = @(
+                (& $s31Row 'p1' 'files' @((& $s31Copy "$root\A\one.jpg" $true $false 'Pictures'), (& $s31Copy "$root\B\one.jpg" $false $true 'Pictures')) 'Pictures'),
+                (& $s31Row 'p2' 'files' @((& $s31Copy "$root\C\two.jpg" $true $false 'Pictures'), $locked) 'Pictures'),
+                (& $s31Row 'p3' 'pair' @((& $s31Copy "$root\A" $true $false 'Pictures' 'pairA'), (& $s31Copy "$root\B" $false $false 'Pictures' 'pairB')) 'Pictures')
+            )
+            $saved = @{ Results = $script:ResultsPath; Job = $script:DedupeJob }
+            try {
+                & $s31Begin $rows (Join-Path $root 'results')
+                $script:DedupeJob = $null
+                $refusal = {
+                    param([string]$Route, [string]$Id, [string[]]$Paths)
+                    $body = ConvertTo-Json -Compress -Depth 5 ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $Id; delete = @($Paths) }) })
+                    try { [void](Get-ApiResponse $Route 'POST' $body); 'not refused' } catch { $_.Exception.Message }
+                }
+                $cases = @(
+                    @('p1', @("$root\A\one.jpg", "$root\B\one.jpg"), 'Keep at least one copy in every group.'),
+                    @('p2', @("$root\D\two.jpg"), "'$root\D\two.jpg' cannot be removed: stand-in lock."),
+                    @('p3', @("$root\B"), 'Folders in a pair row are never removed from there: tick the duplicate files under it.'),
+                    @('p9', @("$root\A\one.jpg"), "Unknown duplicate group 'p9'. Scan again and retry."))
+                foreach ($case in $cases) {
+                    & $refusal '/api/photo-dedupe' $case[0] $case[1] | Should BeExactly $case[2]
+                    & $refusal '/api/dedupe' $case[0] $case[1] | Should BeExactly $case[2]
+                    $script:DedupeJob | Should Be $null
+                }
+                foreach ($rel in 'A\one.jpg', 'B\one.jpg', 'C\two.jpg', 'D\two.jpg') { Test-Path -LiteralPath "$root\$rel" | Should Be $true }
+            } finally { $script:ResultsPath = $saved.Results; $script:DedupeJob = $saved.Job }
+        }
+        It 'raises RowsSeq, which both pings send, when a removal brought the list up to date and when it could not; not when nothing went or was tried' {
+            $root = Join-Path $s31 ('q-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            [void](& $s31File $root 'A\one.txt')
+            # Never made, as gone: B\one.txt.
+            $rows = @(& $s31Row 'q1' 'files' @((& $s31Copy "$root\A\one.txt" $true $false), (& $s31Copy "$root\B\one.txt" $false $true)))
+            $saved = @{ Results = $script:ResultsPath; MainClosed = $script:MainClosed; ClosingAt = $script:ClosingAt }
+            try {
+                & $s31Begin $rows (Join-Path $root 'results')
+                $seq = $script:RowsSeq
+                $seen = { "$($script:RowsSeq) $(((Get-ApiResponse '/api/ping' 'GET' '').Body | ConvertFrom-Json).RowsSeq) $(((Get-ApiResponse '/api/photo-ping/tabrows1234' 'GET' '').Body | ConvertFrom-Json).RowsSeq)" }
+                Invoke-ResultsUpdate @() | Should Be $true
+                & $seen | Should Be "$seq $seq $seq"
+                Invoke-ResultsUpdate @(& $s31Gone "$root\B\one.txt") @("q1|$root\B\one.txt") | Should Be $true
+                & $seen | Should Be "$($seq + 1) $($seq + 1) $($seq + 1)"
+                function Update-ResultsAfterRemoval { throw 'stand-in: the list could not be read' }
+                Invoke-ResultsUpdate @(& $s31Gone "$root\A\one.txt") | Should Be $false
+                & $seen | Should Be "$($seq + 2) $($seq + 2) $($seq + 2)"
+            } finally { $script:ResultsPath = $saved.Results; [void]$script:ReviewTabs.Remove('tabrows1234'); $script:MainClosed = $saved.MainClosed; $script:ClosingAt = $saved.ClosingAt }
         }
         It 'says when the list could not be brought up to date: the removal still ends with its report and CSV, and the page is told' {
             Remove-Fixture22

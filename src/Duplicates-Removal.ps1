@@ -914,6 +914,8 @@ function Invoke-ResultsUpdate($Gone, $Tried = @(), $Changed = @(), $Empty = @())
         Update-ResultsVersion
         return $false
     }
+    # Either way the rows changed, or may have: a tab that did not remove sees it in its ping (RowsSeq).
+    finally { $script:RowsSeq++ }
 }
 
 # ---------------------------------------------------------------- duplicates found so far, while step 4 runs

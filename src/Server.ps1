@@ -50,16 +50,19 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
         if ($Route -cmatch '^/api/(photo-)?ticks(/([0-9]{1,9}))?$') { return New-JsonResponse (Get-TicksReply $(if ($Matches[3]) { [int]$Matches[3] } else { -1 })) }
         if ($Route -cmatch '^/api/photo-ping/([A-Za-z0-9]{8,40})$') {
             Set-ReviewTabSeen $Matches[1]
-            return New-JsonResponse ([pscustomobject]@{ ok = $true; Busy = (Get-PhotoBusyReason); TicksSeq = $script:SelectionSeq })
+            return New-JsonResponse ([pscustomobject]@{ ok = $true; Busy = (Get-PhotoBusyReason); TicksSeq = $script:SelectionSeq; RowsSeq = $script:RowsSeq })
         }
         switch ($Route) {
             # The ping also says whether testing data has something to send, so the first screen follows it (Test-TestingWorth).
             # TicksSeq: the version of the ticks (Photos.ps1), so the page reads them again after the photo review changed them.
-            '/api/ping' { return New-JsonResponse ([pscustomobject]@{ ok = $true; PreventSleep = Get-PreventSleepState; TestingWorth = Test-TestingWorth; TicksSeq = $script:SelectionSeq }) }
+            # RowsSeq: the version of the rows after a removal (Photos.ps1), so a tab that did not remove can say its rows are
+            # out of date; the photo review's ping sends both too.
+            '/api/ping' { return New-JsonResponse ([pscustomobject]@{ ok = $true; PreventSleep = Get-PreventSleepState; TestingWorth = Test-TestingWorth; TicksSeq = $script:SelectionSeq; RowsSeq = $script:RowsSeq }) }
             '/api/state' { return New-StateResponse }
             '/api/progress' { return New-JsonResponse (Add-PreventSleepState (Get-ScanProgress)) }
             '/api/apply-status' { return New-JsonResponse (Add-PreventSleepState (Get-ApplyStatus)) }
-            '/api/dedupe-status' { return New-JsonResponse (Add-PreventSleepState (Get-DedupeStatus)) }
+            # /api/photo-dedupe-status is the photo review's name for it (Test-ReviewRoute), as for the POST routes below.
+            { $_ -eq '/api/dedupe-status' -or $_ -eq '/api/photo-dedupe-status' } { return New-JsonResponse (Add-PreventSleepState (Get-DedupeStatus)) }
             '/api/keep-in-place' { Sync-KeepInPlace; return New-JsonResponse ([pscustomobject]@{ Folders = @($script:KeepInPlace); Error = $script:KeepInPlaceError; Path = $script:KeepInPlacePath }) }
             '/report' {
                 if (-not $script:ScanReportPath -or -not (Test-Path -LiteralPath $script:ScanReportPath)) { return New-JsonResponse ([pscustomobject]@{ Error = 'No scan report yet. It is created when a scan finishes.' }) 404 }
@@ -87,7 +90,10 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
             $script:StopServer = $true; $script:QuitPressed = $true; Write-Log 'Organizer closed.'
             return New-JsonResponse ([pscustomobject]@{ ok = $true; Removing = $removing })
         }
-        '/api/prevent-sleep' { return New-JsonResponse (Set-PreventSleep ([bool]$payload.on)) }
+        # Removing ticked copies, the empty folders after it, and Prevent sleep: /api/photo-dedupe, /api/photo-remove-empty
+        # and /api/photo-prevent-sleep are the photo review's names for them (Test-ReviewRoute), the very same handlers and
+        # checks, and changes like them (not read-only). Matched like the other routes here, with case ignored.
+        { $_ -eq '/api/prevent-sleep' -or $_ -eq '/api/photo-prevent-sleep' } { return New-JsonResponse (Set-PreventSleep ([bool]$payload.on)) }
         '/api/browse' { return New-JsonResponse (Get-BrowseState ([string]$payload.path)) }
         '/api/list' { return New-JsonResponse (Get-FolderListing ([string]$payload.path)) }
         '/api/validate' {
@@ -128,8 +134,8 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
         '/api/scan-cancel' { Stop-ScanJob; return New-StateResponse }
         '/api/scan-pause' { Set-ScanPaused ([bool]$payload.paused); return New-JsonResponse (Get-ScanProgress) }
         '/api/update' { Set-OrganizerPlan $payload; return New-StateResponse }
-        '/api/dedupe' { return New-JsonResponse (Invoke-Dedupe $payload) }
-        '/api/remove-empty' { return New-JsonResponse (Remove-EmptyFolders $payload) }
+        { $_ -eq '/api/dedupe' -or $_ -eq '/api/photo-dedupe' } { return New-JsonResponse (Invoke-Dedupe $payload) }
+        { $_ -eq '/api/remove-empty' -or $_ -eq '/api/photo-remove-empty' } { return New-JsonResponse (Remove-EmptyFolders $payload) }
         '/api/live-dups' { return New-JsonResponse (Get-LiveDuplicates $payload) }
         '/api/export-selection' { return New-JsonResponse (Export-Selection $payload) }
         '/api/review' { return New-JsonResponse (Get-ReviewSummary) }

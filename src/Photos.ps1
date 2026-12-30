@@ -54,6 +54,10 @@ $script:PhotoCodecsLoaded = $false
 # number that grows with every change, so a tab can ask whether anything changed since it last looked.
 $script:Selection = $null
 $script:SelectionSeq = 0
+# The version of the rows after a removal: it grows each time a removal, or a removal of empty folders, brought the list
+# up to date or could not (Invoke-ResultsUpdate), so a tab that did not remove can say its rows are out of date. Both
+# pings send it.
+$script:RowsSeq = 0
 # Review tabs that are open: their id and when each was last heard from (its ping every 10 seconds).
 $script:ReviewTabs = New-Object 'System.Collections.Generic.Dictionary[string,datetime]'
 # The Duplicates tab sent /close and nothing has come from it since.
