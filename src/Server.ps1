@@ -135,8 +135,9 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
         '/api/review' { return New-JsonResponse (Get-ReviewSummary) }
         '/api/save-scan' { return New-JsonResponse (Save-ScanCopy) }
         '/api/open-folder' { return New-JsonResponse (Open-ReportFolder ([string]$payload.path)) }
-        '/api/ticks' { return New-JsonResponse (Set-Ticks $payload) }
-        '/api/photo-ticks' { return New-JsonResponse (Set-Ticks $payload) }
+        # The ticks: /api/photo-ticks is the photo review's name for /api/ticks. Matched like the other routes here, with
+        # case ignored.
+        { $_ -eq '/api/ticks' -or $_ -eq '/api/photo-ticks' } { return New-JsonResponse (Set-Ticks $payload) }
         '/api/photo-open' { return (Invoke-PhotoOpen $payload) }
         '/api/testing-data' {
             # The zip is made first; its copy in the Downloads folder is a second step that cannot fail the first.
