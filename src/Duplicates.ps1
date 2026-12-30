@@ -529,7 +529,8 @@ function New-ProbeRecord([string]$Dir) {
     $binProgram = $null
     foreach ($sub in $listing.Folders) {
         [void]$record.Subdirs.Add($sub.FullName)
-        $inner = Read-ProbeFolder $sub.FullName $inWindows
+        # A folder you excluded from the scan is never read: taken as one that could not be read.
+        $inner = if ($script:ScanExcludedSet.Count -and $script:ScanExcludedSet.Contains($sub.FullName)) { $null } else { Read-ProbeFolder $sub.FullName $inWindows }
         $isDisc = $script:DiscFolderRegex.IsMatch($sub.Name)
         $subExe = 0; $subDll = 0; $subHint = $null; $subExeName = $null; [long]$subMusic = 0; [long]$subBytes = 0
         # What a disc folder of an album may hold, as Get-MusicShare reads it from a scan: music, pictures and the small
@@ -585,6 +586,9 @@ function Get-UnitOfFolder([string]$Dir) {
         ([IO.Path]::GetFileName($parent) -eq 'Users') -or [bool](Get-ProfileFolderReason $trimmed)
     # The folders the scan never takes for a unit (generic and library names, folders of games or programs, game data):
     # skipped before anything is read from the disk.
+    # A folder you excluded from the scan, or one inside it, is never read: what it is stays unknown, and a chosen folder
+    # inside it stays where it is for that (Get-ChosenFolderRole).
+    if (-not $skip -and (Test-InExcluded $trimmed)) { $skip = $true }
     if (-not $skip) {
         $leaf = [IO.Path]::GetFileName($trimmed)
         $skip = (Test-GenericFolderName $leaf) -or $script:LibraryNameRegex.IsMatch($leaf) -or
@@ -751,12 +755,14 @@ function Get-LockReason([string]$Path, [bool]$IsFolder, [bool]$WithSync = $true)
         foreach ($lockRoot in $script:LockRootSet) { if ($lockRoot.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return "holds a running program or installed app ($lockRoot): never removed" } }
     }
     # Inside a folder that holds a folder you excluded (a chosen folder aside): what marks a game or program (its .exe and
-    # .dll files, steam_api.dll...) may be in the part that was not read, so nothing in that folder is removed. The folder
-    # itself, then every folder above it.
-    if ($script:ExcludedHolders.Count) {
+    # .dll files, steam_api.dll...) may be in the part that was not read, so nothing in that folder is removed. The same
+    # inside a folder you excluded (in a folder chosen inside it): the folders above were not read. The folder itself, then
+    # every folder above it.
+    if ($script:ScanExcludedSet.Count) {
         $probe = if ($IsFolder) { $Path.TrimEnd('\') } else { [IO.Path]::GetDirectoryName($Path) }
         while ($probe) {
             if ($script:ExcludedHolders.ContainsKey($probe)) { return "inside $probe, which holds $($script:ExcludedHolders[$probe]), a folder you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed" }
+            if ($script:ScanExcludedSet.Contains($probe)) { return "inside $probe, which you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed" }
             $probe = [IO.Path]::GetDirectoryName($probe)
         }
     }

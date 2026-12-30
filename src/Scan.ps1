@@ -220,9 +220,13 @@ function Add-SkippedEntry([string]$Name, [string]$Path, [string]$Reason) {
 # listed, opened or measured, so nothing in it is compared, moved or removed. The folder that holds it was not fully
 # compared (DirRec.Excluded), the item that holds it is never moved, and nothing in the folder that holds it is removed
 # (Get-LockReason: what marks a game or program may be in the part that was not read), unless that is a chosen folder.
+# A folder chosen inside an excluded one is scanned, but the folders above it in the excluded one are never read, so a
+# game or program there can't be recognised: it is searched for duplicates, and nothing in it is moved or removed.
 # Exclusions go by path: one that is not there is kept on the list, and is excluded again should it come back.
 $script:ExcludedReason = 'Excluded from this scan: not read, so nothing in it is compared, moved or removed'
 $script:ExcludedGoneReason = 'Excluded from this scan (not found when the scan started)'
+# Why a chosen folder inside a folder you excluded, and what is in it, stays where it is.
+function Get-ExcludedAboveReason([string]$Folder) { return "Inside $Folder, which you excluded from the scan: a game or program there can't be recognised, so it stays where it is" }
 
 # The deepest folder of $Folders at or above $Path (both normalized), or $null.
 function Get-DeepestOver([string]$Path, $Folders) {

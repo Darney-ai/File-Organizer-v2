@@ -231,6 +231,12 @@ function Get-LiveSnapshot([string]$Path, [bool]$IgnoreDotNames = $false) {
                 if ($IgnoreDotNames) { continue }
                 throw "Holds $(Get-LeftOutWhat $child.Name) ($($child.FullName)), which is never opened: scan again"
             }
+            # A folder you excluded from the scan is never read: left out of the copy that stays, as the scan left it out. A
+            # folder to be removed never holds one (Get-SubtreeBlock); should it, nothing is removed.
+            if (($child -is [IO.DirectoryInfo]) -and $script:ScanExcludedSet.Count -and $script:ScanExcludedSet.Contains($child.FullName)) {
+                if ($IgnoreDotNames) { continue }
+                throw "Holds $($child.FullName), which you excluded from the scan, so it is not read"
+            }
             if ($child -is [IO.DirectoryInfo]) {
                 if (Test-ProtectedFolderName $child.Name) { throw "Contains a protected folder: $($child.FullName)" }
                 $pending.Push($child.FullName)

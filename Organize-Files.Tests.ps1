@@ -12765,10 +12765,13 @@ Read-InterruptedMove
             try {
                 Save-ScanState $false
                 (@(Read-LastScanExcluded) -join '|') | Should Be ($exList -join '|')
-                # The page sends none: the saved list is used.
+                # The page sends none: the saved list is used, and the saved progress (this resume's own lines of the log).
+                $logStart = [IO.File]::ReadAllText($script:LogPath).Length
                 & $exScan @($exBase, $exSaves) @() $true
                 (@($script:ScanExcluded) -join '|') | Should Be ($exList -join '|')
-                [IO.File]::ReadAllText($script:LogPath) | Should Match 'Continued scan: loaded'
+                $resumed = [IO.File]::ReadAllText($script:LogPath).Substring($logStart)
+                $resumed | Should Match 'Continued scan: loaded'
+                $resumed | Should Not Match 'step 1 starts again'
                 (@($script:Files | Where-Object { Test-InExcluded $_.Path }).Count) | Should Be 0
                 # last-scan.json changed by hand to another list (Steam taken out; Media stays, so the chosen folders are
                 # the same): the folders still to look through were found with the first one, so step 1 starts again with
@@ -12777,8 +12780,9 @@ Read-InterruptedMove
                 $record = ConvertFrom-Json ([IO.File]::ReadAllText($script:LastScanPath))
                 $record.Excluded = @($exList | Where-Object { $_ -ne "$exBase\Steam" })
                 [IO.File]::WriteAllText($script:LastScanPath, (ConvertTo-Json -InputObject $record -Compress))
+                $logStart = [IO.File]::ReadAllText($script:LogPath).Length
                 & $exScan @($exBase, $exSaves) @() $true
-                [IO.File]::ReadAllText($script:LogPath) | Should Match 'Saved step 1 progress was made with other excluded folders, so step 1 starts again'
+                [IO.File]::ReadAllText($script:LogPath).Substring($logStart) | Should Match 'Saved step 1 progress was made with other excluded folders, so step 1 starts again'
                 (@($script:ScanRoots) -join '|') | Should Be "$exBase|$exSaves"
                 @($script:Files | Where-Object { $_.Path -eq "$exBase\Steam\g.dat" }).Count | Should Be 1
                 # Saved by a version without the list: none.
@@ -12822,6 +12826,32 @@ Read-InterruptedMove
             # A folder view says it is one, with the drives as before.
             $folderView = Get-BrowseState "$windowsDrive\"
             "$($folderView.AtDrives)|$([bool]@($folderView.Drives | Where-Object { $_.Root -eq "$windowsDrive\" })[0].HoldsWindows)" | Should Be 'False|True'
+        }
+        It 'reads nothing in an excluded folder for a folder chosen inside it, which stays where it is and keeps its files' {
+            # Kit\Thing would be a game if it were read; Saves in it is chosen on its own, with a copy of t.sav in Keep.
+            $thing = "$exBase\Kit\Thing"; $thingSaves = "$thing\Saves"
+            & $exFile 'Kit\Thing\steam_api.dll' 'steam'; & $exFile 'Kit\Thing\Thing.exe' 'thing'; & $exFile 'Kit\Thing\Saves\t.sav' 'tango'; & $exFile 'Keep\t.sav' 'tango'
+            try {
+                & $exScan @($exBase, $thingSaves) @($thing, "$exBase\Games\Witcher\bin")
+                (@($script:ScanRoots) -join '|') | Should Be "$exBase|$thingSaves"
+                Get-UnitOfFolder $thing | Should BeNullOrEmpty
+                $role = Get-ChosenFolderRole $thingSaves
+                "$($role.Role)|$($role.CanSwitch)|$($role.Excluded)" | Should Be "group|False|$thing"
+                @($script:GroupTops | Where-Object { $_.Path -eq $thingSaves })[0].UnsafeReason | Should Be (Get-ExcludedAboveReason $thing)
+                @($script:Tops | Where-Object { $_.Path -eq "$thingSaves\t.sav" })[0].UnsafeReason | Should Be "Inside $thing, which you excluded from the scan: a game or program there can't be recognised, so it stays where it is"
+                [IO.File]::ReadAllText($script:LogPath) | Should Match ([regex]::Escape("The chosen folder $thingSaves is inside $thing, which you excluded from the scan: it is searched for duplicates, but nothing in it is moved or removed."))
+                # Its copy is compared, and locked.
+                $member = @((& $exGroupOf "$thingSaves\t.sav").Members | Where-Object { $_.Path -eq "$thingSaves\t.sav" })[0]
+                "$($member.Locked) $($member.Delete)" | Should Be 'True False'
+                $member.LockReason | Should Be "inside $thing, which you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed"
+                # The copy that stays, when it holds an excluded folder: its live listing leaves that folder out, as the
+                # scan did; a folder to be removed that holds one stops.
+                (@((Get-LiveSnapshot "$exBase\Games\Witcher" $true).Keys) -join '|') | Should Be 'data\d.dat'
+                (Get-ErrorText { Get-LiveSnapshot "$exBase\Games\Witcher" $false }) | Should Be "Holds $exBase\Games\Witcher\bin, which you excluded from the scan, so it is not read"
+            } finally {
+                [IO.File]::Delete("$exBase\Keep\t.sav")
+                [IO.Directory]::Delete("$exBase\Kit", $true)
+            }
         }
         It 'codes an excluded folder''s name in the testing data, though nothing in it was read' {
             & $exScan @($exBase, $exSaves) $exList
@@ -12874,7 +12904,7 @@ Read-InterruptedMove
             (@((Get-OrganizerState).KeepExcept) -join '|') | Should Be "$kxSort|$kxSort\Best\Raw"
             # Through the route, as the page sends it: a page that loaded other exceptions is refused.
             $body = ConvertTo-Json -Compress ([pscustomobject]@{ folders = @($script:KeepInPlace); base = @($script:KeepInPlace); except = @($kxSort); baseExcept = @($kxSort) })
-            ((Get-ApiResponse '/api/keep-in-place' 'POST' $body).Body | ConvertFrom-Json).Error | Should Be 'The list changed since this page loaded. Reload the page.'
+            (Get-ErrorText { Get-ApiResponse '/api/keep-in-place' 'POST' $body }) | Should Be 'The list changed since this page loaded. Reload the page.'
             $body = ConvertTo-Json -Compress ([pscustomobject]@{ folders = @($script:KeepInPlace); base = @($script:KeepInPlace); except = @($kxSort, $kxSecret); baseExcept = @($script:KeepExcept) })
             [void](Get-ApiResponse '/api/keep-in-place' 'POST' $body)
             (@($script:KeepExcept) -join '|') | Should Be "$kxSort|$kxSecret"
@@ -12924,10 +12954,11 @@ Read-InterruptedMove
             try {
                 Save-ScanState $false
                 & $kxSet @($script:KeepInPlace) @()
+                $logStart = [IO.File]::ReadAllText($script:LogPath).Length
                 Start-ScanJob @($kxBase) $true
                 $slices = 0
                 while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
-                [IO.File]::ReadAllText($script:LogPath) | Should Match 'Continued scan: loaded'
+                [IO.File]::ReadAllText($script:LogPath).Substring($logStart) | Should Match 'Continued scan: loaded'
                 (@($script:ScanKeepExcept) -join '|') | Should Be $kxSort
             } finally { Remove-ScanState }
         }
@@ -12941,6 +12972,40 @@ Read-InterruptedMove
             $copy = Save-ScanCopy
             [IO.File]::ReadAllText((Join-Path $copy.Path 'keep-in-place-except.json')) | Should Be ([IO.File]::ReadAllText($script:KeepExceptPath))
             (Get-Content -LiteralPath (Join-Path $copy.Path 'README.txt') -Raw) | Should Match 'keep-in-place-except\.json\s+the exceptions to the folders not to move'
+        }
+        It 'uses an exception only in the folder of the list it was made in, whatever changed the list' {
+            $kxTop = { param([string]$Path) [pscustomobject]@{ Kind = 'file'; Path = $Path; IsDirectory = $false; Members = @() } }
+            & $kxSet @("$kxBase\Photos") @($kxSort)
+            $saved = [OrganizerJson]::Parse([IO.File]::ReadAllText($script:KeepExceptPath))
+            "$(@($saved['Except']) -join '|') / $(@($saved['Within']) -join '|')" | Should Be "$kxSort / $kxBase\Photos"
+            [string](& { Get-KeepInPlaceReason (& $kxTop "$kxSort\x.txt") }) | Should Be ''
+            # A hand edit, or an older organizer, writes only the list: Photos off, KeepEx (above it) on. The exception was
+            # made in Photos, so it is not used under KeepEx: what is in it stays.
+            $logStart = [IO.File]::ReadAllText($script:LogPath).Length
+            [IO.File]::WriteAllText($script:KeepInPlacePath, ('{ "Folders": ["' + $kxBase.Replace('\', '\\') + '"] }'), (New-Object System.Text.UTF8Encoding($false)))
+            Sync-KeepInPlace
+            "$(@($script:KeepInPlace) -join '|') / $(@($script:KeepExcept).Count) / $($script:KeepInPlaceError)" | Should Be "$kxBase / 0 / "
+            Get-KeepInPlaceReason (& $kxTop "$kxSort\x.txt") | Should Be "You chose not to move $kxBase"
+            [IO.File]::ReadAllText($script:LogPath).Substring($logStart) | Should Match ([regex]::Escape("Exception not used: it was made in $kxBase\Photos, and the nearest folder not to move above it is now $($kxBase): $kxSort"))
+            # A page from before the exceptions sends none: a folder added elsewhere keeps the exception; Photos taken off
+            # for KeepEx drops it, and the file is written with the list it is now for.
+            & $kxSet @("$kxBase\Photos") @($kxSort)
+            [void](Set-KeepInPlace ([pscustomobject]@{ folders = @("$kxBase\Photos", "$kxBase\Loose"); base = @($script:KeepInPlace) }))
+            (@($script:KeepExcept) -join '|') | Should Be $kxSort
+            [void](Set-KeepInPlace ([pscustomobject]@{ folders = @($kxBase); base = @($script:KeepInPlace) }))
+            "$(@($script:KeepInPlace) -join '|') / $(@($script:KeepExcept).Count)" | Should Be "$kxBase / 0"
+            $saved = [OrganizerJson]::Parse([IO.File]::ReadAllText($script:KeepExceptPath))
+            "$(@($saved['Except']).Count) / $(@($saved['Within']) -join '|')" | Should Be "0 / $kxBase"
+            # A file written by hand without "Within": the exceptions as written. A broken "Within" stops, as a broken list does.
+            [IO.File]::WriteAllText($script:KeepExceptPath, ('{ "Except": ["' + $kxSort.Replace('\', '\\') + '"] }'), (New-Object System.Text.UTF8Encoding($false)))
+            Sync-KeepInPlace
+            (@($script:KeepExcept) -join '|') | Should Be $kxSort
+            [IO.File]::WriteAllText($script:KeepExceptPath, '{ "Except": [], "Within": ["Photos"] }', (New-Object System.Text.UTF8Encoding($false)))
+            Sync-KeepInPlace
+            $script:KeepInPlaceError | Should Match 'item 1 of "Within" must be a full path'
+            [IO.File]::WriteAllText($script:KeepExceptPath, '{ "Except": [], "Within": [] }', (New-Object System.Text.UTF8Encoding($false)))
+            Sync-KeepInPlace
+            $script:KeepInPlaceError | Should BeNullOrEmpty
         }
         if (Test-ScanRunning) { Stop-ScanJob }
         Remove-ScanState
