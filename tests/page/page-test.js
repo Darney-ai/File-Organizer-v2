@@ -48,7 +48,8 @@ const sandbox = {
     const route = url.replace(/^.*?(\/api\/[\w-]+)$/, '$1');
     let body = {};
     if (route === '/api/scan' && sandbox.__fatal) return { ok: false, status: 400, json: async () => ({ Error: 'The organizer stopped before scanning: line 2, position 25: a stray comma', Fatal: true }) };
-    if (route === '/api/state') body = state;
+    // The state: the fixture's, or the one a check gives (the organizer's after a removal, say).
+    if (route === '/api/state') body = sandbox.__stateReply || state;
     else if (route === '/api/export-selection') { const p = JSON.parse(opts.body); body = { Path: 'Reports\\x.csv', Name: 'x.csv', Count: p.groups.length }; sandbox.__exported = p; }
     else if (route === '/api/save-scan') { sandbox.__saved = (sandbox.__saved || 0) + 1; body = { Path: 'C:\\org\\Reports\\Baselines\\Scan-20261220-2332', Files: 12, Bytes: 15728640 }; }
     else if (route === '/api/open-folder') { sandbox.__opened = JSON.parse(opts.body).path; body = { ok: true, Path: sandbox.__opened }; }
@@ -60,6 +61,7 @@ const sandbox = {
     else if (route === '/api/live-dups') body = sandbox.__live;
     // A removal of duplicates: what the organizer says when it is done (set by the check).
     else if (route === '/api/dedupe') { sandbox.__dedupePayload = JSON.parse(opts.body); body = sandbox.__dedupe || {}; }
+    else if (route === '/api/remove-empty') { (sandbox.__removeEmptyCalls = sandbox.__removeEmptyCalls || []).push(JSON.parse(opts.body)); body = sandbox.__removeEmpty || {}; }
     else if (route === '/api/scan') { sandbox.__scanPayload = JSON.parse(opts.body); body = sandbox.__t.getState(); }
     else if (route === '/api/list') body = { Dirs: [], Files: Array.from({ length: 1234 }, (_, i) => ({ Name: 'f' + i, Path: 'Z:\\f' + i, Size: 1, Category: 'Other' })) };
     else if (route === '/api/ping') { if (sandbox.__pingFail) throw new TypeError('Failed to fetch'); sandbox.__pings = (sandbox.__pings || 0) + 1; body = { ok: true, PreventSleep: sandbox.__pingSleep || null, TestingWorth: sandbox.__pingWorth, TicksSeq: sandbox.__pingTicks }; }
@@ -845,6 +847,86 @@ setTimeout(async () => {
       ok('size: Visual compare gets the range after "#" (the comma escaped), the same tab, a new number each time',
         urls.length === 2 && /^\/__SESSION__\/photos#min=1%2C5&minUnit=GB&max=&maxUnit=MB&n=\d+$/.test(urls[0]) && nOf(urls[1]) === nOf(urls[0]) + 1 && sandbox.__winOpened.every(w => w.name === 'organizer-photo-review'), urls.join(' '));
       s2.Duplicates = saveDups; s2.ScanId = saveScanId; reset(); ev('render()'); await settle();
+    }
+    // ---------- After a removal: back to the list the organizer brought up to date, with no scan (S31) ----------
+    {
+      const saveDups = s2.Duplicates, saveScanId = s2.ScanId, seqBefore = t.ev('tickSync.seq');
+      const ev = x => t.ev(x), settle = async () => { for (let k = 0; k < 8; k++) await new Promise(r => setTimeout(r, 0)); };
+      const base = JSON.parse(JSON.stringify(dg));
+      const mk = (id, cat, drive, extra) => {
+        const g = JSON.parse(JSON.stringify(base)); g.Id = id; g.ParentId = ''; g.Between = false; g.Category = cat; g.Tie = false; g.Relation = 'IDENTICAL'; g.Badges = []; g.Kind = 'files'; g.Size = 1000;
+        g.Members = [0, 1].map(i => Object.assign({}, g.Members[i], { Path: drive + '\\' + id + '\\f' + i + '.dat', Name: id + '-' + i + '.dat', Location: drive + '\\' + id, Size: 1000, Keep: i === 0, Delete: i === 1, Locked: false, Tier: 'A', Role: 'file', Note: '', KeptIn: '', Unit: '', UnitPath: '', LockReason: '', Category: cat }));
+        if (extra) extra(g); return g;
+      };
+      const changed = 'Changed by the last removal: scan again to compare this row again';
+      s2.Duplicates = [mk('bA', 'Documents', 'D:'), mk('bB', 'Documents', 'E:'), mk('bC', 'Pictures', 'D:')];
+      s2.ScanId = 'back-scan-0'; ev('render()'); await settle();
+      const sid = ev('tickSync.scanId');
+      const k1 = id => id + '|' + s2.Duplicates.find(g => g.Id === id).Members[1].Path;
+      const ticked = () => ev('[...dupChecks].filter(([k, v]) => v).map(([k]) => k.split("|")[0]).sort().join(",")');
+      const open = v => ev('view = ' + JSON.stringify(v) + '; renderNav(); renderView()');
+      const buttons = () => byId.modalBox.querySelectorAll('button');
+      const labels = () => buttons().map(b => b.textContent).join(' | ');
+      const press = text => { const b = buttons().find(x => x.textContent === text); if (b) b.click(); return !!b; };
+      const dupTable = () => content.querySelectorAll('table').find(x => x.attrs.id !== 'moveTable' && !content.querySelectorAll('details').some(d => d.querySelectorAll('table').includes(x)));
+      const shownIds = () => { const tb = dupTable(); return tb ? [...new Set(tb.querySelectorAll('span').filter(s => s.className === 'nm').map(s => s.textContent.split('-')[0]))].sort().join(',') : ''; };
+      const done = (extra) => ({ Phase: 'done', Result: Object.assign({ Recycled: 1, LeftAlone: 0, Parked: 0, Lines: ['Moved to Recycle Bin: D:\\bA\\f1.dat  | undo: …'], EmptyAfter: [], ReportPath: 'C:\\org\\Reports\\r.log', CsvPath: 'C:\\org\\Reports\\r.csv' }, extra) });
+      // 1. The list brought up to date: Back (primary) and Scan again, and the text says so. From a category page, Back
+      // names that page.
+      open('cat:Documents');
+      sandbox.__dedupe = done({ Updated: true });
+      await ev('doRecycle([], "Documents")'); await settle();
+      const doneText = byId.modalBox.textContent, first = buttons()[0];
+      ok('after a removal: Done offers Back (to the page it came from, primary) and Scan again; the list is up to date, says the text',
+        labels() === 'Back to Documents | Scan again' && /primary/.test(first.className) && doneText.includes('The list is up to date: what went is no longer in it, and rows this removal changed are locked until the next scan.') && !/scanned again so the lists/.test(doneText), labels());
+      // 2. Back: the rows as the organizer has them now (bA gone, bN new on the page, bL changed and locked), the filters
+      // and the page kept (the same scan), the organizer's ticks taken whole, none sent back.
+      ev('dupRelation = "IDENTICAL"; tickSync.send = false; dupChecks.set(' + JSON.stringify(k1('bB')) + ', true); dupChecks.set(' + JSON.stringify(k1('bC')) + ', true); tickSync.send = true; tickSync.queue.length = 0');
+      s2.Duplicates = [mk('bB', 'Documents', 'E:'), mk('bC', 'Pictures', 'D:'), mk('bN', 'Documents', 'F:'),
+        mk('bL', 'Documents', 'G:', g => g.Members.forEach(m => { m.Locked = true; m.Delete = false; m.LockReason = changed; }))];
+      sandbox.__stateReply = s2; sandbox.__tickCalls = []; sandbox.__ticksReply = c => ({ Seq: 990, ScanId: sid, Keys: [k1('bB'), k1('bN')] });
+      const pressed = press('Back to Documents'); await settle();
+      const posts = sandbox.__tickCalls.filter(c => c.method === 'POST').length, pulled = sandbox.__tickCalls.some(c => c.method === 'GET');
+      ok('Back: the category page it came from, with the rows the organizer has now (one gone, one new, one changed), the filters kept',
+        pressed && ev('view') === 'cat:Documents' && byId.modal.hidden === true && shownIds() === 'bB,bL,bN' && ev('dupRelation') === 'IDENTICAL' && ev('state.ScanId') === 'back-scan-0', `${ev('view')} ${shownIds()} ${ev('dupRelation')}`);
+      ok('Back: the organizer\'s ticks are read whole and taken, a new row\'s too; nothing is sent back', ticked() === 'bB,bN' && pulled && posts === 0, `${ticked()} posts=${posts} pulled=${pulled}`);
+      const lockLines = content.querySelectorAll('div').filter(d => d.textContent === '🔒 ' + changed).length;
+      const bLBoxes = content.querySelectorAll('input').filter(i => /^Remove bL-/.test((i.attrs && i.attrs['aria-label']) || '')).length;
+      ok('Back: a row the removal changed shows both copies locked (no tick box), each with the reason', lockLines === 2 && bLBoxes === 0, `lines=${lockLines} boxes=${bLBoxes}`);
+      sandbox.__ticksReply = null;
+      // 3. The list could not be brought up to date: the text says so, and only Scan again.
+      sandbox.__dedupe = done({ Updated: false });
+      await ev('doRecycle([], null)'); await settle();
+      ok('after a removal whose list could not be brought up to date: only Scan again, and the text says why', labels() === 'Scan again' && /primary/.test(buttons()[0].className) && byId.modalBox.textContent.includes('The list could not be brought up to date (the log says why), so scan again.'), labels());
+      ev('closeModal()');
+      // 4. Folders left empty: Back, Scan again and the red button; no "Keep them and scan again" any more.
+      open('dups');
+      sandbox.__dedupe = done({ Updated: true, EmptyAfter: ['D:\\bA', 'D:\\bZ'] });
+      await ev('doRecycle([], null)'); await settle();
+      ok('after a removal that left folders empty: Back to Duplicates, Scan again and Move ticked empty folders to Recycle Bin', labels() === 'Back to Duplicates | Scan again | Move ticked empty folders to Recycle Bin', labels());
+      byId.modalBox.querySelectorAll('input').find(i => i.dataset && i.dataset.path === 'D:\\bZ').checked = false;
+      sandbox.__removeEmptyCalls = []; sandbox.__removeEmpty = { Removed: 1, LeftAlone: 0, Lines: ['Empty folder moved to Recycle Bin: D:\\bA'], Updated: true };
+      press('Move ticked empty folders to Recycle Bin'); await settle();
+      const title = (byId.modalBox.querySelectorAll('h2')[0] || {}).textContent;
+      ok('Empty folders: only the ticked ones are sent, then Back to Duplicates (primary) and Scan again',
+        title === 'Empty folders' && JSON.stringify(sandbox.__removeEmptyCalls) === JSON.stringify([{ paths: ['D:\\bA'] }]) && labels() === 'Back to Duplicates | Scan again' && /primary/.test(buttons()[0].className), `${title} ${JSON.stringify(sandbox.__removeEmptyCalls)} ${labels()}`);
+      ev('closeModal()');
+      sandbox.__removeEmpty = { Removed: 1, LeftAlone: 0, Lines: [], Updated: false };
+      await ev('doRecycle([], null)'); await settle();
+      press('Move ticked empty folders to Recycle Bin'); await settle();
+      ok('Empty folders, the list then not brought up to date: only Scan again, and the text says why', labels() === 'Scan again' && byId.modalBox.textContent.includes('The list could not be brought up to date'), labels());
+      ev('closeModal()');
+      // 5. None ticked: nothing is sent, and it goes back as Back does (all of them kept).
+      await ev('doRecycle([], "Documents")'); await settle();
+      byId.modalBox.querySelectorAll('input').forEach(i => { if (i.dataset && i.dataset.path) i.checked = false; });
+      sandbox.__removeEmptyCalls = []; open('dups');
+      press('Move ticked empty folders to Recycle Bin'); await settle();
+      ok('Move ticked empty folders with none ticked: nothing is sent, and it goes back to the page, as Back does', sandbox.__removeEmptyCalls.length === 0 && ev('view') === 'cat:Documents' && byId.modal.hidden === true, `${sandbox.__removeEmptyCalls.length} ${ev('view')}`);
+      // 6. The amber box under a long list: the next ones show here after a removal, no scan needed.
+      ok('the note under a long list says the next rows show after a removal (no "scan again to see the next ones")', (pageFileText.match(/After you remove some, the next ones show here; the scan report CSV lists all of them\./g) || []).length === 2 && !/scan again to see the next ones/.test(pageFileText), '');
+      sandbox.__dedupe = null; sandbox.__removeEmpty = null; sandbox.__stateReply = null;
+      ev('dupRelation = "All"; tickSync.seq = ' + seqBefore);
+      s2.Duplicates = saveDups; s2.ScanId = saveScanId; ev('render()'); await settle();
     }
     // Duplicates table columns, read from the page's own source: vertical lines, and each header over its values.
     {

@@ -183,7 +183,7 @@ The heading has the **DRY RUN** badge. Under it:
 - **The intro.** Folders are judged as a whole and matched by their contents, never by their own names. Only the highest matching folder is listed. Projects, games, programs, labs, versions and photo sets are only ever removed whole. One copy in every group always stays. The README explains [how the copies match and which one stays](README.md#duplicates-and-how-sure-each-one-is).
 - **↔ Removing duplicates and moving are separate jobs: nothing here moves anything.** It goes on with your folders not to move ("Kept in place: …" or "No folder is kept in place."), that they are still searched for duplicates, and "This scan was for duplicates only" after such a scan.
 - **No duplicates found. 🎉** when there are none.
-- **The amber box "Showing the N biggest of M duplicate groups (up to L per category, biggest savings first)…"**: the page lists at most L rows per category (`MaxGroupsShownPerCategory`, 1,000 by default). M is all of them. After removing the ones shown, scan again to see the next ones; the CSV next to the scan report lists them all.
+- **The amber box "Showing the N biggest of M duplicate groups (up to L per category, biggest savings first)…"**: the page lists at most L rows per category (`MaxGroupsShownPerCategory`, 1,000 by default). M is all of them. After you remove some, the next ones show here without a new scan; the CSV next to the scan report lists them all.
 - **The same rows on each category's page.** Each category's page lists its own rows on top, with the tools below but without the Category filter ([A category](#a-category)).
 
 ### Filters
@@ -328,12 +328,13 @@ Also: "N more ticked copies are in rows the filters hide, and are not removed no
 - "It is not the item that was checked any more (replaced or moved since): …" or "Is a link or junction (not followed): …": something else is at that path now;
 - "This session has no desktop, where Windows would delete it for good instead of using the Recycle Bin": the organizer runs without a desktop (from a scheduled task, say), so nothing goes to the Recycle Bin; with `UseToDeleteFolder` on, the item is moved to `_to_delete` instead.
 
+The list is brought up to date when the removal ends, with no new scan: "The list is up to date: what went is no longer in it, and rows this removal changed are locked until the next scan." A row left with one copy goes, and the next biggest rows come in. A row whose folder held something that went, or with a copy that (or whose kept copy) changed since the scan, stays in the list locked, with "Changed by the last removal: scan again to compare this row again": comparing it again takes a scan. The copies the removal tried are unticked, gone or left alone (tick one left alone again to retry it); other ticks stay, also those in rows the filters hid. A top item that went leaves Review & move, and one that held what went shows that much less. A reload or a restart shows the same list. If the list could not be brought up to date: "The list could not be brought up to date (the log says why), so scan again.", and only **Scan again**.
+
 Then:
 
-- **📭 N folders left empty by this removal**: "Nothing is left in them (apart from junk files such as Thumbs.db). Untick any you want to keep." **Move ticked empty folders to Recycle Bin** shows **Empty folders** with what was done, then **Scan again**; **Keep them and scan again** scans without removing them.
-- With no empty folders: "The folders are scanned again so the lists are up to date.", and **Scan again**.
-
-**Scan again** scans the same folders again, so the lists match the disk. After a removal from a category page, that page opens again when the scan is done.
+- **Back to Duplicates** (from a category page: **Back to** that category) shows the list again, with the filters and the page you had.
+- **Scan again** scans the same folders again, so the lists match the disk. After a removal from a category page, that page opens again when the scan is done.
+- **📭 N folders left empty by this removal**: "Nothing is left in them (apart from junk files such as Thumbs.db). Untick any you want to keep." They are added to **📭 Empty folders** under the list. **Move ticked empty folders to Recycle Bin** shows **Empty folders** with what was done, then **Back to Duplicates** and **Scan again**; Back or Scan again without it keeps them all.
 
 ## Visual compare
 
@@ -418,7 +419,7 @@ The heading has the **DRY RUN** badge. Under it: "The same rows, ticks, filters 
 - **🖼 Visual compare**: on the Pictures page ([Visual compare](#visual-compare)).
 - **The amber box "Showing the N biggest of M duplicate groups in (category) (biggest savings first)…"**: the category has more rows than the page lists (see the amber box on [Duplicates](#duplicates)).
 - "No duplicates in (category)." when it has none.
-- After a removal from here, **Scan again** opens this page again.
+- After a removal from here, **Back to** (this category) and **Scan again** open this page again.
 - The three sections under the table (matches between different games, empty folders, games and programs found) are on Duplicates only.
 
 ### Items to sort
@@ -560,6 +561,7 @@ A 🔒 copy can't be ticked; it stays where it is. The common kinds of reason:
 - "a name in '…' ends in a dot or a space, which Windows drops, so the scan that found this row could have read another item in its place: the row cannot be trusted, and nothing in it is removed. Scan again": every copy of a row from results saved before such names were left out, when the row holds one (see the end of this section);
 - "ALIAS: '…' and '…' are the same item on disk (…)", or "ALIAS: '…' is really inside '…' (…)": two paths lead to the same place, through a link, a junction or a `subst` drive;
 - "not a duplicate folder: N of its M files are not in the other folder. …": a folder only partly inside another; tick the duplicate files under its row instead.
+- "Changed by the last removal: scan again to compare this row again": every copy of a row that a removal changed (see [Removing: the Final summary, and after](#removing-the-final-summary-and-after)); a new scan compares it again.
 
 When moving or removing, the organizer checks each item on the disk again. It can then still leave an item alone, with "kept in sync by a cloud provider: …", "online-only (not stored on this PC): never opened, moved or removed, so nothing is downloaded" or "inside '…', which a cloud provider keeps in sync: …". The log and the report say so. Results saved before names ending in a dot or a space were left out can still hold one: such a row is locked (every copy 🔒 with the reason above, nothing in it ticked); such an item or empty folder is left alone, and such a photo is not shown or opened. Scan again to get results without them. A scan paused before then starts again from the beginning when you continue it (files already checked are not read again).
 

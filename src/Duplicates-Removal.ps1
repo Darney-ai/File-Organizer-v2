@@ -75,6 +75,8 @@ function Invoke-Dedupe($Payload) {
         Phase = 'running'; Work = $work; Index = 0; Chosen = $chosenGroups; Item = $null; Kept = @{}; Trimmed = $trimmedRows
         Results = @{}; Undo = @{}; UndoByPath = @{}; Recycled = 0; Parked = 0; LeftAlone = 0; Hashed = 0; Halted = $null
         Removed = (New-Object 'System.Collections.Generic.List[string]'); Roots = (Get-GuardRoots (Get-ProtectedRoots))
+        # The rows found changed while removing, marked when the list is brought up to date (Update-ResultsAfterRemoval).
+        Changed = (New-Object 'System.Collections.Generic.HashSet[string]')
         SelectedPaths = @($work | ForEach-Object { $_.Member.Path })
         SelectedFolders = @($work | Where-Object { $_.Group.Kind -ne 'files' } | ForEach-Object { $_.Member.Path })
         Stamp = (Get-Date -Format 'yyyyMMdd-HHmmss'); Result = $null
@@ -401,6 +403,7 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
         $group = $entry.Group; $member = $entry.Member; $path = $member.Path
         $isFolder = $group.Kind -ne 'files'
         $key = $group.Id + '|' + $path
+        $sending = $false
         try {
             # An item inside a folder this removal already took went with it, also when the removal has stopped since
             # (Quit, or the kept copy changed): the report and the CSV say where it is.
@@ -487,6 +490,7 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 $job.Kept[$group.Id] = @{ Ok = $false; Reason = "the kept copy '$($plan.Path)' is missing or changed, so nothing more in this group is removed" }
                 throw $job.Kept[$group.Id].Reason
             }
+            $sending = $true
             $sent = Send-ToBinOrParked $path $isFolder $member.Size $job.Stamp $item.Id @($plan.Path)
             if (-not $sent.How) { throw $sent.Reason }
             $undo = $sent.Undo
@@ -502,6 +506,7 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             # The copy that stays must still be there, unchanged, after each removal.
             if (-not (Test-KeptStill $plan)) {
                 $job.Halted = "the kept copy '$($plan.Path)' could not be found unchanged after removing '$path'; undo: $undo"
+                if ($null -ne $job.Changed) { [void]$job.Changed.Add($group.Id) }
                 Add-Report "STOPPED: $($job.Halted)"
                 Write-Log "Removing duplicates stopped: $($job.Halted)"
             }
@@ -509,6 +514,9 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             Add-Report "Left alone ($($_.Exception.Message)): $path"
             $job.Results[$key] = "Left alone: $($_.Exception.Message)"
             $job.LeftAlone++
+            # It, or the copy kept, changed since the scan, or a folder is still there after Windows was asked to take it
+            # (perhaps in part): its row is marked when the list is brought up to date (Update-ResultsAfterRemoval).
+            if ($null -ne $job.Changed -and ((Test-ChangedReason $_.Exception.Message) -or ($sending -and $isFolder -and (Test-Path -LiteralPath $path)))) { [void]$job.Changed.Add($group.Id) }
         }
         Close-RecheckPart $job.Item
         $job.Item = $null
@@ -539,7 +547,18 @@ function Complete-DedupeJob {
     Write-Log "Removing duplicates finished: $($job.Recycled) moved to the Recycle Bin, $($job.Parked) moved to _to_delete, $($job.LeftAlone) left alone; $($job.Hashed) files hashed again."
     $emptyAfter = @(Get-FoldersEmptiedBy $job.Removed)
     if ($emptyAfter.Count) { Write-Log "Folders left empty by this removal: $($emptyAfter -join '; ')" }
-    $job.Result = [pscustomobject]@{ Recycled = $job.Recycled; Parked = $job.Parked; LeftAlone = $job.LeftAlone; Halted = $job.Halted; Lines = @($script:OpLog.ToArray()); ReportPath = $reportPath; CsvPath = $csvPath; EmptyAfter = $emptyAfter }
+    # The list brought up to date: what went (removed, or no longer there when its turn came), every copy tried, and
+    # the rows found changed. An item in two rows is one item.
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $gone = foreach ($entry in $job.Work) {
+        $path = [string]$entry.Member.Path
+        if (-not ($job.Removed.Contains($path) -or [string]$job.Results[$entry.Group.Id + '|' + $path] -ceq 'Left alone: no longer exists') -or -not $seen.Add($path)) { continue }
+        $isFolder = $entry.Group.Kind -ne 'files'
+        [pscustomobject]@{ Path = $path; IsFolder = $isFolder; Size = [long]$entry.Member.Size; FileCount = $(if ($isFolder) { [int]$entry.Member.FileCount } else { 1 }) }
+    }
+    $tried = @(foreach ($entry in $job.Work) { $entry.Group.Id + '|' + $entry.Member.Path })
+    $updated = Invoke-ResultsUpdate @($gone) $tried @($(if ($null -ne $job.Changed) { $job.Changed })) $emptyAfter
+    $job.Result = [pscustomobject]@{ Recycled = $job.Recycled; Parked = $job.Parked; LeftAlone = $job.LeftAlone; Halted = $job.Halted; Lines = @($script:OpLog.ToArray()); ReportPath = $reportPath; CsvPath = $csvPath; EmptyAfter = $emptyAfter; Updated = $updated }
     $job.Phase = 'done'
 }
 
@@ -660,6 +679,7 @@ function Remove-EmptyFolders($Payload) {
     Add-Type -AssemblyName Microsoft.VisualBasic
     $script:OpLog = New-Object 'System.Collections.Generic.List[string]'
     $removed = 0; $leftAlone = 0
+    $went = New-Object 'System.Collections.Generic.List[object]'
     foreach ($path in @(@($Payload.paths) | Where-Object { $_ } | ForEach-Object { [string]$_ } | Sort-Object -Unique)) {
         try {
             # A folder Windows would reach under another name (Test-TrimmedPath): listed by a scan saved before such names
@@ -677,13 +697,208 @@ function Remove-EmptyFolders($Payload) {
             Add-Report "Empty folder moved to Recycle Bin: $path"
             foreach ($file in $junk.Files) { Add-Report "Junk file moved to the Recycle Bin with its folder: $file" }
             $removed++
+            [void]$went.Add([pscustomobject]@{ Path = $path; IsFolder = $true; Size = $junk.Bytes; FileCount = $junk.Files.Count })
         } catch {
             Add-Report "Empty folder left alone ($($_.Exception.Message)): $path"
             $leftAlone++
         }
     }
     Write-Log "Empty folders after removal: $removed moved to the Recycle Bin, $leftAlone left alone."
-    return [pscustomobject]@{ Removed = $removed; LeftAlone = $leftAlone; Lines = @($script:OpLog.ToArray()) }
+    # The list brought up to date: the folders that went leave the list of empty folders, and a row with a folder that
+    # held one is marked (Update-ResultsAfterRemoval).
+    $updated = Invoke-ResultsUpdate $went.ToArray()
+    return [pscustomobject]@{ Removed = $removed; LeftAlone = $leftAlone; Lines = @($script:OpLog.ToArray()); Updated = $updated }
+}
+
+# ---------------------------------------------------------------- the list after a removal
+# When a removal ends (Complete-DedupeJob), and when the empty folders it left are removed (Remove-EmptyFolders), the
+# results are brought up to date and saved, with no scan, so "Back to Duplicates" shows the list as it is now. Nothing
+# is hashed or compared again here: that is a scan. What changes:
+# - The copies at or inside what went leave their rows (Select-PresentCopies, as when saved results are loaded): a row
+#   left with fewer than two copies goes, and the next biggest rows come on the page in their place.
+# - A row whose comparison may no longer hold is marked, not compared again: every copy is locked with
+#   $script:ChangedRowReason, none is ticked, and its space is not counted as space to free (Get-DupTotalsByCategory).
+#   That is a row with a folder that held something that went; a row the removal found changed ($Changed: an item, or
+#   the copy kept, changed since the scan, or a folder is still there after Windows was asked to take it, perhaps in
+#   part); and a row with a copy at a path that went where something is again. The marks are saved with the copies
+#   (Locked, LockReason), so a reload or a restart shows them. A copy left alone for another reason (in use,
+#   online-only, protected) changes nothing in its row.
+# - The ticks of the copies the removal tried ($Tried, the keys "row id|path": gone or left alone, and the Done box
+#   says why, to tick again) and of the marked rows are taken off. A row new on the page comes with its suggested
+#   ticks, as after a scan. A row whose every copy is ticked now (the copy that stayed went through another row while
+#   the filters hid this one) gets back the copy it suggests keeping. Other ticks stay.
+# - Top items that went leave the plan, and one that held what went is that much smaller (by the sizes the scan
+#   found). An item's category stays as scanned.
+# - The folders left empty ($Empty) join the list of empty folders, and those that went leave it.
+# The scan stays the same one (ScanId), so the page keeps its filters and its page, and an open Visual compare tab sees
+# new results (Rv) and says to reload. $Gone: what went, each with Path, IsFolder, Size and FileCount.
+# A removal that can leave a folder in part (a Recycle Bin call that stops halfway) puts its row in $Changed, as
+# Invoke-DedupeStep does for a folder still there after Windows was asked to take it.
+$script:ChangedRowReason = 'Changed by the last removal: scan again to compare this row again'
+
+# The folders above a path, nearest first, each without a closing backslash ('D:' for the root of a drive).
+function Get-PathsAbove([string]$Path) {
+    $current = $Path.TrimEnd('\')
+    while (($cut = $current.LastIndexOf('\')) -gt 0) { $current = $current.Substring(0, $cut); $current }
+}
+
+# True when $Path, or a folder above it, is in $Set (paths without a closing backslash).
+function Test-AtOrInside([string]$Path, $Set) {
+    if ($Set.Contains($Path.TrimEnd('\'))) { return $true }
+    foreach ($above in (Get-PathsAbove $Path)) { if ($Set.Contains($above)) { return $true } }
+    return $false
+}
+
+# A reason an item was left alone that says it, or the copy kept, is not as the scan found it. Not that of a removal
+# that had stopped ("not removed: ..."): those items were not tried.
+function Test-ChangedReason([string]$Why) {
+    if ($Why.StartsWith('not removed: ')) { return $false }
+    return $Why -match 'changed since the scan|is missing or changed|missing, changed, or also being removed|not the item that was checked any more|is a link or junction now|^Is a link or junction \(not followed\)'
+}
+
+function Update-ResultsAfterRemoval($Gone, $Tried = @(), $Changed = @(), $Empty = @()) {
+    $ignoreCase = [StringComparer]::OrdinalIgnoreCase
+    $goneSet = New-Object 'System.Collections.Generic.HashSet[string]' $ignoreCase
+    $holders = New-Object 'System.Collections.Generic.HashSet[string]' $ignoreCase
+    foreach ($item in @($Gone)) {
+        if (-not $item -or -not $item.Path) { continue }
+        [void]$goneSet.Add(([string]$item.Path).TrimEnd('\'))
+        foreach ($above in (Get-PathsAbove ([string]$item.Path))) { [void]$holders.Add($above) }
+    }
+    # The ticks as they are now, and the copies the page lists now: a copy listed only after this is new on the page.
+    $selection = if ($script:Selection -and $script:Selection.ScanId -ceq [string]$script:ScanId) { $script:Selection } else { $null }
+    $listed = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    if ($selection) { foreach ($key in (Get-TickIndex).Copies.Keys) { [void]$listed.Add($key) } }
+
+    # The copies that went, and the rows to mark.
+    $goneKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $touched = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $marked = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach ($id in @($Changed)) { if ($id) { [void]$marked.Add([string]$id) } }
+    $rowCount = @($script:DupGroups).Count
+    # Every copy of every row is looked at, so inline and quick: a copy whose first folder on its drive ("D:\Books") is
+    # not that of anything that went is neither inside it nor above it.
+    $firstFolder = { param([string]$P) if ($P.Length -gt 3 -and $P[1] -eq ':' -and $P[2] -eq '\') { $cut = $P.IndexOf('\', 3); if ($cut -lt 0) { $P } else { $P.Substring(0, $cut) } } else { '' } }
+    $firsts = New-Object 'System.Collections.Generic.HashSet[string]' $ignoreCase
+    $anyPlace = $false
+    foreach ($path in $goneSet) { $first = & $firstFolder $path; if ($first) { [void]$firsts.Add($first) } else { $anyPlace = $true } }
+    if ($goneSet.Count) {
+        foreach ($group in @($script:DupGroups)) {
+            $isFolder = $group.Kind -ne 'files'
+            foreach ($member in $group.Members) {
+                $path = ([string]$member.Path).TrimEnd('\')
+                if (-not $anyPlace -and $path.Length -gt 3 -and $path[1] -eq ':' -and $path[2] -eq '\') {
+                    $cut = $path.IndexOf('\', 3)
+                    if (-not $firsts.Contains($(if ($cut -lt 0) { $path } else { $path.Substring(0, $cut) }))) { continue }
+                }
+                $inside = $goneSet.Contains($path); $above = $path
+                while (-not $inside -and ($cut = $above.LastIndexOf('\')) -gt 0) { $above = $above.Substring(0, $cut); $inside = $goneSet.Contains($above) }
+                $path = [string]$member.Path
+                if ($inside) {
+                    # Something is at that path again (put back since): the row is not as compared, so it is marked.
+                    $there = -not (Test-TrimmedPath $path) -and $(if ($isFolder) { [IO.Directory]::Exists($path) } else { [IO.File]::Exists($path) })
+                    if ($there) { [void]$marked.Add([string]$group.Id) }
+                    else { [void]$goneKeys.Add([string]$group.Id + '|' + $path); [void]$touched.Add([string]$group.Id) }
+                } elseif ($isFolder -and $group.Kind -ne 'pair' -and $holders.Contains($path.TrimEnd('\'))) {
+                    # A folder that held something that went. A pair is not compared as a whole: its file rows are.
+                    [void]$marked.Add([string]$group.Id)
+                }
+            }
+        }
+    }
+    $rows = (Select-PresentCopies @($script:DupGroups) $goneKeys $touched).Groups
+    $markedRows = 0
+    foreach ($group in $rows) {
+        if (-not $marked.Contains([string]$group.Id)) { continue }
+        $markedRows++
+        foreach ($member in $group.Members) { $member.Locked = $true; $member.Delete = $false; $member.LockReason = $script:ChangedRowReason }
+    }
+    $script:DupGroups = $rows
+
+    # Top items: those that went leave the plan; one that held what went is that much smaller.
+    $topsGone = 0
+    # ToArray: @() around a generic list fails in Windows PowerShell 5.1.
+    foreach ($top in $script:Tops.ToArray()) {
+        if (-not (Test-AtOrInside ([string]$top.Path) $goneSet)) { continue }
+        [void]$script:Tops.Remove($top); [void]$script:TopById.Remove([string]$top.Id); $topsGone++
+    }
+    foreach ($group in $script:GroupTops.ToArray()) {
+        if (Test-AtOrInside ([string]$group.Path) $goneSet) { [void]$script:GroupTops.Remove($group); [void]$script:TopById.Remove([string]$group.Id); continue }
+        $group.Members = [string[]]@(@($group.Members) | Where-Object { $script:TopById.ContainsKey([string]$_) })
+    }
+    foreach ($root in $script:RootRoles) {
+        if ($root.GroupId -and -not $script:TopById.ContainsKey([string]$root.GroupId)) { $root.GroupId = $null }
+        if ($root.SetId -and -not $script:TopById.ContainsKey([string]$root.SetId)) { $root.SetId = $null }
+    }
+    $byPath = New-Object 'System.Collections.Generic.Dictionary[string,object]' $ignoreCase
+    foreach ($top in @($script:Tops.ToArray()) + @($script:GroupTops.ToArray())) {
+        if (-not $top) { continue }
+        $key = ([string]$top.Path).TrimEnd('\')
+        if (-not $byPath.ContainsKey($key)) { $byPath[$key] = New-Object 'System.Collections.Generic.List[object]' }
+        [void]$byPath[$key].Add($top)
+    }
+    foreach ($item in @($Gone)) {
+        if (-not $item -or -not $item.Path) { continue }
+        foreach ($above in (Get-PathsAbove ([string]$item.Path))) {
+            if (-not $byPath.ContainsKey($above)) { continue }
+            foreach ($top in $byPath[$above]) {
+                $top.Size = [Math]::Max([long]0, [long]$top.Size - [long]$item.Size)
+                $top.MoveSize = [Math]::Max([long]0, [long]$top.MoveSize - [long]$item.Size)
+                $top.FileCount = [Math]::Max(0, [int]$top.FileCount - [int]$item.FileCount)
+            }
+        }
+    }
+    # Games and programs that went; the empty folders.
+    if ($goneSet.Count) { $script:AppUnits = @(@($script:AppUnits) | Where-Object { $_ -and -not (Test-AtOrInside ([string]$_.Path) $goneSet) }) }
+    $paths = New-Object 'System.Collections.Generic.HashSet[string]' $ignoreCase
+    $folders = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($folder in @($script:EmptyFolders)) { if ($folder -and -not (Test-AtOrInside ([string]$folder.Path) $goneSet) -and $paths.Add(([string]$folder.Path).TrimEnd('\'))) { [void]$folders.Add($folder) } }
+    foreach ($path in @($Empty)) {
+        if (-not $path -or -not $paths.Add(([string]$path).TrimEnd('\'))) { continue }
+        [void]$folders.Add([pscustomobject]@{ Path = [string]$path; Name = [IO.Path]::GetFileName(([string]$path).TrimEnd('\')); Location = [IO.Path]::GetDirectoryName(([string]$path).TrimEnd('\')) })
+    }
+    # Only the outermost of a chain, as the scan lists them.
+    $script:EmptyFolders = @($folders | Where-Object { $folder = $_; -not @(Get-PathsAbove ([string]$folder.Path) | Where-Object { $paths.Contains($_) }).Count } | Sort-Object Path)
+    Update-ResultsVersion
+
+    # The ticks: the copies tried and those of the marked rows go, a row new on the page comes with its suggested ticks,
+    # and every row keeps a copy.
+    if ($selection) {
+        $set = $selection.Set
+        foreach ($key in @($Tried)) { [void]$set.Remove([string]$key) }
+        foreach ($key in $goneKeys) { [void]$set.Remove($key) }
+        $copies = (Get-TickIndex).Copies
+        foreach ($copy in $copies.GetEnumerator()) {
+            $member = $copy.Value.Member
+            if ($member.Locked) { [void]$set.Remove($copy.Key) }
+            elseif (-not $listed.Contains($copy.Key) -and $member.Delete) { [void]$set.Add($copy.Key) }
+        }
+        $checked = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+        foreach ($copy in $copies.Values) {
+            $page = $copy.Group
+            if ($page.Kind -eq 'contained' -or -not $checked.Add([string]$page.Id)) { continue }
+            $staying = @($page.Members | Where-Object { $_.Locked -or -not $set.Contains([string]$page.Id + '|' + [string]$_.Path) })
+            if ($staying.Count) { continue }
+            $keeper = @(@($page.Members | Where-Object { $_.Keep }) + @($page.Members))[0]
+            [void]$set.Remove([string]$page.Id + '|' + [string]$keeper.Path)
+        }
+        $script:SelectionSeq++
+    }
+    Write-Log ("The list was brought up to date after the removal, with no scan: {0} copies left it, {1} rows went, {2} rows are marked as changed until the next scan, {3} top-level items went." -f $goneKeys.Count, ($rowCount - @($rows).Count), $markedRows, $topsGone)
+    Save-ScanResults
+}
+
+# Update-ResultsAfterRemoval for a caller that must finish whatever happens: $true when the list is up to date. When it
+# is not, the log says why, and the page offers only a new scan.
+function Invoke-ResultsUpdate($Gone, $Tried = @(), $Changed = @(), $Empty = @()) {
+    if (-not $script:Scanned) { return $false }
+    if (-not (@($Gone).Count + @($Tried).Count + @($Changed).Count + @($Empty).Count)) { return $true }
+    try { Update-ResultsAfterRemoval $Gone $Tried $Changed $Empty; return $true }
+    catch {
+        Write-Log "The list could not be brought up to date after the removal, so scan again: $($_.Exception.Message)"
+        Update-ResultsVersion
+        return $false
+    }
 }
 
 # ---------------------------------------------------------------- duplicates found so far, while step 4 runs
