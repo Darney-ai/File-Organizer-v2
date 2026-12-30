@@ -443,7 +443,7 @@ function Get-TestingEnvironment {
     $framework = try { [Runtime.InteropServices.RuntimeInformation]::FrameworkDescription } catch { $null }
     $consoleCodePage = try { [Console]::OutputEncoding.CodePage } catch { $null }
     $admin = try { (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) } catch { $null }
-    $process = Get-Process -Id $PID
+    $process = Get-ProcessInfo $PID
     return [ordered]@{
         Windows = [ordered]@{
             Name = if ($os) { [string]$os.Caption } else { [Environment]::OSVersion.VersionString }
@@ -462,7 +462,7 @@ function Get-TestingEnvironment {
             FreeMemoryBytes = if ($os) { [long]$os.FreePhysicalMemory * 1024 } else { $null }
             Administrator = $admin
         }
-        OrganizerProcess = [ordered]@{ MemoryBytes = $process.WorkingSet64; PeakMemoryBytes = $process.PeakWorkingSet64; RunningSince = $process.StartTime.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture) }
+        OrganizerProcess = [ordered]@{ MemoryBytes = $process.MemoryBytes; PeakMemoryBytes = $process.PeakMemoryBytes; RunningSince = $process.StartTime.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture) }
     }
 }
 

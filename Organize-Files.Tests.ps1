@@ -13057,6 +13057,35 @@ Read-InterruptedMove
             }
         }
     }
+    Describe 'What the organizer asks Windows: one place for each kind of question (windows-queries)' {
+        It 'reads a process by its ID in one place, and lets go of the process object every time (A4)' {
+            $info = Get-ProcessInfo $PID
+            $own = [Diagnostics.Process]::GetProcessById($PID)
+            try {
+                "$($info.Id)|$($info.Name)|$($info.StartTicks)" | Should Be "$PID|$($own.ProcessName)|$([string]$own.StartTime.ToUniversalTime().Ticks)"
+                $info.StartTime | Should Be $own.StartTime
+                "$($info.MemoryBytes -gt 0) $($info.PeakMemoryBytes -ge $info.MemoryBytes)" | Should Be 'True True'
+            } finally { $own.Dispose() }
+            Get-ProcessStartText $PID | Should Be $info.StartTicks
+            # No process with that ID (Windows' IDs are multiples of 4): nothing, as before.
+            Get-ProcessInfo 2147483647 | Should BeNullOrEmpty
+            Get-ProcessStartText 2147483647 | Should BeNullOrEmpty
+            # The object is let go of: when it is read, and when reading it fails.
+            $disposed = New-Object 'System.Collections.Generic.List[string]'
+            try {
+                $script:ProcessById = { param($Id) $process = [Diagnostics.Process]::GetProcessById($Id); $process.add_Disposed({ $disposed.Add('read') }.GetNewClosure()); $process }.GetNewClosure()
+                [void](Get-ProcessInfo $PID)
+                # One whose start Windows does not say (another account's): 'unreadable', and let go of all the same.
+                $denied = New-Object PSObject
+                Add-Member -InputObject $denied -MemberType ScriptProperty -Name StartTime -Value { throw 'Access is denied' }
+                Add-Member -InputObject $denied -MemberType ScriptMethod -Name Dispose -Value ({ $disposed.Add('denied') }.GetNewClosure())
+                $script:ProcessById = { param($Id) $denied }.GetNewClosure()
+                (Get-ProcessInfo 4).StartTicks | Should Be 'unreadable'
+                Get-ProcessStartText 4 | Should Be 'unreadable'
+            } finally { $script:ProcessById = $null }
+            ($disposed -join '|') | Should Be 'read|denied|denied'
+        }
+    }
 } finally {
     if (Test-ScanRunning) { Stop-ScanJob }
     [void](& subst.exe "$($fixtureLetter):" /d)

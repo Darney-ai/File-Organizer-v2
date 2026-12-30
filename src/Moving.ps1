@@ -697,12 +697,40 @@ function New-CopyMove([string]$Source, [bool]$IsDirectory, [string]$Target, [lon
     }
 }
 
+# One process by its ID, read at once: Name, StartTime (local time, $null when Windows does not say), StartTicks (when it
+# started as UTC ticks in text, or 'unreadable': one that runs as administrator or for another account, or has just
+# ended), MemoryBytes and PeakMemoryBytes. The process object is let go of right after (Dispose), whatever happens. $null
+# when no process has that ID now. ProcessById stands in for Windows in the tests.
+$script:ProcessById = $null
+function Get-ProcessInfo([int]$Id) {
+    try { $process = if ($script:ProcessById) { & $script:ProcessById $Id } else { [Diagnostics.Process]::GetProcessById($Id) } } catch { return $null }
+    if (-not $process) { return $null }
+    try {
+        $start = try { $process.StartTime } catch { $null }
+        return [pscustomobject]@{
+            Id = $Id
+            Name = $(try { [string]$process.ProcessName } catch { $null })
+            StartTime = $start
+            StartTicks = $(if ($null -ne $start) { [string]$start.ToUniversalTime().Ticks } else { 'unreadable' })
+            MemoryBytes = $(try { [long]$process.WorkingSet64 } catch { $null })
+            PeakMemoryBytes = $(try { [long]$process.PeakWorkingSet64 } catch { $null })
+        }
+    } finally { $process.Dispose() }
+}
+
 # When a process started, as UTC ticks in text: with its ID, it names the organizer a record of a move belongs to (Windows
 # gives an ID to another process later). $null when no process has that ID now; 'unreadable' when one has, but Windows does
 # not say when it started (one that runs as administrator or for another account).
 function Get-ProcessStartText([int]$Id) {
-    try { $process = [Diagnostics.Process]::GetProcessById($Id) } catch { return $null }
-    try { return [string]$process.StartTime.ToUniversalTime().Ticks } catch { return 'unreadable' } finally { $process.Dispose() }
+    $info = Get-ProcessInfo $Id
+    if (-not $info) { return $null }
+    return $info.StartTicks
+}
+
+# Waits up to $Milliseconds for the process with that ID to end, and lets go of it; nothing when there is none.
+function Wait-ProcessEnd([int]$Id, [int]$Milliseconds) {
+    try { $process = [Diagnostics.Process]::GetProcessById($Id) } catch { return }
+    try { [void]$process.WaitForExit($Milliseconds) } catch {} finally { $process.Dispose() }
 }
 
 # Writes the record whole: to moving.json.tmp first, onto the disk itself (not only into Windows' cache, so a power cut
@@ -1099,7 +1127,7 @@ function Read-InterruptedMove([switch]$NoWait) {
             # one kept for a drive since the start: the verdict stays, with or without the mutex.
             if ($script:InstanceMutex -and -not $NoWait -and $since -and $since -ne 'unreadable' -and $since -eq [string]$record.ProcessStarted) {
                 Write-Host "The organizer that ran before this one from this folder (process $owner) is still ending, and its record of a move to another drive is here. This start waits for it (up to $([int]($script:MoveOwnerWaitMs / 1000)) seconds)..."
-                try { $process = [Diagnostics.Process]::GetProcessById($owner); try { [void]$process.WaitForExit($script:MoveOwnerWaitMs) } finally { $process.Dispose() } } catch {}
+                Wait-ProcessEnd $owner $script:MoveOwnerWaitMs
                 $since = Get-ProcessStartText $owner
             }
             $seenStamp = if ($seen -and $seen.Tmp) { $fromTmp } else { $fileStamp }
