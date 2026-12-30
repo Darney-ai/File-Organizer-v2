@@ -26,6 +26,8 @@ button.danger-solid{background:var(--red);border-color:var(--red);color:#fff}but
 button.link{border:0;background:none;color:var(--blue);padding:0;font-weight:600}
 button.choice{padding:3px 9px;font-size:12.5px;margin:2px 4px 2px 0}
 select{font:inherit;border:1px solid #b8c4cf;border-radius:6px;padding:5px 8px;background:#fff;color:var(--ink)}
+.size-box{display:inline-flex;gap:4px;align-items:center}.size-box input{font:inherit;width:5.5em;border:1px solid #b8c4cf;border-radius:6px;padding:5px 8px;background:#fff;color:var(--ink)}
+.size-box input.bad{border-color:var(--red);box-shadow:0 0 0 1px var(--red)}.size-note{margin:0 0 8px}.size-note.bad{color:var(--red)}
 input[type=checkbox]{width:16px;height:16px;cursor:pointer;accent-color:var(--blue)}
 .notice{margin:12px 20px 0;padding:9px 12px;border-radius:6px;background:var(--blue-soft);color:#174a7c}
 .notice.error{background:var(--red-soft);color:var(--red)}.notice.warn{background:var(--amber-soft);color:var(--amber)}
@@ -803,7 +805,7 @@ function dupList() { return dupPage === null ? 'dups' : 'dups:' + dupPage; }
 function redrawDups() { if (dupPage === null) renderDups(); else renderCategory(dupPage); }
 // Where the ticked copies that are not counted are, for the line under the totals and the final summary.
 function hiddenPlace() { return dupPage === null ? 'in rows the filters hide' : 'in other categories or in rows the filters hide'; }
-function dupFiltersOn() { return dupCategory() !== 'All' || dupRelation !== 'All' || dupDrive !== 'All' || dupTier !== 'All' || dupUnit !== 'All'; }
+function dupFiltersOn() { return dupCategory() !== 'All' || dupRelation !== 'All' || dupDrive !== 'All' || dupTier !== 'All' || dupUnit !== 'All' || sizeRange().on; }
 function selectedDups(hiddenOnly, rowFilter) {
   const out = [];
   const f = dupFiltersOn() ? (rowFilter || dupRowFilter()) : null;
@@ -882,8 +884,32 @@ function diffList(g) {
     g.DifferingCount > g.Differing.length ? h('div', { class: 'muted', text: '…and ' + num(g.DifferingCount - g.Differing.length) + ' more' }) : null);
 }
 let dupRelation = 'All', dupDrive = 'All', dupTier = 'All', dupUnit = 'All', betweenOpen = false;
+// The size filter: the smallest and the largest size of a row, as typed, each with its unit. Kept while the tab is open,
+// like the other filters (also across a new scan), on the Duplicates page and the category pages alike.
+const SIZE_UNITS = { KB: 1024, MB: 1048576, GB: 1073741824 };
+let dupSize = { min: '', minUnit: 'MB', max: '', maxUnit: 'MB' };
+// A size as typed, in bytes: a number with a dot or a comma ("1.5", "1,5") times its unit, 1024-based like every size
+// the page shows. An empty box is no limit; anything else that is not a number is no limit either, and bad, so its box
+// can say so.
+function sizeBytes(text, unit) {
+  const t = String(text || '').trim();
+  if (!t) return { bytes: null, bad: false };
+  if (!/^(\d+([.,]\d*)?|[.,]\d+)$/.test(t)) return { bytes: null, bad: true };
+  return { bytes: Math.round(parseFloat(t.replace(',', '.')) * (SIZE_UNITS[unit] || SIZE_UNITS.MB)), bad: false };
+}
+// The range in bytes. Crossed: the smallest is larger than the largest, so no row is in it.
+function sizeRange() {
+  const lo = sizeBytes(dupSize.min, dupSize.minUnit), hi = sizeBytes(dupSize.max, dupSize.maxUnit);
+  return { min: lo.bytes, max: hi.bytes, badMin: lo.bad, badMax: hi.bad, on: lo.bytes !== null || hi.bytes !== null, crossed: lo.bytes !== null && hi.bytes !== null && lo.bytes > hi.bytes };
+}
+// Whether a row is in the range, by the size of what its tick removes: the file's size (for SAME BOOK, the smallest
+// copy's, the zip), or the folder's in the row's title (each of identical folders; the folder inside the other, for
+// A INSIDE B). Both limits are in the range, and exact bytes are compared.
+function sizeIn(g, r) { const s = Number(g.Size || 0); return !r.on || (!r.crossed && (r.min === null || s >= r.min) && (r.max === null || s <= r.max)); }
 // The rows on the duplicates page shown now (top-level rows and the rows under them), for the note under the page controls.
 let dupPageIds = null;
+// How many times the duplicates' tools and table were drawn (a size change waits to draw them: sizeChanged).
+let dupDraws = 0;
 // Tiers by what they mean, in a word or two; what the chosen one means is shown under the filter.
 // The Tier column shows the same words; the letters A, B, R stay in the per-tier sums and in the CSV.
 const TIERS = [{ v: 'All', label: 'All' }, { v: 'A', label: 'Sure' }, { v: 'B', label: 'Tie' }, { v: 'R', label: 'Review' }];
@@ -898,19 +924,24 @@ const TIER_TOTALS = 'With a tier chosen, “Tick all” ticks only its copies, b
 const UNIT_WORD = { Game: 'game', App: 'program' };
 function hasApp(g) { return g.Members.some(m => m.Unit === 'Game' || m.Unit === 'App'); }
 // The filters on the Duplicates page, in one place: the table, "Tick all" and "Untick all" use the same rows.
-// shown(g) is true for a row the table shows on some page: its category, match, drive, tier and games filters
+// shown(g) is true for a row the table shows on some page: its category, match, drive, tier, games and size filters
 // pass, and for a row under a pair, the pair or the row passes. On a category page its category is the filter.
-function dupRowFilter() {
-  const cat = dupCategory();
+// noSize: as if no size were set (for the count of rows the size hides).
+function dupRowFilter(noSize) {
+  const cat = dupCategory(), r = noSize ? { on: false } : sizeRange();
   const childrenOf = new Map(), byId = new Map();
   for (const g of state.Duplicates) { byId.set(g.Id, g); if (g.ParentId) { if (!childrenOf.has(g.ParentId)) childrenOf.set(g.ParentId, []); childrenOf.get(g.ParentId).push(g); } }
-  const passes = g => (dupRelation === 'All' || badgesOf(g).includes(dupRelation)) && (dupDrive === 'All' || groupDrives(g).includes(dupDrive))
+  const others = g => (dupRelation === 'All' || badgesOf(g).includes(dupRelation)) && (dupDrive === 'All' || groupDrives(g).includes(dupDrive))
     && (dupTier === 'All' || tierMatches(g)) && (dupUnit === 'All' || (dupUnit === 'with') === hasApp(g));
-  // A row under a pair is shown with it; with a filter on, only the ones that pass, unless the pair itself passes.
-  const showChild = (p, c) => passes(p) || passes(c);
-  const topShown = g => !g.Between && (cat === 'All' || g.Category === cat) && (passes(g) || (childrenOf.get(g.Id) || []).some(passes));
+  // A pair has no tick of its own, and its size is the files its folders share: with a size set, only the rows under it
+  // count, each by its own size.
+  const passes = g => others(g) && (g.Kind === 'pair' ? !r.on : sizeIn(g, r));
+  // A row under a pair is shown with it; with a filter on, only the ones that pass, unless the pair itself passes. The
+  // size is the exception: a row under a pair or an overlap is shown only when its own size is in the range.
+  const showChild = (p, c) => sizeIn(c, r) && (others(p) || others(c));
+  const topShown = g => !g.Between && (cat === 'All' || g.Category === cat) && (passes(g) || (childrenOf.get(g.Id) || []).some(c => showChild(g, c)));
   const shown = g => { if (g.Between) return false; if (!g.ParentId) return topShown(g); const p = byId.get(g.ParentId); return !!p && topShown(p) && showChild(p, g); };
-  return { passes, childrenOf, showChild, shown };
+  return { passes, childrenOf, showChild, topShown, shown };
 }
 // Tick all: the suggested copies of the rows the filters show, on every page. Copies already ticked stay
 // ticked, also in rows the filters hide. With the Tier filter on, only the copies of that tier. A locked copy is
@@ -928,10 +959,10 @@ function tickAll() {
   }
   redrawDups();
 }
-// Untick all: every copy of the rows the filters show, on every page; with every filter on All, everything (on a
-// category page, every row of that category).
+// Untick all: every copy of the rows the filters show, on every page; with every filter on All and no size, everything
+// (on a category page, every row of that category).
 function untickAll() {
-  if (dupCategory() === 'All' && dupRelation === 'All' && dupDrive === 'All' && dupTier === 'All' && dupUnit === 'All') { for (const k of dupChecks.keys()) dupChecks.set(k, false); }
+  if (!dupFiltersOn()) { for (const k of dupChecks.keys()) dupChecks.set(k, false); }
   else { const { shown } = dupRowFilter(); for (const g of state.Duplicates) if (shown(g)) for (const m of g.Members) dupChecks.set(key(g, m), false); }
   redrawDups();
 }
@@ -1039,11 +1070,62 @@ function dupHead() { return h('thead', null, h('tr', null, h('th', { class: 'che
 function visualButton() {
   return h('button', { type: 'button', id: 'visualBtn', text: '🖼 Visual compare', title: 'Opens the groups of identical photos in a new tab as pictures: which copy stays, which are ticked for removal, and which are locked and why. Ticks there and here are the same; the removal is confirmed here.', onclick: openPhotoReview });
 }
+// The Size bubble: the smallest and the largest size, each a box with its unit, and Clear. A box takes effect when it is
+// left or Enter is pressed (its change), not at every key, since each filter draws the page again.
+// The page is drawn again once the focus has moved (to the other box after a click or Tab, say), and what has it then
+// gets it back in the new page, by its id: the box just clicked keeps what is typed in it next.
+// Leaving a box with a click changes it at the press: the page is drawn only once the press is let go and its click has
+// landed, on the button pressed (drawn anew earlier, the button would be gone and the click lost). Not at all when that
+// click opened another page, or drew this one already, with the new size (Tick all, ✕ Clear, a page number).
+function sizeChanged(change) {
+  Object.assign(dupSize, change);
+  const from = view, drawsAt = dupDraws;
+  whenReleased(() => {
+    if (view !== from || dupDraws !== drawsAt) return;
+    const id = document.activeElement && document.activeElement.id; refilter(); const el = id ? $(id) : null; if (el && el.focus) el.focus();
+  });
+}
+// A press of the mouse, a finger or a pen not let go yet (also ended when the window loses the focus, as by Alt+Tab).
+// whenReleased(f): f runs right after the press ends and its click is done, or at once (after this event) with none.
+let pointerDown = false, onRelease = [];
+function pointerReleased() { pointerDown = false; const due = onRelease; onRelease = []; for (const f of due) setTimeout(f, 0); }
+document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, pointerReleased, true);
+window.addEventListener('blur', pointerReleased);
+function whenReleased(f) { if (pointerDown) onRelease.push(f); else setTimeout(f, 0); }
+function sizeBubble() {
+  const r = sizeRange();
+  const box = (which, label, bad) => {
+    const input = h('input', { type: 'text', inputmode: 'decimal', id: which === 'min' ? 'dupSizeMin' : 'dupSizeMax', class: bad ? 'bad' : null, value: dupSize[which], placeholder: 'no limit', 'aria-label': label,
+      title: 'A number, such as 1.5 or 1,5; empty for no limit. The limit itself is in the range, and exact bytes are compared: a size shown rounded, such as 2.0 MB, can be just under 2 MB.',
+      onchange: e => sizeChanged({ [which]: String(e.target.value || '').trim() }) });
+    const unit = h('select', { id: which === 'min' ? 'dupSizeMinUnit' : 'dupSizeMaxUnit', 'aria-label': label + ', unit', onchange: e => sizeChanged({ [which + 'Unit']: e.target.value }) }, ...Object.keys(SIZE_UNITS).map(u => h('option', { value: u, text: u })));
+    unit.value = dupSize[which + 'Unit'];
+    return h('span', { class: 'size-box' }, input, unit);
+  };
+  return h('div', { class: 'toolbar fields bubble' }, field('Smallest', 'size of a row', box('min', 'Smallest size', r.badMin)), field('Largest', 'size of a row', box('max', 'Largest size', r.badMax)),
+    h('button', { type: 'button', id: 'dupSizeClear', text: '✕ Clear', title: 'Shows rows of every size again', disabled: !dupSize.min && !dupSize.max, onclick: () => { dupSize.min = ''; dupSize.max = ''; refilter(); } }));
+}
+// The line under the filters: a box that is not a number, a range no row can be in, or how many rows the size hides of
+// those the other filters show. Hidden while no size is set.
+function showSizeNote(el, mainDups, shownCount) {
+  const r = sizeRange(), parts = [];
+  const bad = [r.badMin ? 'smallest' : '', r.badMax ? 'largest' : ''].filter(Boolean);
+  if (bad.length) parts.push('Type a number, such as 1.5 or 1,5: ' + (bad.length > 1 ? 'the smallest and the largest sizes are' : 'the ' + bad[0] + ' size is') + ' not applied.');
+  if (r.crossed) parts.push('⛔ The smallest size is larger than the largest: no row can match.');
+  else if (r.on) {
+    const { topShown } = dupRowFilter(true);
+    parts.push('Outside this size: ' + plural(mainDups.filter(g => !g.ParentId && topShown(g)).length - shownCount, 'row') + ' hidden.');
+  }
+  el.hidden = !parts.length; el.textContent = parts.join(' ');
+  el.className = 'small size-note' + (bad.length || r.crossed ? ' bad' : ' muted');
+}
 // The tools and the table of the duplicates: the filters, Tick all, Untick all, the totals, Export, the red button, the
 // pages and the rows. On the Duplicates page with its Category filter; on top of a category page, that category's rows
 // only, without it. The filters, the sort and the ticks are the same on every page. mainDups: every row but the
 // matches between different games and programs.
 function dupTools(host, mainDups) {
+  dupDraws++;
   const cat = dupCategory(), onCat = dupPage !== null;
   dupPageIds = null;
   // A category page: its rows, and the rows under them. Its dropdowns offer what those rows have, and keep a choice
@@ -1086,20 +1168,25 @@ function dupTools(host, mainDups) {
   // Every explanation sits in the same place and only the chosen one is visible, so the box is always as
   // tall as the longest one and nothing under it moves when the choice changes.
   bubbles.append(h('div', { class: 'toolbar fields bubble' }, field('Tier', 'how sure the removal is', tierSel), field('Games and programs', 'rows that have them or not', unitSel)));
+  bubbles.append(sizeBubble());
+  // What the size does now (filled in below, once the rows are counted).
+  const sizeNote = h('p', { id: 'dupSizeNote', class: 'small size-note', 'aria-live': 'polite', hidden: true });
+  host.append(sizeNote);
   host.append(h('div', { id: 'tierHelp', class: 'muted small tier-help', 'aria-live': 'polite' },
     ...TIERS.map(t => h('div', { class: t.v === dupTier ? 'on' : null, 'data-tier': t.v, text: TIER_HELP[t.v] + (t.v === 'All' ? '' : ' ' + TIER_TOTALS) }))));
   // Under the last filter: the two buttons act on the rows all the filters show together, on every page.
   host.append(h('div', { class: 'toolbar fields' }, h('div', { class: 'field' },
     h('span', { style: 'display:inline-flex;gap:8px' },
       h('button', { type: 'button', id: 'tickAllBtn', text: 'Tick all', title: 'Ticks the suggested copies in every row the filters show, on every page (with a Tier chosen: only copies of that tier)', onclick: tickAll }),
-      h('button', { type: 'button', id: 'untickAllBtn', text: 'Untick all', title: onCat ? 'Unticks every copy in the rows the filters show here, on every page (the ticks in other categories stay)' : 'Unticks every copy in the rows the filters show, on every page (with every filter on All: everything)', onclick: untickAll }))),
+      h('button', { type: 'button', id: 'untickAllBtn', text: 'Untick all', title: onCat ? 'Unticks every copy in the rows the filters show here, on every page (the ticks in other categories stay)' : 'Unticks every copy in the rows the filters show, on every page (with every filter on All and no size: everything)', onclick: untickAll }))),
     h('span', { class: 'spacer' }), h('span', { id: 'dupSummary', class: 'summary' }),
     h('button', { type: 'button', text: '⬇ Export selected to CSV', onclick: exportSelected }),
     h('button', { type: 'button', id: 'recycleBtn', class: 'danger-solid', text: '🗑 Move selected to Recycle Bin…', onclick: () => confirmRecycle() })),
     h('p', { id: 'tierSummary', class: 'summary muted small' }), h('p', { id: 'dupHiddenNote', class: 'muted small', hidden: true }));
-  const { passes, childrenOf, showChild } = dupRowFilter();
+  const { childrenOf, showChild, topShown } = dupRowFilter();
   const tbody = h('tbody');
-  const tops = mainDups.filter(g => !g.ParentId && (cat === 'All' || g.Category === cat) && (passes(g) || (childrenOf.get(g.Id) || []).some(passes)));
+  const tops = mainDups.filter(g => !g.ParentId && topShown(g));
+  showSizeNote(sizeNote, mainDups, tops.length);
   // Pages of top-level rows, cut after filtering and sorting all of them; rows under a pair stay with it. A category
   // page has its own page number.
   const sortedTops = sortGroups(tops, dupSort), list = dupList(), label = onCat ? 'Pages of duplicates in ' + cat : 'Pages of duplicates';
@@ -1175,10 +1262,17 @@ function renderDups() {
     pathPages('units', units, u => h('div', null, h('span', { text: u.Kind === 'Game' ? '🎮 ' : '🧩 ' }), h('span', { class: 'path', text: u.Path }), h('span', { class: 'muted small', text: ' · ' + bytes(u.Size) + ' · ' + u.Reason })), 'games and programs')));
 }
 // Visual compare: the photo review in a tab of its own (the same tab again when it is open). Ticks waiting to be sent
-// go first, so it starts from this page's.
+// go first, so it starts from this page's. The size range goes with it, after "#" (never sent to the organizer):
+// Visual compare fills its own size boxes from it. The number at its end is new at every click, also after this page
+// loads again (it starts from the clock), so an open tab always sees a new address and loads again, as before.
+let photoHandOvers = Date.now();
+function photoHash() {
+  const part = (k, v) => k + '=' + encodeURIComponent(v);
+  return '#' + [part('min', dupSize.min), part('minUnit', dupSize.minUnit), part('max', dupSize.max), part('maxUnit', dupSize.maxUnit), part('n', ++photoHandOvers)].join('&');
+}
 function openPhotoReview() {
   syncTicks(false);
-  const tab = window.open(base + '/photos', 'organizer-photo-review');
+  const tab = window.open(base + '/photos' + photoHash(), 'organizer-photo-review');
   if (!tab) notify('⚠ The browser blocked the new tab. Allow pop-ups for this page, then click Visual compare again.', 'warn');
 }
 // The ticks are read again first, so the summary lists exactly what is ticked now, in this tab or the photo review; and
