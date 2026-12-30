@@ -53,7 +53,7 @@ function Get-ZipRealEntries($Archive) {
 function Get-ZipContentCategory([string]$Path, [long]$Size) {
     if ($Size -gt $script:ZipLookMaxBytes -or $Size -lt 22) { return $null }
     # A file that is only online (a cloud placeholder) is not opened: that would download it.
-    try { if ([int][IO.File]::GetAttributes($Path) -band (0x1000 -bor 0x40000 -bor 0x400000)) { return $null } } catch { return $null }
+    try { if ([int][IO.File]::GetAttributes($Path) -band $script:OnlineBits) { return $null } } catch { return $null }
     $script:ZipLookReads += 1
     $stream = $null; $archive = $null
     try {
@@ -97,7 +97,7 @@ function Get-ZipInnerHash([string]$Path) {
     $stream = $null; $archive = $null; $inner = $null
     try {
         # An online-only file is never fetched just to be read.
-        if ([int][IO.File]::GetAttributes($Path) -band (0x1000 -bor 0x40000 -bor 0x400000)) { throw 'the zip is online-only' }
+        if ([int][IO.File]::GetAttributes($Path) -band $script:OnlineBits) { throw 'the zip is online-only' }
         Add-Type -AssemblyName System.IO.Compression
         $stream = Open-ReadStream $Path
         $archive = New-Object IO.Compression.ZipArchive($stream, [IO.Compression.ZipArchiveMode]::Read, $false)

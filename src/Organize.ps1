@@ -528,7 +528,7 @@ function Invoke-ZipLookStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             $file = $item.File
             $job.CurrentPath = [string]$file.Path
             try {
-                if (-not $item.Zip -and [int][IO.File]::GetAttributes([string]$file.Path) -band (0x1000 -bor 0x40000 -bor 0x400000)) { throw 'online-only' }
+                if (-not $item.Zip -and [int][IO.File]::GetAttributes([string]$file.Path) -band $script:OnlineBits) { throw 'online-only' }
                 $pass.Identity[[string]$file.Path] = $(if ($item.Zip) { Get-ZipInnerHash ([string]$file.Path) } else { Get-WholeFileHash ([string]$file.Path) })
             } catch {
                 $pass.HashFailed += 1
