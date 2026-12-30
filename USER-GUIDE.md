@@ -14,7 +14,7 @@ This guide goes through the organizer's page screen by screen. For every label, 
 - [The results: the list on the left](#the-results-the-list-on-the-left)
 - [Duplicates](#duplicates)
 - [Visual compare](#visual-compare)
-- [Needs your choice](#needs-your-choice)
+- [Needs review](#needs-review)
 - [A category](#a-category)
 - [Not touched](#not-touched)
 - [Names starting with a dot](#names-starting-with-a-dot)
@@ -156,14 +156,14 @@ A card that lists the identical files found by step 3, while step 4 still compar
 
 ## The results: the list on the left
 
-Each entry has a name, a number on the right and a line under it. The entries sit under three headings: **Needs your attention** (Duplicates and Needs your choice), **Categories** and **Finish**.
+Each entry has a name, a number on the right and a line under it. The entries sit under three headings: **Needs your attention** (Duplicates and Needs review), **Categories** and **Finish**.
 
 - **🗂️ Duplicates**: the number of rows in the duplicates list. Under it: "up to X to free", or "none found".
   - A row is one match: a group of identical files, two matching folders, a folder inside another, or a pair of folders that share files. A pair counts as one row, with the duplicate files listed under it. Rows between different games, programs, projects and photo sets are not counted; they have [a section of their own](#the-three-sections-under-the-table).
   - **up to X to free** is the space all the extra copies take: every copy but the one that stays, in every row, whether ticked or not. For a folder inside another, only the part also found in the other folder counts. Locked copies count too, so what can really be removed may free less; hence "up to".
   - It counts every row, also the ones the page doesn't list because of the limit per category (see the amber box on [Duplicates](#duplicates)).
 - **☁ Not counted above: X in N rows whose copies are all in OneDrive or another synced folder. Delete those extra copies in the provider.** Those rows are listed, but the organizer removes none of their copies, so their space isn't in "to free".
-- **❓ Needs your choice** (only when there are any): the number of items it asks you about, with "unclear folders" under it; it counts the groups that move as one too.
+- **❓ Needs review** (only when there are any): the number of items it asks you about, with "folders to review" under it; it counts the groups that move as one too.
 - **Categories**: Movies, Music, Pictures, Documents, Books, Games, Applications, Other. The number is how many items it found in that category: the items right inside the folders you chose (a folder counts as one item, judged as a whole), including those that stay or are blocked (they are under Not touched too). The line under it is the first of these that applies:
   - **N extra copies**: the extra copies in that category's rows of the duplicates list (a duplicate folder counts as one copy, however many files it holds);
   - **stays in place**: you chose to leave this category where it is;
@@ -378,7 +378,7 @@ Then:
 
 While this tab is open, the organizer keeps running, even if you close the main page.
 
-## Needs your choice
+## Needs review
 
 Items the organizer doesn't sort by itself, with "Each folder moves as one unit." Three kinds come here:
 
@@ -393,7 +393,7 @@ The table:
 - **Best guess and reasons**: the guessed category and its score from 0 to 100, "(unclear)" when it isn't sure, and the reasons, such as "pictures files (85% of size)" or "no file type stands out".
 - **Your choice**: a button per likely category, with its score (hover for its reasons), and **⏸ Leave it where it is**. Your choice puts the item in that category; it moves when that category has a destination.
 
-"All folders are decided. ✔" when nothing is left.
+"Nothing left to review. ✔" when nothing is left.
 
 ## A category
 
@@ -443,12 +443,12 @@ The heading has **DRY RUN** until a move starts, and not for the results a move 
 
 **Before moving:**
 
-- **❓ N folders still need your choice before moving.** with **Decide now** (to Needs your choice).
+- **❓ N folders still need review before moving.** with **Review now** (to Needs review).
 - **The table**: **Category** (a link to its page), **Items** (items to sort in it), **Will move** (how many of them move with the plan now), **Destination** ("Stays where it is", "No destination yet: stays where it is", or the folder).
 - **A card per destination drive**: **Drive** (letter), "X free · Y incoming", and "· about Z short: moving will pause there" when it looks too full (with the 200 MB margin). Incoming counts only what comes from other drives.
 - **Final summary of N moves…**: opens the summary. It is greyed out, with the reason next to it, until every question is answered ("Answer the open questions first.") and at least one item will move. Otherwise it says "Choose a destination for at least one category.", also when categories have destinations but every item in them is unticked or already in place.
 - **Chosen folders: moved as one group, or sorted item by item**: one row per folder you chose to scan.
-  - A group is a chosen folder whose contents belong together, such as a backup, a copy of a flash drive or an old profile: it moves whole, and you choose where under Needs your choice. The items of the other chosen folders (drives, your user folders, Downloads, libraries, folders of games) are sorted one by one.
+  - A group is a chosen folder whose contents belong together, such as a backup, a copy of a flash drive or an old profile: it moves whole, and you choose where under Needs review. The items of the other chosen folders (drives, your user folders, Downloads, libraries, folders of games) are sorted one by one.
   - **Chosen folder**; **How it moves**: **📦 Moved as one group** or **🗂️ Sorted item by item**, "(your choice)" when you switched it; **Why**: the reason, "Profile folders side by side here move together, after you choose where: …", or "⛔ It stays where it is: …"; **Switch**: **Sort item by item** or **Move as one group**, or "always moves as a whole" / "always sorted item by item" when it can't switch.
 - **Folders not to move**: the same block as on [the first screen](#the-first-screen-what-to-scan).
 - **⚠** a note, when a move to another drive was cut off (a crash, or the window closed): what is where. The page also shows it once as a notice.

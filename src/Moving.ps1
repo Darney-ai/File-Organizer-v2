@@ -208,7 +208,7 @@ function Get-ReviewSummary {
     if (-not $state.Scanned) { throw 'Scan your folders first.' }
     if ($script:KeepInPlaceError) { throw "$($script:KeepInPlaceError). Nothing is moved until it is fixed." }
     Assert-PhysicalLookup
-    if ($state.AskCount -gt 0) { throw "$($state.AskCount) folder(s) still need your choice. See 'Needs your choice'." }
+    if ($state.AskCount -gt 0) { throw "$($state.AskCount) folder(s) still need review. See 'Needs review'." }
     if ($state.MoveCount -eq 0) { throw 'Nothing to move yet. Choose a destination for at least one category.' }
     $script:ReviewedSignature = Get-PlanSignature (Get-Plan)
     $moves = @($state.Items | Where-Object { $_.Status -eq 'move' } | ForEach-Object {

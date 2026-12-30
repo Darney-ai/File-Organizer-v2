@@ -896,14 +896,31 @@ async function syncedRows() {
   const noneZero = !line();
   st.DupSummary = Object.assign({}, keep.summary); delete st.DupSummary.SyncedRows; delete st.DupSummary.SyncedBytes; t.ev('renderNav()');
   ok('synced rows: no line when there are none, or in results saved before', noneZero && !line(), '');
-  // The left list: Duplicates and Needs your choice under a heading of their own, then Categories as before.
+  // The left list: Duplicates and Needs review under a heading of their own, then Categories as before.
   const heads = () => nav.children.filter(c => c.className === 'nav-heading').map(c => c.textContent);
-  const askItem = () => nav.children.find(c => /Needs your choice/.test(c.textContent));
+  const askItem = () => nav.children.find(c => /Needs review/.test(c.textContent));
   const keepAsk = st.AskCount;
   st.AskCount = 2; t.ev('renderNav()');
   const iHead = nav.children.findIndex(c => c.className === 'nav-heading' && c.textContent === 'Needs your attention');
   const iCats = nav.children.findIndex(c => c.className === 'nav-heading' && c.textContent === 'Categories');
-  ok('left list: "Needs your attention" heads Duplicates and Needs your choice, before Categories', iHead === 0 && nav.children.indexOf(dupsItem()) === 1 && nav.children.indexOf(askItem()) > 1 && nav.children.indexOf(askItem()) < iCats && JSON.stringify(heads()) === JSON.stringify(['Needs your attention', 'Categories', 'Finish']), JSON.stringify(heads()));
+  ok('left list: "Needs your attention" heads Duplicates and Needs review, before Categories', iHead === 0 && nav.children.indexOf(dupsItem()) === 1 && nav.children.indexOf(askItem()) > 1 && nav.children.indexOf(askItem()) < iCats && JSON.stringify(heads()) === JSON.stringify(['Needs your attention', 'Categories', 'Finish']), JSON.stringify(heads()));
+  // "Needs review" (named "Needs your choice" before): the item, its view, its empty text and the reminder before moving.
+  ok('Needs review: the item says "folders to review" under it, and no "Needs your choice" is left on the page', /Needs review/.test(askItem().textContent) && /folders to review/.test(askItem().textContent) && !/your choice before|Needs your choice|Decide now|folders to decide|unclear folders/.test(fs.readFileSync(process.env.PAGE_FILE, 'utf8')), askItem().textContent);
+  const keepItems = st.Items, viewBefore = t.ev('view');
+  st.Items = keepItems.filter(i => i.Status !== 'ask').concat([{ Id: 'nr1', Name: 'Old stuff', Path: 'D:\\Old stuff', Location: 'D:\\', IsDirectory: true, Size: 10, FileCount: 2, Modified: '2026-12-01', Category: 'Documents', AutoCategory: 'Documents', Overridden: false, Score: 40, Sure: false, Reasons: [], Choices: [], Status: 'ask' }]);
+  t.ev("view = 'ask'; renderView()");
+  const askHead = () => (content.querySelectorAll('h2')[0] || {}).textContent;
+  const withOne = askHead();
+  st.Items = keepItems.filter(i => i.Status !== 'ask'); t.ev('renderView()');
+  const emptyText = (content.querySelectorAll('div').find(d => d.className === 'empty') || {}).textContent;
+  ok('Needs review: its heading, and "Nothing left to review" when none is left', withOne === '❓ Needs review' && askHead() === '❓ Needs review' && emptyText === 'Nothing left to review. ✔', `${withOne} | ${emptyText}`);
+  st.Items = keepItems;
+  t.ev("view = 'organize'; renderView()");
+  const reminder = content.querySelectorAll('div').find(d => d.className === 'amber-box' && /before moving/.test(d.textContent));
+  const reviewNow = reminder ? reminder.querySelectorAll('button').find(b => b.textContent === 'Review now') : null;
+  if (reviewNow) reviewNow.click();
+  ok('Review & move: "2 folders still need review before moving." and "Review now" opens Needs review', !!reminder && reminder.textContent.startsWith('❓ 2 folders still need review before moving. ') && !!reviewNow && t.ev('view') === 'ask', reminder ? reminder.textContent : 'no reminder');
+  t.ev('view = ' + JSON.stringify(viewBefore) + '; renderNav(); renderView()');
   st.AskCount = 0; t.ev('renderNav()');
   ok('left list: the heading stays over Duplicates when nothing needs a choice', nav.children[0].textContent === 'Needs your attention' && !askItem() && nav.children.indexOf(dupsItem()) === 1, JSON.stringify(heads()));
   st.AskCount = keepAsk; t.ev('renderNav()');
