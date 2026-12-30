@@ -241,6 +241,7 @@ const posts = () => calls.filter(c => c.method === 'POST' && c.route === '/api/p
   await folderChecks();
   await sizeChecks();
   await rangeChecks();
+  await errorChecks();
   console.log('END  review-test.js: the last check ran');
 })();
 
@@ -546,4 +547,33 @@ async function rangeChecks() {
     (sandbox.window.listeners.hashchange || []).forEach(f => f());
     return [(sandbox.__reloaded || 0) === was + 1, String(sandbox.__reloaded)];
   });
+}
+
+// A bad answer, as on the Duplicates page (the requests are common.js's): a broken settings file shows the stop box, a
+// wrong path the organizer's own words, and the error carries its status. When the organizer is gone, the tab says the
+// Duplicates page's words, and no notice shows after that.
+async function errorChecks() {
+  openPage(photos, startKeys); await settle();
+  const fatalBox = document.getElementById('fatalBox'), notice = document.getElementById('notice');
+  const shown = all(byId.groups, 'section').length;
+  let thrown = null;
+  sandbox.__folderReply = () => reply(400, { Error: 'line 2, position 25: a stray comma', Fatal: true });
+  await ev("api('/api/photo-folder/7/g0/0')").catch(e => { thrown = e; });
+  ok('stop box: a broken settings file shows it on the photo review too, with the organizer\'s words and what to do', fatalBox.hidden === false
+    && /^⛔ line 2, position 25: a stray comma\n\nThe organizer has stopped\. Fix the settings file, then start the organizer again \(Start File Organizer\.bat\)\.$/.test(fatalBox.textContent)
+    && !!thrown && thrown.status === 400, fatalBox.textContent);
+  ok('stop box: the page stays as it was under it (its groups; the box right under the notice, styled as on the Duplicates page)', shown === 50 && all(byId.groups, 'section').length === shown
+    && /<div id="notice" class="notice" hidden><\/div>\s*<div id="fatalBox" class="notice error fatal" hidden><\/div>/.test(pageText)
+    && /\.notice\.fatal\{white-space:pre-wrap;font-weight:600;border:1px solid var\(--red\)\}/.test(pageText), String(shown));
+  thrown = null;
+  sandbox.__folderReply = () => reply(404, { error: 'Not found' });
+  await ev("api('/api/photo-folder/7/g0/0')").catch(e => { thrown = e; });
+  ok('a wrong path: the organizer\'s own words ("Not found"), not "Request failed (404)", with the status', !!thrown && thrown.message === 'Not found' && thrown.status === 404, thrown && thrown.message);
+  sandbox.__pingFail = true;
+  await sandbox.__intervals.find(i => i.ms === 10000).f(); await sandbox.__intervals.find(i => i.ms === 10000).f(); await settle();
+  ok('organizer gone: the Duplicates page\'s words, with how to go on', byId.goneBox.hidden === false
+    && byId.goneBox.textContent === 'The organizer is no longer running (its window was closed, or it stopped by itself after a while with no sign of this page). You can close this tab. To go on, start it again with Start File Organizer.', byId.goneBox.textContent);
+  notice.hidden = true;
+  ev("notify('a notice after the organizer went')");
+  ok('organizer gone: no notice shows after that', notice.hidden === true && notice.textContent !== 'a notice after the organizer went', notice.textContent);
 }

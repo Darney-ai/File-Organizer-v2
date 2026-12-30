@@ -259,37 +259,7 @@ function adoptTicks(r) {
 
 __COMMON__
 function extraCopies(n) { return num(n) + (Number(n) === 1 ? ' extra copy' : ' extra copies'); }
-async function api(route, method = 'GET', payload = null) {
-  // After Quit, or once the organizer is gone, the page asks nothing more (a removal still waiting for its status stops too).
-  if (closed && route !== '/api/quit') throw new Error('The organizer is closed.');
-  const opts = { method, headers: {} };
-  if (payload !== null) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(payload); }
-  const response = await fetch(base + route, opts);
-  let data = null; try { data = await response.json(); } catch (_) {}
-  if (!response.ok) {
-    const message = (data && (data.Error || data.error)) || ('Request failed (' + response.status + ').');
-    if (data && data.Fatal) showFatal(message);
-    // The status goes with it, so a caller can tell a request the organizer refused from one it could not answer now.
-    const error = new Error(message); error.status = response.status;
-    throw error;
-  }
-  return data;
-}
-// A notice with a button stays until the next notice, or until its button or the notice itself is clicked; any other
-// notice but an error goes after 7 seconds.
-function notify(text, kind = 'info', action = null) {
-  if (closed) return;
-  const el = $('notice'); el.textContent = text; el.className = 'notice ' + (kind === 'info' ? '' : kind); el.hidden = false;
-  if (action) el.append(' ', h('button', { type: 'button', text: action.text, onclick: action.onclick }));
-  el.dataset.sticky = action ? '1' : '';
-  clearTimeout(noticeTimer); if (kind !== 'error' && !action) noticeTimer = setTimeout(() => { el.hidden = true; }, 7000);
-}
 function clearNotice() { $('notice').hidden = true; }
-function showFatal(text) {
-  const box = $('fatalBox');
-  box.textContent = '⛔ ' + text + '\n\nThe organizer has stopped. Fix the settings file, then start the organizer again (Start File Organizer.bat).';
-  box.hidden = false; window.scrollTo(0, 0);
-}
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 // "2026-12-20 23:32" -> "December 20, 2026 at 23:32" (or the short form for the tab title).
 function stampText(t, short) {
@@ -1944,7 +1914,7 @@ $('quitBtn').addEventListener('click', askQuit);
 // The console window closed (or the organizer stopped by itself while this page was asleep): the page says so.
 function showGone() {
   const fatal = $('fatalBox') && !$('fatalBox').hidden ? $('fatalBox').textContent : '';
-  closePage('The organizer is no longer running (its window was closed, or it stopped by itself after a while with no sign of this page). You can close this tab. To go on, start it again with Start File Organizer.',
+  closePage(GONE_TEXT,
     fatal ? h('div', { class: 'notice error fatal', text: fatal }) : null);
 }
 $('closeBrowser').addEventListener('click', () => { $('folderModal').hidden = true; });

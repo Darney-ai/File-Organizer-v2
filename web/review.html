@@ -20,6 +20,7 @@ button.primary{background:var(--blue);border-color:var(--blue);color:#fff}button
 input[type=checkbox]{width:16px;height:16px;cursor:pointer;accent-color:var(--red);vertical-align:-3px}
 .notice{margin:12px 0 0;padding:9px 12px;border-radius:6px;background:var(--blue-soft);color:#174a7c}
 .notice.error{background:var(--red-soft);color:var(--red)}.notice.warn{background:var(--amber-soft);color:var(--amber)}
+.notice.fatal{white-space:pre-wrap;font-weight:600;border:1px solid var(--red)}
 .box{border-radius:6px;padding:9px 12px;margin:10px 0}.box.amber{background:var(--amber-soft);color:var(--amber)}.box.red{background:var(--red-soft);color:var(--red)}
 .summary{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:10px 0}
 .summary .spacer{flex:1}
@@ -60,7 +61,8 @@ details.between{margin-top:18px;border:1px solid var(--line);border-radius:8px;p
 </header>
 <main>
   <div id="notice" class="notice" hidden></div>
-  <div id="goneBox" class="box red" hidden>The organizer is closed, so this tab shows nothing more. You can close it.</div>
+  <div id="fatalBox" class="notice error fatal" hidden></div>
+  <div id="goneBox" class="box red" hidden></div>
   <div id="staleBox" class="box red" hidden></div>
   <div id="busyBox" class="box amber" hidden></div>
   <p class="muted">Every copy of each group of identical photos (the same file, byte for byte) from the Duplicates page, as pictures. The marks are the Duplicates page's: <b>KEEP</b> stays, <b>REMOVE</b> is ticked for removal, and 🔒 cannot be removed here, with the reason. The ticks here and on the organizer's page are the same ticks. A whole folder of photos that is the same as another, or inside another, is one line with its folders, as on the Duplicates page, ticked as a whole: open it to see its photos, each once, from the folder that stays. Nothing is removed from this tab: the removal is confirmed on the organizer's page (Duplicates, or the Pictures page), whose red button shows the Final summary of exactly what is ticked. Copies in rows that page's filters hide stay ticked but are not removed while hidden. The size range under the totals comes from the Duplicates page each time 🖼 Visual compare is clicked there; changing it here only chooses the groups this tab shows.</p>
@@ -113,20 +115,6 @@ function copiesText(n) { return num(n) + (Number(n) === 1 ? ' copy' : ' copies')
 // 2019-07-14 18:03 → 19-07-14
 function shortDate(t) { const m = /^\d{2}(\d{2})-(\d{2})-(\d{2})/.exec(String(t || '')); return m ? m[1] + '-' + m[2] + '-' + m[3] : ''; }
 let noticeTimer = null;
-function notify(text, kind = 'info') {
-  const el = $('notice'); el.textContent = text; el.className = 'notice ' + (kind === 'info' ? '' : kind); el.hidden = false;
-  clearTimeout(noticeTimer); if (kind !== 'error') noticeTimer = setTimeout(() => { el.hidden = true; }, 7000);
-}
-async function api(route, method = 'GET', payload = null) {
-  if (closed) throw new Error('The organizer is closed.');
-  const opts = { method, headers: {}, cache: 'no-store' };
-  if (payload !== null) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(payload); }
-  const response = await fetch(base + route, opts);
-  let d = null; try { d = await response.json(); } catch (_) {}
-  if (response.status === 409 && d && d.Stale) showStale();
-  if (!response.ok) throw new Error((d && d.Error) || ('Request failed (' + response.status + ').'));
-  return d;
-}
 const keyOf = (g, m) => g.Id + '|' + m.Path;
 function markOf(g, m) {
   if (m.Locked) return { cls: 'lock', text: '🔒 LOCKED' };
@@ -610,7 +598,7 @@ function showStale() {
   b.replaceChildren(h('span', { text: '⟳ The results changed since this page was loaded (a new scan, or copies removed). Reload this page to see them. ' }),
     h('button', { type: 'button', text: 'Reload', onclick: () => location.reload() }));
 }
-function showGone() { closed = true; queue.length = 0; $('goneBox').hidden = false; clearInterval(pingTimer); }
+function showGone() { closed = true; queue.length = 0; const box = $('goneBox'); box.textContent = GONE_TEXT; box.hidden = false; clearInterval(pingTimer); }
 async function ping() {
   if (closed) return;
   try {

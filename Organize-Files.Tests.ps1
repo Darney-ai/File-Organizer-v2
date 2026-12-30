@@ -4842,7 +4842,8 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 ([regex]::Matches($file, '__COMMON__')).Count | Should Be 1
                 $page[1].Contains('__COMMON__') | Should Be $false
                 $page[1].Contains($common) | Should Be $true
-                foreach ($name in 'h', 'bytes', 'num', 'hms', 'plural', 'leaf') { ([regex]::Matches($page[1], "(?m)^function $name\(")).Count | Should Be 1 }
+                foreach ($name in 'h', 'bytes', 'num', 'hms', 'plural', 'leaf', 'api', 'notify', 'showFatal') { ([regex]::Matches($page[1], "(?m)^(async )?function $name\(")).Count | Should Be 1 }
+                ([regex]::Matches($page[1], '(?m)^const GONE_TEXT = ')).Count | Should Be 1
             }
         }
         It 'loads every file of src, lists every part among its own files and has a page' {
