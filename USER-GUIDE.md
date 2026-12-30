@@ -204,7 +204,7 @@ Each filter has a small heading that says what it does. They work together: a ro
   - **A trap:** with a tier chosen, **Tick all** ticks only that tier's copies, but the total, the per-tier sums, the CSV and the red button still count *every* ticked copy in the rows shown, of any tier, such as a copy you ticked earlier.
 - **Games and programs** · rows that have them or not: **All rows**, **🎮 Only rows with a game or program** (at least one copy is a game or program, or inside one), **Only rows without games or programs**.
 - **Smallest** and **Largest** · size of a row: a number in each box (such as **1.5** or **1,5**) with its unit, **KB**, **MB** or **GB** (1 MB is 1,024 KB, as every size on the page); an empty box is no limit. A box takes effect when you leave it or press Enter. **✕ Clear** empties both.
-  - A row's size is what its tick removes: the file's size, or the folder's size in its title (for **A INSIDE B**, the folder inside). Both limits are in the range, and exact bytes are compared: a size shown rounded, such as 2.0 MB, can be just under 2 MB.
+  - A row's size is what its tick removes: the file's size (for **SAME BOOK**, the smallest copy's, the zip), or the folder's size in its title (for **A INSIDE B**, the folder inside). Both limits are in the range, and exact bytes are compared: a size shown rounded, such as 2.0 MB, can be just under 2 MB.
   - A pair of folders has no tick of its own: with a size set, it shows only the rows under it that are in the range. Under an overlap too, only the rows in the range show.
   - The line under the filters: "Outside this size: N rows hidden." (the rows the other filters show that the size hides); "⛔ The smallest size is larger than the largest: no row can match."; or, in red with the box marked, "Type a number, such as 1.5 or 1,5: the smallest size is not applied."
 
@@ -213,7 +213,7 @@ Each filter has a small heading that says what it does. They work together: a ro
 The buttons and numbers here cover the ticked copies in **the rows the filters show, on every page**, not only the page shown. Ticks in rows the filters hide are remembered, but are not counted, exported or removed while hidden.
 
 - **Tick all**: ticks the suggested copies in every row the filters show, on every page. With a tier chosen, only the copies of that tier. Copies already ticked stay ticked, also in hidden rows. A locked copy is never ticked, Review copies are never ticked for you, and one copy of every group always stays.
-- **Untick all**: unticks every copy in the rows the filters show, on every page. With every filter on All, it unticks everything.
+- **Untick all**: unticks every copy in the rows the filters show, on every page. With every filter on All and no size set, it unticks everything.
 - **N selected · frees X** (or "Nothing selected"):
   - N: the ticked copies in the rows shown, on every page. A copy is one file or one folder.
   - X: what removing them frees: the size of each ticked copy; for a folder inside another, only the part also found in the other folder.

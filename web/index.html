@@ -886,12 +886,14 @@ function sizeRange() {
   const lo = sizeBytes(dupSize.min, dupSize.minUnit), hi = sizeBytes(dupSize.max, dupSize.maxUnit);
   return { min: lo.bytes, max: hi.bytes, badMin: lo.bad, badMax: hi.bad, on: lo.bytes !== null || hi.bytes !== null, crossed: lo.bytes !== null && hi.bytes !== null && lo.bytes > hi.bytes };
 }
-// Whether a row is in the range, by the size of what its tick removes: the file's size (every copy is the same), or the
-// folder's in the row's title (each of identical folders; the folder inside the other, for A INSIDE B). Both limits are
-// in the range, and exact bytes are compared.
+// Whether a row is in the range, by the size of what its tick removes: the file's size (for SAME BOOK, the smallest
+// copy's, the zip), or the folder's in the row's title (each of identical folders; the folder inside the other, for
+// A INSIDE B). Both limits are in the range, and exact bytes are compared.
 function sizeIn(g, r) { const s = Number(g.Size || 0); return !r.on || (!r.crossed && (r.min === null || s >= r.min) && (r.max === null || s <= r.max)); }
 // The rows on the duplicates page shown now (top-level rows and the rows under them), for the note under the page controls.
 let dupPageIds = null;
+// How many times the duplicates' tools and table were drawn (a size change waits to draw them: sizeChanged).
+let dupDraws = 0;
 // Tiers by what they mean, in a word or two; what the chosen one means is shown under the filter.
 // The Tier column shows the same words; the letters A, B, R stay in the per-tier sums and in the CSV.
 const TIERS = [{ v: 'All', label: 'All' }, { v: 'A', label: 'Sure' }, { v: 'B', label: 'Tie' }, { v: 'R', label: 'Review' }];
@@ -939,8 +941,8 @@ function tickAll() {
   }
   redrawDups();
 }
-// Untick all: every copy of the rows the filters show, on every page; with every filter on All, everything (on a
-// category page, every row of that category).
+// Untick all: every copy of the rows the filters show, on every page; with every filter on All and no size, everything
+// (on a category page, every row of that category).
 function untickAll() {
   if (!dupFiltersOn()) { for (const k of dupChecks.keys()) dupChecks.set(k, false); }
   else { const { shown } = dupRowFilter(); for (const g of state.Duplicates) if (shown(g)) for (const m of g.Members) dupChecks.set(key(g, m), false); }
@@ -1054,10 +1056,25 @@ function visualButton() {
 // left or Enter is pressed (its change), not at every key, since each filter draws the page again.
 // The page is drawn again once the focus has moved (to the other box after a click or Tab, say), and what has it then
 // gets it back in the new page, by its id: the box just clicked keeps what is typed in it next.
+// Leaving a box with a click changes it at the press: the page is drawn only once the press is let go and its click has
+// landed, on the button pressed (drawn anew earlier, the button would be gone and the click lost). Not at all when that
+// click opened another page, or drew this one already, with the new size (Tick all, ✕ Clear, a page number).
 function sizeChanged(change) {
   Object.assign(dupSize, change);
-  setTimeout(() => { const id = document.activeElement && document.activeElement.id; refilter(); const el = id ? $(id) : null; if (el && el.focus) el.focus(); }, 0);
+  const from = view, drawsAt = dupDraws;
+  whenReleased(() => {
+    if (view !== from || dupDraws !== drawsAt) return;
+    const id = document.activeElement && document.activeElement.id; refilter(); const el = id ? $(id) : null; if (el && el.focus) el.focus();
+  });
 }
+// A press of the mouse, a finger or a pen not let go yet (also ended when the window loses the focus, as by Alt+Tab).
+// whenReleased(f): f runs right after the press ends and its click is done, or at once (after this event) with none.
+let pointerDown = false, onRelease = [];
+function pointerReleased() { pointerDown = false; const due = onRelease; onRelease = []; for (const f of due) setTimeout(f, 0); }
+document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, pointerReleased, true);
+window.addEventListener('blur', pointerReleased);
+function whenReleased(f) { if (pointerDown) onRelease.push(f); else setTimeout(f, 0); }
 function sizeBubble() {
   const r = sizeRange();
   const box = (which, label, bad) => {
@@ -1090,6 +1107,7 @@ function showSizeNote(el, mainDups, shownCount) {
 // only, without it. The filters, the sort and the ticks are the same on every page. mainDups: every row but the
 // matches between different games and programs.
 function dupTools(host, mainDups) {
+  dupDraws++;
   const cat = dupCategory(), onCat = dupPage !== null;
   dupPageIds = null;
   // A category page: its rows, and the rows under them. Its dropdowns offer what those rows have, and keep a choice
@@ -1142,7 +1160,7 @@ function dupTools(host, mainDups) {
   host.append(h('div', { class: 'toolbar fields' }, h('div', { class: 'field' },
     h('span', { style: 'display:inline-flex;gap:8px' },
       h('button', { type: 'button', id: 'tickAllBtn', text: 'Tick all', title: 'Ticks the suggested copies in every row the filters show, on every page (with a Tier chosen: only copies of that tier)', onclick: tickAll }),
-      h('button', { type: 'button', id: 'untickAllBtn', text: 'Untick all', title: onCat ? 'Unticks every copy in the rows the filters show here, on every page (the ticks in other categories stay)' : 'Unticks every copy in the rows the filters show, on every page (with every filter on All: everything)', onclick: untickAll }))),
+      h('button', { type: 'button', id: 'untickAllBtn', text: 'Untick all', title: onCat ? 'Unticks every copy in the rows the filters show here, on every page (the ticks in other categories stay)' : 'Unticks every copy in the rows the filters show, on every page (with every filter on All and no size: everything)', onclick: untickAll }))),
     h('span', { class: 'spacer' }), h('span', { id: 'dupSummary', class: 'summary' }),
     h('button', { type: 'button', text: '⬇ Export selected to CSV', onclick: exportSelected }),
     h('button', { type: 'button', id: 'recycleBtn', class: 'danger-solid', text: '🗑 Move selected to Recycle Bin…', onclick: () => confirmRecycle() })),

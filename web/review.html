@@ -230,8 +230,25 @@ window.addEventListener('hashchange', () => location.reload());
 const shownGroups = () => { const r = sizeRange(); return mainGroups().filter(g => sizeIn(g, r)); };
 function setSize(change) { Object.assign(sizeSet, change); page = 0; render(); }
 // A box or unit changed: the tab is drawn again once the focus has moved (to the other box after a click or Tab, say),
-// and what has it then gets it back, by its id.
-function sizeChanged(change) { Object.assign(sizeSet, change); setTimeout(() => { const id = document.activeElement && document.activeElement.id; setSize({}); const el = id ? $(id) : null; if (el && el.focus) el.focus(); }, 0); }
+// and what has it then gets it back, by its id. Left with a click, the box changes at the press: the tab is drawn only
+// once the press is let go and its click has landed on the button pressed, and not at all when that click drew the tab
+// already, with the new size (✕ Clear, a page button).
+function sizeChanged(change) {
+  Object.assign(sizeSet, change);
+  const drawsAt = draws;
+  whenReleased(() => {
+    if (draws !== drawsAt) return;
+    const id = document.activeElement && document.activeElement.id; setSize({}); const el = id ? $(id) : null; if (el && el.focus) el.focus();
+  });
+}
+// A press of the mouse, a finger or a pen not let go yet (also ended when the window loses the focus, as by Alt+Tab).
+// whenReleased(f): f runs right after the press ends and its click is done, or at once (after this event) with none.
+let pointerDown = false, onRelease = [];
+function pointerReleased() { pointerDown = false; const due = onRelease; onRelease = []; for (const f of due) setTimeout(f, 0); }
+document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, pointerReleased, true);
+window.addEventListener('blur', pointerReleased);
+function whenReleased(f) { if (pointerDown) onRelease.push(f); else setTimeout(f, 0); }
 function renderSizeBar() {
   const r = sizeRange(), bar = $('sizeBar'), all = mainGroups().length;
   bar.hidden = !all;
@@ -252,7 +269,10 @@ function renderSizeBar() {
 const betweenGroups = () => data.Groups.filter(g => g.Between);
 // The groups of the page shown, at the rows per page chosen.
 const pageGroups = () => shownGroups().slice(page * pageSize, (page + 1) * pageSize);
+// How many times the groups were drawn (a size change waits to draw them: sizeChanged).
+let draws = 0;
 function render() {
+  draws++;
   tiles.clear(); queue.length = 0; built = []; folderRows = []; folderViews.clear();
   const groups = shownGroups(), pages = Math.max(1, Math.ceil(groups.length / pageSize));
   page = Math.min(page, pages - 1);

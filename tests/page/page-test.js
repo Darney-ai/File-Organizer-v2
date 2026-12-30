@@ -789,6 +789,25 @@ setTimeout(async () => {
       ok('size: Clear is on once a box has a number', clearBtn().disabled !== true, '');
       clearBtn().click();
       ok('size: Clear empties both boxes and every row is back; the units stay as chosen', drawn() === everything && ev('dupSize.min') === '' && ev('dupSize.max') === '' && ev('dupSize.minUnit') === 'KB' && clearBtn().disabled === true && sizeNote() === '', drawn());
+      // A click that leaves the box changes it at the press; a browser may run the 0 ms timer before the release. The
+      // button pressed must still be in the page then, so its click lands (✕ Clear empties both boxes, as clicked).
+      {
+        const press = t => (document.listeners[t] || []).forEach(f => f({}));
+        reset(); let before = new Set(sandbox.__timeouts.keys());
+        // The button under the pointer is the one drawn when it is pressed.
+        const box = input('dupSizeMax'), pressed = clearBtn(); box.value = '5'; press('pointerdown'); box.dispatch('change');
+        runLater(before);
+        const stillThere = pressed.isConnected;
+        before = new Set(sandbox.__timeouts.keys()); pressed.click(); press('pointerup'); runLater(before);
+        ok('size: a click that leaves a box lands on the button pressed: ✕ Clear clears, not applies the number typed', stillThere === true && ev('dupSize.max') === '' && drawn() === everything && clearBtn().disabled === true, `${stillThere} max=${ev('dupSize.max')}`);
+        // A tap draws another page before the timer runs: the timer leaves that page as it is.
+        reset(); before = new Set(sandbox.__timeouts.keys());
+        const minBox2 = input('dupSizeMin'); minBox2.value = '1'; minBox2.dispatch('change');
+        ev('view = "skipped"; renderNav(); renderView()'); runLater(before);
+        const head = (content.querySelectorAll('h2')[0] || { textContent: '' }).textContent;
+        ok('size: a size changed just before another page opens does not draw Duplicates over that page', ev('view') === 'skipped' && !/Duplicates/.test(head) && ev('dupSize.min') === '1', head.slice(0, 40));
+        reset();
+      }
       // 4. Ticks in rows the size hides: remembered, not counted, not in the CSV, not in the confirm list.
       reset(); press('Tick all');
       const allSuggested = allTicked(), allCount = total();

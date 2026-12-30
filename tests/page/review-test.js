@@ -513,6 +513,17 @@ async function rangeChecks() {
     El.prototype.focus = ownFocus; delete document.activeElement;
     return [notYet === 1 && focused[0] === 'sizeMaxUnit' && before === 1 && ev('page') === 0 && ev('sizeSet.max') === '600' && shown().split(',').length === 50 && shown().startsWith('r1,t1,') && /Page 1 of 2 · 56 groups/.test(byId.pagerTop.textContent), `${before} ${ev('page')} ${byId.pagerTop.textContent}`];
   });
+  await check('size range: a click that leaves a box lands on the button pressed (Next), and the size still applies', async () => {
+    await open('');
+    const press = t => (document.listeners[t] || []).forEach(f => f({}));
+    // The button under the pointer is the one drawn when it is pressed.
+    const box = input('sizeMax'), next = all(byId.pagerTop, 'button').find(b => b.textContent === 'Next ▶');
+    box.value = '600'; press('pointerdown'); box.dispatch('change'); runLater(); await settle();
+    const stillThere = next.isConnected;
+    next.click(); press('pointerup'); runLater(); await settle();
+    // The click landed (page 2), and the size applies to it: 600 MB leaves out the 2 GB group.
+    return [stillThere === true && ev('sizeSet.max') === '600' && /Page 2 of 2 · 59 groups/.test(byId.pagerTop.textContent), `${stillThere} ${byId.pagerTop.textContent}`];
+  });
   await check('size range: crossed or not a number: said in red; crossed shows no group, with a box saying so; a bad box leaves the other limit applied', async () => {
     await open('#min=1&minUnit=GB&max=500&maxUnit=MB&n=4');
     const crossedShown = shown(), crossed = note(), crossedBad = all(byId.sizeBar, 'span').find(x => x.attrs.id === 'sizeNote').className, empty = all(byId.groups, 'div').some(d => d.attrs.id === 'sizeEmpty');
