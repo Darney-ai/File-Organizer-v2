@@ -12696,6 +12696,11 @@ Read-InterruptedMove
             & $exScan @($exBase, $exSaves) $exList
             # The folder ticked inside an excluded one stays a chosen folder of its own.
             (@($script:ScanRoots) -join '|') | Should Be "$exBase|$exSaves"
+            # A probe of the disk (a game above a chosen folder, a disc's folders of covers) reads none of them either,
+            # however deep; the folder chosen inside one it reads.
+            Read-ProbeFolder "$exBase\Steam" | Should BeNullOrEmpty
+            Read-ProbeFolder "$exBase\Media\Other" | Should BeNullOrEmpty
+            @((Read-ProbeFolder $exSaves).Files | ForEach-Object { $_.Name }) -join '|' | Should Be 's.jpg'
             (@($script:ScanExcluded) -join '|') | Should Be ($exList -join '|')
             # No file, folder or item in them; the chosen folder inside Media is read.
             (@($script:Files | Where-Object { Test-InExcluded $_.Path } | ForEach-Object { $_.Path }) -join '|') | Should Be ''
@@ -12831,6 +12836,9 @@ Read-InterruptedMove
             # Kit\Thing would be a game if it were read; Saves in it is chosen on its own, with a copy of t.sav in Keep.
             $thing = "$exBase\Kit\Thing"; $thingSaves = "$thing\Saves"
             & $exFile 'Kit\Thing\steam_api.dll' 'steam'; & $exFile 'Kit\Thing\Thing.exe' 'thing'; & $exFile 'Kit\Thing\Saves\t.sav' 'tango'; & $exFile 'Keep\t.sav' 'tango'
+            # Empty folders: in the chosen folder inside Thing, in Witcher (which holds its excluded bin), and one elsewhere.
+            $emptyHere = @("$thingSaves\emptydir", "$exBase\Games\Witcher\emptylogs", "$exBase\Photos\emptyok")
+            foreach ($folder in $emptyHere) { [void][IO.Directory]::CreateDirectory($folder) }
             try {
                 & $exScan @($exBase, $thingSaves) @($thing, "$exBase\Games\Witcher\bin")
                 (@($script:ScanRoots) -join '|') | Should Be "$exBase|$thingSaves"
@@ -12848,7 +12856,14 @@ Read-InterruptedMove
                 # scan did; a folder to be removed that holds one stops.
                 (@((Get-LiveSnapshot "$exBase\Games\Witcher" $true).Keys) -join '|') | Should Be 'data\d.dat'
                 (Get-ErrorText { Get-LiveSnapshot "$exBase\Games\Witcher" $false }) | Should Be "Holds $exBase\Games\Witcher\bin, which you excluded from the scan, so it is not read"
+                # Nothing in them is removed, empty folders included: not listed, and refused with the reason of the lock.
+                (@($script:EmptyFolders | Where-Object { $_.Path -like "$exBase\*" } | ForEach-Object { $_.Path }) -join '|') | Should Be "$exBase\Photos\emptyok"
+                [IO.File]::ReadAllText($script:LogPath) | Should Match ([regex]::Escape('Empty folders inside a folder you excluded from the scan, or inside one that holds it, are not listed: 2.'))
+                Get-EmptyFolderBlock "$thingSaves\emptydir" | Should Be $member.LockReason
+                Get-EmptyFolderBlock "$exBase\Games\Witcher\emptylogs" | Should Be "inside $exBase\Games\Witcher, which holds $exBase\Games\Witcher\bin, a folder you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed"
+                Get-EmptyFolderBlock "$exBase\Photos\emptyok" | Should BeNullOrEmpty
             } finally {
+                foreach ($folder in $emptyHere) { if ([IO.Directory]::Exists($folder)) { [IO.Directory]::Delete($folder) } }
                 [IO.File]::Delete("$exBase\Keep\t.sav")
                 [IO.Directory]::Delete("$exBase\Kit", $true)
             }

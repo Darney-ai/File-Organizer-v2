@@ -315,7 +315,8 @@ function New-NameCoder {
         if (-not (Test-Path -LiteralPath $keepFile -PathType Leaf)) { continue }
         try {
             foreach ($word in [OrganizerNameCoder]::JsonStrings([OrganizerNameCoder]::ReadText($keepFile))) {
-                if ($word -eq $script:KeepInPlaceAbout -or $word -eq $script:KeepExceptAbout -or $word -match '^[A-Za-z]:?$' -or $coder.IsPlainReadable($word)) { continue }
+                # The names the organizer writes in these files are its own words: hidden, they would be hidden in every text.
+                if ($word -eq $script:KeepInPlaceAbout -or $word -eq $script:KeepExceptAbout -or $word -in @('_about', 'Folders', 'Except', 'Within') -or $word -match '^[A-Za-z]:?$' -or $coder.IsPlainReadable($word)) { continue }
                 if ($word -match '^([A-Za-z]:\\|\\\\)') { $coder.LearnPath($word); continue }
                 [void]$coder.AddForced($word, $null)
             }

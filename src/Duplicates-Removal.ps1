@@ -596,6 +596,9 @@ function Get-EmptyFolderBlock([string]$Path) {
     # when it holds them, by the disk when it does not (after a restart).
     $unit = Get-EnclosingUnit $normalized $false
     if ($unit) { return "inside the $($unit.Reason) at $($unit.Path): only the whole $(Get-UnitWord $unit.Kind) can be removed" }
+    # Inside a folder you excluded from the scan, or one that holds it: a game there may not be recognised (S36).
+    $excluded = Get-ExcludedNearReason $normalized
+    if ($excluded) { return $excluded }
     # A cloud provider keeps it in sync, or it is online-only: read on the disk now (Get-ProtectionReason asks too).
     $synced = Get-SyncReason $normalized $true $true
     if ($synced) { return $(if ($synced.StartsWith('holds ')) { 'a folder that ' + $synced } else { $synced }) }

@@ -447,6 +447,9 @@ function Read-ProbeFolder([string]$Dir, $InWindows = $null) {
     # listed, it would list the folder or device Windows opens in its place. Such a folder is not read, and such a name
     # in it is left out, as the scan leaves it out.
     if (Test-LeftOutPath $Dir) { return $null }
+    # A folder you excluded from the scan, and everything in it (a folder chosen inside it aside), is never read: taken as
+    # one that could not be read. So no probe lists it, however deep (the folders of covers of a disc too).
+    if (Test-InExcluded $Dir) { return $null }
     try { $entries = ([IO.DirectoryInfo]$Dir).GetFileSystemInfos() } catch { return $null }
     if ($null -eq $InWindows) { $InWindows = [bool](Get-InstallRootOf $Dir) }
     $kinds = Get-ListingKinds $Dir $entries
@@ -529,8 +532,8 @@ function New-ProbeRecord([string]$Dir) {
     $binProgram = $null
     foreach ($sub in $listing.Folders) {
         [void]$record.Subdirs.Add($sub.FullName)
-        # A folder you excluded from the scan is never read: taken as one that could not be read.
-        $inner = if ($script:ScanExcludedSet.Count -and $script:ScanExcludedSet.Contains($sub.FullName)) { $null } else { Read-ProbeFolder $sub.FullName $inWindows }
+        # A folder you excluded from the scan is never read (Read-ProbeFolder): taken as one that could not be read.
+        $inner = Read-ProbeFolder $sub.FullName $inWindows
         $isDisc = $script:DiscFolderRegex.IsMatch($sub.Name)
         $subExe = 0; $subDll = 0; $subHint = $null; $subExeName = $null; [long]$subMusic = 0; [long]$subBytes = 0
         # What a disc folder of an album may hold, as Get-MusicShare reads it from a scan: music, pictures and the small
@@ -726,6 +729,22 @@ function Test-InsideLockRoot([string]$Path) {
     return $false
 }
 
+# Inside a folder that holds a folder you excluded (a chosen folder aside): what marks a game or program (its .exe and .dll
+# files, steam_api.dll...) may be in the part that was not read, so nothing in that folder is removed. The same inside a
+# folder you excluded (in a folder chosen inside it): the folders above were not read. $Folder itself, then every folder
+# above it; $null when none. Items (Get-LockReason) and empty folders (Get-EmptyFolderBlock, the list of empty folders)
+# both go by it.
+function Get-ExcludedNearReason([string]$Folder) {
+    if (-not $script:ScanExcludedSet.Count -or -not $Folder) { return $null }
+    $probe = $Folder.TrimEnd('\')
+    while ($probe) {
+        if ($script:ExcludedHolders.ContainsKey($probe)) { return "inside $probe, which holds $($script:ExcludedHolders[$probe]), a folder you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed" }
+        if ($script:ScanExcludedSet.Contains($probe)) { return "inside $probe, which you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed" }
+        $probe = [IO.Path]::GetDirectoryName($probe)
+    }
+    return $null
+}
+
 # Why an item can never be suggested or ticked for removal on its own, or $null. A copy on a boot or recovery
 # partition stays; its twins elsewhere can go.
 function Get-LockReason([string]$Path, [bool]$IsFolder, [bool]$WithSync = $true) {
@@ -754,18 +773,8 @@ function Get-LockReason([string]$Path, [bool]$IsFolder, [bool]$WithSync = $true)
         $prefix = $Path.TrimEnd('\') + '\'
         foreach ($lockRoot in $script:LockRootSet) { if ($lockRoot.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return "holds a running program or installed app ($lockRoot): never removed" } }
     }
-    # Inside a folder that holds a folder you excluded (a chosen folder aside): what marks a game or program (its .exe and
-    # .dll files, steam_api.dll...) may be in the part that was not read, so nothing in that folder is removed. The same
-    # inside a folder you excluded (in a folder chosen inside it): the folders above were not read. The folder itself, then
-    # every folder above it.
-    if ($script:ScanExcludedSet.Count) {
-        $probe = if ($IsFolder) { $Path.TrimEnd('\') } else { [IO.Path]::GetDirectoryName($Path) }
-        while ($probe) {
-            if ($script:ExcludedHolders.ContainsKey($probe)) { return "inside $probe, which holds $($script:ExcludedHolders[$probe]), a folder you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed" }
-            if ($script:ScanExcludedSet.Contains($probe)) { return "inside $probe, which you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed" }
-            $probe = [IO.Path]::GetDirectoryName($probe)
-        }
-    }
+    $excluded = Get-ExcludedNearReason $(if ($IsFolder) { $Path } else { [IO.Path]::GetDirectoryName($Path) })
+    if ($excluded) { return $excluded }
     $unit = if ($IsFolder) { Get-EnclosingUnit $Path $false } else { Get-EnclosingUnit ([IO.Path]::GetDirectoryName($Path)) $true }
     if ($unit) { return "inside the $($unit.Reason) at $($unit.Path): only the whole $(Get-UnitWord $unit.Kind) can be removed" }
     # In a cloud provider's sync root (OneDrive and the like), or a folder that holds one: compared, never removed. The
@@ -1365,17 +1374,20 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
 
             # Empty folders: nothing inside at all (not even names starting with a dot). Reported separately,
             # never as duplicates. Only the outermost one of a chain. Not on a boot or recovery partition, where
-            # nothing is removed, and not inside a game, program, project or other unit (step 21).
-            $emptyInUnits = 0
+            # nothing is removed, not inside a game, program, project or other unit (step 21), and not inside a folder
+            # you excluded or one that holds it, where a game may not be recognised (S36).
+            $emptyInUnits = 0; $emptyNearExcluded = 0
             $empty = foreach ($record in $script:Dirs.Values) {
                 if ($record.Count -ne 0 -or $record.HasDots) { continue }
                 if (Get-BootPartitionOf $record.Path) { continue }
                 if ($record.Parent) { $parentRecord = $script:Dirs[$record.Parent]; if ($parentRecord -and $parentRecord.Count -eq 0 -and -not $parentRecord.HasDots) { continue } }
                 if ((Get-EnclosingUnit $record.Path $false) -or (Test-InsideLockRoot $record.Path)) { $emptyInUnits++; continue }
+                if (Get-ExcludedNearReason $record.Path) { $emptyNearExcluded++; continue }
                 [pscustomobject]@{ Path = $record.Path; Name = $record.Name; Location = [IO.Path]::GetDirectoryName($record.Path) }
             }
             $script:EmptyFolders = @($empty | Sort-Object Path)
             if ($emptyInUnits) { Write-Log "Empty folders inside games, programs and other units are not listed: $emptyInUnits." }
+            if ($emptyNearExcluded) { Write-Log "Empty folders inside a folder you excluded from the scan, or inside one that holds it, are not listed: $emptyNearExcluded." }
 
             # Matching folders, whatever their own names or drives: the same files (and, unless renamed content
             # is matched too, the same names inside). Biggest first; with equal sizes the outer folder first.
