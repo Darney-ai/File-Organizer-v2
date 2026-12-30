@@ -61,14 +61,15 @@ function Test-AnsweredWhileWaiting($Request) {
 }
 
 # While Windows is waited for: new connections are taken, and a request is read only once it has arrived (a browser's
-# spare connection that sends nothing never holds the wait; a request that stops halfway gives up after a second). What
-# Test-AnsweredWhileWaiting names is answered at once; any other request is held (Complete-HttpRequest after the wait).
+# spare connection that sends nothing never holds the wait), and within a second in all (one that stops halfway, or
+# comes a byte at a time, is answered "Bad request"). What Test-AnsweredWhileWaiting names is answered at once; any
+# other request is held (Complete-HttpRequest after the wait).
 function Receive-RequestsWhileWaiting {
     $listener = $script:Listener
     if ($null -eq $listener) { return }
     while ($listener.Pending()) {
         $client = $listener.AcceptTcpClient()
-        $client.ReceiveTimeout = 1000
+        $client.ReceiveTimeout = 250
         [void]$script:WaitConnections.Add($client)
     }
     $i = 0
@@ -79,7 +80,7 @@ function Receive-RequestsWhileWaiting {
         if (-not $arrived) { $i++; continue }
         $script:WaitConnections.RemoveAt($i)
         $request = $null; $readError = $null
-        try { $request = Read-HttpRequest $client } catch { $readError = $_ }
+        try { $request = Read-HttpRequest $client ([Diagnostics.Stopwatch]::StartNew()) 1000 } catch { $readError = $_ }
         if ($readError -or $null -eq $request -or (Test-AnsweredWhileWaiting $request)) { Complete-HttpRequest $client $request $readError }
         else { $script:HeldRequests.Enqueue(@{ Client = $client; Request = $request }) }
     }
@@ -90,6 +91,24 @@ function Receive-RequestsWhileWaiting {
 function Close-WaitConnections {
     foreach ($client in $script:WaitConnections) { $script:HeldRequests.Enqueue(@{ Client = $client; Request = $null }) }
     $script:WaitConnections.Clear()
+}
+
+# When a wait starts while connections that sent nothing are still to be read by the main loop: they are watched in this
+# wait (a ping sent on one is answered at once); the requests held stay held, in their order.
+function Resume-WaitConnections {
+    if (-not $script:HeldRequests.Count) { return }
+    $kept = New-Object 'System.Collections.Generic.Queue[object]'
+    foreach ($held in $script:HeldRequests.ToArray()) {
+        if ($held.Request) { $kept.Enqueue($held) } else { [void]$script:WaitConnections.Add($held.Client) }
+    }
+    $script:HeldRequests = $kept
+}
+
+# When the server stops: the connections still held, or still waited on, are closed (no answer comes for them).
+function Close-HeldConnections {
+    foreach ($held in $script:HeldRequests.ToArray()) { try { $held.Client.Close() } catch {} }
+    foreach ($client in $script:WaitConnections.ToArray()) { try { $client.Close() } catch {} }
+    $script:HeldRequests.Clear(); $script:WaitConnections.Clear()
 }
 
 function Read-JsonBody([string]$Body) {
@@ -526,10 +545,13 @@ function Get-InstanceHeldText($Instance, [string]$PageProblem) {
     return 'The File Organizer is already running from this folder, or this copy of it is being removed, so it is not started a second time. If it runs in another window, that window shows the address of its page ("Organizer page: ..."). If it runs as administrator or for another Windows account, use it there. Otherwise start it again in a moment.'
 }
 
-function Read-HttpRequest($Client) {
+# $Since and $LimitMs: a request read while Windows is waited for must arrive whole within the limit (the main loop
+# gives none).
+function Read-HttpRequest($Client, [Diagnostics.Stopwatch]$Since = $null, [int]$LimitMs = 0) {
     $stream = $Client.GetStream()
     $headerBuffer = New-Object 'System.Collections.Generic.List[byte]'
     while ($headerBuffer.Count -lt 32768) {
+        if ($Since -and $Since.ElapsedMilliseconds -gt $LimitMs) { throw 'The request did not arrive in time.' }
         $next = $stream.ReadByte()
         if ($next -lt 0) { return $null }
         $headerBuffer.Add([byte]$next)
@@ -557,6 +579,7 @@ function Read-HttpRequest($Client) {
     $bodyBytes = New-Object byte[] $length
     $offset = 0
     while ($offset -lt $length) {
+        if ($Since -and $Since.ElapsedMilliseconds -gt $LimitMs) { throw 'The request did not arrive in time.' }
         $read = $stream.Read($bodyBytes, $offset, $length - $offset)
         if ($read -le 0) { throw 'Incomplete HTTP request body.' }
         $offset += $read

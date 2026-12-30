@@ -309,6 +309,7 @@ try {
     # A second start from now on waits for this one to stop (src\Server.ps1).
     Publish-OrganizerPage 'stopping'
     if ($client) { $client.Close() }
+    Close-HeldConnections
     if ($script:Listener) { $script:Listener.Stop(); $script:Listener = $null }
     Stop-OrganizerWork
     Write-Host 'File Organizer server stopped.'

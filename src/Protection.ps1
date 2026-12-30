@@ -553,19 +553,23 @@ function Read-UninstallEntries([string]$RegistryPath) {
 # While it waits, the server answers the page's ping and its waiting line, and holds every other request, answered in
 # order once the wait has ended (Receive-RequestsWhileWaiting). With no answer within the limit the question is given up:
 # it is stopped and let go of once it has ended (as the partition reads are), and the caller is told why, as on any
-# failure. Until a question given up on has ended, a new one fails at once: one stuck service holds up one wait, not one
-# per question.
+# failure. For as long as the limit after a give-up, and until the question given up on has ended, a new one fails at
+# once: one stuck service holds up one wait, not one per question (a removal asks once per empty folder).
 $script:WindowsQueryLimitMs = 120000
 $script:WindowsQuerySliceMs = 200
-# The question. It runs in a runspace of its own and sees nothing of this script (the tests put a stand-in here).
+# The question. It runs in a runspace of its own and sees nothing of this script (the tests put a stand-in here). CIM's
+# own limit ($Seconds) is 15 seconds past the organizer's, so the organizer's comes first, and CIM's ends a question
+# whose stop does not.
 $script:WindowsQueryRunner = {
     param([string]$ClassName, [string]$Filter, [int]$Seconds)
     if ($Filter) { @(Get-CimInstance -ClassName $ClassName -Filter $Filter -OperationTimeoutSec $Seconds -ErrorAction Stop) }
     else { @(Get-CimInstance -ClassName $ClassName -OperationTimeoutSec $Seconds -ErrorAction Stop) }
 }
-# The runspace the questions run in (kept between them, and replaced after one is given up); the wait going on (what it
-# waits for, and since when); the questions given up on.
+# The runspace the questions run in (kept between them, and replaced after one is given up); the last give-up (since
+# when, and the limit then, which is also how long no question is asked); the wait going on (what it waits for, and
+# since when); the questions given up on.
 $script:WindowsQueryRunspace = $null
+$script:WindowsQueryGaveUp = $null
 $script:WindowsWait = $null
 $script:WindowsQueryStopped = New-Object 'System.Collections.Generic.List[object]'
 
@@ -576,9 +580,19 @@ function Get-WaitingText {
     return "Waiting for Windows to $($wait.Task)... $([int][Math]::Floor($wait.Watch.Elapsed.TotalSeconds)) s"
 }
 
+# The limit in words: "2 minutes", "1 minute", "30 seconds".
+function Get-WindowsLimitText([int]$LimitMs) {
+    $count = if ($LimitMs -ge 60000 -and $LimitMs % 60000 -eq 0) { $LimitMs / 60000; $word = 'minute' } else { [Math]::Ceiling($LimitMs / 1000); $word = 'second' }
+    return "$count $word$(if ($count -ne 1) { 's' })"
+}
+
 function Get-WindowsStuckText([string]$Task, [int]$LimitMs) {
-    $limit = if ($LimitMs -ge 60000 -and $LimitMs % 60000 -eq 0) { "$($LimitMs / 60000) minutes" } else { "$([Math]::Ceiling($LimitMs / 1000)) seconds" }
-    return "Windows did not $Task within $($limit): its management service (WMI) is busy or stuck. Nothing was changed; try again later, or restart Windows if it keeps happening."
+    return "Windows did not $Task within $(Get-WindowsLimitText $LimitMs): its management service (WMI) is busy or stuck. Nothing was changed; try again later, or restart Windows if it keeps happening."
+}
+
+# Why a question is not asked at all, so soon after one was given up on (or while that one still runs).
+function Get-WindowsRestText([int]$LimitMs) {
+    return "Windows did not answer the organizer's last question within $(Get-WindowsLimitText $LimitMs): its management service (WMI) is busy or stuck, so it is not asked again for now. Nothing was changed; try again in a few minutes, or restart Windows if it keeps happening."
 }
 
 # Lets go of the questions given up on that have ended since, with their runspace.
@@ -598,15 +612,20 @@ function Clear-StoppedWindowsQueries {
 function Invoke-WindowsQuery([string]$Task, [string]$ClassName, [string]$Filter = '') {
     Clear-StoppedWindowsQueries
     $limitMs = [int]$script:WindowsQueryLimitMs
-    if ($script:WindowsQueryStopped.Count) { throw (Get-WindowsStuckText $Task $limitMs) }
+    $gaveUp = $script:WindowsQueryGaveUp
+    if (($gaveUp -and $gaveUp.Watch.ElapsedMilliseconds -lt $gaveUp.LimitMs) -or $script:WindowsQueryStopped.Count) {
+        throw (Get-WindowsRestText $(if ($gaveUp) { $gaveUp.LimitMs } else { $limitMs }))
+    }
     if ($null -eq $script:WindowsQueryRunspace) {
         $script:WindowsQueryRunspace = [RunspaceFactory]::CreateRunspace()
         $script:WindowsQueryRunspace.Open()
     }
     $shell = [PowerShell]::Create()
     $shell.Runspace = $script:WindowsQueryRunspace
-    [void]$shell.AddScript($script:WindowsQueryRunner.ToString()).AddArgument($ClassName).AddArgument($Filter).AddArgument([int][Math]::Max(1, [Math]::Ceiling($limitMs / 1000)))
+    [void]$shell.AddScript($script:WindowsQueryRunner.ToString()).AddArgument($ClassName).AddArgument($Filter).AddArgument([int][Math]::Max(1, [Math]::Ceiling($limitMs / 1000)) + 15)
     $outer = $script:WindowsWait
+    # A connection left with nothing sent after an earlier wait is watched again in this one.
+    if ($null -eq $outer) { Resume-WaitConnections }
     $watch = [Diagnostics.Stopwatch]::StartNew()
     try {
         $async = $shell.BeginInvoke()
@@ -617,8 +636,9 @@ function Invoke-WindowsQuery([string]$Task, [string]$ClassName, [string]$Filter 
                 try { [void]$shell.BeginStop($null, $null) } catch {}
                 [void]$script:WindowsQueryStopped.Add(@{ Shell = $shell; Async = $async; Runspace = $script:WindowsQueryRunspace })
                 $script:WindowsQueryRunspace = $null
+                $script:WindowsQueryGaveUp = @{ Watch = [Diagnostics.Stopwatch]::StartNew(); LimitMs = $limitMs }
                 $shell = $null
-                Write-Log "Windows did not $Task within $([int]($limitMs / 1000)) seconds: the question was given up."
+                Write-Log "Windows did not $Task within $(Get-WindowsLimitText $limitMs): the question was given up."
                 throw (Get-WindowsStuckText $Task $limitMs)
             }
             [void]$async.AsyncWaitHandle.WaitOne([Math]::Min([int]$script:WindowsQuerySliceMs, [Math]::Max(1, $limitMs - [int]$watch.ElapsedMilliseconds)))
@@ -631,7 +651,8 @@ function Invoke-WindowsQuery([string]$Task, [string]$ClassName, [string]$Filter 
             while ($problem -is [Management.Automation.MethodInvocationException] -and $problem.InnerException) { $problem = $problem.InnerException }
             throw $problem
         }
-        # One by one, as Get-CimInstance gives them (callers take them with @()).
+        # Answered: a give-up before it no longer counts. One by one, as Get-CimInstance gives them (callers take them with @()).
+        $script:WindowsQueryGaveUp = $null
         return $rows
     } finally {
         $script:WindowsWait = $outer
