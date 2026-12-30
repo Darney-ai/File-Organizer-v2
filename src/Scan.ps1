@@ -114,11 +114,7 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false, [bool]$Duplicat
         ElapsedOffset = 0.0; Reader = $null; RestoreTotal = [long]0; RestoreComplete = $false; StepOneSaved = $false
         StepStart = @{ enumerate = 0.0 }
         ZipPass = $null; ZipIdent = $null; Fold = $null; FoldStage = ''; FoldDone = 0; FoldTotal = 0
-        LiveGroups = $null; LiveByHash = $null; LiveTotals = $null; LiveSorted = $null; RemovedBytes = [long]0; RemovedAt = @{}
-        Removed = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-        # Step 16: the folders that removing duplicates during step 4 left empty. Only these may go to the Recycle Bin
-        # while step 4 runs (Remove-EmptyFolders).
-        LiveEmptied = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        LiveGroups = $null; LiveTotals = $null; LiveSorted = $null
         Watch = [Diagnostics.Stopwatch]::StartNew()
     }
     $script:ScanReportPath = $null

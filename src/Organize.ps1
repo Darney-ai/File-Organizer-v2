@@ -507,7 +507,7 @@ function Invoke-ZipLookStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             $sameSize = $job.SizeMap[[long]$set.Size]
             if ($sameSize) {
                 foreach ($candidate in $sameSize) {
-                    if ($candidate.Extension -ne $set.Ext -or $job.Removed.Contains($candidate.Path)) { continue }
+                    if ($candidate.Extension -ne $set.Ext) { continue }
                     if (Test-ZipPassLocked $pass ([string]$candidate.Dir) ([string]$candidate.Path)) { continue }
                     [void]$set.Plains.Add($candidate)
                 }
