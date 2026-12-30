@@ -2983,12 +2983,13 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             $script:KeepInPlaceError | Should BeNullOrEmpty
         }
         It 'shows the block, the box, the status and the badge on the page' {
-            foreach ($text in 'Folders not to move · still searched for duplicates', '📁 Choose folders not to move…', '✕ Clear', 'Only look for duplicates in this scan: nothing from it is moved',
+            foreach ($text in 'Folders not to move · still searched for duplicates', '📁 Choose folders not to move…', '✕ Clear',
                     '📌 Stays: ', 'you chose not to move it', '📌 in a folder you keep in place', 'Removing duplicates and moving are separate jobs', 'Moving and removing duplicates are separate jobs', "purpose: 'keep'") {
                 $script:Html.Contains($text) | Should Be $true
             }
-            # No button to never move one item.
+            # No button to never move one item, and no box for a scan for duplicates only (only earlier versions offered one).
             $script:Html.Contains('Never move this folder') | Should Be $false
+            $script:Html.Contains('Only look for duplicates') | Should Be $false
             [void](& $setList @())
         }
     }
