@@ -909,13 +909,14 @@ function Get-WholeMoveJournalTemporary {
 # names it (Pid), and is left for it as always. A .tmp that is not whole is removed as before (Remove-MoveJournalTemporary).
 # One that cannot be read after a few tries, or cannot take the record's place, stays, and the log says why: like a
 # record that cannot be read, every move to another drive waits for it (MoveRecordUnread, Get-MoveRecordBlock), as a new
-# move's record would be written at its name, and the note says so. True when the record is there now; MoveJournalRestored
-# says whether it is the .tmp's (not one written meanwhile), and MoveJournalTmpRead which .tmp was read (its
-# Get-MoveJournalStamp right after the read), for Read-InterruptedMove.
-$script:MoveJournalRestored = $false
+# move's record would be written at its name, and the note says so. True when the record is there now. For
+# Read-InterruptedMove: MoveJournalTmpRead says which .tmp was read (its Get-MoveJournalStamp right after the read), and
+# MoveJournalRestoredText what was put in the record's place ($null when nothing was, as when another record was written
+# there meanwhile).
 $script:MoveJournalTmpRead = $null
+$script:MoveJournalRestoredText = $null
 function Restore-MoveJournalFromTemporary {
-    $script:MoveJournalRestored = $false; $script:MoveJournalTmpRead = $null
+    $script:MoveJournalTmpRead = $null; $script:MoveJournalRestoredText = $null
     $temporary = $script:MoveJournalPath + '.tmp'
     $whole = $null; $problem = $null
     # A few tries: another organizer from this folder holds its .tmp without sharing while it writes it, until the rename
@@ -959,7 +960,7 @@ function Restore-MoveJournalFromTemporary {
         Write-Log "There is no record of a move to another drive, and its temporary file holds one whole, but that could not take the record's place ($((Get-InnerException $_.Exception).Message)), so it stays and moves to another drive wait for it: $temporary"
         return $false
     }
-    $script:MoveJournalRestored = $true
+    $script:MoveJournalRestoredText = (New-Object Text.UTF8Encoding($false)).GetString($whole.Bytes)
     Write-Log "There was no record of a move to another drive, but its temporary file held one whole, as a write cut off on some drives leaves it, so that took the record's place: $($script:MoveJournalPath)"
     # One that cannot be removed now goes once the record has been read (Remove-MoveJournalTemporary -AnyAge), which logs
     # it if it cannot; one taken for the record of another organizer's move under way is left for that organizer.
@@ -996,7 +997,8 @@ function Read-InterruptedMove([switch]$NoWait) {
         $tmpPath = $script:MoveJournalPath + '.tmp'
         $tmpStamp = Get-MoveJournalStamp $tmpPath
         if (Restore-MoveJournalFromTemporary) {
-            if ($script:MoveJournalRestored -and $tmpStamp -and $tmpStamp -eq $script:MoveJournalTmpRead) { $fromTmp = $tmpStamp }
+            # Checked again once the record is read: it must hold what was put there (MoveJournalRestoredText).
+            if ($tmpStamp -and $tmpStamp -eq $script:MoveJournalTmpRead) { $fromTmp = $tmpStamp }
         } else {
             if (-not $script:MoveRecordUnread) { $script:MoveOwnerSeen = $null }
             elseif (-not $NoWait -and $script:InstanceMutex) { $script:MoveOwnerSeen = @{ Identity = '*'; Stamp = $tmpStamp; Tmp = $true; Ended = $true } }
@@ -1021,6 +1023,9 @@ function Read-InterruptedMove([switch]$NoWait) {
     # The file just read (or not), before a mend below makes another in its place; $null when it changed meanwhile.
     $fileStamp = Get-MoveJournalStamp
     if ($fileStamp -ne $readFrom) { $fileStamp = $null }
+    # Restored from a .tmp just now: only while the record read is the one put in its place (another organizer may have
+    # written its own there meanwhile, before or since).
+    if ($fromTmp -and $text -cne $script:MoveJournalRestoredText) { $fromTmp = $null }
     # The file the verdict below is kept for: that one, or the mended record that takes its place.
     $keptStamp = $fileStamp
     $record = $null; $damaged = $false

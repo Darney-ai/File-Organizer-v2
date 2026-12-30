@@ -7579,6 +7579,20 @@ public static class OrganizerTestPageLabel {
                 $script:MoveNote | Should Be (& $mvUnderWay $staying.Id)
                 foreach ($file in @($script:MoveJournalPath, $temporary)) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
                 $script:MoveUnderWay = $false
+                # Nor another record, written in the place of the one put there from that .tmp before it was read.
+                & $mvRecord $staying.Id $elsewhere
+                $newer = [IO.File]::ReadAllText($script:MoveJournalPath) -replace '"Started":"then"', '"Started":"a moment later"'
+                [IO.File]::Move($script:MoveJournalPath, $temporary)
+                $holder = New-Object IO.FileStream($temporary, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+                try { & { function Start-Sleep { param([int]$Milliseconds) }; Read-InterruptedMove } } finally { $holder.Dispose(); $holder = $null }
+                $script:MoveRecordUnread | Should Be $true
+                $realNew = ${function:Write-NewFile}
+                & { function Write-NewFile { param([string]$Path, [string]$Temporary, [byte[]]$Bytes) $placed = & $realNew $Path $Temporary $Bytes; [IO.File]::Delete($Path); [IO.File]::WriteAllText($Path, $newer); $placed }; Read-InterruptedMove -NoWait }
+                "$($script:MoveUnderWay) $([IO.File]::Exists($script:MoveJournalPath))" | Should Be 'True True'
+                [IO.File]::ReadAllText($script:MoveJournalPath) | Should Match 'a moment later'
+                $script:MoveNote | Should Be (& $mvUnderWay $staying.Id)
+                foreach ($file in @($script:MoveJournalPath, $temporary)) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
+                $script:MoveUnderWay = $false
                 # But not a record that another organizer wrote just as that .tmp was to take its place: read as first seen.
                 & $mvRecord $staying.Id $elsewhere
                 $newer = [IO.File]::ReadAllText($script:MoveJournalPath) -replace '"Started":"then"', '"Started":"a moment later"'
