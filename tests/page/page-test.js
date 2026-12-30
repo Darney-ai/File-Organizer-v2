@@ -393,10 +393,12 @@ setTimeout(async () => {
     ok('a broken list file: red box with line and position, no scan starts from the page', !byId.keepBox.hidden && /<div id="keepBox" class="notice error" hidden><\/div>/.test(pageText) && /line 2, position 21/.test(byId.keepBox.textContent) && byId.startScan.disabled === true, byId.keepBox.textContent.slice(0, 90));
     Object.assign(t.getState(), { KeepInPlaceError: null }); t.ev('renderKeepBox()');
     ok('the red box goes when the file is fixed', byId.keepBox.hidden === true, '');
-    // "Only look for duplicates in this scan": sent with the scan, then not remembered.
-    byId.dupOnly.checked = true; byId.dupOnly.dispatch('change');
+    // No "Only look for duplicates in this scan" any more (earlier versions offered it): a scan is sent with its
+    // folders and whether it continues, nothing else.
+    sandbox.__scanPayload = null;
     await t.ev('startScan(["D:\\\\Games"])'); await settle();
-    ok('the duplicates-only box goes with the scan and is not remembered', sandbox.__scanPayload && sandbox.__scanPayload.duplicatesOnly === true && t.ev('dupOnly') === false, JSON.stringify(sandbox.__scanPayload));
+    const scanPayload = sandbox.__scanPayload || {};
+    ok('no duplicates-only box: the scan is sent with its folders and whether it continues, nothing else', !byId.dupOnly && !/dupOnly|Only look for duplicates/.test(pageText) && JSON.stringify(scanPayload) === '{"paths":["D:\\\\Games"],"resume":false}', JSON.stringify(sandbox.__scanPayload));
     // The category view, Not touched and the nav count.
     const s2 = t.getState();
     s2.KeepInPlace = ['C:\\Photos'];

@@ -1176,8 +1176,9 @@ function Get-TopCategory($Top) {
 }
 
 # Items that are never moved, whatever their category: Status 'stay' when you chose so (a folder not to move, a scan
-# for duplicates only) or 'blocked' (shortcuts and empty folders, step 8), with the Reason; or $null. Every rule of
-# this kind sits here, and Get-Plan asks in one place. Inside a group they move (or stay) with it.
+# for duplicates only, offered by earlier versions) or 'blocked' (shortcuts and empty folders, step 8), with the
+# Reason; or $null. Every rule of this kind sits here, and Get-Plan asks in one place. Inside a group they move (or
+# stay) with it.
 function Get-StayReason($Top) {
     if ($script:ScanDuplicatesOnly) { return [pscustomobject]@{ Status = 'stay'; Reason = 'This scan was for duplicates only' } }
     $kept = Get-KeepInPlaceReason $Top

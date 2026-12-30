@@ -1166,7 +1166,8 @@ function Save-ScanResults {
             InstallRoots = @($script:InstallRoots.ToArray())
             Tops = @($tops); EmptyFolders = @($script:EmptyFolders); Skipped = @($script:Skipped.ToArray()); Units = @($script:AppUnits)
             Groups = $groups.ToArray(); Roots = $script:RootRoles.ToArray()
-            # Step 11: the folders not to move when the scan started (its keeper choice used them), and a scan for duplicates only.
+            # Step 11: the folders not to move when the scan started (its keeper choice used them), and a scan for duplicates
+            # only (offered by earlier versions).
             KeepInPlace = @($script:ScanKeepFolders); DuplicatesOnly = [bool]$script:ScanDuplicatesOnly
             # The sync roots this scan used: their paths and providers only (never the registry key, the SID or the account ID).
             SyncRoots = @(Get-SavedSyncRoots $script:SyncRoots)
@@ -1347,8 +1348,8 @@ function Import-ScanResults {
         # Results saved before the finish time was kept: they were saved right after the scan finished.
         $script:ScanFinished = if ($meta.PSObject.Properties['Finished'] -and $meta.Finished) { [string]$meta.Finished } else { [string]$meta.Saved }
         $script:ScanReportPath = if ($meta.ScanReportPath -and (Test-Path -LiteralPath ([string]$meta.ScanReportPath))) { [string]$meta.ScanReportPath } else { $null }
-        # Step 11: the folders not to move when that scan started, and whether it was for duplicates only (results
-        # saved before have neither).
+        # Step 11: the folders not to move when that scan started, and whether it was for duplicates only (offered by
+        # earlier versions; results saved before have neither).
         $script:ScanKeepFolders = @(if ($meta.PSObject.Properties['KeepInPlace']) { @($meta.KeepInPlace) | Where-Object { $_ } | ForEach-Object { [string]$_ } })
         $script:ScanDuplicatesOnly = [bool]($meta.PSObject.Properties['DuplicatesOnly'] -and $meta.DuplicatesOnly)
         # Step 8: the group items and the role of each chosen folder (results saved before have neither, so
@@ -1501,7 +1502,7 @@ function Start-ScanStateRestore {
     $job.RestoreTotal = [long]$meta.FilesFound
     $job.RestoreComplete = [bool]$meta.Complete
     if ($meta.Started) { $script:ScanStarted = [string]$meta.Started }
-    # A scan for duplicates only stays one when it is continued (step 11).
+    # A scan for duplicates only (offered by earlier versions) stays one when it is continued (step 11).
     if ($meta.PSObject.Properties['DuplicatesOnly'] -and [bool]$meta.DuplicatesOnly) { $script:ScanDuplicatesOnly = $true }
     # And keeps the folders not to move it started with, for its keeper choice.
     if ($meta.PSObject.Properties['KeepInPlace']) { $script:ScanKeepFolders = @(@($meta.KeepInPlace) | Where-Object { $_ } | ForEach-Object { [string]$_ }) }

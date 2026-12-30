@@ -96,7 +96,6 @@ Under the top bar, a box can show on every screen:
   - **🔒 … is on a boot or recovery partition**: the partition itself, or a folder on it. The boot files are left out, everything else is searched for duplicates, and nothing on that partition is moved or removed.
 - **✕ Clear** empties the list. **📁 Choose folders or drives…** opens [the folder chooser](#the-folder-chooser). **Start scan** starts the scan; it is greyed out while the list is empty, while unknown settings wait for **Acknowledge**, or while the Folders not to move list is broken.
 - Before a scan of a drive or folder with Windows, or of a boot or recovery partition, the browser asks once, with the same explanation, and "Start the scan?".
-- **Only look for duplicates in this scan: nothing from it is moved**: ticked, the scan finds duplicates and sorts nothing: on the results, every item says "📌 Stays: this scan was for duplicates only", unless it is blocked for another reason (⛔). It applies to the next scan from this page only and isn't remembered.
 - **Folders not to move · still searched for duplicates**: your own list of folders and drives whose contents are never moved. Nothing in them, and no item that holds one, moves. Their copies are still found and listed as duplicates. From the next scan on, a copy in one of them is preferred as the one to keep, and is never ticked for you.
   - Each entry has a **×** ("Take out of the list"); with none: "None yet: every folder can be moved."
   - **✕ Clear** takes every folder off the list, after a question.
@@ -182,7 +181,7 @@ Each entry has a name, a number on the right and a line under it. The entries si
 The heading has the **DRY RUN** badge. Under it:
 
 - **The intro.** Folders are judged as a whole and matched by their contents, never by their own names. Only the highest matching folder is listed. Projects, games, programs, labs, versions and photo sets are only ever removed whole. One copy in every group always stays. The README explains [how the copies match and which one stays](README.md#duplicates-and-how-sure-each-one-is).
-- **↔ Removing duplicates and moving are separate jobs: nothing here moves anything.** It goes on with your folders not to move ("Kept in place: …" or "No folder is kept in place."), that they are still searched for duplicates, and "This scan was for duplicates only" after such a scan.
+- **↔ Removing duplicates and moving are separate jobs: nothing here moves anything.** It goes on with your folders not to move ("Kept in place: …" or "No folder is kept in place."), that they are still searched for duplicates, and "This scan was for duplicates only" after a scan for duplicates only, which earlier versions offered.
 - **No duplicates found. 🎉** when there are none.
 - **The amber box "Showing the N biggest of M duplicate groups (up to L per category, biggest savings first)…"**: the page lists at most L rows per category (`MaxGroupsShownPerCategory`, 1,000 by default). M is all of them. After removing the ones shown, scan again to see the next ones; the CSV next to the scan report lists them all.
 
@@ -418,7 +417,7 @@ Each category (Movies, Music, Pictures, Documents, Books, Games, Applications, O
     - **Already in place**: it is already in the destination;
     - **Choose a destination above**;
     - **⛔** a reason: it never moves, such as "Shortcut: stays where it is", "Empty folder (no files found in it): stays where it is" or "Is or contains a destination folder";
-    - **📌 Stays: you chose not to move it** (in a folder not to move) or **📌 Stays: this scan was for duplicates only**;
+    - **📌 Stays: you chose not to move it** (in a folder not to move) or, after a scan for duplicates only that an earlier version started, **📌 Stays: this scan was for duplicates only**;
     - **❓ Unclear — choose a category**, with the choice buttons;
     - other reasons as they are, such as "Unticked by you" or "Category '…' stays where it is";
     - for an archive next to a folder of the same name, which goes where that folder goes: "Goes with the folder '…' next to it, once you choose for that folder", "Stays with the folder '…' next to it", or "⛔ Stays with the folder '…' next to it, which is not moved".

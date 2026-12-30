@@ -125,7 +125,6 @@ details.empty-folders{margin-top:14px;border:1px solid var(--line);border-radius
     <div id="resumeBox" class="amber-box" hidden></div>
     <div id="scanList" class="chips"></div>
     <div class="big-actions"><button id="clearScan" type="button" style="margin-right:auto">✕ Clear</button><button id="browseScan" type="button">📁 Choose folders or drives…</button><button id="startScan" class="primary" type="button">Start scan</button></div>
-    <label id="dupOnlyRow" class="row small" style="justify-content:flex-end;margin-top:10px;font-weight:600"><input id="dupOnly" type="checkbox"> Only look for duplicates in this scan: nothing from it is moved</label>
     <div id="keepSetup" class="keep-block"></div>
   </div>
 </section>
@@ -186,8 +185,6 @@ let state = null, scanPaths = null, view = null, lastScanId = null, setupMode = 
 const windowsRoots = new Set(), bootRoots = new Set(), bootParts = new Set(); let resultsNoteShown = false, moveNoteShown = false;
 let dupFilter = 'All', pollTimer = null, applyTimer = null, closed = false, noticeTimer = null, pingTimer = null, pingFailures = 0, lastSleep = null;
 let browserTarget = null, browserState = null;
-// Step 11: "Only look for duplicates in this scan" is for the next scan from this page only, never remembered.
-let dupOnly = false;
 const browserSel = new Map();
 // The list of folders not to move as it was when the dialog opened: what its ticks started from (step 11).
 let browserBase = [];
@@ -412,6 +409,7 @@ function keepLabel(p) { return (/^[A-Za-z]:\\$/.test(p) ? '💽 ' : '📁 ') + p
 function keptText() { const list = state.KeepInPlace || []; return list.length ? 'Kept in place: ' + list.join(', ') + '.' : 'No folder is kept in place.'; }
 // One line under the intro of Duplicates and of Review & move: the two jobs are separate.
 function jobsNote(where) {
+  // A scan for duplicates only: offered by earlier versions, and kept when their results are read back or continued.
   const some = (state.KeepInPlace || []).length > 0, only = state.DuplicatesOnly ? ' This scan was for duplicates only: nothing from it is moved.' : '';
   return where === 'dups'
     ? '↔ Removing duplicates and moving are separate jobs: nothing here moves anything. ' + keptText() + (some ? ' Those folders are still searched for duplicates.' : '') + only
@@ -493,8 +491,7 @@ function renderSetup() {
     (u.OlderVersion ? 'Its progress was saved by an older version of the organizer, so continuing starts again from the beginning (files already checked are not read again).' :
     (u.SavedFiles ? (u.StepOneDone ? 'Finding files was finished (' + num(u.SavedFiles) + ' files); continuing goes straight to comparing them, and files already checked are not read again.' : num(u.SavedFiles) + ' files were found before it stopped (saved ' + u.SavedAt + '); continuing picks up from there.') : 'Nothing was saved yet, so it starts again from the beginning.'))),
     h('div', { class: 'big-actions', style: 'margin-top:8px' }, h('button', { type: 'button', class: 'primary', disabled: needsSettingsAck() || !!state.KeepInPlaceError, text: '▶ Continue unfinished scan', onclick: () => startScan(u.Roots, true) })));
-  // Step 11, under the list: a scan for duplicates only (not remembered), and the folders not to move.
-  $('dupOnly').checked = dupOnly;
+  // Step 11, under the list: the folders not to move.
   renderKeepBlock($('keepSetup'), 'setup');
   if (state.KeepInPlaceError) $('startScan').disabled = true;
 }
@@ -516,7 +513,7 @@ async function startScan(paths, resume = false) {
     if (part.length) told.push(part.join(', ') + ' ' + (part.length > 1 ? 'are on boot or recovery partitions, which hold' : 'is on a boot or recovery partition, which holds') + ' the files that start Windows.\n\nBoot, EFI, Recovery, bootmgr and the other boot files are left out of the scan. Everything else in ' + part.join(', ') + ' is searched for duplicates, but nothing on ' + (part.length > 1 ? 'these partitions' : 'the partition') + ' is moved or removed.');
     if (told.length && !confirm(told.join('\n\n') + '\n\nStart the scan?')) return;
   } catch (_) { /* /api/scan says what is wrong with the list */ }
-  try { state = await api('/api/scan', 'POST', { paths, resume, duplicatesOnly: dupOnly }); dupOnly = false; setupMode = false; render(); }
+  try { state = await api('/api/scan', 'POST', { paths, resume }); setupMode = false; render(); }
   catch (e) {
     notify(e.message, 'error');
     // The settings file may have been read again: show its warning (or the stop) without a reload.
@@ -1612,7 +1609,6 @@ async function chooseCurrent() {
 /* ---------- wiring ---------- */
 $('browseScan').addEventListener('click', () => openBrowser({ kind: 'scan' }, state.Desktop));
 $('startScan').addEventListener('click', () => startScan(scanPaths));
-$('dupOnly').addEventListener('change', e => { dupOnly = e.target.checked; });
 /* ---------- column sorting, like File Explorer ---------- */
 // Click a header to sort by it, click again to reverse. Size and Modified start with the biggest / newest.
 const DESC_FIRST = ['size', 'modified'];

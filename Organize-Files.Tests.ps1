@@ -2521,8 +2521,8 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
         $setList = { param([string[]]$Folders) Sync-KeepInPlace; [void](Set-KeepInPlace ([pscustomobject]@{ folders = @($Folders); base = @($script:KeepInPlace) })); Get-OrganizerState }
         $itemOf = { param($State, [string]$Path) @($State.Items | Where-Object { $_.Path -eq $Path -and $_.Kind -ne 'profiles' })[0] }
         $runScan = {
-            param([string[]]$Paths, [bool]$DuplicatesOnly)
-            Start-ScanJob $Paths $false $DuplicatesOnly
+            param([string[]]$Paths)
+            Start-ScanJob $Paths $false
             $slices = 0
             while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
             if (Test-ScanRunning) { throw 'The test scan did not finish.' }
@@ -2599,7 +2599,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             @($script:ScanRoots | Where-Object { $_ -eq 'C:\' }).Count | Should Be 0
         }
         It 'keeps a listed folder at once in the plan, not re-ranking the duplicates; profile folders by their own paths' {
-            & $runScan @("$keepDrive\") $false
+            & $runScan @("$keepDrive\")
             $row = & $photoRow
             $row.Members.Count | Should Be 3
             @($row.Members | Where-Object { $_.KeptIn }).Count | Should Be 0
@@ -2670,7 +2670,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             (Get-Content -LiteralPath (Join-Path $copy.Path 'README.txt') -Raw) | Should Match 'keep-in-place\.json\s+the folders not to move'
         }
         It 'prefers a copy in a kept folder as the keeper from the next scan; another copy there stays listed, unticked, tier R' {
-            & $runScan @("$keepDrive\") $false
+            & $runScan @("$keepDrive\")
             $row = & $photoRow
             $inPhotos = @($row.Members | Where-Object { $_.Path.StartsWith("$keepDrive\Photos\") })
             $inPhotos.Count | Should Be 2
@@ -2699,7 +2699,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
         }
         It 'keeps a group whole when a listed folder is inside it, never calls a group with no files empty, and keeping a drive wins over the folders chosen on it' {
             [void](& $setList @("$keepDrive\Backup 2018\sub"))
-            & $runScan @("$keepDrive\Backup 2018") $false
+            & $runScan @("$keepDrive\Backup 2018")
             $state = Get-OrganizerState
             $group = @($state.Items | Where-Object { $_.Kind -eq 'group' -and $_.Path -eq "$keepDrive\Backup 2018" })
             $group.Count | Should Be 1
@@ -2711,34 +2711,39 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             (Get-StayReason $plain).Status | Should Be 'blocked'
             # A whole drive on the list keeps everything on it, a folder chosen on it too.
             [void](& $setList @("$keepDrive\"))
-            & $runScan @("$keepDrive\Loose", "$keepDrive\Outer") $false
+            & $runScan @("$keepDrive\Loose", "$keepDrive\Outer")
             $state = Get-OrganizerState
             @($state.Items).Count | Should BeGreaterThan 0
             @($state.Items | Where-Object { $_.Status -ne 'stay' }).Count | Should Be 0
             @($state.Items | Where-Object { $_.Reason -ne "You chose not to move $keepDrive\" }).Count | Should Be 0
         }
-        It 'moves nothing from a scan for duplicates only, says so for every item, and keeps that with the results' {
+        It 'moves nothing from the read-back results of a scan for duplicates only (offered by earlier versions), and says so for every item' {
             [void](& $setList @())
-            & $runScan @("$keepDrive\") $true
+            & $runScan @("$keepDrive\")
             @($script:DupGroups).Count | Should BeGreaterThan 0
-            $state = Get-OrganizerState
-            $state.DuplicatesOnly | Should Be $true
-            @($state.Items | Where-Object { $_.Status -ne 'stay' -or $_.Reason -ne 'This scan was for duplicates only' }).Count | Should Be 0
-            $state.MoveCount | Should Be 0
-            ([IO.File]::ReadAllText((Join-Path $script:ResultsPath 'meta.json')) | ConvertFrom-Json).DuplicatesOnly | Should Be $true
-            [IO.File]::ReadAllText($script:LogPath) | Should Match 'This scan is for duplicates only: nothing from it is moved'
-            $script:ScanDuplicatesOnly = $false
+            # A new scan is never for duplicates only.
+            $script:ScanDuplicatesOnly | Should Be $false
+            $resultsMeta = Join-Path $script:ResultsPath 'meta.json'
+            $metaText = [IO.File]::ReadAllText($resultsMeta)
+            ([regex]::Matches($metaText, '"DuplicatesOnly":false')).Count | Should Be 1
+            # The same results as an earlier version saved them from a scan for duplicates only.
+            [IO.File]::WriteAllText($resultsMeta, $metaText.Replace('"DuplicatesOnly":false', '"DuplicatesOnly":true'), (New-Object System.Text.UTF8Encoding($false)))
             Import-ScanResults
             $script:ScanDuplicatesOnly | Should Be $true
-            @((Get-OrganizerState).Items | Where-Object { $_.Status -ne 'stay' }).Count | Should Be 0
-            # The next scan is a normal one again (the box is not remembered).
-            & $runScan @("$keepDrive\Loose") $false
+            $state = Get-OrganizerState
+            $state.DuplicatesOnly | Should Be $true
+            @($state.Items).Count | Should BeGreaterThan 0
+            @($state.Items | Where-Object { $_.Status -ne 'stay' -or $_.Reason -ne 'This scan was for duplicates only' }).Count | Should Be 0
+            $state.MoveCount | Should Be 0
+            # The next scan is a normal one again.
+            & $runScan @("$keepDrive\Loose")
             $script:ScanDuplicatesOnly | Should Be $false
             (Get-OrganizerState).DuplicatesOnly | Should Be $false
+            ([IO.File]::ReadAllText($resultsMeta) | ConvertFrom-Json).DuplicatesOnly | Should Be $false
         }
         It 'shows a protection reason before a kept folder: a protected item inside one stays blocked with that reason' {
             [void](& $setList @("$keepDrive\Photos", "$keepDrive\Loose"))
-            & $runScan @("$keepDrive\") $false
+            & $runScan @("$keepDrive\")
             $photosTop = @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$keepDrive\Photos" })[0]
             $looseTop = @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$keepDrive\Loose" })[0]
             $was = $photosTop.UnsafeReason
@@ -2760,10 +2765,12 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
         }
         It 'keeps the protection reason of a protected item in a scan for duplicates only; everything else stays for that scan' {
             [void](& $setList @())
-            & $runScan @("$keepDrive\") $true
+            & $runScan @("$keepDrive\")
             $photosTop = @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$keepDrive\Photos" })[0]
             $was = $photosTop.UnsafeReason
             try {
+                # Results of a scan for duplicates only, as an earlier version saved them and this one reads them back.
+                $script:ScanDuplicatesOnly = $true
                 $photosTop.UnsafeReason = 'Contains a link or junction: test'
                 $plan = Get-Plan
                 $photos = @($plan | Where-Object { $_.Top.Path -eq "$keepDrive\Photos" })[0]
@@ -2773,6 +2780,48 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 @($plan | Where-Object { $_.Top.UnsafeReason -and $_.Status -ne 'blocked' }).Count | Should Be 0
                 @($plan | Where-Object { $_.Status -eq 'move' -or $_.Status -eq 'ask' }).Count | Should Be 0
             } finally { $photosTop.UnsafeReason = $was; $script:ScanDuplicatesOnly = $false }
+        }
+        It 'continues a scan for duplicates only that an earlier version started as one: in the log, on the page and in its results' {
+            [void](& $setList @())
+            $pattern = 'This scan is for duplicates only: nothing from it is moved'
+            $logCount = { if ([IO.File]::Exists($script:LogPath)) { ([regex]::Matches([IO.File]::ReadAllText($script:LogPath), $pattern)).Count } else { 0 } }
+            # Stopped after finding the files, with its progress saved as an earlier version saved it.
+            Start-ScanJob @("$keepDrive\") $false
+            $script:ScanDuplicatesOnly | Should Be $false
+            while ($script:Job.Phase -eq 'enumerate') { Invoke-EnumerateStep }
+            Stop-ScanJob
+            $stateMeta = Join-Path $script:ScanStatePath 'meta.json'
+            $metaText = [IO.File]::ReadAllText($stateMeta)
+            ([regex]::Matches($metaText, '"DuplicatesOnly":false')).Count | Should Be 1
+            [IO.File]::WriteAllText($stateMeta, $metaText.Replace('"DuplicatesOnly":false', '"DuplicatesOnly":true'), (New-Object System.Text.UTF8Encoding($false)))
+            $before = & $logCount
+            Start-ScanJob @("$keepDrive\") $true
+            $script:Job.Phase | Should Be 'restore'
+            $script:ScanDuplicatesOnly | Should Be $true
+            (& $logCount) | Should Be ($before + 1)
+            $slices = 0
+            while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
+            Test-ScanRunning | Should Be $false
+            $state = Get-OrganizerState
+            $state.DuplicatesOnly | Should Be $true
+            @($state.Items).Count | Should BeGreaterThan 0
+            @($state.Items | Where-Object { $_.Status -ne 'stay' }).Count | Should Be 0
+            ([IO.File]::ReadAllText((Join-Path $script:ResultsPath 'meta.json')) | ConvertFrom-Json).DuplicatesOnly | Should Be $true
+            # The next scan is a normal one.
+            & $runScan @("$keepDrive\Loose")
+            $script:ScanDuplicatesOnly | Should Be $false
+        }
+        It 'starts a normal scan when an older page still sends duplicatesOnly' {
+            [void](& $setList @())
+            $sent = ConvertTo-Json -Compress ([pscustomobject]@{ paths = @("$keepDrive\Loose"); resume = $false; duplicatesOnly = $true })
+            $reply = Get-ApiResponse '/api/scan' 'POST' $sent
+            $script:ScanDuplicatesOnly | Should Be $false
+            (ConvertFrom-Json $reply.Body).DuplicatesOnly | Should Be $false
+            $slices = 0
+            while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
+            Test-ScanRunning | Should Be $false
+            (Get-OrganizerState).DuplicatesOnly | Should Be $false
+            ([IO.File]::ReadAllText((Join-Path $script:ResultsPath 'meta.json')) | ConvertFrom-Json).DuplicatesOnly | Should Be $false
         }
         It 'refuses a save from a page that loaded an older list (another tab, or a hand edit), and logs paths in quotes' {
             [void](& $setList @("$keepDrive\Photos"))
@@ -3785,8 +3834,8 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             try {
                 # The tester's own words in the settings file, and a setting no longer used.
                 [IO.File]::WriteAllText($script:SettingsPath, '{ "AllowWholeSystemDrive": true, "NeverRemoveNames": ["dont remove please", "Скриня Остапа"], "_note": "Налаштування Тараса Петренка" }', $tdUtf8)
-                # A scan for duplicates only, stopped at once: one log line with the time of each step so far.
-                Start-ScanJob @("$tdDrive\Сімейний архів Петренків", "$moveSrc\Ігри Ярини") $false $true
+                # A scan stopped at once: one log line with the time of each step so far.
+                Start-ScanJob @("$tdDrive\Сімейний архів Петренків", "$moveSrc\Ігри Ярини") $false
                 Stop-ScanJob
                 $tdLog = [IO.File]::ReadAllText($script:LogPath)
                 $tdLog | Should Match ([regex]::Escape($script:RetiredSettings['AllowWholeSystemDrive']))
@@ -3820,6 +3869,9 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                         '2026-12-01 12.00.04  Kept Зоряна and Бойко: in use'), $tdUtf8)
                 [IO.File]::WriteAllLines($tdFaLog, @('1405-02-31 12:00:00  Scan started: Q:\Скриня Дарини (FolderNameMode=ignore_folder_name)'), $tdUtf8)
 
+                # As after reading back the results of a scan for duplicates only (offered by earlier versions): the
+                # testing data says so.
+                $script:ScanDuplicatesOnly = $true
                 $tdZip = New-TestingDataZip $null
                 $tdTexts = Read-ZipTexts $tdZip.Path
                 $tdEntries = @($tdTexts.Keys)
@@ -3834,7 +3886,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 (Find-NamesInZip $tdTexts (@($tdSerials) + @($env:USERNAME, $env:COMPUTERNAME)) -AnyCase) -join "`n" | Should BeNullOrEmpty
                 & $tdMissing ($tdTexts.Values -join "`n") @(
                     'Scan stopped by the user; checked files are saved for next time\. Time per step so far \(pauses not counted\): 1 Find files \d\d:\d\d:\d\d \S total \d\d:\d\d:\d\d\. Folders chosen: [A-Z]:\\N\d+; [A-Z]:\\N\d+'
-                    'Folders not to move for this scan''s keeper choice: "[A-Z]:\\N\d+(\\N\d+)?", "[A-Z]:\\N\d+(\\N\d+)?"\. This scan is for duplicates only'
+                    'Folders not to move for this scan''s keeper choice: "[A-Z]:\\N\d+(\\N\d+)?", "[A-Z]:\\N\d+(\\N\d+)?"'
                     'saved by an older version of the organizer, so they are not shown; scan again\. \(saved results version 1, this organizer needs 2\): .+\\Data\\results'
                     'Note: the setting AllowWholeSystemDrive is no longer used and is ignored\.'
                     'STOPPED: The list of folders not to move \(.+\\Data\\keep-in-place\.json\) is not valid JSON at line 3'
