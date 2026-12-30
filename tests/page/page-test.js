@@ -460,8 +460,8 @@ setTimeout(async () => {
       const bubblesEl = content.children.find(c => c.className === 'filter-bubbles');
       const bubbleList = bubblesEl ? bubblesEl.children : [];
       const labelsOf = b => b.querySelectorAll('span').filter(x => x.className === 'eyebrow').map(x => x.textContent.split(' · ')[0]).join('+');
-      ok('bubbles: the four filter groups sit side by side in one wrapping container, each its own bubble with its labels inside', !!bubblesEl && bubbleList.length === 4 && bubbleList.every(b => /\bbubble\b/.test(b.className)) && labelsOf(bubbleList[0]) === 'Category' && labelsOf(bubbleList[1]) === 'Match+Drive' && labelsOf(bubbleList[2]) === 'Tier+Games and programs' && labelsOf(bubbleList[3]) === 'Smallest+Largest', bubbleList.map(labelsOf).join(' | '));
-      ok('bubbles: the bubbles hold only filters (no total, no Export, no red button, no Tick buttons; the size\'s own Clear)', bubbleList.every(b => b.querySelectorAll('button').every(x => x.attrs.id === 'dupSizeClear') && !b.querySelectorAll('span').some(x => x.attrs.id === 'dupSummary')), '');
+      ok('bubbles: the four filter groups sit side by side in one wrapping container, each its own bubble with its labels inside', !!bubblesEl && bubbleList.length === 4 && bubbleList.every(b => /\bbubble\b/.test(b.className)) && labelsOf(bubbleList[0]) === 'Category+Leave out' && labelsOf(bubbleList[1]) === 'Match+Drive' && labelsOf(bubbleList[2]) === 'Tier+Games and programs' && labelsOf(bubbleList[3]) === 'Smallest+Largest', bubbleList.map(labelsOf).join(' | '));
+      ok('bubbles: the bubbles hold only filters (no total, no Export, no red button, no Tick buttons; the size\'s own Clear and the Leave out buttons)', bubbleList.every(b => b.querySelectorAll('button').every(x => x.attrs.id === 'dupSizeClear' || /^leaveOut-/.test(x.attrs.id || '')) && !b.querySelectorAll('span').some(x => x.attrs.id === 'dupSummary')), '');
       const pageSrc = fs.readFileSync(process.env.PAGE_FILE, 'utf8');
       ok('bubbles: styled as light bordered cards in the page colors, wrapping on a narrow window', /\.filter-bubbles\{display:flex;flex-wrap:wrap;gap:10px/.test(pageSrc) && /\.filter-bubbles>\.bubble\{background:var\(--panel\);border:1px solid var\(--line\);border-radius:10px/.test(pageSrc), '');
       ok('bubbles: the tier help and the Tick row stay under the bubbles, before the table', content.children.indexOf(bubblesEl) < content.children.findIndex(c => c.attrs && c.attrs.id === 'tierHelp') && content.children.findIndex(c => c.attrs && c.attrs.id === 'tierHelp') < content.children.indexOf(selRow) && content.children.indexOf(selRow) < content.children.findIndex(c => c.querySelectorAll && c.querySelectorAll('table').length), '');
@@ -844,6 +844,122 @@ setTimeout(async () => {
       const nOf = u => Number((u.match(/&n=(\d+)$/) || [])[1]);
       ok('size: Visual compare gets the range after "#" (the comma escaped), the same tab, a new number each time',
         urls.length === 2 && /^\/__SESSION__\/photos#min=1%2C5&minUnit=GB&max=&maxUnit=MB&n=\d+$/.test(urls[0]) && nOf(urls[1]) === nOf(urls[0]) + 1 && sandbox.__winOpened.every(w => w.name === 'organizer-photo-review'), urls.join(' '));
+      s2.Duplicates = saveDups; s2.ScanId = saveScanId; reset(); ev('render()'); await settle();
+    }
+    // ---------- Leave out: one category or more hidden from the Duplicates page (S35) ----------
+    {
+      const saveDups = s2.Duplicates, saveScanId = s2.ScanId;
+      const ev = x => t.ev(x), settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
+      const base = JSON.parse(JSON.stringify(dg));
+      const mk = (id, cat, extra) => {
+        const g = JSON.parse(JSON.stringify(base)); g.Id = id; g.ParentId = ''; g.Between = false; g.Category = cat; g.Tie = false; g.Relation = 'IDENTICAL'; g.Badges = []; g.Kind = 'files'; g.Size = 1048576;
+        g.Members = [0, 1].map(i => Object.assign({}, g.Members[i], { Path: 'D:\\' + id + '\\f' + i + '.dat', Name: id + '-' + i + '.dat', Location: 'D:\\' + id, Size: 1048576, Keep: i === 0, Delete: i === 1, Locked: false, Tier: 'A', Role: 'file', Note: '', KeptIn: '', Unit: '', UnitPath: '', LockReason: '', Category: cat }));
+        if (extra) extra(g); return g;
+      };
+      // Two Pictures rows, one Music row, one Documents row, and an Other pair with a row under it.
+      const rows = () => [
+        mk('qA1', 'Pictures'), mk('qA2', 'Pictures'), mk('qM1', 'Music'), mk('qD1', 'Documents'),
+        mk('qP', 'Other', g => { g.Kind = 'pair'; g.Relation = 'SAME_FILES'; g.ChildCount = 1; g.Members.forEach((m, i) => { m.Role = i ? 'pairB' : 'pairA'; m.Delete = false; m.Keep = false; m.Tier = ''; }); }),
+        mk('qP1', 'Other', g => { g.ParentId = 'qP'; }),
+      ];
+      s2.Duplicates = rows();
+      // dupLeftOut read with typeof, so that on a page without it each check fails on its own (not the whole run).
+      const reset = () => ev('dupFilter = "All"; if (typeof dupLeftOut !== "undefined") dupLeftOut.clear(); dupRelation = "All"; dupDrive = "All"; dupTier = "All"; dupUnit = "All"; dupSize = { min: "", minUnit: "MB", max: "", maxUnit: "MB" }; dupChecks.clear(); view = "dups"; listPages.clear(); dupSort.key = null; renderView()');
+      const dupTable = () => content.querySelectorAll('table').find(x => x.attrs.id !== 'moveTable' && !content.querySelectorAll('details').some(d => d.querySelectorAll('table').includes(x)));
+      const drawn = () => { const tb = dupTable(); return tb ? [...new Set((tb.textContent.match(/\bq[A-Z]\d?-\d\.dat/g) || []).map(x => x.split('-')[0]))].sort().join(',') : ''; };
+      const byFilter = () => ev('(() => { const f = dupRowFilter(); return state.Duplicates.filter(g => f.shown(g)).map(g => g.Id).sort().join(","); })()');
+      const outBtn = c => content.querySelectorAll('button').find(x => x.attrs.id === 'leaveOut-' + c);
+      // A button not drawn (on a page without Leave out) is a stand-in that does nothing, so each check fails on its own.
+      const btnOf = c => outBtn(c) || { attrs: {}, className: '', textContent: '', click() {} };
+      const outRow = () => content.querySelectorAll('div').find(x => x.attrs.role === 'group' && x.attrs['aria-label'] === 'Leave out categories');
+      const catSel = () => content.querySelectorAll('select').find(x => x.attrs['aria-label'] === 'Filter by category');
+      const pick = v => { const s = catSel(); s.value = v; s.dispatch('change'); };
+      const leftOut = () => ev('typeof dupLeftOut === "undefined" ? "no set" : [...dupLeftOut].sort().join(",")');
+      const total = () => ev('selectedDups().reduce((a, s) => a + s.members.length, 0)');
+      const hiddenNote = () => ev('(() => { const n = $("dupHiddenNote"); return n.hidden ? "" : n.textContent; })()');
+      const allTicked = () => ev('state.Duplicates.filter(g => g.Members.some(m => dupChecks.get(key(g, m)))).map(g => g.Id).sort().join(",")');
+      const press = name => content.querySelectorAll('button').filter(x => x.textContent === name).slice(-1)[0].click();
+      // 1. The row: one button per category in the list, in the dropdown's order.
+      reset();
+      const everything = drawn(), btns = outRow() ? outRow().children : [];
+      ok('leave out: one button per category in the list, in the dropdown\'s order, in a group; each "Leave out …", not pressed',
+        everything === 'qA1,qA2,qD1,qM1,qP,qP1' && btns.map(b => b.attrs.id).join(',') === 'leaveOut-Music,leaveOut-Pictures,leaveOut-Documents,leaveOut-Other' &&
+        catSel().children.slice(1).map(o => o.value).join(',') === 'Music,Pictures,Documents,Other' &&
+        btns.every(b => b.tagName === 'BUTTON' && b.attrs.type === 'button' && b.attrs['aria-pressed'] === 'false' && b.attrs['aria-label'] === 'Leave out ' + b.attrs.id.slice(9) && b.textContent.startsWith('✕ ') && !/\bout\b/.test(b.className)),
+        btns.map(b => b.textContent).join(' | '));
+      // 2. Pressed: its rows go, the button shows it, and the filter says so.
+      btnOf('Pictures').click();
+      const pic = btnOf('Pictures');
+      ok('leave out: pressing Pictures hides its rows; the button stays named, is pressed and struck through, and says how to bring it back',
+        drawn() === 'qD1,qM1,qP,qP1' && byFilter() === drawn() && leftOut() === 'Pictures' && pic.attrs['aria-pressed'] === 'true' && /\bout\b/.test(pic.className) && pic.textContent.startsWith('↺ ') &&
+        pic.attrs['aria-label'] === 'Leave out Pictures' && pic.attrs.title === 'Pictures is left out: click to bring it back' && ev('dupFiltersOn()') === true && catSel().value === 'All', drawn());
+      btnOf('Other').click();
+      const two = drawn();
+      btnOf('Pictures').click();
+      ok('leave out: more than one at once (Pictures, and Other with the row under its pair); pressed again, Pictures is back',
+        two === 'qD1,qM1' && drawn() === 'qA1,qA2,qD1,qM1' && leftOut() === 'Other' && btnOf('Pictures').attrs['aria-pressed'] === 'false', two + ' | ' + drawn());
+      // 3. The list is drawn again at each press: the focus goes to the new button with the same id.
+      reset();
+      // As for the size boxes: the stand-in has no focus of its own, so focus() is recorded with the id it was given.
+      const focused = [], ownFocus = El.prototype.focus; El.prototype.focus = function () { focused.push(this.id || this.attrs.id); };
+      btnOf('Music').click();
+      El.prototype.focus = ownFocus;
+      ok('leave out: after a press the focus goes back to the same button', focused.join(',') === 'leaveOut-Music' && btnOf('Music').attrs['aria-pressed'] === 'true', focused.join(','));
+      // 4. Ticks in the rows left out: kept, not counted, not in the CSV, the confirm list or the removal.
+      reset(); press('Tick all');
+      const allSuggested = allTicked(), allCount = total();
+      btnOf('Pictures').click();
+      ok('leave out: ticks in its rows stay, only the shown rows count, and the line under the totals counts the hidden ones',
+        allTicked() === allSuggested && allSuggested === 'qA1,qA2,qD1,qM1,qP1' && total() === allCount - 2 && /^2 more ticked copies are in rows the filters hide\. They are not counted and won't be removed while hidden\.$/.test(hiddenNote()), `${allSuggested} ${total()} ${hiddenNote()}`);
+      sandbox.__exported = null; await t.exportSelected();
+      ok('leave out: the CSV holds only the ticked copies of the shown rows', !!sandbox.__exported && sandbox.__exported.groups.map(g => g.id).sort().join(',') === 'qD1,qM1,qP1', sandbox.__exported ? sandbox.__exported.groups.map(g => g.id).join(',') : 'none');
+      await ev('confirmRecycle()'); await settle();
+      const modal = byId.modalBox.textContent;
+      ev('globalThis.__loDoRecycle = doRecycle; doRecycle = function (sel) { globalThis.__loRecycled = sel.map(s => s.group.Id).sort().join(","); }; globalThis.__loRecycled = null');
+      byId.modalBox.querySelectorAll('button').find(b => /^Confirm: move to Recycle Bin/.test(b.textContent)).click(); await settle(); await settle();
+      const removed = ev('globalThis.__loRecycled');
+      ev('doRecycle = globalThis.__loDoRecycle; closeModal()');
+      ok('leave out: the confirm list and the removal hold only the shown ticked copies; the list says 2 more stay ticked but hidden',
+        /move 3 items to the Recycle Bin/.test(modal) && !modal.includes('D:\\qA1\\') && !modal.includes('D:\\qA2\\') && modal.includes('D:\\qM1\\f1.dat') && /2 more ticked copies are in rows the filters hide, and are not removed now\./.test(modal) && removed === 'qD1,qM1,qP1', `${removed} | ${modal.slice(0, 160)}`);
+      // 5. Tick all and Untick all act on the rows shown.
+      reset(); btnOf('Pictures').click(); press('Tick all');
+      const tickedOut = allTicked();
+      reset(); press('Tick all'); btnOf('Pictures').click(); press('Untick all');
+      ok('leave out: Tick all ticks only the rows shown; Untick all unticks only those, and the rows left out keep their ticks', tickedOut === 'qD1,qM1,qP1' && allTicked() === 'qA1,qA2' && total() === 0, `${tickedOut} | ${allTicked()}`);
+      // 6. The dropdown and Leave out never disagree: the latest click wins.
+      reset(); btnOf('Pictures').click(); pick('Pictures');
+      const chose = drawn(), afterChoose = leftOut(), picPressed = btnOf('Pictures').attrs['aria-pressed'];
+      pick('Music'); btnOf('Music').click();
+      ok('leave out: the latest click wins: choosing a category left out brings it back; leaving out the chosen one goes back to All categories',
+        chose === 'qA1,qA2' && afterChoose === '' && picPressed === 'false' && ev('dupFilter') === 'All' && catSel().value === 'All' && leftOut() === 'Music' && drawn() === 'qA1,qA2,qD1,qP,qP1', `${chose} | ${drawn()} | ${leftOut()}`);
+      reset(); btnOf('Other').click(); pick('Pictures');
+      const onlyPics = drawn(), otherStill = btnOf('Other').attrs['aria-pressed'];
+      btnOf('Documents').click();
+      const stillPics = drawn(), both = leftOut();
+      pick('All');
+      ok('leave out: with one category chosen, the other buttons keep their state and can be pressed; back on All, those stay hidden',
+        onlyPics === 'qA1,qA2' && otherStill === 'true' && stillPics === 'qA1,qA2' && both === 'Documents,Other' && drawn() === 'qA1,qA2,qM1', `${onlyPics} ${stillPics} ${both} ${drawn()}`);
+      // 7. A category with no rows left (after a removal, say) loses its button and is no longer left out.
+      reset(); btnOf('Music').click();
+      s2.Duplicates = rows().filter(g => g.Id !== 'qM1'); ev('renderView()');
+      ok('leave out: a category with no rows left has no button and is no longer left out', !outBtn('Music') && leftOut() === '' && ev('dupFiltersOn()') === false && (outRow() || { children: [] }).children.length === 3, leftOut());
+      s2.Duplicates = rows();
+      // 8. The Duplicates page's own, like its Category filter: a category page shows its rows and has no Leave out.
+      reset(); btnOf('Pictures').click();
+      ev('view = "cat:Pictures"; renderNav(); renderView()');
+      const onCat = drawn(), catRow = !!outRow();
+      ev('view = "dups"; renderNav(); renderView()');
+      ok('leave out: a category page shows its own rows and has no Leave out; back on Duplicates, Pictures is still left out',
+        onCat === 'qA1,qA2' && !catRow && leftOut() === 'Pictures' && drawn() === 'qD1,qM1,qP,qP1', `${onCat} | ${drawn()}`);
+      // 9. Kept across pages; a new scan brings every category back, as it resets the chosen one.
+      ev('view = "skipped"; renderView()'); ev('view = "dups"; renderView()');
+      const kept = leftOut();
+      s2.ScanId = 'leave-out-scan-1'; ev('render()'); await settle(); ev('view = "dups"; renderView()');
+      ok('leave out: kept when coming back to Duplicates; a new scan brings every category back', kept === 'Pictures' && leftOut() === '' && drawn() === everything && btnOf('Pictures').attrs['aria-pressed'] === 'false', `${kept} | ${leftOut()}`);
+      // 10. A narrow window, and a reload.
+      ok('leave out: the row wraps on a narrow window, a button never breaks inside, a left-out one is struck through; nothing keeps the set over a reload',
+        /\.leave-out\{display:flex;flex-wrap:wrap/.test(pageFileText) && /\.leave-out button\{[^}]*white-space:nowrap/.test(pageFileText) && /\.leave-out button\.out \.name\{text-decoration:line-through\}/.test(pageFileText) &&
+        !/(localStorage|sessionStorage)[^\n]*dupLeftOut|dupLeftOut[^\n]*(localStorage|sessionStorage)/.test(pageFileText), '');
       s2.Duplicates = saveDups; s2.ScanId = saveScanId; reset(); ev('render()'); await settle();
     }
     // Duplicates table columns, read from the page's own source: vertical lines, and each header over its values.

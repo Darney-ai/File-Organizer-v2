@@ -11,7 +11,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI",sy
 header{display:flex;align-items:center;gap:16px;background:#14324f;color:#fff;padding:10px 20px;position:sticky;top:0;z-index:5}
 header h1{font-size:17px;margin:0;font-weight:600}header .tag{color:#b9cde0;font-size:12.5px}header .spacer{flex:1}
 header #scanStamp{color:#dbe7f3;font-size:13px}
-.field{display:inline-flex;flex-direction:column;gap:2px}.eyebrow{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);white-space:nowrap}.eyebrow .why{font-weight:400;letter-spacing:0;text-transform:none}.toolbar.fields,.row.fields{align-items:flex-end}td.tier-cell,th.tier-cell{white-space:nowrap;width:1%}.filter-bubbles{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 8px}.filter-bubbles>.bubble{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}.tier-help{display:grid;margin:2px 0 10px;max-width:900px}.tier-help>div{grid-area:1/1;visibility:hidden}.tier-help>div.on{visibility:visible}
+.field{display:inline-flex;flex-direction:column;gap:2px}.eyebrow{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);white-space:nowrap}.eyebrow .why{font-weight:400;letter-spacing:0;text-transform:none}.toolbar.fields,.row.fields{align-items:flex-end}td.tier-cell,th.tier-cell{white-space:nowrap;width:1%}.filter-bubbles{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 8px}.filter-bubbles>.bubble{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}.leave-out{display:flex;flex-wrap:wrap;gap:4px;max-width:560px}.leave-out button{padding:3px 8px;font-size:12.5px;font-weight:500;white-space:nowrap}.leave-out button.out{background:var(--soft);color:var(--muted);border-style:dashed}.leave-out button.out .name{text-decoration:line-through}.tier-help{display:grid;margin:2px 0 10px;max-width:900px}.tier-help>div{grid-area:1/1;visibility:hidden}.tier-help>div.on{visibility:visible}
 .notice.fatal{white-space:pre-wrap;font-weight:600;border:1px solid var(--red)}
 header button{background:transparent;color:#fff;border-color:#47698a}header button:hover{background:#1d4369}
 .switch{display:inline-flex;align-items:center;gap:8px}.switch .knob{position:relative;flex:none;width:30px;height:16px;border-radius:9px;background:#8a9bad}
@@ -445,7 +445,7 @@ function render() {
     return;
   }
   if (state.ScanId !== lastScanId) {
-    lastScanId = state.ScanId; tickSync.send = false; dupChecks.clear(); dupFilter = 'All'; listPages.clear();
+    lastScanId = state.ScanId; tickSync.send = false; dupChecks.clear(); dupFilter = 'All'; dupLeftOut.clear(); listPages.clear();
     // After a removal from a category page, its "Scan again" opens that page again; other scans open the first page.
     view = reopen && state.Categories.some(c => 'cat:' + c.Name === reopen) ? reopen : null;
     for (const g of state.Duplicates) for (const m of g.Members) dupChecks.set(g.Id + '|' + m.Path, !!m.Delete);
@@ -789,7 +789,7 @@ function dupList() { return dupPage === null ? 'dups' : 'dups:' + dupPage; }
 function redrawDups() { if (dupPage === null) renderDups(); else renderCategory(dupPage); }
 // Where the ticked copies that are not counted are, for the line under the totals and the final summary.
 function hiddenPlace() { return dupPage === null ? 'in rows the filters hide' : 'in other categories or in rows the filters hide'; }
-function dupFiltersOn() { return dupCategory() !== 'All' || dupRelation !== 'All' || dupDrive !== 'All' || dupTier !== 'All' || dupUnit !== 'All' || sizeRange().on; }
+function dupFiltersOn() { return dupCategory() !== 'All' || (dupPage === null && dupLeftOut.size > 0) || dupRelation !== 'All' || dupDrive !== 'All' || dupTier !== 'All' || dupUnit !== 'All' || sizeRange().on; }
 function selectedDups(hiddenOnly, rowFilter) {
   const out = [];
   const f = dupFiltersOn() ? (rowFilter || dupRowFilter()) : null;
@@ -868,6 +868,11 @@ function diffList(g) {
     g.DifferingCount > g.Differing.length ? h('div', { class: 'muted', text: '…and ' + num(g.DifferingCount - g.Differing.length) + ' more' }) : null);
 }
 let dupRelation = 'All', dupDrive = 'All', dupTier = 'All', dupUnit = 'All', betweenOpen = false;
+// The categories left out of the Duplicates page by its Leave out buttons, with All categories chosen: their rows are
+// hidden like rows another filter hides. Like the Category filter, the Duplicates page's own (a category page always
+// shows its rows), and cleared by a new scan. The latest click wins: choosing a category brings it back, and leaving
+// out the chosen one goes back to All categories.
+const dupLeftOut = new Set();
 // The size filter: the smallest and the largest size of a row, as typed, each with its unit. Kept while the tab is open,
 // like the other filters (also across a new scan), on the Duplicates page and the category pages alike.
 const SIZE_UNITS = { KB: 1024, MB: 1048576, GB: 1073741824 };
@@ -907,7 +912,8 @@ const UNIT_WORD = { Game: 'game', App: 'program' };
 function hasApp(g) { return g.Members.some(m => m.Unit === 'Game' || m.Unit === 'App'); }
 // The filters on the Duplicates page, in one place: the table, "Tick all" and "Untick all" use the same rows.
 // shown(g) is true for a row the table shows on some page: its category, match, drive, tier, games and size filters
-// pass, and for a row under a pair, the pair or the row passes. On a category page its category is the filter.
+// pass, and for a row under a pair, the pair or the row passes. On a category page its category is the filter; on the
+// Duplicates page, with All categories, a category left out (dupLeftOut) hides its rows too.
 // noSize: as if no size were set (for the count of rows the size hides).
 function dupRowFilter(noSize) {
   const cat = dupCategory(), r = noSize ? { on: false } : sizeRange();
@@ -921,7 +927,8 @@ function dupRowFilter(noSize) {
   // A row under a pair is shown with it; with a filter on, only the ones that pass, unless the pair itself passes. The
   // size is the exception: a row under a pair or an overlap is shown only when its own size is in the range.
   const showChild = (p, c) => sizeIn(c, r) && (others(p) || others(c));
-  const topShown = g => !g.Between && (cat === 'All' || g.Category === cat) && (passes(g) || (childrenOf.get(g.Id) || []).some(c => showChild(g, c)));
+  const leftOut = dupPage === null ? dupLeftOut : null;
+  const topShown = g => !g.Between && (cat === 'All' ? !(leftOut && leftOut.has(g.Category)) : g.Category === cat) && (passes(g) || (childrenOf.get(g.Id) || []).some(c => showChild(g, c)));
   const shown = g => { if (g.Between) return false; if (!g.ParentId) return topShown(g); const p = byId.get(g.ParentId); return !!p && topShown(p) && showChild(p, g); };
   return { passes, childrenOf, showChild, topShown, shown };
 }
@@ -1119,10 +1126,27 @@ function dupTools(host, mainDups) {
   host.append(bubbles);
   if (!onCat) {
     const present = CATS.filter(c => mainDups.some(g => g.Category === c));
-    const filter = h('select', { 'aria-label': 'Filter by category', onchange: e => { dupFilter = e.target.value; refilter(); } },
+    // A category with no rows left has no button, and is no longer left out.
+    for (const c of [...dupLeftOut]) if (!present.includes(c)) dupLeftOut.delete(c);
+    const filter = h('select', { 'aria-label': 'Filter by category', onchange: e => { dupFilter = e.target.value; dupLeftOut.delete(dupFilter); refilter(); } },
       h('option', { value: 'All', text: 'All categories' }), ...present.map(c => h('option', { value: c, text: ICON[c] + ' ' + c })));
     filter.value = dupFilter;
-    bubbles.append(h('div', { class: 'toolbar fields bubble' }, field('Category', 'what kind of files', filter), dupFilter === 'Pictures' ? visualButton() : null));
+    // One button per category, pressed while it is left out. The list is drawn again, so the focus goes back to it.
+    const leaveOut = c => {
+      if (dupLeftOut.has(c)) dupLeftOut.delete(c); else { dupLeftOut.add(c); if (dupFilter === c) dupFilter = 'All'; }
+      refilter();
+      const el = $('leaveOut-' + c); if (el) el.focus();
+    };
+    const outButtons = present.map(c => {
+      const out = dupLeftOut.has(c);
+      return h('button', { type: 'button', id: 'leaveOut-' + c, class: out ? 'out' : null, 'aria-pressed': out ? 'true' : 'false', 'aria-label': 'Leave out ' + c,
+        title: out ? c + ' is left out: click to bring it back' : 'Leave out ' + c + ': hide its rows', onclick: () => leaveOut(c) },
+        out ? '↺ ' : '✕ ', h('span', { class: 'name', text: ICON[c] + ' ' + c }));
+    });
+    // Not a label like the dropdowns' fields: a click on a label's words would press its first button.
+    const outField = h('div', { class: 'field' }, h('span', { class: 'eyebrow' }, 'Leave out', h('span', { class: 'why', text: ' · click to hide, again to bring back' })),
+      h('div', { class: 'leave-out', role: 'group', 'aria-label': 'Leave out categories' }, ...outButtons));
+    bubbles.append(h('div', { class: 'toolbar fields bubble' }, field('Category', 'what kind of files', filter), present.length ? outField : null, dupFilter === 'Pictures' ? visualButton() : null));
   } else if (cat === 'Pictures') bubbles.append(h('div', { class: 'toolbar fields bubble' }, visualButton()));
   const ds = state.DupSummary || {};
   // On a category page: its own count, from the same totals per category the scan report has.
@@ -1160,7 +1184,7 @@ function dupTools(host, mainDups) {
   host.append(h('div', { class: 'toolbar fields' }, h('div', { class: 'field' },
     h('span', { style: 'display:inline-flex;gap:8px' },
       h('button', { type: 'button', id: 'tickAllBtn', text: 'Tick all', title: 'Ticks the suggested copies in every row the filters show, on every page (with a Tier chosen: only copies of that tier)', onclick: tickAll }),
-      h('button', { type: 'button', id: 'untickAllBtn', text: 'Untick all', title: onCat ? 'Unticks every copy in the rows the filters show here, on every page (the ticks in other categories stay)' : 'Unticks every copy in the rows the filters show, on every page (with every filter on All and no size: everything)', onclick: untickAll }))),
+      h('button', { type: 'button', id: 'untickAllBtn', text: 'Untick all', title: onCat ? 'Unticks every copy in the rows the filters show here, on every page (the ticks in other categories stay)' : 'Unticks every copy in the rows the filters show, on every page (with every filter on All, no size and no category left out: everything)', onclick: untickAll }))),
     h('span', { class: 'spacer' }), h('span', { id: 'dupSummary', class: 'summary' }),
     h('button', { type: 'button', text: '⬇ Export selected to CSV', onclick: exportSelected }),
     h('button', { type: 'button', id: 'recycleBtn', class: 'danger-solid', text: '🗑 Move selected to Recycle Bin…', onclick: () => confirmRecycle() })),
