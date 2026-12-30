@@ -6579,7 +6579,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 foreach ($name in 'A', 'B', 'K') { & $s31Top $root $name }
                 $script:AppUnits = @([pscustomobject]@{ Path = "$root\K"; Name = 'K' }, [pscustomobject]@{ Path = "$root\A"; Name = 'A' })
                 $scanId = $script:ScanId
-                $logBefore = [IO.File]::ReadAllText($script:LogPath).Length
+                $logBefore = if ([IO.File]::Exists($script:LogPath)) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 }
                 Invoke-ResultsUpdate @((& $s31Gone $bx), (& $s31Gone $rz), (& $s31Gone $by), (& $s31Gone "$root\K" 300 3)) @("a1|$bx", "a4|$rz", "a2|$by") @() @("$root\E") | Should Be $true
                 & $s31Rows $root | Should Be 'a2:A\y.txt+,C\y.txt a3:P\Left+!,P\Right! a5:L\k.txt+,M\k.txt'
                 @(@($script:DupGroups | Where-Object { $_.Id -eq 'a3' })[0].Members | ForEach-Object { "$($_.Delete) $($_.LockReason)" }) -join ' | ' | Should Be "False $script:ChangedRowReason | False $script:ChangedRowReason"
@@ -6654,6 +6654,8 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 (@($script:DupGroups | ForEach-Object { "$($_.Id)($($_.ParentId),$($_.ChildCount))" }) -join ' ') | Should Be 'p1(,1) c2(p1,0) h1(,0)'
                 # A pair is not compared as a whole: the file that went from its folders does not lock it.
                 @(@($script:DupGroups | Where-Object { $_.Id -eq 'p1' })[0].Members | Where-Object { $_.Locked }).Count | Should Be 0
+                # The last shared file goes too (moved aside, in place of the Recycle Bin: a path still there marks its row).
+                Move-Item -LiteralPath "$root\Q2\c2.txt" -Destination "$root\c2-binned.txt"
                 Invoke-ResultsUpdate @(& $s31Gone "$root\Q2\c2.txt") | Should Be $true
                 (@($script:DupGroups | ForEach-Object { $_.Id }) -join ' ') | Should Be 'h1'
             } finally { $script:ResultsPath = $saved }
@@ -6692,7 +6694,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 (@($selection.Set) -join ',') | Should Be ($three.Id + '|' + (& $drop $three))
                 # Saved: loaded again, the same list.
                 Import-ScanResults
-                (@($script:DupGroups | Where-Object { $_.Kind -eq 'files' } | ForEach-Object { "$($_.Id) $(@($_.Members | Where-Object { $_.Locked }).Count)" } | Sort-Object) -join ', ') | Should Be (@("$($two.Id) 2", "$($three.Id) 0") | Sort-Object) -join ', '
+                (@($script:DupGroups | Where-Object { $_.Kind -eq 'files' } | ForEach-Object { "$($_.Id) $(@($_.Members | Where-Object { $_.Locked }).Count)" } | Sort-Object) -join ', ') | Should Be ((@("$($two.Id) 2", "$($three.Id) 0") | Sort-Object) -join ', ')
             } finally {
                 Remove-Fixture22
                 if ($stamp) { Remove-Item -LiteralPath "$moveSrc\_to_delete\$stamp\U22" -Recurse -Force -ErrorAction SilentlyContinue }
