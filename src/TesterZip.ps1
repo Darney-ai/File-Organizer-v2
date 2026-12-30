@@ -634,6 +634,14 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
     & $add ($script:KeepInPlacePath + '.bak') 'data/keep-in-place.json.bak' 'json' 'the folders not to move, before the list last changed'
     & $add ($script:KeepInPlacePath + '.tmp') 'data/keep-in-place.json.tmp' 'json' 'a change of that list whose saving did not finish'
     & $add $script:MoveJournalPath 'data/moving.json' 'json' 'a move to another drive under way (or cut off by a crash)'
+    # A record set aside as damaged (Read-InterruptedMove), kept for a look: one cut short, with only JSON outside its
+    # strings, has its strings coded as JSON, the last one too, cut off as it is; one with anything else (stray bytes, as
+    # a power cut may leave) has its words coded line by line, as in a settings file edited by hand. And a whole record
+    # left on its way to a damaged or missing record's place (.mend) by a stop in between.
+    foreach ($aside in @(Get-ChildItem -LiteralPath (Split-Path $script:MoveJournalPath) -Filter 'moving.json.damaged-*' -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^moving\.json\.damaged-\d{8}-\d{6}$' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | Sort-Object Name)) {
+        & $add $aside.FullName "data/$($aside.Name)" 'json' 'a record of a move to another drive that was found damaged and set aside'
+    }
+    & $add ($script:MoveJournalPath + '.mend') 'data/moving.json.mend' 'json' 'a whole record of a move to another drive on its way to taking a damaged or missing one''s place, left while it was being written'
     $leftOut = New-Object 'System.Collections.Generic.List[string]'
     foreach ($line in $reportNotTaken) { [void]$leftOut.Add($line) }
     if (Test-Path -LiteralPath $script:HashCachePath -PathType Leaf) {
@@ -655,6 +663,7 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
             $relative = $file.FullName.Substring($dataFolder.TrimEnd('\').Length + 1)
             $why = switch -regex ($relative) {
                 '^hash-cache\.tsv\.tmp$' { 'the hash cache, left while it was being written' }
+                '^moving\.json\.tmp$' { 'the record of a move to another drive, left while it was being written' }
                 '^scan-state(\.tmp)?\\' { 'progress of an unfinished scan, left while it was being written' }
                 '^results\.tmp\\' { 'results left while they were being written' }
                 '^results\\(groups|members|matches|differing|snapshots|onlyinother|dots)\.tsv$' { "saved results that were not loaded$(if ($script:ResultsNote) { ' (saved by an older version)' }), so the names in them are not known" }
@@ -774,7 +783,7 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
                 "  Browser: $browserText"
                 "  Scan: $($coder.Code($info.Scan.Status))$(if ($script:ScanDuplicatesOnly) { ' (for duplicates only)' })"
                 "  Folders not to move: $(@($script:KeepInPlace).Count)$(if ($script:KeepInPlaceError) { "; the list file could not be read: $($coder.Code($script:KeepInPlaceError))" })"
-            ) + $(if ($script:ResultsNote) { @("  Saved results: $($coder.Code($script:ResultsNote))") } else { @() }) + $(if ($script:MoveNote) { @("  Move cut off: $($coder.Code($script:MoveNote))") } else { @() }) + $(if ($script:PhysicalLookupError) { @("  Real-path lookup is not available: $($coder.Code($script:PhysicalLookupError))") } else { @() }) + @(
+            ) + $(if ($script:ResultsNote) { @("  Saved results: $($coder.Code($script:ResultsNote))") } else { @() }) + $(if ($script:MoveNote) { @("  $(if ($script:MoveUnderWay) { 'Move under way in another window' } else { 'Move cut off' }): $($coder.Code($script:MoveNote))") } else { @() }) + $(if ($script:PhysicalLookupError) { @("  Real-path lookup is not available: $($coder.Code($script:PhysicalLookupError))") } else { @() }) + @(
                 "  Folders chosen ($($roots.Count)):"
             ) + @($roots | ForEach-Object { "    $($coder.Code([string]$_))" }) + @(
                 "  Time per step: $($steps.Text)$(if ($steps.Source) { " (from $($steps.Source))" })"
@@ -1037,6 +1046,7 @@ function Get-OrganizerState($ResultsPart = $null) {
     $result = [ordered]@{
         ScanId = $script:ScanId; Scanned = [bool]$script:Scanned; Finished = [bool]$script:Finished; ScanFinished = $script:ScanFinished
         ScanRoots = @($script:ScanRoots); Desktop = $script:Desktop; ResultsNote = $script:ResultsNote; MoveNote = $script:MoveNote; MoveNoteScanId = $script:MoveNoteScanId
+        MoveKeptDrives = @($script:MoveKeptDrives | Where-Object { $_ })
         Progress = Get-ScanProgress; Apply = Get-ApplyStatus; PreventSleep = Get-PreventSleepState
         Report = @($script:OpLog.ToArray()); ReportPath = $script:LastReportPath; CsvPath = $script:LastCsvPath; LogPath = $script:LogPath; ScanReportPath = $script:ScanReportPath
         SavedScanPath = $script:SavedScanPath; ReportFolder = $script:ReportFolder

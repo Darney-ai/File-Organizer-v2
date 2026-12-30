@@ -1534,8 +1534,31 @@ function renderApplyProgress(host, a) {
 }
 async function resumeApply(action) { try { state.Apply = await api('/api/apply-resume', 'POST', { action }); renderOrganize(); ensureApplyPolling(); } catch (e) { notify(e.message, 'error'); } }
 async function applyControl(route) { try { state.Apply = await api(route, 'POST', {}); renderOrganize(); ensureApplyPolling(); } catch (e) { notify(e.message, 'error'); } }
-// A move to another drive that a crash or a closed window cut off: what is where, at the end of Review & move.
-function moveNote(host) { if (state.MoveNote) host.append(h('div', { id: 'moveNote', class: 'amber-box', style: 'margin-top:18px', text: '⚠ ' + state.MoveNote })); }
+// A move to another drive that a crash or a closed window cut off: what is where, at the end of Review & move. While its
+// record waits for a drive that is not connected (MoveKeptDrives), "Forget this move" drops that record once confirmed:
+// no file is touched, and moves to another drive can start again.
+function moveNote(host) {
+  if (!state.MoveNote) return;
+  const box = h('div', { id: 'moveNote', class: 'amber-box', style: 'margin-top:18px', text: '⚠ ' + state.MoveNote });
+  if ((state.MoveKeptDrives || []).length) box.append(' ', h('button', { type: 'button', id: 'forgetMove', text: 'Forget this move', onclick: forgetMove }));
+  host.append(box);
+}
+async function forgetMove() {
+  // The drives as they were when the record was read: one of them may be back by now, and all of them back means the
+  // record is read instead.
+  const drives = state.MoveKeptDrives || [];
+  const many = drives.length > 1;
+  const which = many ? 'Its drives ' + drives.join(' and ') + ' were' : 'Its drive ' + drives[0] + ' was';
+  if (!confirm('Forget the move to another drive that was cut off? ' + which + ' not connected when the organizer read its record, so it could not tell what is where. ' +
+    (many ? 'If they are all connected now' : 'If it is connected now') + ', the record is read instead, and nothing is forgotten.\n\n' +
+    'Forgetting drops only the organizer\'s record of that move: no file is touched, on any drive, and the log keeps what the record said. Moves to another drive can start again.\n\nForget this move?')) return;
+  // A drive connected again by now is read instead (the note then says what is where, or that its record could not be
+  // read just now), and nothing is forgotten.
+  try {
+    state = await api('/api/forget-move', 'POST', {}); render();
+    notify(state.MoveNote ? 'The drive is connected again, so the move was not forgotten: see its note.' : 'The cut-off move was forgotten. No file was touched.');
+  } catch (e) { notify(e.message, 'error'); }
+}
 // Nothing has been moved yet: no move has started (running, paused or finished), and these are not the results a move
 // was cut off on before this start. A new scan has another ScanId; a note without one counts as these results.
 function cutOffHere() { return !!state.MoveNote && (state.MoveNoteScanId == null || state.MoveNoteScanId === state.ScanId); }
