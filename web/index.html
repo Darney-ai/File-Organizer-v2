@@ -742,6 +742,19 @@ function pathPages(name, list, drawItem, noun) {
 
 /* ---------- duplicates ---------- */
 const key = (g, m) => g.Id + '|' + m.Path;
+// The Duplicates page as common.js's removal code sees it (its list and its category pages). Each name is looked up
+// when it is called, as it was when this code lived here.
+const DUP_PAGE = {
+  rows: () => state.Duplicates, filtersOn: () => dupFiltersOn(), rowFilter: () => dupRowFilter(), key: (g, m) => key(g, m),
+  ticked: k => dupChecks.get(k), tick: (k, on) => dupChecks.set(k, on), keys: () => dupChecks.keys(), tier: () => dupTier,
+  tierOf: (g, m) => tierOf(g, m), redraw: () => redrawDups(), hiddenPlace: () => hiddenPlace(), otherTab: 'the photo review',
+  current: () => dupPage, selectionOf: page => selectionOf(page), sync: full => syncTicks(full), summary: () => updateDupSummary(),
+  selected: hiddenOnly => selectedDups(hiddenOnly), confirm: changed => confirmRecycle(changed), remove: (sel, page) => doRecycle(sel, page),
+  useToDelete: () => state.Settings.UseToDeleteFolder, backLabel: page => page === null ? 'Duplicates' : page, back: page => backToList(page),
+  scanAgain: page => startScan(state.ScanRoots, false, page === null ? null : 'cat:' + page),
+  routes: { dedupe: '/api/dedupe', status: '/api/dedupe-status', removeEmpty: '/api/remove-empty' },
+  sleepState: () => lastSleep, renderSleep: s => renderSleep(s), sleepSwitch: () => sleepSwitch()
+};
 // The ticked copies in the rows the filters show, on every page: what the total, the CSV and the red button cover.
 // Ticks in rows the filters hide stay remembered but are not counted, exported or removed while hidden.
 // hiddenOnly: the ticked copies of the hidden rows instead.
@@ -756,17 +769,7 @@ function redrawDups() { if (dupPage === null) renderDups(); else renderCategory(
 // Where the ticked copies that are not counted are, for the line under the totals and the final summary.
 function hiddenPlace() { return dupPage === null ? 'in rows the filters hide' : 'in other categories or in rows the filters hide'; }
 function dupFiltersOn() { return dupCategory() !== 'All' || (dupPage === null && dupLeftOut.size > 0) || dupRelation !== 'All' || dupDrive !== 'All' || dupTier !== 'All' || dupUnit !== 'All' || sizeRange().on; }
-function selectedDups(hiddenOnly, rowFilter) {
-  const out = [];
-  const f = dupFiltersOn() ? (rowFilter || dupRowFilter()) : null;
-  for (const g of state.Duplicates) {
-    const isShown = !f || f.shown(g);
-    if (hiddenOnly ? isShown : !isShown) continue;
-    const del = g.Members.filter(m => !m.Locked && dupChecks.get(key(g, m))); if (del.length) out.push({ group: g, members: del });
-  }
-  return out;
-}
-function freedBytes(s) { return s.group.Kind === 'contained' ? s.group.Size - s.group.DifferingBytes : s.members.reduce((a, m) => a + m.Size, 0); }
+function selectedDups(hiddenOnly, rowFilter) { return selectedCopies(DUP_PAGE, hiddenOnly, rowFilter); }
 function updateDupSummary() {
   const rowFilter = dupFiltersOn() ? dupRowFilter() : null;
   const sel = selectedDups(false, rowFilter);
@@ -905,33 +908,12 @@ function dupRowFilter(noSize) {
   const shown = g => { if (g.Between) return false; if (!g.ParentId) return topShown(g); const p = byId.get(g.ParentId); return !!p && topShown(p) && showChild(p, g); };
   return { passes, childrenOf, showChild, topShown, shown };
 }
-// Tick all: the suggested copies of the rows the filters show, on every page. Copies already ticked stay
-// ticked, also in rows the filters hide. With the Tier filter on, only the copies of that tier. A locked copy is
-// never ticked, and one copy of every group stays (the same rule as ticking by hand).
-function tickAll() {
-  const { shown } = dupRowFilter();
-  for (const g of state.Duplicates) {
-    if (!shown(g)) continue;
-    for (const m of g.Members) {
-      if (!m.Delete || m.Locked || ['container', 'pairA', 'pairB'].includes(m.Role)) continue;
-      if (dupTier !== 'All' && tierOf(g, m) !== dupTier) continue;
-      if (g.Kind !== 'contained' && g.Members.every(x => x === m || (!x.Locked && dupChecks.get(key(g, x))))) continue;
-      dupChecks.set(key(g, m), true);
-    }
-  }
-  redrawDups();
-}
-// Untick all: every copy of the rows the filters show, on every page; with every filter on All and no size, everything
-// (on a category page, every row of that category).
-function untickAll() {
-  if (!dupFiltersOn()) { for (const k of dupChecks.keys()) dupChecks.set(k, false); }
-  else { const { shown } = dupRowFilter(); for (const g of state.Duplicates) if (shown(g)) for (const m of g.Members) dupChecks.set(key(g, m), false); }
-  redrawDups();
-}
+// Tick all and Untick all (common.js), on the Duplicates page's rows, filters and ticks.
+function tickAll() { tickAllCopies(DUP_PAGE); }
+function untickAll() { untickAllCopies(DUP_PAGE); }
 function tierMatches(g) { return g.Members.some(m => !m.Locked && !['container', 'pairA', 'pairB'].includes(m.Role) && tierOf(g, m) === dupTier); }
 const SAME_BOOK_NOTE = 'Removing the unzipped copy leaves the book only as a zip.';
 // A row of copies of one book with at least one copy that is not a zip: removing that one leaves the book only zipped.
-function hasPlainCopy(g) { return g.Relation === 'SAME_BOOK' && g.Members.some(m => !/\.zip$/i.test(m.Path || '')); }
 const REL_BADGE = { SAME_CONTENT: 'SAME CONTENT', INSIDE: 'A INSIDE B', SAME_FILES: 'SAME FILES', OVERLAP: 'OVERLAP', SAME_BOOK: 'SAME BOOK' };
 const BADGE_CLS = { IDENTICAL: 'keep', 'SAME BOOK': 'keep', ZIPPED: 'lock', 'SAME FILES': 'keep', 'A INSIDE B': 'keep', 'SAME CONTENT': 'lock', OVERLAP: 'warn', TIE: 'lock', REVIEW: 'warn', ALIAS: 'bad' };
 const BADGE_TIP = { IDENTICAL: 'Same files with the same names', 'SAME BOOK': 'The same book, as a zip and as a plain file (or two zips): the file inside the zip is checked byte for byte before anything is removed.', ZIPPED: 'One copy is a zip that holds only this book. The zipped copy is kept when the copies are otherwise equal, because it takes less space', 'SAME CONTENT': 'Same files, some under other names', 'A INSIDE B': 'Every file of A is also in B', 'SAME FILES': 'Same files, arranged differently', OVERLAP: 'Partly the same: never removed automatically', TIE: 'The copies are equally good: either can stay', REVIEW: 'Look at it yourself: nothing here is ticked for you', ALIAS: 'Both paths lead to the same place on disk: blocked' };
@@ -1254,57 +1236,10 @@ function openPhotoReview() {
   const tab = window.open(base + '/photos' + photoHash(), 'organizer-photo-review');
   if (!tab) notify('⚠ The browser blocked the new tab. Allow pop-ups for this page, then click Visual compare again.', 'warn');
 }
-// The ticks are read again first, so the summary lists exactly what is ticked now, in this tab or the photo review; and
-// again on Confirm: if they changed meanwhile (in the photo review), a new summary is shown instead of removing.
-function selectionText(sel) { return sel.map(s => s.group.Id + '\u0001' + s.members.map(m => m.Path).join('\u0001')).join('\u0002'); }
 // The ticked copies a page's red button covers (page: null for the Duplicates page, else a category), whichever page is
 // drawn now: for the check on Confirm, after which another page may be open.
 function selectionOf(page) { const was = dupPage; dupPage = page; try { return selectedDups(); } finally { dupPage = was; } }
-async function confirmRecycle(changed) {
-  // The page this summary is for. Another page opened while the ticks were read: no summary, since it would be that
-  // page's.
-  const page = dupPage;
-  await syncTicks(true);
-  if (dupPage !== page) return;
-  const sel = selectedDups(); if (!sel.length) { updateDupSummary(); if (changed) notify('The ticks changed in the photo review: nothing is ticked now.', 'warn'); return; }
-  const shownText = selectionText(sel);
-  let hidden = 0; if (dupFiltersOn()) for (const s of selectedDups(true)) hidden += s.members.length;
-  let n = 0, size = 0, lost = 0; const list = h('div', { class: 'modal-list' });
-  for (const s of sel) {
-    size += freedBytes(s);
-    for (const m of s.members) {
-      n++;
-      let note = '';
-      if (s.group.Kind === 'contained') { note = s.group.Full ? '  (all its files stay in “' + s.group.Members[1].Name + '”)' : '  (' + bytes(s.group.DifferingBytes) + ' of different files will be lost)'; if (!s.group.Full) lost += s.group.DifferingBytes; }
-      else if (s.group.Relation === 'SAME_CONTENT') note = '  (same files, some under other names, stay in the kept copy)';
-      else if (hasPlainCopy(s.group) && !/\.zip$/i.test(m.Path || '')) note = '  (the book stays only as a zip)';
-      if (m.Note) note += '  ⚠ ' + m.Note;
-      list.append(h('div', { class: 'path', text: (s.group.Kind === 'files' ? '📄 ' : '📁 ') + m.Path + note }));
-    }
-  }
-  openModal('Final summary: move ' + plural(n, 'item') + ' to the Recycle Bin?', [
-    h('p', { text: 'This frees about ' + bytes(size) + '. Items go to the Recycle Bin, so you can restore them' + (state.Settings.UseToDeleteFolder ? ' (an item the Recycle Bin cannot take is moved to _to_delete on its own drive instead)' : '') + '. Each one and the copy that stays are hashed again first; anything that changed, is in use, is the same place on disk as its kept copy, or whose kept copy is missing is left alone. A log with how to undo each step and a CSV of every decision are saved in the Reports folder.' }),
-    changed ? h('div', { class: 'amber-box', text: '⚠ The ticks changed in the photo review since the last summary. This is the new list.' }) : null,
-    lost ? h('div', { class: 'amber-box', text: '⚠ ' + bytes(lost) + ' of files that exist only in the selected “mostly duplicate” folders will go to the Recycle Bin with them.' }) : null,
-    hidden ? h('p', { class: 'muted small', text: num(hidden) + ' more ticked ' + (hidden === 1 ? 'copy is' : 'copies are') + ' ' + hiddenPlace() + ', and ' + (hidden === 1 ? 'is' : 'are') + ' not removed now.' }) : null, list],
-    [{ label: 'Cancel' }, { label: 'Confirm: move to Recycle Bin', cls: 'danger-solid', action: async () => {
-      await syncTicks(true);
-      // Checked against the page the summary was for, also when another page opened since Confirm was pressed.
-      if (selectionText(selectionOf(page)) !== shownText) {
-        if (dupPage === page) return confirmRecycle(true);
-        notify('⚠ The ticks changed since the Final summary, so nothing was removed. Open it again to see the new list.', 'warn');
-        return;
-      }
-      return doRecycle(sel, page);
-    } }]);
-}
-// The list the user confirmed is the list that is removed: it is passed on from the dialog, with the page it was
-// confirmed on (null: the Duplicates page).
-// The texts of the Done box, in one place.
-const DONE_TEXT = {
-  updated: ' The list is up to date: what went is no longer in it, and rows this removal changed are locked until the next scan.',
-  stale: ' The list could not be brought up to date (the log says why), so scan again.'
-};
+function confirmRecycle(changed) { return confirmRemoval(DUP_PAGE, changed); }
 // Back to the page a removal came from (page: null for Duplicates, else a category), with the list the organizer
 // brought up to date, with no scan: what went is gone from it, the next biggest rows come in, and the filters and the
 // page number stay (the same scan). Rows new on the page take the organizer's ticks, read whole.
@@ -1318,51 +1253,7 @@ async function backToList(page = null) {
   tickSync.seq = -1;
   await syncTicks(true);
 }
-async function doRecycle(sel, page = null) {
-  // Removed from a category page: the scan after it, or Back, opens that page again.
-  const from = page === null ? null : 'cat:' + page, again = () => startScan(state.ScanRoots, false, from), back = () => backToList(page);
-  const payload = { groups: sel.map(s => ({ id: s.group.Id, delete: s.members.map(m => m.Path) })) };
-  const progress = h('p', { class: 'muted small path' });
-  openModal('Removing duplicates…', [h('p', { text: 'Each item and the copy that stays are hashed again and checked to be separate items on disk, then the item goes to the Recycle Bin. Large folders can take a while.' }), h('div', { class: 'bar indeterminate' }, h('div')), progress, sleepSwitch()], []);
-  renderSleep(lastSleep);
-  try {
-    // The server removes step by step; the page asks how far it is.
-    let st = await api('/api/dedupe', 'POST', payload);
-    while (st && st.Phase === 'running') {
-      progress.textContent = 'Done ' + num(st.Done) + ' of ' + num(st.Total) + ' · ' + plural(st.Hashed, 'file') + ' hashed again' + (st.Current ? ' · ' + st.Current : '');
-      await new Promise(res => setTimeout(res, 500));
-      st = await api('/api/dedupe-status');
-      if (st) renderSleep(st.PreventSleep);
-    }
-    const r = st && st.Result;
-    if (!r) throw new Error('Removing stopped without a result. See the log file.');
-    const empties = r.EmptyAfter || [];
-    const ticks = empties.map(p => h('input', { type: 'checkbox', checked: true, 'data-path': p }));
-    const emptyBox = empties.length ? h('div', { class: 'amber-box' },
-      h('strong', { text: '📭 ' + plural(empties.length, 'folder') + ' left empty by this removal' }),
-      h('div', { class: 'muted small', text: 'Nothing is left in them (apart from junk files such as Thumbs.db). Untick any you want to keep.' }),
-      h('div', { class: 'modal-list', style: 'margin-top:6px' }, ...empties.map((p, i) => h('label', { class: 'path', style: 'display:flex;gap:6px' }, ticks[i], h('span', { text: p }))))) : null;
-    // Back only when the organizer brought its list up to date; otherwise only a new scan shows what is left.
-    const onward = ok => ok ? [{ label: 'Back to ' + (page === null ? 'Duplicates' : page), cls: 'primary', action: back }, { label: 'Scan again', action: () => again() }] : [{ label: 'Scan again', cls: 'primary', action: () => again() }];
-    const removeEmpty = async () => {
-      const paths = ticks.filter(t => t.checked).map(t => t.dataset.path);
-      // None ticked: they are all kept, as Back or Scan again keeps them.
-      if (!paths.length) return r.Updated ? back() : again();
-      try {
-        const e = await api('/api/remove-empty', 'POST', { paths });
-        openModal('Empty folders', [h('p', { text: e.Removed + ' moved to the Recycle Bin, ' + e.LeftAlone + ' left alone.' + (r.Updated && !e.Updated ? DONE_TEXT.stale : '') }), h('div', { class: 'modal-list' }, ...e.Lines.map(l => h('div', { text: l }))),
-          e.CsvPath ? h('p', { class: 'muted small', text: 'Decisions CSV: ' + e.CsvPath }) : null],
-          onward(r.Updated && e.Updated));
-      } catch (err) { notify(err.message, 'error'); }
-    };
-    openModal('Done', [h('p', { text: r.Recycled + ' moved to the Recycle Bin, ' + (r.Parked ? r.Parked + ' moved to _to_delete on their own drive, ' : '') + r.LeftAlone + ' left alone.' + (r.Updated ? DONE_TEXT.updated : DONE_TEXT.stale) }),
-      r.Halted ? h('div', { class: 'warn-box', text: '⛔ Stopped: ' + r.Halted }) : null,
-      emptyBox,
-      h('p', { class: 'muted small', text: [r.ReportPath && 'Report: ' + r.ReportPath, r.CsvPath && 'Decisions CSV: ' + r.CsvPath].filter(Boolean).join(' · ') }),
-      h('div', { class: 'modal-list' }, ...r.Lines.map(l => h('div', { text: l })))],
-      onward(r.Updated).concat(empties.length ? [{ label: 'Move ticked empty folders to Recycle Bin', cls: 'danger-solid', action: removeEmpty }] : []));
-  } catch (e) { closeModal(); notify(e.message, 'error'); }
-}
+function doRecycle(sel, page = null) { return doRemoval(DUP_PAGE, sel, page); }
 
 /* ---------- plan updates ---------- */
 function planFromState() {
@@ -1676,12 +1567,6 @@ async function apply() {
 }
 
 /* ---------- modal and folder browser (multi-select) ---------- */
-function openModal(title, body, buttons) {
-  $('modalBox').replaceChildren(h('h2', { text: title }), ...body.filter(Boolean),
-    buttons.length ? h('div', { class: 'modal-actions' }, ...buttons.map(b => h('button', { type: 'button', class: b.cls || '', text: b.label, onclick: async () => { closeModal(); if (b.action) await b.action(); } }))) : null);
-  $('modal').hidden = false;
-}
-function closeModal() { const m = $('modal'); if (m) m.hidden = true; }
 function openBrowser(target, start) {
   browserTarget = target; browserSel.clear();
   const keep = target.kind === 'keep', multi = target.kind === 'scan' || keep;
