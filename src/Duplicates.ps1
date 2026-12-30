@@ -401,6 +401,10 @@ function New-RootRecords {
         # A link in it (to a file too), as the scan notes one in the folders below it (Links): no music album.
         $listing = Read-ProbeFolder $record.Path
         if ($listing -and $listing.Link) { $record.Links = $listing.Link }
+        # A folder you excluded right in it (counted above among those the scan does not list).
+        foreach ($folder in $script:ScanExcluded) {
+            if ([string]::Equals([IO.Path]::GetDirectoryName($folder.TrimEnd('\')), $record.Path.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase) -or [string]::Equals([IO.Path]::GetDirectoryName($folder.TrimEnd('\')), $record.Path, [StringComparison]::OrdinalIgnoreCase)) { $record.Excluded = $folder; break }
+        }
     }
     return , $records
 }
@@ -746,6 +750,16 @@ function Get-LockReason([string]$Path, [bool]$IsFolder, [bool]$WithSync = $true)
         $prefix = $Path.TrimEnd('\') + '\'
         foreach ($lockRoot in $script:LockRootSet) { if ($lockRoot.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return "holds a running program or installed app ($lockRoot): never removed" } }
     }
+    # Inside a folder that holds a folder you excluded (a chosen folder aside): what marks a game or program (its .exe and
+    # .dll files, steam_api.dll...) may be in the part that was not read, so nothing in that folder is removed. The folder
+    # itself, then every folder above it.
+    if ($script:ExcludedHolders.Count) {
+        $probe = if ($IsFolder) { $Path.TrimEnd('\') } else { [IO.Path]::GetDirectoryName($Path) }
+        while ($probe) {
+            if ($script:ExcludedHolders.ContainsKey($probe)) { return "inside $probe, which holds $($script:ExcludedHolders[$probe]), a folder you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed" }
+            $probe = [IO.Path]::GetDirectoryName($probe)
+        }
+    }
     $unit = if ($IsFolder) { Get-EnclosingUnit $Path $false } else { Get-EnclosingUnit ([IO.Path]::GetDirectoryName($Path)) $true }
     if ($unit) { return "inside the $($unit.Reason) at $($unit.Path): only the whole $(Get-UnitWord $unit.Kind) can be removed" }
     # In a cloud provider's sync root (OneDrive and the like), or a folder that holds one: compared, never removed. The
@@ -788,6 +802,7 @@ function Get-SubtreeBlock($DirRecord) {
         if ($record.Links) { return "holds a link or junction ($($record.Links)) that is not followed, so this folder was not fully compared" }
         if ($record.Online) { return "holds an online-only item ($($record.Online)) that is not downloaded, so this folder was not fully compared" }
         if ($record.Trimmed) { return "holds $(Get-LeftOutWhat $record.Trimmed) ($($record.Trimmed)), which is never opened, so this folder was not fully compared" }
+        if ($record.Excluded) { return "holds $($record.Excluded), which you excluded from the scan, so this folder was not compared as a whole" }
         foreach ($sub in $record.Subdirs) { $pending.Push($script:Dirs[$sub]) }
     }
     return $null
@@ -987,8 +1002,9 @@ function Get-FolderFingerprint($record, $hashCount) {
     Update-ProgramFacts $record
     [long]$size = 0; $count = 0; [long]$shared = 0; $complete = $true
     # Something below was not scanned (a name starting with a dot, a link that is not followed, an online-only item, a
-    # name ending in a dot or a space or reserved by Windows for a device).
-    $hasDots = [bool]$record.Dots -or [bool]$record.Links -or [bool]$record.Online -or [bool]$record.Trimmed
+    # name ending in a dot or a space or reserved by Windows for a device, a folder you excluded, a folder you chose to
+    # scan on its own: then this one is not empty, even with nothing else in it).
+    $hasDots = [bool]$record.Dots -or [bool]$record.Links -or [bool]$record.Online -or [bool]$record.Trimmed -or [bool]$record.Excluded -or $script:NestedParents.Contains([string]$record.Path)
     $named = New-Object 'System.Collections.Generic.List[string]'
     $content = New-Object 'System.Collections.Generic.List[string]'
     foreach ($file in $record.Files) {

@@ -937,7 +937,8 @@ function Set-CacheEntry($File) {
 }
 
 # Checkpoint (default): writes everything known so far, so an interrupted scan can continue.
-# -Final: also drops entries for files inside the scanned folders that no longer exist.
+# -Final: also drops entries for files inside the scanned folders that no longer exist. A file in a folder you excluded
+# was not seen, but it is still there: its entry stays, so including that folder again later reads nothing again.
 function Save-HashCache([switch]$Final) {
     $lines = New-Object 'System.Collections.Generic.List[string]'
     if ($Final) {
@@ -945,6 +946,7 @@ function Save-HashCache([switch]$Final) {
         foreach ($entry in $script:HashCache.GetEnumerator()) {
             $inside = $false
             foreach ($prefix in $prefixes) { if ($entry.Key.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { $inside = $true; break } }
+            if ($inside -and (Test-InExcluded $entry.Key)) { $inside = $false }
             if (-not $inside) { [void]$lines.Add(($entry.Value -join "`t")) }
         }
         foreach ($file in $script:Files) {
@@ -969,9 +971,18 @@ $script:LastScanPath = Join-Path (Split-Path $script:HashCachePath) 'last-scan.j
 
 function Save-LastScan([bool]$Completed) {
     try {
-        $record = [pscustomobject]@{ Roots = @($script:ScanRoots); Started = $script:ScanStarted; Completed = $Completed }
+        $record = [pscustomobject]@{ Roots = @($script:ScanRoots); Excluded = @($script:ScanExcluded); Started = $script:ScanStarted; Completed = $Completed }
         [IO.File]::WriteAllText($script:LastScanPath, (ConvertTo-Json -InputObject $record -Compress), (New-Object System.Text.UTF8Encoding($false)))
     } catch { Write-Log "Could not record the scan state: $($_.Exception.Message)" }
+}
+
+# The folders the last scan excluded, as last-scan.json holds them ("Continue unfinished scan" keeps them); none when it
+# was saved by a version without them; $null when there is no such file or it can't be read.
+function Read-LastScanExcluded {
+    if (-not (Test-Path -LiteralPath $script:LastScanPath)) { return $null }
+    try { $record = ConvertFrom-Json ([IO.File]::ReadAllText($script:LastScanPath)) } catch { return $null }
+    if (-not $record -or -not $record.PSObject.Properties['Excluded']) { return , @() }
+    return , @(@($record.Excluded) | Where-Object { $_ } | ForEach-Object { [string]$_ })
 }
 
 # The last scan, if it did not finish (stopped, paused when closed, crash, restart).
@@ -987,6 +998,7 @@ function Get-UnfinishedScan {
         $older = [bool]($summary -and -not (Test-SavedFormat $summary $script:ProgressFormatVersion))
         return [pscustomobject]@{
             Roots = @($record.Roots); Started = $record.Started; OlderVersion = $older
+            Excluded = @(if ($record.PSObject.Properties['Excluded']) { @($record.Excluded) | Where-Object { $_ } | ForEach-Object { [string]$_ } })
             SavedFiles = if ($summary) { [long]$summary.FilesFound } else { 0 }
             StepOneDone = [bool]($summary -and $summary.Complete)
             SavedAt = if ($summary) { $summary.SavedAt } else { $null }
@@ -1047,7 +1059,7 @@ function Save-ScanState([bool]$Complete) {
         } finally { $writer.Dispose() }
         $writer = New-Object System.IO.StreamWriter((Join-Path $temporary 'dirs.tsv'), $false, $encoding)
         try {
-            foreach ($record in $script:Dirs.Values) { $writer.WriteLine($record.Path + "`t" + $record.Parent + "`t" + $record.Name + "`t" + $record.Depth + "`t" + $record.TopId + "`t" + $record.Dots + "`t" + $record.Links + "`t" + $record.Online + "`t" + $record.Trimmed + "`t" + $record.Unlisted) }
+            foreach ($record in $script:Dirs.Values) { $writer.WriteLine($record.Path + "`t" + $record.Parent + "`t" + $record.Name + "`t" + $record.Depth + "`t" + $record.TopId + "`t" + $record.Dots + "`t" + $record.Links + "`t" + $record.Online + "`t" + $record.Trimmed + "`t" + $record.Unlisted + "`t" + $record.Excluded) }
         } finally { $writer.Dispose() }
         Save-DotItems (Join-Path $temporary 'dots.tsv')
         $tops = foreach ($top in $script:Tops) {
@@ -1062,7 +1074,7 @@ function Save-ScanState([bool]$Complete) {
         $meta = [pscustomobject]@{
             Version = $script:ProgressFormatVersion; Roots = @($job.Roots); Complete = $Complete; Started = $script:ScanStarted; StepStart = $job.StepStart
             InstallRoots = @($script:InstallRoots.ToArray())
-            DuplicatesOnly = [bool]$script:ScanDuplicatesOnly; KeepInPlace = @($script:ScanKeepFolders)
+            DuplicatesOnly = [bool]$script:ScanDuplicatesOnly; KeepInPlace = @($script:ScanKeepFolders); Excluded = @($script:ScanExcluded)
             RootIndex = $job.RootIndex; NextTop = $job.NextTop; DirsScanned = $job.DirsScanned; FilesFound = $job.FilesFound; Elapsed = [int](Get-ScanElapsed)
             Stack = @($job.Stack | ForEach-Object { [pscustomobject]@{ Path = $_.Path; TopId = $_.Top.Id } })
             Tops = @($tops); Skipped = @($script:Skipped.ToArray())
@@ -1178,6 +1190,8 @@ function Save-ScanResults {
             # Step 11: the folders not to move when the scan started (its keeper choice used them), and a scan for duplicates
             # only (offered by earlier versions).
             KeepInPlace = @($script:ScanKeepFolders); DuplicatesOnly = [bool]$script:ScanDuplicatesOnly
+            # The folders you excluded from this scan ("Scan again" excludes them again; results saved before have none).
+            ScanExcluded = @($script:ScanExcluded)
             # The sync roots this scan used: their paths and providers only (never the registry key, the SID or the account ID).
             SyncRoots = @(Get-SavedSyncRoots $script:SyncRoots)
         }
@@ -1354,6 +1368,7 @@ function Import-ScanResults {
         $script:InstallRoots = New-Object 'System.Collections.Generic.List[string]'
         foreach ($installRoot in @($meta.InstallRoots)) { if ($installRoot) { [void]$script:InstallRoots.Add([string]$installRoot) } }
         $script:ScanRoots = @($meta.ScanRoots | ForEach-Object { [string]$_ })
+        Set-ScanExcluded @(if ($meta.PSObject.Properties['ScanExcluded']) { @($meta.ScanExcluded) | Where-Object { $_ } | ForEach-Object { [string]$_ } })
         $script:BootMounts = $null
         $script:ScanStarted = [string]$meta.ScanStarted
         # Results saved before the finish time was kept: they were saved right after the scan finished.
@@ -1425,6 +1440,7 @@ function Import-ScanResults {
         $script:Skipped = New-Object 'System.Collections.Generic.List[object]'; $script:Scanned = $false
         $script:GroupTops = New-Object 'System.Collections.Generic.List[object]'; $script:RootRoles = New-Object 'System.Collections.Generic.List[object]'; $script:RoleOverrides = @{}
         $script:ScanKeepFolders = @(); $script:ScanDuplicatesOnly = $false
+        Set-ScanExcluded @()
     }
 }
 
@@ -1445,6 +1461,14 @@ function Start-ScanStateRestore {
     $savedRoots = (@($meta.Roots) | Sort-Object) -join '|'
     $currentRoots = (@($job.Roots) | Sort-Object) -join '|'
     if (-not $savedRoots.Equals($currentRoots, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    # The folders still to look through were found with the excluded folders it was saved with (none when saved by a
+    # version without them): with another list, step 1 starts again.
+    $savedExcluded = (@(if ($meta.PSObject.Properties['Excluded']) { @($meta.Excluded) | Where-Object { $_ } | ForEach-Object { [string]$_ } }) | Sort-Object) -join '|'
+    $currentExcluded = (@($script:ScanExcluded) | Sort-Object) -join '|'
+    if (-not $savedExcluded.Equals($currentExcluded, [StringComparison]::OrdinalIgnoreCase)) {
+        Write-Log "Saved step 1 progress was made with other excluded folders, so step 1 starts again (files already read are not read again): $($script:ScanStatePath)"
+        return $false
+    }
     # A name ending in a dot or a space, or one Windows reserves for a device, in an item, a folder or a folder still to
     # look through: step 1 never saves one, so the save was changed by hand, or made before such names were left out.
     # Step 1 starts again (what was loaded is cleared: Start-ScanJob). A file is checked as it is read back
@@ -1484,6 +1508,8 @@ function Start-ScanStateRestore {
         # Saved by an older version, with no count of unlisted folders: none. 2.0-beta.15 to 17 saved nine fields, the
         # ninth the name ending in a dot or a space; the count is the tenth.
         if ($parts.Length -gt 9 -and $parts[9]) { $record.Unlisted = [int]$parts[9] }
+        # A folder you excluded, found right in it (the eleventh field; none when saved by a version without it).
+        if ($parts.Length -gt 10 -and $parts[10]) { $record.Excluded = $parts[10] }
         $record.Volume = Get-VolumeId $record.Path
         $script:Dirs[$record.Path] = $record
     }

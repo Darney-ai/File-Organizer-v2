@@ -330,7 +330,9 @@ function Add-KnownNames($Coder) {
     }
     # The folders not to move (now and when the scan started), the Windows installations met, the chosen folders' roles and
     # group items (step 8), and a move under way (step 9): its items, and the original, the copy and the folder it copies into.
-    foreach ($list in @($script:KeepInPlace, $script:ScanKeepFolders, $script:InstallRoots, $script:RoleOverrides.Keys)) {
+    # The folders you excluded (from the results shown, and from an unfinished scan): their names are coded wherever they
+    # turn up (the log, the report, the saved scan and progress), though nothing in them was read.
+    foreach ($list in @($script:KeepInPlace, $script:ScanKeepFolders, $script:ScanExcluded, (Read-LastScanExcluded), $script:InstallRoots, $script:RoleOverrides.Keys)) {
         if ($null -eq $list) { continue }
         foreach ($path in $list) { if ($path) { $Coder.LearnPath([string]$path) } }
     }
@@ -694,13 +696,13 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
     # settings since) is hidden in every file.
     foreach ($source in @($sources | Where-Object { $_.Kind -eq 'text' })) { try { $coder.LearnLog($source.Path) } catch {} }
     foreach ($source in @($sources | Sort-Object { @{ table = 0; json = 1; html = 2; text = 3 }[$_.Kind] })) { try { $coder.LearnFile($source.Path, $source.Kind) } catch {} }
-    $roots = @($script:ScanRoots)
-    if (-not $roots.Count) { $unfinished = Get-UnfinishedScan; if ($unfinished) { $roots = @($unfinished.Roots) } }
+    $roots = @($script:ScanRoots); $excludedList = @($script:ScanExcluded)
+    if (-not $roots.Count) { $unfinished = Get-UnfinishedScan; if ($unfinished) { $roots = @($unfinished.Roots); $excludedList = @($unfinished.Excluded) } }
     $steps = Get-TestingStepTimes
     $info = [ordered]@{
         Collected = $Now.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
         Organizer = Get-OrganizerVersion
-        Scan = [ordered]@{ Status = Get-TestingScanStatus; Finished = $script:ScanFinished; FoldersChosen = @($roots); StepTimes = $steps; Progress = Get-ScanProgress; Unfinished = Get-UnfinishedScan; Summary = $(if ($script:Scanned) { (Get-OrganizerState).DupSummary } else { $null }) }
+        Scan = [ordered]@{ Status = Get-TestingScanStatus; Finished = $script:ScanFinished; FoldersChosen = @($roots); FoldersExcluded = @($excludedList); StepTimes = $steps; Progress = Get-ScanProgress; Unfinished = Get-UnfinishedScan; Summary = $(if ($script:Scanned) { (Get-OrganizerState).DupSummary } else { $null }) }
         Settings = [ordered]@{ Origin = $script:SettingsOrigin; Note = $script:SettingsNote; UnknownNames = @($script:UnknownSettings | ForEach-Object { $_.Name }); Acknowledged = [bool]$script:SettingsAcknowledged }
         # What the page shows besides the results: why saved results were not loaded, a move to another drive that was
         # cut off, the folders not to move (or why their file could not be read), a scan for duplicates only, and moving
@@ -1049,7 +1051,7 @@ function Get-OrganizerState($ResultsPart = $null) {
         # The version, in the page's header.
         Version = $script:OrganizerVersion
         ScanId = $script:ScanId; Scanned = [bool]$script:Scanned; Finished = [bool]$script:Finished; ScanFinished = $script:ScanFinished
-        ScanRoots = @($script:ScanRoots); Desktop = $script:Desktop; ResultsNote = $script:ResultsNote; MoveNote = $script:MoveNote; MoveNoteScanId = $script:MoveNoteScanId
+        ScanRoots = @($script:ScanRoots); ScanExcluded = @($script:ScanExcluded); Desktop = $script:Desktop; ResultsNote = $script:ResultsNote; MoveNote = $script:MoveNote; MoveNoteScanId = $script:MoveNoteScanId
         MoveKeptDrives = @($script:MoveKeptDrives | Where-Object { $_ })
         Progress = Get-ScanProgress; Apply = Get-ApplyStatus; PreventSleep = Get-PreventSleepState
         Report = @($script:OpLog.ToArray()); ReportPath = $script:LastReportPath; CsvPath = $script:LastCsvPath; LogPath = $script:LogPath; ScanReportPath = $script:ScanReportPath

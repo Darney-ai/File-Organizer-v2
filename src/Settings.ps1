@@ -617,6 +617,9 @@ class DirRec {
     # never opened, so not compared), the folder's own path when its path holds one (a saved step 1 changed by hand:
     # Invoke-EnumerateStep), or empty. Named for the first kind; Get-LeftOutWhat tells which it is.
     [string]$Trimmed
+    # A folder you excluded from the scan, found directly inside (never listed, opened or measured, so this folder was not
+    # fully compared), or empty.
+    [string]$Excluded
     # Step 4 only: 1 = suggested for removal by a match, 2 = keeps the files of a folder suggested for removal,
     # 3 = the copy kept in a group of matching folders, 4 = reported as an overlap.
     [int]$Mark
@@ -686,6 +689,12 @@ $script:HashCache = $null
 # were not loaded.
 $script:NestedRoots = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 $script:NestedParents = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+# The folders you excluded from the scan behind the results (saved with them, Set-ScanExcluded): the list as chosen, the
+# same as a set for the walk, and the folders that hold one inside a chosen folder (nothing in those is removed: what
+# marks a game or program may be in the part that was not read).
+$script:ScanExcluded = @()
+$script:ScanExcludedSet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+$script:ExcludedHolders = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
 $script:InstallRoots = New-Object 'System.Collections.Generic.List[string]'
 $script:ResultsNote = $null
 # The context of a folder outside every Windows installation (Get-ScanSkip), made once.

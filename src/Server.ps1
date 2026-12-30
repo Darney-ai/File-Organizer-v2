@@ -123,7 +123,7 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
             $script:OneDriveAcknowledged = $true
             return New-StateResponse
         }
-        '/api/scan' { Start-ScanJob @($payload.paths | ForEach-Object { [string]$_ }) ([bool]$payload.resume); return New-StateResponse }
+        '/api/scan' { Start-ScanJob @($payload.paths | ForEach-Object { [string]$_ }) ([bool]$payload.resume) @($payload.excluded | Where-Object { $_ } | ForEach-Object { [string]$_ }); return New-StateResponse }
         '/api/keep-in-place' { [void](Set-KeepInPlace $payload); return New-StateResponse }
         '/api/scan-cancel' { Stop-ScanJob; return New-StateResponse }
         '/api/scan-pause' { Set-ScanPaused ([bool]$payload.paused); return New-JsonResponse (Get-ScanProgress) }

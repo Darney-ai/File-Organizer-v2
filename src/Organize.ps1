@@ -253,6 +253,10 @@ function New-GroupTop([string]$Id, [string]$Kind, [string]$Path, [string]$Name, 
 function Get-GroupFolderBlock([string]$Path, $LocalRoots) {
     $reason = Get-ProtectionReason $Path $true $LocalRoots
     if ($reason) { return $reason }
+    # A folder you excluded anywhere in it: moved whole, it would take what was never read along.
+    foreach ($folder in $script:ScanExcluded) {
+        if (-not $folder.Equals($Path, [StringComparison]::OrdinalIgnoreCase) -and (Test-Under $folder $Path)) { return "Holds $folder, which you excluded from the scan" }
+    }
     # An online-only folder is never listed below: listing it would ask the provider for it. (Get-ProtectionReason
     # says so first; this holds even without it.)
     if ((Get-PathKind $Path) -eq 'online') { return "Online-only (not stored on this PC), so it is not opened: $Path" }
@@ -738,6 +742,8 @@ function Save-ScanReport {
     $null = $sb.Append('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="organizer-report-format" content="2"><title>Scan report</title><style>body{font:14px/1.45 "Segoe UI",Arial,sans-serif;color:#18222d;background:#eef2f5;margin:0;padding:24px}main{max-width:1200px;margin:0 auto;background:#fff;border:1px solid #dfe5eb;border-radius:10px;padding:24px}h1{margin:0 0 4px;font-size:22px}h2{font-size:18px;margin:28px 0 8px;border-bottom:2px solid #dfe5eb;padding-bottom:4px}.muted{color:#5d6b79}table{border-collapse:collapse;width:100%;margin:8px 0}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #dfe5eb;vertical-align:top}th{background:#f5f7f9;font-size:12.5px;color:#5d6b79}.num{text-align:right;white-space:nowrap}tfoot td{font-weight:700;border-top:2px solid #b8c4cf}.path{font:12.5px Consolas,monospace;overflow-wrap:anywhere}.hot{color:#b42318;font-weight:700}details{border:1px solid #dfe5eb;border-radius:8px;padding:6px 12px;margin:8px 0}summary{cursor:pointer;font-weight:600}.group{margin:6px 0 10px;padding:6px 10px;background:#f5f7f9;border-radius:6px}.group b{font-size:12.5px}.keep{color:#1b7a45;font-size:11.5px;font-weight:700}.lock{color:#b54708;font-size:11.5px;font-weight:600}.badge{display:inline-block;font-size:11px;font-weight:700;border-radius:99px;padding:0 7px;background:#e7f0fb;color:#1662b8}.group.child{margin:6px 0 6px 24px;background:#fff;border:1px dashed #dfe5eb}</style></head><body><main>')
     $null = $sb.Append("<h1>Scan report</h1><p class='muted'>Created $(Get-OrganizerStamp) &middot; Scanned: $(Get-HtmlText ($script:ScanRoots -join ', ')) &middot; $(Format-Count $job.FilesFound) files in $(Format-Count $job.DirsScanned) folders &middot; $(Format-Bytes $job.BytesFound) &middot; scan time $([int]((Get-ScanElapsed) / 60)) min &middot; $(Format-Count $job.CacheHits) files reused from earlier checks &middot; $(Format-Count $job.HashFailed) files and $(Format-Count $job.UnreadableFolders) folders unreadable &middot; $(Format-Count $script:DotItems.Count) names starting with a dot skipped</p>")
 
+    # The folders you excluded, right after the folders scanned.
+    if ($script:ScanExcluded.Count) { $null = $sb.Append("<p class='muted'>Excluded from this scan ($(Format-Count $script:ScanExcluded.Count)): not read, so nothing in them is compared, moved or removed: $(Get-HtmlText ($script:ScanExcluded -join ', '))</p>") }
     $stepSeconds = Get-StepSeconds
     $stepLabels = [ordered]@{ enumerate = '1 Find files'; partial = '2 Same size &rarr; quick check'; hash = '3 Byte-for-byte check (SHA-256)'; folders = '4 Compare folders' }
     $stepParts = foreach ($stepName in $stepLabels.Keys) { if ($null -ne $stepSeconds.$stepName) { "$($stepLabels[$stepName]) <b>$(Format-Hms $stepSeconds.$stepName)</b>" } }
@@ -1341,6 +1347,8 @@ function Save-ScanCopy {
         ''
         "Folders scanned ($(@($script:ScanRoots).Count)):"
     ) + @($script:ScanRoots | ForEach-Object { "  $_" }) + @(
+        $(if ($script:ScanExcluded.Count) { "Folders excluded ($($script:ScanExcluded.Count)):" })
+    ) + @($script:ScanExcluded | ForEach-Object { "  $_" }) + @(
         ''
         'On the page when this copy was saved:'
         "  main list: $(Format-Count $summary.Groups) rows, up to $(Format-Bytes $summary.WastedBytes) to free"
