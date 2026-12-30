@@ -188,10 +188,14 @@ The heading has the **DRY RUN** badge. Under it:
 
 ### Filters
 
-Each filter has a small heading that says what it does. They work together: a row shows when it passes all of them. All of them but Category are shared with the category pages: a filter chosen on one page holds on the others, and so does the column the table is sorted by. "No rows match the filters." when they leave no row.
+Each filter has a small heading that says what it does. They work together: a row shows when it passes all of them. All of them but Category and Leave out are shared with the category pages: a filter chosen on one page holds on the others, and so does the column the table is sorted by. "No rows match the filters." when they leave no row.
 
 - **Category** · what kind of files: **All categories**, or one category. A row's category is the row's own; a row under a pair goes with the pair's. This filter is the Duplicates page's own: a category page always shows its own rows.
   - With **🖼️ Pictures** chosen, **🖼 Visual compare** shows next to it ([Visual compare](#visual-compare)). The Pictures page has it too, when Pictures has duplicates.
+- **Leave out** · click to hide, again to bring back: one button per category in the list, such as **✕ 🖼️ Pictures**. A click hides that category's rows, and the button shows **↺** with the name struck through; another click brings them back. You can leave out more than one, for example everything but Pictures and Music. Like Category, it is the Duplicates page's own.
+  - Unlike the Category filter, Leave out goes by each row's own category, as its **Category** column shows: leaving out Pictures also hides a Pictures row under a pair of folders filed under Other, so no Pictures copy is counted or removed. A pair whose rows are all left out is hidden too.
+  - The latest click wins between the two: choosing a category in the Category filter brings it back if it was left out, and leaving out the category chosen there sets the filter back to **All categories**. While one category is chosen, the other buttons keep their state; they count again once you choose **All categories**.
+  - A category with no rows left has no button. A new scan brings every category back, as it sets Category back to All categories, and so does reloading the page.
 - **Match** · how the copies match: **All relations**, or one of the badges (all of them but ZIPPED). Only the badges that some row has are offered (their meanings are under [The table](#the-table)).
 - **Drive** · rows with a copy on it: **All drives**, a drive letter such as **D:**, or **network** for a network path.
   - As its tooltip says, the copy ticked for removal in such a row can be on another drive: choosing **D:** shows the rows with *a* copy on D:, and doesn't mean "remove only from D:". The **Location** column, and the list in the Final summary, show where each ticked copy is.
@@ -213,7 +217,7 @@ Each filter has a small heading that says what it does. They work together: a ro
 The buttons and numbers here cover the ticked copies in **the rows the filters show, on every page**, not only the page shown. Ticks in rows the filters hide are remembered, but are not counted, exported or removed while hidden.
 
 - **Tick all**: ticks the suggested copies in every row the filters show, on every page. With a tier chosen, only the copies of that tier. Copies already ticked stay ticked, also in hidden rows. A locked copy is never ticked, Review copies are never ticked for you, and one copy of every group always stays.
-- **Untick all**: unticks every copy in the rows the filters show, on every page. With every filter on All and no size set, it unticks everything.
+- **Untick all**: unticks every copy in the rows the filters show, on every page. With every filter on All, no size set and no category left out, it unticks everything.
 - **N selected · frees X** (or "Nothing selected"):
   - N: the ticked copies in the rows shown, on every page. A copy is one file or one folder.
   - X: what removing them frees: the size of each ticked copy; for a folder inside another, only the part also found in the other folder.
@@ -224,7 +228,7 @@ The buttons and numbers here cover the ticked copies in **the rows the filters s
 - **N more ticked copies are in rows the filters hide. They are not counted and won't be removed while hidden.** It shows when a filter is on and some ticked copies are in rows it hides.
   - **Why there are any:** when the results load, the suggested copies of every row are ticked already (the copies **Tick all** would tick). A filter only hides rows; it doesn't untick them.
   - Example: with the Category filter on Pictures, the suggested copies in every other category are still ticked; those are the ones this line counts. They stay ticked, and the red button doesn't remove them while they are hidden.
-  - To remove only what a filter shows, you don't need to do anything. To clear the other ticks, set every filter to All and press **Untick all**, then filter and tick again.
+  - To remove only what a filter shows, you don't need to do anything. To clear the other ticks, set every filter to All, bring back every category you left out, and press **Untick all**, then filter and tick again.
   - On a category page it reads "N more ticked copies are in other categories or in rows the filters hide. They are not counted and won't be removed from this page."
 - **Ticks stay when you change pages. …** (under the page buttons, when the list has pages): the same rule again, and "N ticked, N of them on this page."
 
