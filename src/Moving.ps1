@@ -648,6 +648,9 @@ function Step-CopyListing($Listing, [string]$Source, [Diagnostics.Stopwatch]$Wat
         # A link, a synced item or an online-only one stops the move: it would be followed, synced or downloaded.
         $kinds = Get-ListingKinds $folder $children
         foreach ($child in $children) {
+            # A folder you excluded from the scan (one that came back after it, say): never read, and the move stops, as
+            # the move check on one drive does (Get-FolderSize).
+            if (($child -is [IO.DirectoryInfo]) -and $script:ScanExcludedSet.Count -and $script:ScanExcludedSet.Contains($child.FullName)) { throw "Holds $($child.FullName), which you excluded from the scan" }
             if ($kinds.Count -and $kinds.ContainsKey($child.Name)) { throw (Get-KindStop $kinds[$child.Name] $child.FullName) }
             # A name Windows would trim, or one it reserves for a device: copying it could copy another item or the device
             # (Test-LeftOutName), so the move stops. Not "scan again": in a folder the scan does not look into (a dot

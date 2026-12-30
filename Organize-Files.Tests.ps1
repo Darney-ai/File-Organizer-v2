@@ -12880,9 +12880,11 @@ Read-InterruptedMove
                 $proj = @($script:Tops | Where-Object { $_.Path -eq "$exBase\Proj" })[0]
                 "$($proj.UnsafeReason) / $($proj.MoveSize)" | Should Be "Holds $exBase\Proj\.cache\big, which you excluded from the scan / 400"
                 (Get-ErrorText { Get-FolderSize "$exBase\Proj" }) | Should Be "Holds $exBase\Proj\.cache\big, which you excluded from the scan"
-                # The copy in Old may go; then Old is not offered as left empty, and is refused as an empty folder.
-                $oldCopy = @((& $exGroupOf "$exBase\Keep\dup.txt").Members | Where-Object { $_.Path -eq "$exBase\Old\dup.txt" })[0]
-                [bool]$oldCopy.Locked | Should Be $false
+                # Old is inside Keep (its one file is there too), but it is never removed as a whole: it holds the excluded
+                # folder. Once its copy of dup.txt goes, Old is not offered as left empty, and is refused as an empty folder.
+                $oldRow = @((& $exGroupOf "$exBase\Old").Members | Where-Object { $_.Path -eq "$exBase\Old" })[0]
+                $oldRow | Should Not BeNullOrEmpty
+                "$([bool]$oldRow.Locked) $($oldRow.LockReason)" | Should Be "True holds $exBase\Old\Sub\Cache, which you excluded from the scan, so this folder was not compared as a whole"
                 [IO.File]::Delete("$exBase\Old\dup.txt")
                 @(Get-FoldersEmptiedBy @("$exBase\Old\dup.txt")).Count | Should Be 0
                 Test-FolderHasNothing "$exBase\Old" | Should Be $false
@@ -12891,6 +12893,24 @@ Read-InterruptedMove
             } finally {
                 if ([IO.File]::Exists("$exBase\Keep\dup.txt")) { [IO.File]::Delete("$exBase\Keep\dup.txt") }
                 foreach ($folder in "$exBase\Old", "$exBase\Proj") { if ([IO.Directory]::Exists($folder)) { [IO.Directory]::Delete($folder, $true) } }
+            }
+        }
+        It 'never moves an item that holds an excluded folder not there at the scan, nor lists one that came back' {
+            # Back\X and Back2\.cache\Y (inside a dot folder) are excluded but not there: exclusions go by path, so the
+            # items that hold them are blocked all the same, and a move to another drive stops at one that came back.
+            & $exFile 'Back\a.txt' 'alpha'; & $exFile 'Back2\b.txt' 'bravo'; & $exFile 'Back2\.cache\c.txt' 'charl'
+            try {
+                & $exScan @($exBase) @("$exBase\Back\X", "$exBase\Back2\.cache\Y")
+                foreach ($name in 'Back\X', 'Back2\.cache\Y') {
+                    $top = @($script:Tops | Where-Object { $_.Path -eq "$exBase\$(($name -split '\\')[0])" })[0]
+                    $top.UnsafeReason | Should Be "Holds $exBase\$name, which you excluded from the scan"
+                    [void][IO.Directory]::CreateDirectory("$exBase\$name"); [IO.File]::WriteAllText("$exBase\$name\private.txt", '')
+                    $listing = New-CopyListing $top.Path $true
+                    (Get-ErrorText { Step-CopyListing $listing $top.Path ([Diagnostics.Stopwatch]::StartNew()) 60000 }) | Should Be "Holds $exBase\$name, which you excluded from the scan"
+                    @($listing.Files | Where-Object { $_.Rel -like '*private.txt' }).Count | Should Be 0
+                }
+            } finally {
+                foreach ($folder in "$exBase\Back", "$exBase\Back2") { if ([IO.Directory]::Exists($folder)) { [IO.Directory]::Delete($folder, $true) } }
             }
         }
         It 'codes an excluded folder''s name in the testing data, though nothing in it was read' {

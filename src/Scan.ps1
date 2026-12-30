@@ -295,6 +295,22 @@ function Set-ScanExcluded($Excluded) {
     }
 }
 
+# A top-level item that holds a folder you excluded is never moved, whether the folder was there when the scan started
+# or not (exclusions go by path): one that comes back would go along unread. The walk blocks the item when it meets the
+# folder; this covers the folders it never met. Run when step 1 ends (Start-PartialPhase), on a new or a continued scan.
+function Set-ExcludedTopBlocks {
+    if (-not $script:ScanExcluded.Count) { return }
+    foreach ($top in $script:Tops) {
+        if ($top.UnsafeReason -or -not $top.IsDirectory) { continue }
+        foreach ($folder in $script:ScanExcluded) {
+            if (-not $folder.TrimEnd('\').Equals(([string]$top.Path).TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase) -and (Test-Under $folder $top.Path)) {
+                $top.UnsafeReason = "Holds $folder, which you excluded from the scan"
+                break
+            }
+        }
+    }
+}
+
 # True when $Path lies in a folder you excluded and no chosen folder inside that one holds it: the scan did not read it.
 function Test-InExcluded([string]$Path) {
     if (-not $script:ScanExcluded.Count) { return $false }
@@ -759,6 +775,7 @@ function Get-SortedByPath($Files) {
 # Step 2: a quick hash of the start and end of every file that shares its size with another file.
 function Start-PartialPhase {
     $job = $script:Job
+    Set-ExcludedTopBlocks
     $queue = New-Object 'System.Collections.Generic.List[object]'
     foreach ($entry in $job.SizeMap.GetEnumerator()) {
         if ($entry.Value.Count -ge 2) { foreach ($file in $entry.Value) { [void]$queue.Add($file) } }
