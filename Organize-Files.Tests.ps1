@@ -12929,6 +12929,15 @@ Read-InterruptedMove
                 foreach ($folder in "$exBase\Steam\Shots", "$exSaves\Docs") { if ([IO.Directory]::Exists($folder)) { [IO.Directory]::Delete($folder) } }
             }
         }
+        It 'shows an excluded folder in the results tree as excluded, and never lists it' {
+            & $exScan @($exBase, $exSaves) $exList
+            $listing = Get-FolderListing $exBase
+            (@($listing.Dirs | Where-Object { $_.Name -in 'Steam', 'Media', 'Keep' } | ForEach-Object { "$($_.Name) $($_.Excluded)" }) -join ', ') | Should Be 'Keep False, Media True, Steam True'
+            Get-ErrorText { Get-FolderListing "$exBase\Steam" } | Should Be 'Excluded from this scan: not listed.'
+            Get-ErrorText { Get-FolderListing "$exBase\Media\Other" } | Should Be 'Excluded from this scan: not listed.'
+            # The folder chosen inside an excluded one is read, and listed.
+            (@((Get-FolderListing $exSaves).Files | ForEach-Object { $_.Name }) -join ',') | Should Be 's.jpg'
+        }
         It 'codes an excluded folder''s name in the testing data, though nothing in it was read' {
             & $exScan @($exBase, $exSaves) $exList
             $texts = Read-ZipTexts (New-TestingDataZip $null).Path

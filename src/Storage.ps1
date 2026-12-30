@@ -913,6 +913,8 @@ function Get-FolderListing([string]$Path) {
     if (-not $inside) { throw 'Only folders inside the scanned folders can be opened here.' }
     if (Get-SystemPathReason $folder $true) { throw 'Protected Windows folders cannot be opened.' }
     if ((Get-PathKind $folder) -eq 'online') { throw 'Online-only folders (not stored on this PC) cannot be opened here: opening one would download it.' }
+    # A folder you excluded from the scan is never read, here either (S36).
+    if (Test-InExcluded $folder) { throw 'Excluded from this scan: not listed.' }
     $dirs = New-Object 'System.Collections.Generic.List[object]'
     $files = New-Object 'System.Collections.Generic.List[object]'
     # Every entry is listed (no limit); the page shows them 500 at a time. Synced items are listed; a link, an
@@ -929,6 +931,7 @@ function Get-FolderListing([string]$Path) {
                 Name = $child.Name; Path = $child.FullName
                 Size = if ($dirRecord) { [long]$dirRecord.Size } else { $null }
                 Count = if ($dirRecord) { [int]$dirRecord.Count } else { $null }
+                Excluded = [bool](Test-InExcluded $child.FullName)
             })
         } else {
             [void]$files.Add([pscustomobject]@{ Name = $child.Name; Path = $child.FullName; Size = [long]$child.Length; Category = Get-Category $child.Name })

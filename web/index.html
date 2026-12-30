@@ -730,6 +730,8 @@ function treeNode(path) {
     const rows = [];
     for (const d of data.Dirs) {
       const row = h('div', { class: 'tree-item' }); let child = null;
+      // A folder excluded from the scan is never read: shown, not opened.
+      if (d.Excluded) { rows.push(row); row.append(h('span', { class: 'twisty-space' }), h('span', { text: '📁 ' + d.Name }), h('span', { class: 'muted', text: 'excluded from this scan: not listed' })); continue; }
       const tog = h('button', { type: 'button', class: 'twisty', text: '▸', title: 'Show contents' });
       tog.addEventListener('click', () => { if (child) { child.remove(); child = null; tog.textContent = '▸'; } else { tog.textContent = '▾'; child = treeNode(d.Path); row.after(child); } });
       row.append(tog, h('span', { text: '📁 ' + d.Name }), h('span', { class: 'muted', text: d.Size === null ? '' : bytes(d.Size) + ' · ' + plural(d.Count, 'file') }));

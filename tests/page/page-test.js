@@ -66,6 +66,7 @@ const sandbox = {
     else if (route === '/api/scan') { sandbox.__scanPayload = JSON.parse(opts.body); body = sandbox.__t.getState(); }
     // "Got it" under the OneDrive warning: the organizer remembers it for this run and answers with the state.
     else if (route === '/api/onedrive-ack') { if (sandbox.__oneDriveAckFail) throw new TypeError('Failed to fetch'); sandbox.__oneDriveAcks = (sandbox.__oneDriveAcks || 0) + 1; body = sandbox.__t.getState(); body.AppOneDriveSeen = true; }
+    else if (route === '/api/list' && sandbox.__listReply) body = sandbox.__listReply;
     else if (route === '/api/list') body = { Dirs: [], Files: Array.from({ length: 1234 }, (_, i) => ({ Name: 'f' + i, Path: 'Z:\\f' + i, Size: 1, Category: 'Other' })) };
     else if (route === '/api/ping') { if (sandbox.__pingFail) throw new TypeError('Failed to fetch'); sandbox.__pings = (sandbox.__pings || 0) + 1; body = { ok: true, PreventSleep: sandbox.__pingSleep || null, TestingWorth: sandbox.__pingWorth, TicksSeq: sandbox.__pingTicks }; }
     else if (route === '/api/prevent-sleep') { const p = JSON.parse(opts.body); sandbox.__sleepPosted = p; body = { On: !!p.on, Active: !!p.on, Work: 'scan', Paused: false, OnContinue: false, Auto: true, Available: true }; }
@@ -930,7 +931,7 @@ setTimeout(async () => {
       const second = count(); more().dispatch('click', { target: more() });
       const third = count();
       ok('folder listing: every entry, 500 at a time', first === 500 && second === 1000 && third === 1234 && !more(), `${first} -> ${second} -> ${third}`);
-      testersBar().then(syncedRows).then(oneDriveAndIcon).then(ticksShared).then(sleepAndQuit).catch(e => console.log('FAIL  exception: ' + e.stack));
+      testersBar().then(excludedTree).then(syncedRows).then(oneDriveAndIcon).then(ticksShared).then(sleepAndQuit).catch(e => console.log('FAIL  exception: ' + e.stack));
     });
   } catch (e) { console.log('FAIL  exception: ' + e.stack); }
 }, 50);
@@ -1138,6 +1139,17 @@ async function sleepAndQuit() {
 }
 
 // ---------- Rows whose copies are all in cloud sync roots (2.0-beta.7): a line under the total, and one under the row ----------
+// The results tree: a folder excluded from the scan is shown as such, with nothing to open (S36, Q75).
+async function excludedTree() {
+  sandbox.__listReply = { Dirs: [{ Name: 'Steam', Path: 'Z:\\big\\Steam', Size: null, Count: null, Excluded: true }, { Name: 'Photos', Path: 'Z:\\big\\Photos', Size: 10, Count: 1, Excluded: false }], Files: [] };
+  const box = t.treeNode('Z:\\big');
+  for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0));
+  sandbox.__listReply = null;
+  const items = box.children.filter(c => c.className === 'tree-item');
+  const steam = items.find(r => /Steam/.test(r.textContent)), photos = items.find(r => /Photos/.test(r.textContent));
+  const buttons = r => r ? r.querySelectorAll('button').length : -1;
+  ok('results tree: an excluded folder says so and cannot be opened; the others can', !!steam && /excluded from this scan: not listed/.test(steam.textContent) && buttons(steam) === 0 && buttons(photos) === 1 && !/excluded/.test(photos.textContent), steam ? steam.textContent : 'none');
+}
 async function syncedRows() {
   const st = t.getState(), nav = byId.nav, content = byId.content;
   const keep = { summary: st.DupSummary, view: t.ev('view') };
