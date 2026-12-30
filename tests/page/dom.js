@@ -37,10 +37,12 @@ class El {
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
   scrollIntoView() {} focus() {} select() {}
 }
-// A page as the organizer serves it: the page helpers both pages share (web\common.js, next to the page) put into
-// its script where it says __COMMON__, as Read-PageText (src\Server.ps1) does.
+// A page as the organizer serves it, as Read-PageText (src\Server.ps1) makes it: what both pages share, next to the
+// page, put in at its markers: the styles (web\common.css) where its stylesheet says /*__COMMON_CSS__*/, then the page
+// helpers (web\common.js) where its script says __COMMON__.
 function servedPage(file) {
-  const fs = require('fs'), path = require('path');
-  return fs.readFileSync(file, 'utf8').split('__COMMON__').join(fs.readFileSync(path.join(path.dirname(file), 'common.js'), 'utf8'));
+  const fs = require('fs'), path = require('path'), dir = path.dirname(file);
+  return fs.readFileSync(file, 'utf8').split('/*__COMMON_CSS__*/').join(fs.readFileSync(path.join(dir, 'common.css'), 'utf8'))
+    .split('__COMMON__').join(fs.readFileSync(path.join(dir, 'common.js'), 'utf8'));
 }
 module.exports = { El, servedPage };

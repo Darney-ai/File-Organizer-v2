@@ -207,8 +207,9 @@ function Get-PhotoTable {
                 Synced = $(if ($source) { [string]$source.Synced } else { '' })
             }
         }
+        # Kind: what the shared Final summary reads (a file, not a folder).
         [void]$groups.Add([pscustomobject]@{
-                Id = [string]$page.Id; Relation = $page.Relation; Category = $page.Category; Size = $page.Size; Tie = [bool]$page.Tie; Between = [bool]$page.Between
+                Id = [string]$page.Id; Kind = 'files'; Relation = $page.Relation; Category = $page.Category; Size = $page.Size; Tie = [bool]$page.Tie; Between = [bool]$page.Between
                 ParentId = [string]$page.ParentId; SyncNote = $page.SyncNote; Members = @($out)
             })
     }
@@ -239,11 +240,12 @@ function Get-PhotoFolderReply([int]$Rv, [string]$GroupId, [int]$From) {
     return New-JsonResponse ([pscustomobject]@{ Rv = $table.Rv; Id = $GroupId; From = $From; Count = $range.Count; More = $range.Count - $last; Photos = @($photos) })
 }
 
-# What the review tab loads: the photo groups, the version of the table and why previews wait, if they do.
+# What the review tab loads: the photo groups, the version of the table and why previews wait, if they do. UseToDelete:
+# whether an item the Recycle Bin cannot take goes to _to_delete, which its Final summary says.
 function Get-PhotosReply {
     $table = Get-PhotoTable
     if (-not $table) { return New-JsonResponse ([pscustomobject]@{ Error = 'There are no results yet: scan first, then open Visual compare from Duplicates.' }) 409 }
-    return New-JsonResponse ([pscustomobject]@{ Rv = $table.Rv; ScanId = [string]$script:ScanId; ScanFinished = [string]$script:ScanFinished; Busy = (Get-PhotoBusyReason); Groups = @($table.Groups) })
+    return New-JsonResponse ([pscustomobject]@{ Rv = $table.Rv; ScanId = [string]$script:ScanId; ScanFinished = [string]$script:ScanFinished; Busy = (Get-PhotoBusyReason); UseToDelete = [bool]$Settings.UseToDeleteFolder; Groups = @($table.Groups) })
 }
 
 # The copy a request names, or a reply that says why there is none.

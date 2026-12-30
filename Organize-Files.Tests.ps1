@@ -18,7 +18,7 @@ function Copy-OrganizerTree([string]$Destination) {
 # The text of all its files, the script first (with -ScriptsOnly: the .ps1 files, as one script).
 function Get-OrganizerSourceText([string]$Root, [switch]$ScriptsOnly) {
     $files = @(Join-Path $Root 'Organize-Files.ps1') + @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Filter *.ps1 | Sort-Object Name | ForEach-Object FullName)
-    if (-not $ScriptsOnly) { $files += @(Get-ChildItem -LiteralPath (Join-Path $Root 'csharp') -Filter *.cs | Sort-Object Name | ForEach-Object FullName); $files += @('index.html', 'review.html', 'common.js' | ForEach-Object { Join-Path $Root "web\$_" }) }
+    if (-not $ScriptsOnly) { $files += @(Get-ChildItem -LiteralPath (Join-Path $Root 'csharp') -Filter *.cs | Sort-Object Name | ForEach-Object FullName); $files += @('index.html', 'review.html', 'common.css', 'common.js' | ForEach-Object { Join-Path $Root "web\$_" }) }
     return (($files | ForEach-Object { [IO.File]::ReadAllText($_) }) -join "`n")
 }
 Copy-OrganizerTree $copyRoot
@@ -4874,24 +4874,31 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
     }
     function Remove-UnitFixture { if (Test-Path -LiteralPath "$moveSrc\U21") { Remove-Item -LiteralPath "$moveSrc\U21" -Recurse -Force -ErrorAction SilentlyContinue } }
     Describe 'The organizer is in several files (step 19)' {
-        It 'puts the page helpers both pages share (web\common.js) into each page where it says __COMMON__, and leaves no marker' {
+        It 'puts what both pages share into each page at its markers: the styles (web\common.css) into its stylesheet, the page helpers (web\common.js) into its script; no marker is left' {
             $utf8 = New-Object System.Text.UTF8Encoding($false)
             $common = [IO.File]::ReadAllText((Join-Path $copyRoot 'web\common.js'), $utf8)
+            $styles = [IO.File]::ReadAllText((Join-Path $copyRoot 'web\common.css'), $utf8)
             foreach ($page in @(@('index', $script:Html), @('review', $script:ReviewHtml))) {
                 $file = [IO.File]::ReadAllText((Join-Path $copyRoot "web\$($page[0]).html"), $utf8)
                 ([regex]::Matches($file, '__COMMON__')).Count | Should Be 1
+                ([regex]::Matches($file, [regex]::Escape('/*__COMMON_CSS__*/'))).Count | Should Be 1
                 $page[1].Contains('__COMMON__') | Should Be $false
+                $page[1].Contains('__COMMON_CSS__') | Should Be $false
                 $page[1].Contains($common) | Should Be $true
-                foreach ($name in 'h', 'bytes', 'num', 'hms', 'plural', 'leaf', 'api', 'notify', 'showFatal') { ([regex]::Matches($page[1], "(?m)^(async )?function $name\(")).Count | Should Be 1 }
+                # The shared styles once, inside the page's own stylesheet.
+                $sheet = [regex]::Match($page[1], '(?s)<style>(.*?)</style>').Groups[1].Value
+                ([regex]::Matches($sheet, [regex]::Escape($styles))).Count | Should Be 1
+                foreach ($name in 'h', 'bytes', 'num', 'hms', 'plural', 'leaf', 'api', 'notify', 'showFatal', 'renderSleep', 'sleepSwitch', 'toggleSleep') { ([regex]::Matches($page[1], "(?m)^(async )?function $name\(")).Count | Should Be 1 }
                 ([regex]::Matches($page[1], '(?m)^const GONE_TEXT = ')).Count | Should Be 1
             }
         }
         It 'loads every file of src, lists every part among its own files and has a page' {
             $names = @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'src') -Filter *.ps1 | ForEach-Object Name | Sort-Object)
             (@($script:SourceParts | ForEach-Object { Split-Path -Leaf $_ } | Sort-Object) -join '|') | Should Be ($names -join '|')
-            foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'csharp') -Filter *.cs) + @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'web') -Filter *.html) + @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'web') -Filter *.js)) { $script:PartFiles -contains $file.FullName | Should Be $true }
+            foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'csharp') -Filter *.cs) + @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'web') -Filter *.html) + @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'web') -Filter *.js) + @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'web') -Filter *.css)) { $script:PartFiles -contains $file.FullName | Should Be $true }
             @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'web') -Filter *.html).Count | Should Be 2
             @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'web') -Filter *.js).Count | Should Be 1
+            @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'web') -Filter *.css).Count | Should Be 1
             foreach ($part in $script:PartFiles) { $script:OrganizerFiles -contains (Normalize-Path $part) | Should Be $true }
             $script:Html.StartsWith('<!doctype html>') | Should Be $true
             $script:ReviewHtml.StartsWith('<!doctype html>') | Should Be $true
@@ -7193,7 +7200,7 @@ Restore-OrganizerConsole $quiet
                 foreach ($rel in 'A\one.jpg', 'B\one.jpg', 'C\two.jpg', 'D\two.jpg') { Test-Path -LiteralPath "$root\$rel" | Should Be $true }
             } finally { $script:ResultsPath = $saved.Results; $script:DedupeJob = $saved.Job }
         }
-        It 'raises RowsSeq, which both pings send, when a removal brought the list up to date and when it could not; not when nothing went or was tried' {
+        It 'raises RowsSeq, which both pings and the state send, when a removal brought the list up to date and when it could not; not when nothing went or was tried' {
             $root = Join-Path $s31 ('q-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
             [void](& $s31File $root 'A\one.txt')
             # Never made, as gone: B\one.txt.
@@ -7202,15 +7209,31 @@ Restore-OrganizerConsole $quiet
             try {
                 & $s31Begin $rows (Join-Path $root 'results')
                 $seq = $script:RowsSeq
-                $seen = { "$($script:RowsSeq) $(((Get-ApiResponse '/api/ping' 'GET' '').Body | ConvertFrom-Json).RowsSeq) $(((Get-ApiResponse '/api/photo-ping/tabrows1234' 'GET' '').Body | ConvertFrom-Json).RowsSeq)" }
+                # The state too, with the list it comes with: the Duplicates tab compares the two numbers.
+                $seen = { "$($script:RowsSeq) $(((Get-ApiResponse '/api/ping' 'GET' '').Body | ConvertFrom-Json).RowsSeq) $(((Get-ApiResponse '/api/photo-ping/tabrows1234' 'GET' '').Body | ConvertFrom-Json).RowsSeq) $((Get-StateJson | ConvertFrom-Json).RowsSeq)" }
                 Invoke-ResultsUpdate @() | Should Be $true
-                & $seen | Should Be "$seq $seq $seq"
+                & $seen | Should Be "$seq $seq $seq $seq"
                 Invoke-ResultsUpdate @(& $s31Gone "$root\B\one.txt") @("q1|$root\B\one.txt") | Should Be $true
-                & $seen | Should Be "$($seq + 1) $($seq + 1) $($seq + 1)"
+                & $seen | Should Be "$($seq + 1) $($seq + 1) $($seq + 1) $($seq + 1)"
                 function Update-ResultsAfterRemoval { throw 'stand-in: the list could not be read' }
                 Invoke-ResultsUpdate @(& $s31Gone "$root\A\one.txt") | Should Be $false
-                & $seen | Should Be "$($seq + 2) $($seq + 2) $($seq + 2)"
+                & $seen | Should Be "$($seq + 2) $($seq + 2) $($seq + 2) $($seq + 2)"
             } finally { $script:ResultsPath = $saved.Results; [void]$script:ReviewTabs.Remove('tabrows1234'); $script:MainClosed = $saved.MainClosed; $script:ClosingAt = $saved.ClosingAt }
+        }
+        It 'gives Visual compare what the shared Final summary reads: the Kind of each group of files, as on the Duplicates page, and whether _to_delete is used' {
+            $root = Join-Path $s31 ('k-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            foreach ($rel in 'A\one.jpg', 'B\one.jpg') { [void](& $s31File $root $rel) }
+            $rows = @(& $s31Row 'k1' 'files' @((& $s31Copy "$root\A\one.jpg" $true $false 'Pictures'), (& $s31Copy "$root\B\one.jpg" $false $true 'Pictures')) 'Pictures')
+            $saved = @{ Results = $script:ResultsPath; ToDelete = $Settings.UseToDeleteFolder }
+            try {
+                & $s31Begin $rows (Join-Path $root 'results')
+                $seen = foreach ($on in $true, $false) {
+                    $Settings.UseToDeleteFolder = $on
+                    $reply = (Get-ApiResponse '/api/photos' 'GET' '').Body | ConvertFrom-Json
+                    "$($reply.UseToDelete) $(@($reply.Groups | ForEach-Object { $_.Kind }) -join ',') $(@((Get-StateJson | ConvertFrom-Json).Duplicates | ForEach-Object { $_.Kind }) -join ',')"
+                }
+                ($seen -join ' | ') | Should Be 'True files files | False files files'
+            } finally { $script:ResultsPath = $saved.Results; $Settings.UseToDeleteFolder = $saved.ToDelete }
         }
         It 'says when the list could not be brought up to date: the removal still ends with its report and CSV, and the page is told' {
             Remove-Fixture22

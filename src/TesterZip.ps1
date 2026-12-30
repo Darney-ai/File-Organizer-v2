@@ -160,11 +160,11 @@ function Get-OrganizerAllWordsText([string]$Path) {
     return $texts -join "`n"
 }
 
-# The words of the page file: its text as served, with the shared page helpers in it (Read-PageText), and the quoted
-# texts of its script (as for the page in the old single file).
+# The words of the page file: its text as served, with the shared styles and page code in it (Read-PageText), and the
+# quoted texts of its script (as for the page in the old single file).
 function Get-OrganizerPageWordsText([string]$Path) {
-    $common = Join-Path (Split-Path -Parent $Path) 'common.js'
-    $cacheKey = $Path + '|' + [IO.File]::GetLastWriteTimeUtc($Path).Ticks + '|' + [IO.File]::GetLastWriteTimeUtc($common).Ticks
+    $folder = Split-Path -Parent $Path
+    $cacheKey = $Path + '|' + [IO.File]::GetLastWriteTimeUtc($Path).Ticks + '|' + [IO.File]::GetLastWriteTimeUtc((Join-Path $folder 'common.css')).Ticks + '|' + [IO.File]::GetLastWriteTimeUtc((Join-Path $folder 'common.js')).Ticks
     if ($script:OrganizerWordsCache.ContainsKey($cacheKey)) { return $script:OrganizerWordsCache[$cacheKey] }
     $text = Read-PageText $Path
     $parts = foreach ($block in [regex]::Matches($text, '(?is)<script\b[^>]*>(.*?)</script>')) { Get-ScriptTexts $block.Groups[1].Value }
@@ -1052,6 +1052,9 @@ function Get-OrganizerState($ResultsPart = $null) {
         ScanRoots = @($script:ScanRoots); Desktop = $script:Desktop; ResultsNote = $script:ResultsNote; MoveNote = $script:MoveNote; MoveNoteScanId = $script:MoveNoteScanId
         MoveKeptDrives = @($script:MoveKeptDrives | Where-Object { $_ })
         Progress = Get-ScanProgress; Apply = Get-ApplyStatus; PreventSleep = Get-PreventSleepState
+        # How many removals brought the list up to date or could not (Invoke-ResultsUpdate), as the pings say it: the
+        # Duplicates tab compares the two to tell that copies were removed in Visual compare since its list was read.
+        RowsSeq = $script:RowsSeq
         Report = @($script:OpLog.ToArray()); ReportPath = $script:LastReportPath; CsvPath = $script:LastCsvPath; LogPath = $script:LogPath; ScanReportPath = $script:ScanReportPath
         SavedScanPath = $script:SavedScanPath; ReportFolder = $script:ReportFolder
         Unfinished = Get-UnfinishedScan

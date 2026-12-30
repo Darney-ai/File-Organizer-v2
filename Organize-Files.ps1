@@ -185,7 +185,8 @@ $ErrorActionPreference = 'Stop'
 # This file starts the organizer. Its code is in src\*.ps1, read here one after the other at the top level of this
 # script, so every function and $script: variable is where it was when the organizer was one file. Three pieces of C#
 # are in csharp\*.cs (each is loaded by the part that uses it) and the pages are web\index.html and web\review.html (the
-# photo review), read by src\Server.ps1 with the page helpers they share (web\common.js) put into each.
+# photo review), read by src\Server.ps1 with the styles and the page code they share (web\common.css, web\common.js) put
+# into each.
 $script:AppScript = $PSCommandPath
 $script:AppRoot = $PSScriptRoot
 # Everything the organizer makes goes into its own folder. Run as text (pasted, or a selection run in an editor), it
@@ -198,7 +199,7 @@ if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
     exit 1
 }
 $script:SourceParts = @('Settings', 'Protection', 'Storage', 'Scan', 'Duplicates', 'Organize', 'TesterZip', 'Moving', 'Duplicates-Removal', 'Remover', 'Removal', 'Photos', 'Server') | ForEach-Object { Join-Path $script:AppRoot "src\$_.ps1" }
-$script:PartFiles = @($script:SourceParts) + @('OrganizerJson', 'OrganizerPhysical', 'OrganizerNameCoder' | ForEach-Object { Join-Path $script:AppRoot "csharp\$_.cs" }) + @('index', 'review' | ForEach-Object { Join-Path $script:AppRoot "web\$_.html" }) + @(Join-Path $script:AppRoot 'web\common.js')
+$script:PartFiles = @($script:SourceParts) + @('OrganizerJson', 'OrganizerPhysical', 'OrganizerNameCoder' | ForEach-Object { Join-Path $script:AppRoot "csharp\$_.cs" }) + @('index', 'review' | ForEach-Object { Join-Path $script:AppRoot "web\$_.html" }) + @('common.css', 'common.js' | ForEach-Object { Join-Path $script:AppRoot "web\$_" })
 # `exit` inside a part ends only that part, so a part that must stop the organizer sets ExitNow (a settings file that is broken).
 $script:ExitNow = 0
 foreach ($partFile in $script:PartFiles) {

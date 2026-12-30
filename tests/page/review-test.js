@@ -66,6 +66,8 @@ function openPage(photos, startKeys, hash) {
       if (route === '/api/photo-open') return reply(200, box.__openReply ? box.__openReply(call) : { ok: true });
       if (/^\/api\/photo-info\//.test(route)) return reply(200, box.__info || { Path: '', Size: 2400000, Modified: '2019-07-14 18:03', Changed: false, Width: 4032, Height: 3024, Problem: null });
       if (/^\/api\/photo-folder\//.test(route)) return box.__folderReply ? box.__folderReply(call) : reply(404, { Error: 'Not found' });
+      // The removal's routes (removalChecks): answered by the check that uses them.
+      if (box.__routes && box.__routes[route]) return box.__routes[route](call);
       if (/^\/photo\//.test(route)) return box.__photoReply ? box.__photoReply(call) : reply(422, { Error: 'No preview: only Microsoft\'s picture decoders are used, and this picture needs another one.' });
       return reply(404, { Error: 'Not found' });
     }
@@ -106,7 +108,7 @@ const posts = () => calls.filter(c => c.method === 'POST' && c.route === '/api/p
     ok('tile: a locked copy shows 🔒 with its reason, and has no tick box and no Keep this one', markText(3) === '🔒 LOCKED' && t3.className === 'tile lock' && t3.textContent.includes('only the whole photo set can be removed') && all(t3, 'input').length === 0 && !t3.textContent.includes('Keep this one'), t3.textContent.slice(0, 200));
     ok('tile: a note on a copy is shown', tileOf(4).textContent.includes('⚠ a name a person may have chosen'), '');
     ok('group: a tie says so', all(byId.groups, 'section')[1].textContent.includes('TIE'), '');
-    ok('summary: what is ticked and what it frees, counting the main list only; the removal is confirmed on the organizer\'s page', byId.summary.textContent.includes('60 groups of identical photos · 121 copies') && byId.summary.textContent.includes('60 ticked for removal · frees') && byId.summary.textContent.includes('Confirm the removal on the organizer\'s page.'), byId.summary.textContent);
+    ok('summary: what is ticked and what it frees, counting the main list only; under it Tick all, Untick all and the red button', byId.summary.textContent.includes('60 groups of identical photos · 121 copies') && byId.summary.textContent.includes('60 ticked for removal · frees') && JSON.stringify(all(byId.summary, 'button').map(b => b.textContent)) === JSON.stringify(['Tick all', 'Untick all', '🗑 Move selected to Recycle Bin…']) && !byId.summary.textContent.includes('organizer\'s page'), byId.summary.textContent);
     // 3. Pictures two at a time, by number and version, never by path.
     const started = () => imgs().filter(i => i.src);
     // The stand-in's isConnected is false until a tile is appended to the page (as in a browser): a picture asked for
@@ -242,6 +244,7 @@ const posts = () => calls.filter(c => c.method === 'POST' && c.route === '/api/p
   await sizeChecks();
   await rangeChecks();
   await errorChecks();
+  await removalChecks();
   console.log('END  review-test.js: the last check ran');
 })();
 
@@ -485,7 +488,7 @@ async function rangeChecks() {
   await check('size range: the totals count the groups shown; ticked copies outside the range get a line of their own', async () => {
     await open('#min=1&minUnit=MB&max=&maxUnit=MB&n=5');
     const s = byId.summary.textContent;
-    return [s.includes('2 groups of identical photos · 4 copies · 2 folder groups of photos') && s.includes('4 ticked for removal (2 folders)') && outside() === '56 more ticked copies are in groups outside this size. They stay ticked: what goes is decided on the organizer\'s page, by its own filters.', s];
+    return [s.includes('2 groups of identical photos · 4 copies · 2 folder groups of photos') && s.includes('4 ticked for removal (2 folders)') && outside() === '56 more ticked copies are in groups outside this size. They stay ticked and are not removed from here.', s];
   });
   await check('size range: "1,5" from the address, both limits in the range: only the folder of exactly 1.5 MB', async () => {
     await open('#min=1%2C5&minUnit=MB&max=1%2C5&maxUnit=MB&n=1');
@@ -576,4 +579,169 @@ async function errorChecks() {
   notice.hidden = true;
   ev("notify('a notice after the organizer went')");
   ok('organizer gone: no notice shows after that', notice.hidden === true && notice.textContent !== 'a notice after the organizer went', notice.textContent);
+}
+// 16. Removing the ticked copies from this tab: Tick all, Untick all and the red button under the totals, with the
+// Duplicates page's Final summary, removal, progress and Done boxes (web\common.js), through the photo review's own
+// names for them. Groups of 3 MB, 1 MB, 2 KB, 4 KB (one copy locked) and 5 KB (both copies suggested), one between photo
+// sets, and two ticks in the Duplicates page's other rows, which this tab never shows.
+async function removalChecks() {
+  let rp = 0;
+  const grp = (id, size, list, extra) => Object.assign({ Id: id, Kind: 'files', Relation: 'IDENTICAL', Category: 'Pictures', Size: size, Between: false,
+    Members: list.map(([path, x]) => member(rp++, path, Object.assign({ Size: size }, x))) }, extra || {});
+  const rg = [
+    grp('r1', 3145728, [['Z:\\Trip\\IMG_1.jpg', { Keep: true }], ['Z:\\Backup\\IMG_1.jpg', { Delete: true }]]),
+    grp('r2', 1048576, [['Z:\\Sea\\S.jpg', { Keep: true }], ['Z:\\Backup\\S.jpg', { Delete: true }], ['Z:\\Old\\S.jpg', { Delete: true }]]),
+    grp('r3', 2048, [['Z:\\Icons\\a.png', { Keep: true }], ['Z:\\Backup\\a.png', { Delete: true }]]),
+    grp('r4', 4096, [['Z:\\Lock\\k.png', { Keep: true }], ['Z:\\Set\\k.png', { Delete: true, Locked: true, LockReason: 'inside the photo set Z:\\Set: only the whole photo set can be removed' }], ['Z:\\Other\\k.png', {}]]),
+    grp('r6', 5000, [['Z:\\Two\\t1.png', { Delete: true }], ['Z:\\Two\\t2.png', { Delete: true }]]),
+    grp('r9', 9000, [['Z:\\Sets\\A\\w.jpg', { Locked: true, LockReason: 'inside the photo set Z:\\Sets\\A' }], ['Z:\\Sets\\B\\w.jpg', { Locked: true, LockReason: 'inside the photo set Z:\\Sets\\B' }]], { Between: true })];
+  const rphotos = { Rv: 7, ScanId: '3', ScanFinished: '2026-12-23 21:40', Busy: null, UseToDelete: true, Groups: rg };
+  const K = { r1: 'r1|Z:\\Backup\\IMG_1.jpg', r2b: 'r2|Z:\\Backup\\S.jpg', r2c: 'r2|Z:\\Old\\S.jpg', r3: 'r3|Z:\\Backup\\a.png', r6a: 'r6|Z:\\Two\\t1.png', r6b: 'r6|Z:\\Two\\t2.png', r4: 'r4|Z:\\Set\\k.png', d7: 'd7|C:\\Docs\\a.pdf', d8: 'd8|C:\\Music\\b.mp3' };
+  const RANGE = '#min=1&minUnit=MB&max=&maxUnit=MB';
+  const check = async (name, fn) => { let cond = false, detail = ''; try { [cond, detail] = await fn(); } catch (e) { detail = 'exception: ' + e.message; } ok(name, cond, detail); };
+  const btn = id => all(byId.summary, 'button').find(b => b.id === id);
+  const modalButtons = () => all(byId.modalBox, 'button').map(b => b.textContent);
+  const modalButton = text => all(byId.modalBox, 'button').find(b => b.textContent === text);
+  const runTimers = async () => { const due = sandbox.__timeouts || []; sandbox.__timeouts = []; for (const x of due) x.f(); await settle(); };
+  const changesOf = p => JSON.stringify(p.body.changes);
+  const ping = async () => { await sandbox.__intervals.find(i => i.ms === 10000).f(); await settle(); };
+  // The organizer's ticks changed in the Duplicates tab: a ping with a new number, and the tab reads them.
+  const serverTicks = async keys => { sandbox.__serverKeys = keys.slice(); seq += 10; sandbox.__tseq = seq; await ping(); };
+  const SLEEP_ON = { Available: true, Work: 'removal', Auto: true, On: true, Active: true, Paused: false };
+  // A removal from the red button to its Done box: the routes answer running, running, then the result.
+  async function removeAll(result) {
+    const sent = [];
+    sandbox.__routes = {
+      '/api/photo-dedupe': call => { sent.push(call); return reply(200, { Phase: 'running', Done: 0, Total: 2, Hashed: 0, Current: '' }); },
+      '/api/photo-dedupe-status': () => { const n = sent.push({ status: true }); return reply(200, n < 3 ? { Phase: 'running', Done: 1, Total: 2, Hashed: 2, Current: 'Z:\\Backup\\IMG_1.jpg', PreventSleep: SLEEP_ON } : { Phase: 'done', Result: result, PreventSleep: Object.assign({}, SLEEP_ON, { Work: '', On: false, Active: false }) }); },
+      '/api/photo-prevent-sleep': call => { sent.push(call); return reply(200, Object.assign({}, SLEEP_ON, { On: !!call.body.on })); },
+      '/api/photo-remove-empty': call => { sent.push(call); return reply(200, { Removed: call.body.paths.length, LeftAlone: 0, Lines: ['Removed: ' + call.body.paths[0]], Updated: true }); }
+    };
+    btn('recycleBtn').click(); await settle();
+    modalButton('Confirm: move to Recycle Bin').click(); await settle();
+    return sent;
+  }
+  const RESULT = { Recycled: 2, Parked: 0, LeftAlone: 0, Updated: true, Halted: null, EmptyAfter: [], ReportPath: 'R:\\Reports\\removal.log', CsvPath: 'R:\\Reports\\removal.csv', Lines: ['Recycled: Z:\\Backup\\IMG_1.jpg', 'Recycled: Z:\\Backup\\S.jpg'] };
+
+  openPage(rphotos, [K.r1, K.r2b, K.r3, K.d7, K.d8]); await settle();
+  await check('removal: under the totals, Tick all, Untick all and the red button with the Duplicates page\'s words and look; no "confirm on the organizer\'s page" any more', async () => {
+    const r = btn('recycleBtn');
+    return [JSON.stringify(all(byId.summary, 'button').map(b => b.textContent)) === JSON.stringify(['Tick all', 'Untick all', '🗑 Move selected to Recycle Bin…']) && r.className === 'danger-solid' && !r.disabled
+      && !byId.summary.textContent.includes('organizer\'s page') && !/Nothing is removed from this tab/.test(pageText) && /🗑 Move selected to Recycle Bin… under the totals shows the Final summary/.test(pageText), byId.summary.textContent];
+  });
+  await check('Untick all, no size range: every copy of this tab\'s groups, sent as one change; the Duplicates page\'s other rows stay ticked', async () => {
+    calls.length = 0; btn('untickAllBtn').click(); await settle();
+    return [posts().length === 1 && changesOf(posts()[0]) === JSON.stringify([{ key: K.r1, on: false }, { key: K.r2b, on: false }, { key: K.r3, on: false }])
+      && JSON.stringify(sandbox.__serverKeys.slice().sort()) === JSON.stringify([K.d7, K.d8].sort()), posts().map(changesOf).join(' ')];
+  });
+  await check('red button: off while nothing is ticked in this tab\'s groups', async () => [btn('recycleBtn').disabled === true && /Nothing ticked for removal/.test(byId.summary.textContent), byId.summary.textContent]);
+  await check('Tick all: the suggested copies of every group shown, as one change; never a locked copy or one between photo sets, and one copy of every group stays', async () => {
+    calls.length = 0; btn('tickAllBtn').click(); await settle();
+    return [posts().length === 1 && changesOf(posts()[0]) === JSON.stringify([{ key: K.r1, on: true }, { key: K.r2b, on: true }, { key: K.r2c, on: true }, { key: K.r3, on: true }, { key: K.r6a, on: true }])
+      && !btn('recycleBtn').disabled, posts().map(changesOf).join(' ')];
+  });
+
+  openPage(rphotos, [K.r1, K.r3, K.d7, K.d8], RANGE); await settle();
+  await check('Tick all with a size range: only the groups in it; one already ticked is not sent again', async () => {
+    calls.length = 0; btn('tickAllBtn').click(); await settle();
+    return [posts().length === 1 && changesOf(posts()[0]) === JSON.stringify([{ key: K.r2b, on: true }, { key: K.r2c, on: true }]), posts().map(changesOf).join(' ')];
+  });
+  await check('Untick all with a size range: only the groups shown; ticks outside the size and in the other rows stay', async () => {
+    calls.length = 0; btn('untickAllBtn').click(); await settle();
+    return [posts().length === 1 && changesOf(posts()[0]) === JSON.stringify([{ key: K.r1, on: false }, { key: K.r2b, on: false }, { key: K.r2c, on: false }])
+      && JSON.stringify(sandbox.__serverKeys.slice().sort()) === JSON.stringify([K.r3, K.d7, K.d8].sort()) && /the ticks in groups outside this size stay/.test(btn('untickAllBtn').attrs.title), posts().map(changesOf).join(' ')];
+  });
+  await serverTicks([K.r1, K.r2b, K.r3, K.d7, K.d8]);
+  await check('Final summary: the ticks read again first, then exactly the ticked copies of the groups shown, as files, with what they free', async () => {
+    calls.length = 0; btn('recycleBtn').click(); await settle();
+    const paths = all(byId.modalBox, 'div').filter(d => d.className === 'path').map(d => d.textContent);
+    return [byId.modal.hidden === false && calls[0] && calls[0].route === '/api/photo-ticks' && all(byId.modalBox, 'h2')[0].textContent === 'Final summary: move 2 items to the Recycle Bin?'
+      && JSON.stringify(paths) === JSON.stringify(['📄 Z:\\Backup\\IMG_1.jpg', '📄 Z:\\Backup\\S.jpg']) && byId.modalBox.textContent.includes('This frees about 4.0 MB'), JSON.stringify(paths) + ' ' + calls.map(c => c.route).join(' ')];
+  });
+  await check('Final summary: a line for the ticks outside the size, and one for the ticks in rows this tab does not show', async () => {
+    const t = byId.modalBox.textContent;
+    return [t.includes('1 more ticked copy is in groups outside this size, and is not removed now.') && t.includes('2 more ticked copies are in rows this tab does not show (the Duplicates tab), and are not removed now.'), t.slice(0, 600)];
+  });
+  await check('Final summary: the Recycle Bin sentence follows the organizer\'s setting (UseToDelete), and Cancel removes nothing', async () => {
+    const said = byId.modalBox.textContent.includes('moved to _to_delete on its own drive instead');
+    calls.length = 0; modalButton('Cancel').click(); await settle();
+    return [said && byId.modal.hidden === true && !calls.some(c => c.method === 'POST'), calls.map(c => c.route).join(' ')];
+  });
+  await check('Confirm, the ticks changed in the Duplicates tab meanwhile: a new summary that says so, nothing removed', async () => {
+    btn('recycleBtn').click(); await settle();
+    sandbox.__serverKeys = [K.r1, K.r3, K.d7, K.d8]; seq += 10;
+    calls.length = 0; modalButton('Confirm: move to Recycle Bin').click(); await settle();
+    return [!calls.some(c => c.route === '/api/photo-dedupe') && byId.modal.hidden === false && byId.modalBox.textContent.includes('⚠ The ticks changed in the Duplicates tab since the last summary. This is the new list.')
+      && all(byId.modalBox, 'h2')[0].textContent === 'Final summary: move 1 item to the Recycle Bin?', calls.map(c => c.route).join(' ')];
+  });
+  modalButton('Cancel').click(); await settle();
+  await serverTicks([K.r1, K.r2b, K.r3, K.d7, K.d8]);
+  let sent = [];
+  await check('Confirm: the photo review\'s name for removing gets exactly the list shown', async () => {
+    sent = await removeAll(RESULT);
+    const post = sent.find(c => c.route === '/api/photo-dedupe');
+    return [!!post && JSON.stringify(post.body) === JSON.stringify({ groups: [{ id: 'r1', delete: ['Z:\\Backup\\IMG_1.jpg'] }, { id: 'r2', delete: ['Z:\\Backup\\S.jpg'] }] }), JSON.stringify(post && post.body)];
+  });
+  await check('progress: the Duplicates page\'s box, with Prevent sleep in it; the status asked through the photo review\'s name', async () => {
+    const title = all(byId.modalBox, 'h2')[0].textContent, hasSwitch = all(byId.modalBox, 'button').some(b => b.className === 'switch');
+    await runTimers();
+    return [title === 'Removing duplicates…' && hasSwitch && calls.some(c => c.route === '/api/photo-dedupe-status') && byId.sleepBtnModal.attrs['aria-checked'] === 'true' && byId.sleepBtnModal.disabled === false, title];
+  });
+  await check('Prevent sleep: the switch changes it through the photo review\'s name', async () => {
+    all(byId.modalBox, 'button').find(b => b.className === 'switch').click(); await settle();
+    const post = calls.find(c => c.route === '/api/photo-prevent-sleep');
+    return [!!post && post.method === 'POST' && JSON.stringify(post.body) === JSON.stringify({ on: false }), JSON.stringify(post && post.body)];
+  });
+  await check('Done: what went, the report and CSV, and Back to Visual compare only: no Scan again (scanning is on the organizer\'s page)', async () => {
+    await runTimers(); await runTimers();
+    const t = byId.modalBox.textContent;
+    return [all(byId.modalBox, 'h2')[0].textContent === 'Done' && t.includes('2 moved to the Recycle Bin, 0 left alone. The list is up to date') && t.includes('Report: R:\\Reports\\removal.log')
+      && JSON.stringify(modalButtons()) === JSON.stringify(['Back to Visual compare']), JSON.stringify(modalButtons()) + ' ' + t.slice(0, 200)];
+  });
+  await check('own removal: no "results changed" box when it ends, though the results changed with it', async () => {
+    sandbox.__busy = 'Duplicates are being removed: the photo review waits until that finishes.'; await ping();
+    sandbox.__busy = null; sandbox.__photosReply = () => reply(200, Object.assign({}, rphotos, { Rv: 8 }));
+    calls.length = 0; await ping();
+    sandbox.__photosReply = null;
+    return [ev('stale') === false && document.getElementById('staleBox').textContent === '' && !calls.some(c => c.route === '/api/photos'), calls.map(c => c.route).join(' ')];
+  });
+  await check('Back to Visual compare: loads the tab again (new photos and ticks; the size range stays in the address)', async () => {
+    const before = sandbox.__reloaded || 0;
+    modalButton('Back to Visual compare').click(); await settle();
+    return [sandbox.__reloaded === before + 1 && byId.modal.hidden === true, String(sandbox.__reloaded)];
+  });
+
+  openPage(rphotos, [K.r1, K.r2b, K.d7], RANGE); await settle();
+  await check('Done, the list not brought up to date: says to scan again on the organizer\'s page, with Back only', async () => {
+    await removeAll(Object.assign({}, RESULT, { Updated: false })); await runTimers(); await runTimers(); await runTimers();
+    const t = byId.modalBox.textContent;
+    return [t.includes('The list could not be brought up to date (the log says why), so scan again on the organizer\'s page.') && JSON.stringify(modalButtons()) === JSON.stringify(['Back to Visual compare']), JSON.stringify(modalButtons()) + ' ' + t.slice(0, 200)];
+  });
+  openPage(rphotos, [K.r1, K.r2b, K.d7], RANGE); await settle();
+  await check('empty folders after it: offered, and moved through the photo review\'s name; then Back only', async () => {
+    const sentNow = await removeAll(Object.assign({}, RESULT, { EmptyAfter: ['Z:\\Backup'] })); await runTimers(); await runTimers(); await runTimers();
+    const offered = modalButtons().includes('Move ticked empty folders to Recycle Bin');
+    modalButton('Move ticked empty folders to Recycle Bin').click(); await settle();
+    const post = sentNow.find(c => c.route === '/api/photo-remove-empty');
+    return [offered && !!post && JSON.stringify(post.body) === JSON.stringify({ paths: ['Z:\\Backup'] }) && all(byId.modalBox, 'h2')[0].textContent === 'Empty folders'
+      && JSON.stringify(modalButtons()) === JSON.stringify(['Back to Visual compare']), JSON.stringify(modalButtons())];
+  });
+  openPage(rphotos, [K.r1, K.r2b, K.d7], RANGE); await settle();
+  await check('a removal the organizer refuses: the box closes, its words are shown, and the results are checked as after a busy time', async () => {
+    sandbox.__routes = { '/api/photo-dedupe': () => reply(409, { Error: 'Wait until the current task has finished.' }) };
+    sandbox.__photosReply = () => reply(200, Object.assign({}, rphotos, { Rv: 8 }));
+    btn('recycleBtn').click(); await settle();
+    calls.length = 0; modalButton('Confirm: move to Recycle Bin').click(); await settle();
+    sandbox.__photosReply = null;
+    return [byId.modal.hidden === true && /Wait until the current task has finished/.test(byId.notice.textContent) && calls.some(c => c.route === '/api/photos') && ev('stale') === true && /Reload this page to see them/.test(document.getElementById('staleBox').textContent), byId.notice.textContent];
+  });
+  openPage(rphotos, [K.r1, K.r2b, K.d7], RANGE); await settle();
+  await check('results changed since the tab was loaded: the red button, Tick all and Untick all say to reload, and change nothing', async () => {
+    ev('showStale()');
+    calls.length = 0; const modal = document.getElementById('modal'), shownBefore = modal.hidden;
+    for (const id of ['recycleBtn', 'tickAllBtn', 'untickAllBtn']) btn(id).click();
+    await settle();
+    return [!calls.some(c => c.method === 'POST' || c.route.startsWith('/api/photo-ticks')) && modal.hidden === shownBefore && byId.notice.textContent === '⟳ The results changed since this page was loaded (a new scan, or copies removed). Reload this page to see them.',
+      byId.notice.textContent];
+  });
 }

@@ -67,7 +67,7 @@ const sandbox = {
     // "Got it" under the OneDrive warning: the organizer remembers it for this run and answers with the state.
     else if (route === '/api/onedrive-ack') { if (sandbox.__oneDriveAckFail) throw new TypeError('Failed to fetch'); sandbox.__oneDriveAcks = (sandbox.__oneDriveAcks || 0) + 1; body = sandbox.__t.getState(); body.AppOneDriveSeen = true; }
     else if (route === '/api/list') body = { Dirs: [], Files: Array.from({ length: 1234 }, (_, i) => ({ Name: 'f' + i, Path: 'Z:\\f' + i, Size: 1, Category: 'Other' })) };
-    else if (route === '/api/ping') { if (sandbox.__pingFail) throw new TypeError('Failed to fetch'); sandbox.__pings = (sandbox.__pings || 0) + 1; body = { ok: true, PreventSleep: sandbox.__pingSleep || null, TestingWorth: sandbox.__pingWorth, TicksSeq: sandbox.__pingTicks }; }
+    else if (route === '/api/ping') { if (sandbox.__pingFail) throw new TypeError('Failed to fetch'); sandbox.__pings = (sandbox.__pings || 0) + 1; body = { ok: true, PreventSleep: sandbox.__pingSleep || null, TestingWorth: sandbox.__pingWorth, TicksSeq: sandbox.__pingTicks, RowsSeq: sandbox.__pingRows }; }
     else if (route === '/api/prevent-sleep') { const p = JSON.parse(opts.body); sandbox.__sleepPosted = p; body = { On: !!p.on, Active: !!p.on, Work: 'scan', Paused: false, OnContinue: false, Auto: true, Available: true }; }
     else if (route === '/api/apply-status') body = sandbox.__applyStatus || null;
     // "Forget this move": the organizer drops the record and answers with the state, without the note.
@@ -1212,7 +1212,7 @@ setTimeout(async () => {
       const second = count(); more().dispatch('click', { target: more() });
       const third = count();
       ok('folder listing: every entry, 500 at a time', first === 500 && second === 1000 && third === 1234 && !more(), `${first} -> ${second} -> ${third}`);
-      testersBar().then(syncedRows).then(oneDriveAndIcon).then(ticksShared).then(sleepAndQuit).then(() => console.log('END  page-test.js: the last check ran')).catch(e => console.log('FAIL  exception: ' + e.stack));
+      testersBar().then(syncedRows).then(oneDriveAndIcon).then(ticksShared).then(rowsBox).then(sleepAndQuit).then(() => console.log('END  page-test.js: the last check ran')).catch(e => console.log('FAIL  exception: ' + e.stack));
     });
   } catch (e) { console.log('FAIL  exception: ' + e.stack); }
 }, 50);
@@ -1521,6 +1521,40 @@ async function oneDriveAndIcon() {
 }
 
 // ---------- Ticks held by the organizer, shared with the photo review tab (Visual compare) ----------
+// The box for copies removed in Visual compare (RowsSeq): shown when a ping has a larger number than the list shown
+// came with, never after this tab's own removal; its button reads the list again and leaves the page shown as it was.
+async function rowsBox() {
+  const settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
+  const ev = s => t.ev(s), st = t.getState(), box = document.getElementById('rowsBox');
+  const ping = [...sandbox.__intervals.values()].find(x => x.ms === 10000);
+  const keepView = ev('view');
+  st.RowsSeq = 4; ev('rowsOwn = null; rowsSeqSeen = null; renderRowsBox()');
+  sandbox.__pingRows = 4; await ping.f(); await settle();
+  ok('list box: a ping with the number the list came with shows no box', box.hidden === true, String(box.hidden));
+  sandbox.__pingRows = 5; await ping.f(); await settle();
+  const button = box.children.find(c => c.tagName === 'BUTTON' || c.tag === 'button');
+  ok('list box: copies removed in Visual compare (a larger number in a ping): the amber box above the list says so, with its button', box.hidden === false
+    && box.textContent === '⟳ Copies were removed in Visual compare, so this list is out of date. Show the list as it is now' && !!button
+    && /<div id="oneDriveBox" class="notice warn" hidden><\/div>\n<div id="rowsBox" class="notice warn" hidden><\/div>/.test(servedPage(process.env.PAGE_FILE)), box.textContent);
+  const fresh = Object.assign({}, st, { RowsSeq: 5 });
+  sandbox.__stateReply = fresh; ev('view = "organize"');
+  if (button) button.click(); await settle();
+  sandbox.__stateReply = null;
+  ok('list box: its button reads the list again, keeps the page shown, and the box goes', t.getState() === fresh && ev('view') === 'organize' && box.hidden === true, ev('view') + ' ' + box.hidden);
+  // This tab's own removal raises the number too: no box until the list is read again, and none after.
+  ev('globalThis.__rowsDoRecycle = doRecycle; doRecycle = function () {}');
+  ev('DUP_PAGE.remove([], null)');
+  sandbox.__pingRows = 6; await ping.f(); await settle();
+  const ownHidden = box.hidden;
+  ev('doRecycle = globalThis.__rowsDoRecycle');
+  sandbox.__stateReply = Object.assign({}, fresh, { RowsSeq: 6 });
+  await ev('backToList(null)'); await settle();
+  sandbox.__stateReply = null;
+  await ping.f(); await settle();
+  ok('list box: not for this tab\'s own removal, nor after its Back reads the list again', ownHidden === true && box.hidden === true && ev('rowsOwn') === null, ownHidden + ' ' + box.hidden);
+  sandbox.__pingRows = undefined;
+  ev('view = ' + JSON.stringify(keepView) + '; renderNav(); renderView()');
+}
 async function ticksShared() {
   const settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
   const st = t.getState(), content = byId.content, ev = s => t.ev(s);

@@ -1,9 +1,10 @@
 // The page helpers both pages share (web\index.html and web\review.html). The server puts this text into each page's
 // script at its marker as it reads the pages (Read-PageText, src\Server.ps1), so each page stays one file and its
 // security policy (scripts inside the page only) stays as it is. The first helpers need nothing of a page; the requests,
-// the notices and the stop box use what both pages have: base, closed, $, noticeTimer, #notice and #fatalBox. The last
-// section, removing ticked copies (the red button's Final summary, the removal, its progress and Done boxes), works
-// for the page it is given as a removal page object and uses #modal and #modalBox; the Duplicates page's is DUP_PAGE.
+// the notices and the stop box use what both pages have: base, closed, $, noticeTimer, #notice and #fatalBox. The
+// Prevent sleep switch uses lastSleep and the page's route, SLEEP_ROUTE. The last section, removing ticked copies (the
+// red button's Final summary, the removal, its progress and Done boxes), works for the page it is given as a removal
+// page object and uses #modal and #modalBox: the Duplicates page's is DUP_PAGE, the photo review's RV_PAGE.
 function h(tag, props, ...kids) {
   const el = document.createElement(tag);
   if (props) for (const [k, v] of Object.entries(props)) {
@@ -61,7 +62,41 @@ function showFatal(text) {
 // What both pages say when the organizer no longer answers.
 const GONE_TEXT = 'The organizer is no longer running (its window was closed, or it stopped by itself after a while with no sign of this page). You can close this tab. To go on, start it again with Start File Organizer.';
 
-/* ---------- removing ticked copies: the red button, its Final summary, the removal (the Duplicates page) ---------- */
+/* ---------- Prevent sleep ---------- */
+// "Prevent sleep": on by itself when a scan, a move or a removal starts (KeepAwakeWhileScanning gives where it starts),
+// off when it pauses or ends. The organizer keeps the state; the page shows it from every status it gets (lastSleep: the
+// last one) and changes it through its own route (SLEEP_ROUTE).
+const SLEEP_TIP = 'Stops the PC from going to sleep by itself while the organizer works. You can still put it to sleep from Start.';
+function sleepHint(s) {
+  if (!s.Available) return 'Not available: Windows did not let the organizer ask for this on this PC.';
+  if (!s.Work) return s.Auto ? 'It turns on by itself when a scan, a move or a removal starts, and off when it ends.'
+    : 'It starts off for each scan, move or removal (KeepAwakeWhileScanning is false in the settings file); turn it on while one runs.';
+  if (s.Paused) return 'The ' + s.Work + ' is paused, so the PC may go to sleep. ' + (s.OnContinue ? 'It comes on again when you continue.' : 'It stays off when you continue.');
+  return s.On ? 'On: the PC stays awake until this ' + s.Work + ' ends or pauses.' : 'Off: the PC may go to sleep by itself during this ' + s.Work + '.';
+}
+// The switch in the organizer's top bar, and its copy in the dialog shown while duplicates are removed (which covers the
+// top bar). The photo review has only the dialog's.
+function renderSleep(s) {
+  if (!s || closed) return;
+  lastSleep = s;
+  const can = !!(s.Available && s.Work && !s.Paused);
+  for (const b of [$('sleepBtn'), $('sleepBtnModal')]) {
+    if (!b) continue;
+    b.setAttribute('aria-checked', s.On ? 'true' : 'false'); b.disabled = !can; b.title = SLEEP_TIP + '\n' + sleepHint(s);
+  }
+  for (const n of [$('sleepNote'), $('sleepNoteModal')]) if (n) n.hidden = !s.Active;
+}
+async function toggleSleep() {
+  if (!lastSleep) return;
+  try { renderSleep(await api(SLEEP_ROUTE, 'POST', { on: !lastSleep.On })); }
+  catch (e) { notify(e.message, 'error'); }
+}
+function sleepSwitch() {
+  return h('p', { class: 'small' }, h('button', { type: 'button', id: 'sleepBtnModal', class: 'switch', role: 'switch', 'aria-checked': 'false', onclick: toggleSleep },
+    h('span', { class: 'knob', 'aria-hidden': 'true' }), 'Prevent sleep'), ' ', h('span', { id: 'sleepNoteModal', class: 'muted', text: 'keeping the PC awake', hidden: true }));
+}
+
+/* ---------- removing ticked copies: the red button, its Final summary, the removal (both pages) ---------- */
 // These take the page they work for as a removal page object (rp), which says what the page lists, shows and has
 // ticked, and what it does around a removal:
 //   rows()             the groups it lists                     filtersOn()      whether its filters hide any row
@@ -72,7 +107,8 @@ const GONE_TEXT = 'The organizer is no longer running (its window was closed, or
 //   current()          which of its pages is drawn now         selectionOf(p)   the ticked copies of its page p
 //   sync(full)         reads the ticks again                   summary()        its line under the totals
 //   useToDelete()      whether _to_delete is used              backLabel(p)     the end of "Back to ..."
-//   back(p), scanAgain(p)   after a removal                    routes           { dedupe, status, removeEmpty }
+//   back(p), scanAgain(p)   after a removal (scanAgain null: no scan from this page, Back only)
+//   routes             { dedupe, status, removeEmpty }        otherTicks()     ticks in rows it does not show (optional)
 //   sleepSwitch(), renderSleep(s), sleepState()   the Prevent sleep switch in the progress box
 //   selected(hiddenOnly), confirm(changed), remove(sel, p)   the page's own names for selectedCopies, confirmRemoval
 //                      and doRemoval, which these call, so a page (or a test) that puts its own in their place is used
@@ -123,6 +159,8 @@ async function confirmRemoval(rp, changed) {
   const sel = rp.selected(); if (!sel.length) { rp.summary(); if (changed) notify('The ticks changed in ' + rp.otherTab + ': nothing is ticked now.', 'warn'); return; }
   const shownText = selectionText(sel);
   let hidden = 0; if (rp.filtersOn()) for (const s of rp.selected(true)) hidden += s.members.length;
+  // Ticked copies in rows the page does not show at all (the photo review: the Duplicates tab's other rows).
+  const other = rp.otherTicks ? rp.otherTicks() : 0;
   let n = 0, size = 0, lost = 0; const list = h('div', { class: 'modal-list' });
   for (const s of sel) {
     size += freedBytes(s);
@@ -140,7 +178,8 @@ async function confirmRemoval(rp, changed) {
     h('p', { text: 'This frees about ' + bytes(size) + '. Items go to the Recycle Bin, so you can restore them' + (rp.useToDelete() ? ' (an item the Recycle Bin cannot take is moved to _to_delete on its own drive instead)' : '') + '. Each one and the copy that stays are hashed again first; anything that changed, is in use, is the same place on disk as its kept copy, or whose kept copy is missing is left alone. A log with how to undo each step and a CSV of every decision are saved in the Reports folder.' }),
     changed ? h('div', { class: 'amber-box', text: '⚠ The ticks changed in ' + rp.otherTab + ' since the last summary. This is the new list.' }) : null,
     lost ? h('div', { class: 'amber-box', text: '⚠ ' + bytes(lost) + ' of files that exist only in the selected “mostly duplicate” folders will go to the Recycle Bin with them.' }) : null,
-    hidden ? h('p', { class: 'muted small', text: num(hidden) + ' more ticked ' + (hidden === 1 ? 'copy is' : 'copies are') + ' ' + rp.hiddenPlace() + ', and ' + (hidden === 1 ? 'is' : 'are') + ' not removed now.' }) : null, list],
+    hidden ? h('p', { class: 'muted small', text: num(hidden) + ' more ticked ' + (hidden === 1 ? 'copy is' : 'copies are') + ' ' + rp.hiddenPlace() + ', and ' + (hidden === 1 ? 'is' : 'are') + ' not removed now.' }) : null,
+    other ? h('p', { class: 'muted small', text: num(other) + ' more ticked ' + (other === 1 ? 'copy is' : 'copies are') + ' in rows this tab does not show (' + rp.otherTab + '), and ' + (other === 1 ? 'is' : 'are') + ' not removed now.' }) : null, list],
     [{ label: 'Cancel' }, { label: 'Confirm: move to Recycle Bin', cls: 'danger-solid', action: async () => {
       await rp.sync(true);
       // Checked against the page the summary was for, also when another page opened since Confirm was pressed.
@@ -157,11 +196,14 @@ async function confirmRemoval(rp, changed) {
 // The texts of the Done box, in one place.
 const DONE_TEXT = {
   updated: ' The list is up to date: what went is no longer in it, and rows this removal changed are locked until the next scan.',
-  stale: ' The list could not be brought up to date (the log says why), so scan again.'
+  stale: ' The list could not be brought up to date (the log says why), so scan again.',
+  staleThere: ' The list could not be brought up to date (the log says why), so scan again on the organizer\'s page.'
 };
 async function doRemoval(rp, sel, page = null) {
-  // The scan after it, or Back, opens the page it was removed from again (rp.scanAgain, rp.back).
-  const again = () => rp.scanAgain(page), back = () => rp.back(page);
+  // The scan after it, or Back, opens the page it was removed from again (rp.scanAgain, rp.back). A page with no scan of
+  // its own (the photo review) has Back only, and its Done box says to scan again on the organizer's page.
+  const canScan = !!rp.scanAgain, staleText = canScan ? DONE_TEXT.stale : DONE_TEXT.staleThere;
+  const again = () => canScan ? rp.scanAgain(page) : rp.back(page), back = () => rp.back(page);
   const payload = { groups: sel.map(s => ({ id: s.group.Id, delete: s.members.map(m => m.Path) })) };
   const progress = h('p', { class: 'muted small path' });
   openModal('Removing duplicates…', [h('p', { text: 'Each item and the copy that stays are hashed again and checked to be separate items on disk, then the item goes to the Recycle Bin. Large folders can take a while.' }), h('div', { class: 'bar indeterminate' }, h('div')), progress, rp.sleepSwitch()], []);
@@ -184,19 +226,20 @@ async function doRemoval(rp, sel, page = null) {
       h('div', { class: 'muted small', text: 'Nothing is left in them (apart from junk files such as Thumbs.db). Untick any you want to keep.' }),
       h('div', { class: 'modal-list', style: 'margin-top:6px' }, ...empties.map((p, i) => h('label', { class: 'path', style: 'display:flex;gap:6px' }, ticks[i], h('span', { text: p }))))) : null;
     // Back only when the organizer brought its list up to date; otherwise only a new scan shows what is left.
-    const onward = ok => ok ? [{ label: 'Back to ' + rp.backLabel(page), cls: 'primary', action: back }, { label: 'Scan again', action: () => again() }] : [{ label: 'Scan again', cls: 'primary', action: () => again() }];
+    const onward = ok => !canScan ? [{ label: 'Back to ' + rp.backLabel(page), cls: 'primary', action: back }]
+      : ok ? [{ label: 'Back to ' + rp.backLabel(page), cls: 'primary', action: back }, { label: 'Scan again', action: () => again() }] : [{ label: 'Scan again', cls: 'primary', action: () => again() }];
     const removeEmpty = async () => {
       const paths = ticks.filter(t => t.checked).map(t => t.dataset.path);
       // None ticked: they are all kept, as Back or Scan again keeps them.
       if (!paths.length) return r.Updated ? back() : again();
       try {
         const e = await api(rp.routes.removeEmpty, 'POST', { paths });
-        openModal('Empty folders', [h('p', { text: e.Removed + ' moved to the Recycle Bin, ' + e.LeftAlone + ' left alone.' + (r.Updated && !e.Updated ? DONE_TEXT.stale : '') }), h('div', { class: 'modal-list' }, ...e.Lines.map(l => h('div', { text: l }))),
+        openModal('Empty folders', [h('p', { text: e.Removed + ' moved to the Recycle Bin, ' + e.LeftAlone + ' left alone.' + (r.Updated && !e.Updated ? staleText : '') }), h('div', { class: 'modal-list' }, ...e.Lines.map(l => h('div', { text: l }))),
           e.CsvPath ? h('p', { class: 'muted small', text: 'Decisions CSV: ' + e.CsvPath }) : null],
           onward(r.Updated && e.Updated));
       } catch (err) { notify(err.message, 'error'); }
     };
-    openModal('Done', [h('p', { text: r.Recycled + ' moved to the Recycle Bin, ' + (r.Parked ? r.Parked + ' moved to _to_delete on their own drive, ' : '') + r.LeftAlone + ' left alone.' + (r.Updated ? DONE_TEXT.updated : DONE_TEXT.stale) }),
+    openModal('Done', [h('p', { text: r.Recycled + ' moved to the Recycle Bin, ' + (r.Parked ? r.Parked + ' moved to _to_delete on their own drive, ' : '') + r.LeftAlone + ' left alone.' + (r.Updated ? DONE_TEXT.updated : staleText) }),
       r.Halted ? h('div', { class: 'warn-box', text: '⛔ Stopped: ' + r.Halted }) : null,
       emptyBox,
       h('p', { class: 'muted small', text: [r.ReportPath && 'Report: ' + r.ReportPath, r.CsvPath && 'Decisions CSV: ' + r.CsvPath].filter(Boolean).join(' · ') }),

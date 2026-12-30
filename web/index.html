@@ -15,14 +15,10 @@ header #scanStamp{color:#dbe7f3;font-size:13px}
 .field{display:inline-flex;flex-direction:column;gap:2px}.eyebrow{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);white-space:nowrap}.eyebrow .why{font-weight:400;letter-spacing:0;text-transform:none}.toolbar.fields,.row.fields{align-items:flex-end}td.tier-cell,th.tier-cell{white-space:nowrap;width:1%}.filter-bubbles{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 8px}.filter-bubbles>.bubble{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}.leave-out{display:flex;flex-wrap:wrap;gap:4px;max-width:560px}.leave-out button{padding:3px 8px;font-size:12.5px;font-weight:500;white-space:nowrap}.leave-out button.out{background:var(--soft);color:var(--muted);border-style:dashed}.leave-out button.out .name{text-decoration:line-through}.tier-help{display:grid;margin:2px 0 10px;max-width:900px}.tier-help>div{grid-area:1/1;visibility:hidden}.tier-help>div.on{visibility:visible}
 .notice.fatal{white-space:pre-wrap;font-weight:600;border:1px solid var(--red)}
 header button{background:transparent;color:#fff;border-color:#47698a}header button:hover{background:#1d4369}
-.switch{display:inline-flex;align-items:center;gap:8px}.switch .knob{position:relative;flex:none;width:30px;height:16px;border-radius:9px;background:#8a9bad}
-.switch .knob::after{content:'';position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;transition:left .15s}
-.switch[aria-checked="true"] .knob{background:#2e9e5b}.switch[aria-checked="true"] .knob::after{left:16px}.switch:disabled{opacity:.55;cursor:default}
 header #sleepNote{color:#bfe8cf;font-size:12.5px}
 button{font:inherit;font-weight:600;border:1px solid #b8c4cf;background:#fff;border-radius:6px;padding:6px 12px;cursor:pointer;color:var(--ink)}
 button:hover{background:#f0f4f8}button:disabled{opacity:.45;cursor:not-allowed}
 button.primary{background:var(--blue);border-color:var(--blue);color:#fff}button.primary:hover{background:#0f4f97}
-button.danger-solid{background:var(--red);border-color:var(--red);color:#fff}button.danger-solid:hover{background:#8f1c13}
 button.link{border:0;background:none;color:var(--blue);padding:0;font-weight:600}
 button.choice{padding:3px 9px;font-size:12.5px;margin:2px 4px 2px 0}
 select{font:inherit;border:1px solid #b8c4cf;border-radius:6px;padding:5px 8px;background:#fff;color:var(--ink)}
@@ -42,10 +38,7 @@ th.sortable{cursor:pointer;user-select:none;white-space:nowrap}th.sortable:hover
 .chip span{flex:1;overflow-wrap:anywhere}.chip-x{border:0;background:none;font-size:16px;padding:0 4px;color:var(--muted)}
 .big-actions{display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:14px}
 .dry{display:inline-block;background:var(--amber-soft);color:var(--amber);border-radius:99px;padding:2px 10px;font-size:12px;font-weight:600}
-.bar{height:10px;background:#e3e9ef;border-radius:99px;overflow:hidden;margin:12px 0 6px}
-.bar>div{height:100%;background:var(--blue);width:0;transition:width .3s}
-.bar.indeterminate>div{width:35%;animation:slide 1.2s infinite ease-in-out}.bar.paused>div{animation-play-state:paused;opacity:.45}.elapsed{font-weight:600;font-variant-numeric:tabular-nums;margin-right:12px;white-space:nowrap}.step-time{margin-left:6px;font-variant-numeric:tabular-nums;font-weight:600}
-@keyframes slide{0%{margin-left:-35%}100%{margin-left:100%}}
+.elapsed{font-weight:600;font-variant-numeric:tabular-nums;margin-right:12px;white-space:nowrap}.step-time{margin-left:6px;font-variant-numeric:tabular-nums;font-weight:600}
 .progress-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px}.progress-head h2{margin:0}
 .current{font:12px Consolas,monospace;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:12px}
 .steps{display:flex;gap:6px;margin:8px 0 4px;flex-wrap:wrap}.step{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--soft);color:var(--muted)}.step.on{background:var(--blue-soft);color:#0f4f97;font-weight:600}.step.done{color:var(--green)}
@@ -85,8 +78,6 @@ tr.child-member td.name-cell{padding-left:34px}
 .diff-list{font-size:12.5px;max-height:260px;overflow:auto}.diff-list div{display:flex;justify-content:space-between;gap:12px;padding:2px 0;border-bottom:1px dotted var(--line)}
 .dest{border:1px solid var(--line);background:var(--soft);border-radius:8px;padding:12px;margin-bottom:14px}
 .dest .chosen{flex:1;min-width:200px;background:#fff;border:1px solid var(--line);border-radius:6px;padding:6px 9px;font:13px Consolas,monospace;overflow-wrap:anywhere}
-.warn-box{background:var(--red-soft);color:var(--red);border-radius:6px;padding:7px 10px;margin-top:8px}
-.amber-box{background:var(--amber-soft);color:var(--amber);border-radius:6px;padding:9px 12px;margin:8px 0}
 .ok-box{background:var(--green-soft);color:var(--green);border-radius:6px;padding:7px 10px;margin-top:8px}
 .status-move{color:var(--green)}.status-blocked{color:var(--red)}.status-ask{color:var(--amber);font-weight:600}.status-skip,.status-nodest,.status-sorted{color:var(--muted)}
 .status-stay{color:var(--muted)}.keep-block{margin-top:18px;border-top:1px solid var(--line);padding-top:12px}.keep-block h3{margin:0 0 2px;font-size:15px}.jobs-note{margin:-6px 0 12px!important}
@@ -97,11 +88,7 @@ tr.child-member td.name-cell{padding-left:34px}
 details.empty-folders{margin-top:14px;border:1px solid var(--line);border-radius:8px;padding:8px 12px}details.empty-folders summary{cursor:pointer;font-weight:600}
 .space-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin:12px 0}
 .space-card{border:1px solid var(--line);border-radius:8px;padding:10px}.space-card.bad{border-color:#e9b3ad;background:var(--red-soft)}
-.modal{position:fixed;inset:0;background:#0d1d2bb0;display:grid;place-items:center;padding:16px;z-index:20}
-.dialog{width:min(900px,100%);max-height:88vh;overflow:auto;background:#fff;border-radius:10px;padding:18px}
-.dialog h2{margin:0 0 8px;font-size:18px}.modal-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
-.modal-list{max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:6px 10px;background:var(--soft)}
-.modal-list div{padding:4px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere;font-size:13px}.modal-list div:last-child{border-bottom:0}
+/*__COMMON_CSS__*/
 .drive-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px;margin:10px 0}
 .pick{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:6px;padding:4px 6px;background:#fff}
 .pick.sel{border-color:var(--blue);background:var(--blue-soft)}.pick button{flex:1;border:0;background:none;text-align:left;padding:3px 2px;font-weight:500;overflow-wrap:anywhere}
@@ -118,6 +105,7 @@ details.empty-folders{margin-top:14px;border:1px solid var(--line);border-radius
 <div id="keepBox" class="notice error" hidden></div>
 <div id="physicalBox" class="notice warn" hidden></div>
 <div id="oneDriveBox" class="notice warn" hidden></div>
+<div id="rowsBox" class="notice warn" hidden></div>
 
 <section id="setup" class="screen" hidden>
   <div class="card">
@@ -281,36 +269,8 @@ function renderHeader() {
   document.title = 'File Organizer' + (t ? ' · ' + stampText(t, true) : (running ? ' · scanning…' : ''));
   renderSleep(state.PreventSleep);
 }
-// "Prevent sleep": on by itself when a scan, a move or a removal starts (KeepAwakeWhileScanning gives where it starts),
-// off when it pauses or ends. The organizer keeps the state; the page shows it from every status it gets.
-const SLEEP_TIP = 'Stops the PC from going to sleep by itself while the organizer works. You can still put it to sleep from Start.';
-function sleepHint(s) {
-  if (!s.Available) return 'Not available: Windows did not let the organizer ask for this on this PC.';
-  if (!s.Work) return s.Auto ? 'It turns on by itself when a scan, a move or a removal starts, and off when it ends.'
-    : 'It starts off for each scan, move or removal (KeepAwakeWhileScanning is false in the settings file); turn it on while one runs.';
-  if (s.Paused) return 'The ' + s.Work + ' is paused, so the PC may go to sleep. ' + (s.OnContinue ? 'It comes on again when you continue.' : 'It stays off when you continue.');
-  return s.On ? 'On: the PC stays awake until this ' + s.Work + ' ends or pauses.' : 'Off: the PC may go to sleep by itself during this ' + s.Work + '.';
-}
-// The switch in the top bar, and its copy in the dialog shown while duplicates are removed (which covers the top bar).
-function renderSleep(s) {
-  if (!s || closed) return;
-  lastSleep = s;
-  const can = !!(s.Available && s.Work && !s.Paused);
-  for (const b of [$('sleepBtn'), $('sleepBtnModal')]) {
-    if (!b) continue;
-    b.setAttribute('aria-checked', s.On ? 'true' : 'false'); b.disabled = !can; b.title = SLEEP_TIP + '\n' + sleepHint(s);
-  }
-  for (const n of [$('sleepNote'), $('sleepNoteModal')]) if (n) n.hidden = !s.Active;
-}
-async function toggleSleep() {
-  if (!lastSleep) return;
-  try { renderSleep(await api('/api/prevent-sleep', 'POST', { on: !lastSleep.On })); }
-  catch (e) { notify(e.message, 'error'); }
-}
-function sleepSwitch() {
-  return h('p', { class: 'small' }, h('button', { type: 'button', id: 'sleepBtnModal', class: 'switch', role: 'switch', 'aria-checked': 'false', onclick: toggleSleep },
-    h('span', { class: 'knob', 'aria-hidden': 'true' }), 'Prevent sleep'), ' ', h('span', { id: 'sleepNoteModal', class: 'muted', text: 'keeping the PC awake', hidden: true }));
-}
+// The route through which the Prevent sleep switch (web\common.js) changes the organizer's state.
+const SLEEP_ROUTE = '/api/prevent-sleep';
 // Unknown names in the settings file: shown on every screen until acknowledged; no scan starts before that.
 function needsSettingsAck() { return (state.SettingsWarning || []).length > 0 && !state.SettingsAcknowledged; }
 function renderSettingsBanner() {
@@ -360,6 +320,19 @@ function renderOneDriveBox() {
       try { state = await api('/api/onedrive-ack', 'POST', {}); render(); } catch (_) { /* hidden on this page all the same */ }
     } }));
 }
+// Copies removed in Visual compare: the organizer counts each removal that brought its list up to date, or could not
+// (RowsSeq, in the state and in each ping). A ping with a larger number than the list shown came with means the list
+// is out of date: the box above it says so, with a button that reads it again. Not after this tab's own removal (from
+// the state it started from until the list is read again), whose Done box has Back and Scan again.
+let rowsSeqSeen = null, rowsOwn = null;
+function renderRowsBox() {
+  if (rowsOwn !== null && rowsOwn !== state) rowsOwn = null;
+  const box = $('rowsBox');
+  const out = !!(state && state.Scanned && rowsOwn === null && typeof state.RowsSeq === 'number' && typeof rowsSeqSeen === 'number' && rowsSeqSeen > state.RowsSeq);
+  if (out && box.hidden) box.replaceChildren('⟳ Copies were removed in Visual compare, so this list is out of date. ',
+    h('button', { type: 'button', id: 'rowsNow', text: 'Show the list as it is now', onclick: () => backToList(String(view || '').startsWith('cat:') ? view.slice(4) : null, true) }));
+  box.hidden = !out;
+}
 function keepLabel(p) { return (/^[A-Za-z]:\\$/.test(p) ? '💽 ' : '📁 ') + p; }
 function keptText() { const list = state.KeepInPlace || []; return list.length ? 'Kept in place: ' + list.join(', ') + '.' : 'No folder is kept in place.'; }
 // One line under the intro of Duplicates and of Review & move: the two jobs are separate.
@@ -397,7 +370,7 @@ function renderKeepBlock(host, where) {
 
 function render() {
   if (!state) return;
-  renderHeader(); renderSettingsBanner(); renderKeepBox(); renderPhysicalBox(); renderOneDriveBox();
+  renderHeader(); renderSettingsBanner(); renderKeepBox(); renderPhysicalBox(); renderOneDriveBox(); renderRowsBox();
   // A move to another drive that was cut off: said once, whatever the page shows.
   if (state.MoveNote && !moveNoteShown) { moveNoteShown = true; notify('⚠ ' + state.MoveNote, 'warn'); }
   const p = state.Progress;
@@ -749,7 +722,7 @@ const DUP_PAGE = {
   ticked: k => dupChecks.get(k), tick: (k, on) => dupChecks.set(k, on), keys: () => dupChecks.keys(), tier: () => dupTier,
   tierOf: (g, m) => tierOf(g, m), redraw: () => redrawDups(), hiddenPlace: () => hiddenPlace(), otherTab: 'the photo review',
   current: () => dupPage, selectionOf: page => selectionOf(page), sync: full => syncTicks(full), summary: () => updateDupSummary(),
-  selected: hiddenOnly => selectedDups(hiddenOnly), confirm: changed => confirmRecycle(changed), remove: (sel, page) => doRecycle(sel, page),
+  selected: hiddenOnly => selectedDups(hiddenOnly), confirm: changed => confirmRecycle(changed), remove: (sel, page) => { rowsOwn = state; return doRecycle(sel, page); },
   useToDelete: () => state.Settings.UseToDeleteFolder, backLabel: page => page === null ? 'Duplicates' : page, back: page => backToList(page),
   scanAgain: page => startScan(state.ScanRoots, false, page === null ? null : 'cat:' + page),
   routes: { dedupe: '/api/dedupe', status: '/api/dedupe-status', removeEmpty: '/api/remove-empty' },
@@ -1243,12 +1216,13 @@ function confirmRecycle(changed) { return confirmRemoval(DUP_PAGE, changed); }
 // Back to the page a removal came from (page: null for Duplicates, else a category), with the list the organizer
 // brought up to date, with no scan: what went is gone from it, the next biggest rows come in, and the filters and the
 // page number stay (the same scan). Rows new on the page take the organizer's ticks, read whole.
-async function backToList(page = null) {
+// keepView: the page shown stays (the box for copies removed in Visual compare reads the list again on any page).
+async function backToList(page = null, keepView = false) {
   try { state = await api('/api/state'); } catch (e) { notify(e.message, 'error'); return; }
   if (!state.Scanned) { render(); return; }
   tickSync.send = false;
   try { for (const g of state.Duplicates) for (const m of g.Members) { const k = g.Id + '|' + m.Path; if (!dupChecks.has(k)) dupChecks.set(k, !!m.Delete && !m.Locked); } } finally { tickSync.send = true; }
-  view = page === null ? 'dups' : 'cat:' + page;
+  if (!keepView) view = page === null ? 'dups' : 'cat:' + page;
   render();
   tickSync.seq = -1;
   await syncTicks(true);
@@ -1828,6 +1802,8 @@ pingTimer = setInterval(async () => {
     if (d && state && typeof d.TestingWorth === 'boolean' && d.TestingWorth !== !!state.TestingWorth) { state.TestingWorth = d.TestingWorth; try { if ($('results').hidden) renderTestingBar('other'); } catch (_) {} }
     // The ticks changed since this page last read them (in the photo review tab): read them again.
     if (d && typeof d.TicksSeq === 'number' && d.TicksSeq !== tickSync.seq && tickSync.scanId !== null) syncTicks(true);
+    // Copies removed in Visual compare since the list shown was read: the box above it (renderRowsBox).
+    if (d && typeof d.RowsSeq === 'number') { rowsSeqSeen = d.RowsSeq; renderRowsBox(); }
   } catch (_) { if (!closed && ++pingFailures >= 2) showGone(); }
 }, 10000);
 api('/api/state').then(s => { state = s; render(); }).catch(e => notify(e.message, 'error'));

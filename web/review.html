@@ -47,11 +47,12 @@ input[type=checkbox]{width:16px;height:16px;cursor:pointer;accent-color:var(--re
 .viewer .marks{display:flex;gap:6px;flex-wrap:wrap}
 details.between{margin-top:18px;border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:var(--panel)}details.between summary{cursor:pointer;font-weight:600}
 .viewer{position:fixed;inset:0;background:#0d1d2bf0;z-index:20;display:flex;flex-direction:column;color:#fff}
-.viewer .bar{display:flex;gap:8px;align-items:center;padding:8px 14px;flex-wrap:wrap}.viewer .bar .spacer{flex:1}
-.viewer .bar button{background:#1d4369;color:#fff;border-color:#47698a}.viewer .bar button:hover{background:#285a8a}
+.viewer .viewer-bar{display:flex;gap:8px;align-items:center;padding:8px 14px;flex-wrap:wrap}.viewer .viewer-bar .spacer{flex:1}
+.viewer .viewer-bar button{background:#1d4369;color:#fff;border-color:#47698a}.viewer .viewer-bar button:hover{background:#285a8a}
 .viewer .stage{flex:1;overflow:auto;display:grid;place-items:center;padding:6px}
 .viewer .stage img{max-width:100%;max-height:100%;object-fit:contain}.viewer .stage.full img{max-width:none;max-height:none}
 .viewer .facts{padding:8px 14px 12px;font-size:13px;color:#dbe7f3}.viewer .facts .path{color:#dbe7f3}.viewer .changed{color:#ffd27a;font-weight:600}
+/*__COMMON_CSS__*/
 </style>
 </head>
 <body>
@@ -65,7 +66,7 @@ details.between{margin-top:18px;border:1px solid var(--line);border-radius:8px;p
   <div id="goneBox" class="box red" hidden></div>
   <div id="staleBox" class="box red" hidden></div>
   <div id="busyBox" class="box amber" hidden></div>
-  <p class="muted">Every copy of each group of identical photos (the same file, byte for byte) from the Duplicates page, as pictures. The marks are the Duplicates page's: <b>KEEP</b> stays, <b>REMOVE</b> is ticked for removal, and 🔒 cannot be removed here, with the reason. The ticks here and on the organizer's page are the same ticks. A whole folder of photos that is the same as another, or inside another, is one line with its folders, as on the Duplicates page, ticked as a whole: open it to see its photos, each once, from the folder that stays. Nothing is removed from this tab: the removal is confirmed on the organizer's page (Duplicates, or the Pictures page), whose red button shows the Final summary of exactly what is ticked. Copies in rows that page's filters hide stay ticked but are not removed while hidden. The size range under the totals comes from the Duplicates page each time 🖼 Visual compare is clicked there; changing it here only chooses the groups this tab shows.</p>
+  <p class="muted">Every copy of each group of identical photos (the same file, byte for byte) from the Duplicates page, as pictures. The marks are the Duplicates page's: <b>KEEP</b> stays, <b>REMOVE</b> is ticked for removal, and 🔒 cannot be removed here, with the reason. The ticks here and on the organizer's page are the same ticks. A whole folder of photos that is the same as another, or inside another, is one line with its folders, as on the Duplicates page, ticked as a whole: open it to see its photos, each once, from the folder that stays. 🗑 Move selected to Recycle Bin… under the totals shows the Final summary of exactly the ticked copies of the groups shown here, as on the Duplicates page, and nothing is removed until you confirm it there; Tick all and Untick all work on the groups shown. Ticked copies this tab does not show (in groups outside its size range, or in the Duplicates page's other rows) stay ticked and are not removed from here. The size range under the totals comes from the Duplicates page each time 🖼 Visual compare is clicked there; changing it here only chooses the groups this tab shows.</p>
   <div id="summary" class="summary" hidden></div>
   <div id="sizeBar" class="size-bar" hidden></div>
   <div id="pagerTop" class="pager"></div>
@@ -74,7 +75,7 @@ details.between{margin-top:18px;border:1px solid var(--line);border-radius:8px;p
   <details id="betweenBox" class="between" hidden><summary id="betweenTitle"></summary><div id="betweenList"></div></details>
 </main>
 <div id="viewer" class="viewer" hidden role="dialog" aria-modal="true" aria-label="Photo, large">
-  <div class="bar">
+  <div class="viewer-bar">
     <span id="viewerMark" class="mark"></span><span id="viewerName" class="name"></span><span class="spacer"></span>
     <button type="button" id="vPrevGroup" title="The group before (Page Up)">⇞ Group</button>
     <button type="button" id="vPrev" title="The copy before (←)">← Copy</button>
@@ -88,6 +89,7 @@ details.between{margin-top:18px;border:1px solid var(--line);border-radius:8px;p
   <div id="viewerStage" class="stage"></div>
   <div class="facts"><div id="viewerPath" class="path"></div><div id="viewerInfo"></div></div>
 </div>
+<div id="modal" class="modal" hidden role="dialog" aria-modal="true"><div id="modalBox" class="dialog"></div></div>
 <script>
 (() => {
 'use strict';
@@ -98,7 +100,10 @@ const PAGE_SIZES = [25, 50, 100, 200];
 let pageSize = 50;
 // The tab's own id, for the organizer's count of open review tabs (it keeps running while one is open).
 const tabId = (() => { const a = new Uint8Array(12); try { crypto.getRandomValues(a); } catch (_) { for (let i = 0; i < a.length; i++) a[i] = Math.floor(Math.random() * 256); } return Array.from(a, b => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join(''); })();
-let data = null, page = 0, closed = false, stale = false, busy = null, pingFailures = 0;
+let data = null, page = 0, closed = false, stale = false, busy = null, pingFailures = 0, lastSleep = null;
+// The route through which the Prevent sleep switch (in the removal's progress box, web\common.js) changes the
+// organizer's state.
+const SLEEP_ROUTE = '/api/photo-prevent-sleep';
 // The ticks: the organizer holds them (the Duplicates tab ticks the same ones); seq is their version.
 const ticks = { keys: new Set(), seq: -1, chain: Promise.resolve() };
 // Every tile shown, by the copy's number: its parts, to change its mark without loading the picture again.
@@ -292,9 +297,13 @@ function renderSummary() {
   const s = $('summary'); s.hidden = false;
   s.replaceChildren(h('span', { text: plural(groups, 'group') + ' of identical photos · ' + copiesText(copies) + (folders ? ' · ' + plural(folders, 'folder group') + ' of photos' : '') }),
     h('span', { id: 'tickedText', class: n ? '' : 'muted', text: n ? num(n) + ' ticked for removal' + (foldersTicked ? ' (' + plural(foldersTicked, 'folder') + ')' : '') + ' · frees ' + bytes(size) : 'Nothing ticked for removal' }),
-    h('span', { class: 'spacer' }), h('span', { class: 'muted small', text: 'Confirm the removal on the organizer\'s page.' }),
-    // Ticked copies in groups outside the size here: what goes is decided by the organizer's page and its own filters.
-    outside ? h('span', { id: 'outsideText', class: 'muted small', text: num(outside) + ' more ticked ' + (outside === 1 ? 'copy is' : 'copies are') + ' in groups outside this size. ' + (outside === 1 ? 'It stays' : 'They stay') + ' ticked: what goes is decided on the organizer\'s page, by its own filters.' }) : null);
+    h('span', { class: 'spacer' }),
+    // The Duplicates page's buttons, for the groups shown (in the size range, on every page).
+    h('button', { type: 'button', id: 'tickAllBtn', text: 'Tick all', title: 'Ticks the suggested copies of the groups shown, on every page (never a locked copy, and one copy of every group stays)', onclick: () => { if (notStale()) tickAllCopies(RV_PAGE); } }),
+    h('button', { type: 'button', id: 'untickAllBtn', text: 'Untick all', title: r.on ? 'Unticks every copy of the groups shown, on every page (the ticks in groups outside this size stay)' : 'Unticks every copy of the groups in this tab (the ticks in the Duplicates page\'s other rows stay)', onclick: () => { if (notStale()) untickAllCopies(RV_PAGE); } }),
+    h('button', { type: 'button', id: 'recycleBtn', class: 'danger-solid', text: '🗑 Move selected to Recycle Bin…', disabled: !n, onclick: () => { if (notStale()) RV_PAGE.confirm(); } }),
+    // Ticked copies in groups outside the size here: they stay ticked, and the red button does not remove them.
+    outside ? h('span', { id: 'outsideText', class: 'muted small', text: num(outside) + ' more ticked ' + (outside === 1 ? 'copy is' : 'copies are') + ' in groups outside this size. ' + (outside === 1 ? 'It stays' : 'They stay') + ' ticked and ' + (outside === 1 ? 'is' : 'are') + ' not removed from here.' }) : null);
 }
 function groupBox(g, viewOnly) {
   if (isFolder(g)) return folderBox(g, viewOnly);
@@ -492,6 +501,37 @@ function adopt(r) {
   refreshMarks();
 }
 
+/* ---------- removing the ticked copies: the Duplicates page's Final summary and removal (web\common.js) ---------- */
+// This tab as a removal page object: the groups of identical photos (not those between photo sets), the size range as
+// its filter, and the organizer's ticks. Tick all and Untick all change the ticks here first and send them as one
+// change (redraw). keys(): the ticked copies of this tab's groups only, so Untick all never reaches the Duplicates
+// page's other rows; otherTicks(): how many of those are ticked, said in the Final summary.
+let rvChanges = [];
+const RV_PAGE = {
+  rows: () => mainGroups(), filtersOn: () => sizeRange().on, rowFilter: () => { const r = sizeRange(); return { shown: g => sizeIn(g, r) }; }, key: (g, m) => keyOf(g, m),
+  ticked: k => ticks.keys.has(k), tick: (k, on) => { if (ticks.keys.has(k) === on) return; if (on) ticks.keys.add(k); else ticks.keys.delete(k); rvChanges.push({ key: k, on }); },
+  keys: () => { const out = []; for (const g of mainGroups()) for (const m of g.Members) if (ticks.keys.has(keyOf(g, m))) out.push(keyOf(g, m)); return out; },
+  tier: () => 'All', tierOf: () => 'All', redraw: () => { const c = rvChanges; rvChanges = []; if (c.length) sendTicks(c); else refreshMarks(); },
+  hiddenPlace: () => 'in groups outside this size', otherTab: 'the Duplicates tab', current: () => null, selectionOf: () => selectedCopies(RV_PAGE),
+  sync: full => syncTicks(full), summary: () => renderSummary(), useToDelete: () => !!(data && data.UseToDelete),
+  selected: hiddenOnly => selectedCopies(RV_PAGE, hiddenOnly), confirm: changed => confirmRemoval(RV_PAGE, changed), remove: sel => removeTicked(sel),
+  backLabel: () => 'Visual compare', back: () => location.reload(), scanAgain: null,
+  routes: { dedupe: '/api/photo-dedupe', status: '/api/photo-dedupe-status', removeEmpty: '/api/photo-remove-empty' },
+  sleepState: () => lastSleep, renderSleep: s => renderSleep(s), sleepSwitch: () => sleepSwitch(),
+  otherTicks: () => { const mine = new Set(); for (const g of mainGroups()) for (const m of g.Members) mine.add(keyOf(g, m)); let n = 0; for (const k of ticks.keys) if (!mine.has(k)) n++; return n; }
+};
+// Its own removal changes the results, which is no news here (Back to Visual compare loads the tab again), so the
+// stale box does not show for it. One that stopped with an error closes its box: then the tab checks the results, as
+// after any busy time.
+let ownRemoval = false;
+async function removeTicked(sel) {
+  ownRemoval = true;
+  await doRemoval(RV_PAGE, sel, null);
+  if ($('modal').hidden) { ownRemoval = false; checkResults(); }
+}
+// While the tab says the results changed, its buttons say it again instead of acting on a list that is out of date.
+function notStale() { if (stale) notify(STALE_TEXT, 'warn'); return !stale; }
+
 /* ---------- File Explorer and the photo app ---------- */
 async function openPhoto(m, how) {
   try {
@@ -590,12 +630,15 @@ function setBusy(reason) {
   const was = busy; busy = reason || null;
   const b = $('busyBox'); b.hidden = !busy; b.textContent = busy ? '⏸ ' + busy + ' The pictures wait until then.' : '';
   // Done: the results may have changed with it (a scan, a removal), so the list is checked before more pictures load.
-  if (was && !busy) api('/api/photos').then(d => { if (d && data && d.Rv !== data.Rv) showStale(); else pump(); }).catch(() => {});
+  // Not after this tab's own removal (removeTicked).
+  if (was && !busy && !ownRemoval) checkResults();
 }
+function checkResults() { api('/api/photos').then(d => { if (d && data && d.Rv !== data.Rv) showStale(); else pump(); }).catch(() => {}); }
+const STALE_TEXT = '⟳ The results changed since this page was loaded (a new scan, or copies removed). Reload this page to see them.';
 function showStale() {
-  if (stale) return; stale = true; queue.length = 0;
+  if (stale || ownRemoval) return; stale = true; queue.length = 0;
   const b = $('staleBox'); b.hidden = false;
-  b.replaceChildren(h('span', { text: '⟳ The results changed since this page was loaded (a new scan, or copies removed). Reload this page to see them. ' }),
+  b.replaceChildren(h('span', { text: STALE_TEXT + ' ' }),
     h('button', { type: 'button', text: 'Reload', onclick: () => location.reload() }));
 }
 function showGone() { closed = true; queue.length = 0; const box = $('goneBox'); box.textContent = GONE_TEXT; box.hidden = false; clearInterval(pingTimer); }
