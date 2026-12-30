@@ -13111,6 +13111,35 @@ Read-InterruptedMove
             $script:RecycleVolumes | Should BeNullOrEmpty
             [object]::ReferenceEquals((Get-VolumeFacts $root 'Id'), $facts) | Should Be $true
         }
+        It 'lets go of a read of partition types it gave up on, once that read has ended (B9)' {
+            $saved = @{ Reader = $script:PartitionTypeReader; GiveUp = $script:PartitionTypeWaitMs.GiveUp }
+            $reset = {
+                if ($script:PartitionTypeRead) { try { $script:PartitionTypeRead.Shell.Dispose() } catch {} }
+                $script:PartitionTypeMap = $null; $script:PartitionTypeLetters = $null; $script:PartitionTypeRead = $null; $script:PartitionTypeFailed = $false; $script:PartitionTypeLongWaitOver = $false
+            }
+            try {
+                & $reset
+                # A read that would take 30 seconds, given up on after 0.2.
+                $script:PartitionTypeReader = { Start-Sleep -Seconds 30; @() }
+                $script:PartitionTypeWaitMs.GiveUp = 200
+                Sync-PartitionTypes 0
+                $read = $script:PartitionTypeRead
+                $runspace = $read.Shell.Runspace
+                Start-Sleep -Milliseconds 300
+                Sync-PartitionTypes 0
+                "$($null -eq $script:PartitionTypeRead) $($script:PartitionTypeFailed) $($script:PartitionTypeStopped.Contains($read))" | Should Be 'True True True'
+                # Stopped, it ends; it is let go of at the next call, not before.
+                $watch = [Diagnostics.Stopwatch]::StartNew()
+                while (-not $read.Async.IsCompleted -and $watch.ElapsedMilliseconds -lt 10000) { Start-Sleep -Milliseconds 50 }
+                "$($read.Async.IsCompleted) $($runspace.RunspaceStateInfo.State)" | Should Be 'True Opened'
+                Sync-PartitionTypes 0
+                "$($script:PartitionTypeStopped.Contains($read)) $($runspace.RunspaceStateInfo.State)" | Should Be 'False Closed'
+            } finally {
+                $script:PartitionTypeReader = $saved.Reader; $script:PartitionTypeWaitMs.GiveUp = $saved.GiveUp
+                & $reset
+                Clear-StoppedPartitionReads
+            }
+        }
         It 'says what runs in one place, as each place decided it before, in every phase of each job (A10)' {
             $saved = @{ Job = $script:Job; ApplyJob = $script:ApplyJob; DedupeJob = $script:DedupeJob }
             # The conditions as each place wrote them before (A10), for one job at a time: only one can run.

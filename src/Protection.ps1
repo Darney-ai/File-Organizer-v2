@@ -119,6 +119,9 @@ $script:PartitionTypeLetters = $null
 $script:PartitionTypeRead = $null
 $script:PartitionTypeFailed = $false
 $script:PartitionTypeLongWaitOver = $false
+# Reads given up on (no answer after GiveUp): each is stopped, and let go of once it has ended. Disposing one that still
+# runs would wait for it, so a later call does it (Clear-StoppedPartitionReads).
+$script:PartitionTypeStopped = New-Object 'System.Collections.Generic.List[object]'
 
 # The drive letters there are now; a function of its own, so that the tests can stand in for a change.
 function Get-DriveLetterSet { return (@([IO.Directory]::GetLogicalDrives()) -join ',') }
@@ -152,11 +155,22 @@ function Set-PartitionTypesFailed([string]$Problem, [string]$Letters) {
     Clear-InstallRootCache
 }
 
+# Lets go of the reads given up on that have ended since.
+function Clear-StoppedPartitionReads {
+    for ($i = $script:PartitionTypeStopped.Count - 1; $i -ge 0; $i--) {
+        $stopped = $script:PartitionTypeStopped[$i]
+        if (-not $stopped.Async.IsCompleted) { continue }
+        try { $stopped.Shell.Dispose() } catch {}
+        $script:PartitionTypeStopped.RemoveAt($i)
+    }
+}
+
 # Starts a read when none was made yet or the drive letters changed (and again at the start of a scan, a move or a
 # removal after one that failed), waits up to $WaitMs for one that is running, and takes what it gave. A start that
 # takes a read made for drive letters that changed since reads again for the ones there are now. Never throws.
 function Sync-PartitionTypes([int]$WaitMs = 0) {
     try {
+        Clear-StoppedPartitionReads
         $isStart = $WaitMs -ge $script:PartitionTypeWaitMs.Job
         if ($isStart -and $script:PartitionTypeLongWaitOver) { $WaitMs = 0 }
         $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -181,9 +195,11 @@ function Sync-PartitionTypes([int]$WaitMs = 0) {
             if (-not $done -and $left -gt 0) { $done = $read.Async.AsyncWaitHandle.WaitOne($left) }
             if (-not $done) {
                 if ($read.Age.ElapsedMilliseconds -ge $script:PartitionTypeWaitMs.GiveUp) {
-                    # No answer at all: it is left to stop by itself, and a start or new drive letters read again.
+                    # No answer at all: it is stopped and let go of once it has ended, and a start or new drive letters
+                    # read again.
                     $script:PartitionTypeRead = $null
                     try { [void]$read.Shell.BeginStop($null, $null) } catch {}
+                    [void]$script:PartitionTypeStopped.Add($read)
                     Set-PartitionTypesFailed "no answer within $([int]($script:PartitionTypeWaitMs.GiveUp / 1000)) seconds" $read.Letters
                 } elseif ($isStart -and $WaitMs -gt 0) {
                     $script:PartitionTypeLongWaitOver = $true
