@@ -13107,6 +13107,49 @@ Read-InterruptedMove
             $script:RecycleVolumes | Should BeNullOrEmpty
             [object]::ReferenceEquals((Get-VolumeFacts $root 'Id'), $facts) | Should Be $true
         }
+        It 'says what runs in one place, as each place decided it before, in every phase of each job (A10)' {
+            $saved = @{ Job = $script:Job; ApplyJob = $script:ApplyJob; DedupeJob = $script:DedupeJob }
+            # The conditions as each place wrote them before (A10), for one job at a time: only one can run.
+            $old = {
+                $scan = [bool]($script:Job -and $script:Job.Phase -in @('restore', 'enumerate', 'partial', 'hash', 'folders'))
+                $move = [bool]($script:ApplyJob -and $script:ApplyJob.Phase -in @('moving', 'paused'))
+                $removal = [bool]($script:DedupeJob -and $script:DedupeJob.Phase -eq 'running')
+                $sleep = if ($scan) { "scan $(-not $script:Job.Paused)" } elseif ($move) { "move $($script:ApplyJob.Phase -eq 'moving')" } elseif ($removal) { 'removal True' } else { ' False' }
+                $loop = if ($script:ApplyJob -and $script:ApplyJob.Phase -eq 'moving') { 'apply' } elseif ($removal) { 'dedupe' } elseif ($scan) { 'scan' } else { '' }
+                $photo = if ($scan) { 'scan' } elseif ($removal) { 'removal' } elseif ($move -or $removal) { 'move' } else { '' }
+                "$sleep|$loop|$photo|$($move -or $removal)"
+            }
+            $new = {
+                $work = Get-RunningWork
+                $sleep = switch ($work) { 'scan' { "scan $(-not $script:Job.Paused)" } 'move' { "move $($script:ApplyJob.Phase -eq 'moving')" } 'removal' { 'removal True' } default { ' False' } }
+                $loop = switch ($work) { 'move' { if ($script:ApplyJob.Phase -eq 'moving') { 'apply' } else { '' } } 'removal' { 'dedupe' } 'scan' { 'scan' } default { '' } }
+                $reason = Get-PhotoBusyReason
+                $photo = if (-not $reason) { '' } elseif ($reason -like 'A scan*') { 'scan' } elseif ($reason -like 'Duplicates*') { 'removal' } else { 'move' }
+                "$sleep|$loop|$photo|$(Test-ApplyRunning)"
+            }
+            $states = New-Object 'System.Collections.Generic.List[object]'
+            [void]$states.Add(@{})
+            foreach ($phase in 'restore', 'enumerate', 'partial', 'hash', 'folders', 'done', 'stopped') { foreach ($paused in $false, $true) { [void]$states.Add(@{ Job = [pscustomobject]@{ Phase = $phase; Paused = $paused } }) } }
+            foreach ($phase in 'moving', 'paused', 'done', 'stopped', 'review') { [void]$states.Add(@{ ApplyJob = [pscustomobject]@{ Phase = $phase } }) }
+            foreach ($phase in 'running', 'done', 'stopped') { [void]$states.Add(@{ DedupeJob = [pscustomobject]@{ Phase = $phase } }) }
+            try {
+                $seen = @{}
+                foreach ($state in $states) {
+                    $script:Job = $state.Job; $script:ApplyJob = $state.ApplyJob; $script:DedupeJob = $state.DedupeJob
+                    $was = & $old; $now = & $new
+                    "$(($state.Keys | ForEach-Object { "$_ $($state[$_].Phase) $($state[$_].Paused)" }) -join ',') => $now" | Should Be "$(($state.Keys | ForEach-Object { "$_ $($state[$_].Phase) $($state[$_].Paused)" }) -join ',') => $was"
+                    $seen[(Get-RunningWork)] = $true
+                }
+                (@($seen.Keys) | Sort-Object) -join '|' | Should Be 'move|none|removal|scan'
+                # Sync-PreventSleep reads the same: the work and whether it is paused.
+                $script:Job = $null; $script:ApplyJob = [pscustomobject]@{ Phase = 'paused' }; $script:DedupeJob = $null
+                Sync-PreventSleep
+                "$($script:PreventSleep.Work) $($script:PreventSleep.Running) $($script:PreventSleep.Paused)" | Should Be 'move False True'
+            } finally {
+                $script:Job = $saved.Job; $script:ApplyJob = $saved.ApplyJob; $script:DedupeJob = $saved.DedupeJob
+                Sync-PreventSleep
+            }
+        }
     }
 } finally {
     if (Test-ScanRunning) { Stop-ScanJob }

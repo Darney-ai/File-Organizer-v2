@@ -1650,9 +1650,11 @@ $script:PreventSleep = @{ Run = $null; On = $false; Resume = $false; Running = $
 function Sync-PreventSleep {
     $ps = $script:PreventSleep
     $run = $null; $work = ''; $running = $false
-    if (Test-ScanRunning) { $run = $script:Job; $work = 'scan'; $running = -not $script:Job.Paused }
-    elseif ($script:ApplyJob -and $script:ApplyJob.Phase -in @('moving', 'paused')) { $run = $script:ApplyJob; $work = 'move'; $running = $script:ApplyJob.Phase -eq 'moving' }
-    elseif (Test-DedupeRunning) { $run = $script:DedupeJob; $work = 'removal'; $running = $true }
+    switch (Get-RunningWork) {
+        'scan' { $run = $script:Job; $work = 'scan'; $running = -not $script:Job.Paused }
+        'move' { $run = $script:ApplyJob; $work = 'move'; $running = $script:ApplyJob.Phase -eq 'moving' }
+        'removal' { $run = $script:DedupeJob; $work = 'removal'; $running = $true }
+    }
     if (-not [object]::ReferenceEquals($run, $ps.Run)) {
         $ps.Run = $run
         $ps.Resume = [bool]($run -and $Settings.KeepAwakeWhileScanning)

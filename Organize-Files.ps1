@@ -281,9 +281,11 @@ try {
         if (-not $script:Listener.Pending()) {
             # Background work runs between requests in short slices so the page stays responsive.
             $worked = $false
-            if ($script:ApplyJob -and $script:ApplyJob.Phase -eq 'moving') { $worked = Invoke-ApplyStep }
-            elseif (Test-DedupeRunning) { $worked = Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) 150 }
-            elseif (Test-ScanRunning) { $worked = Invoke-ScanSlice 150 }
+            switch (Get-RunningWork) {
+                'move' { if ($script:ApplyJob.Phase -eq 'moving') { $worked = Invoke-ApplyStep } }
+                'removal' { $worked = Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) 150 }
+                'scan' { $worked = Invoke-ScanSlice 150 }
+            }
             if (-not $worked) { Start-Sleep -Milliseconds 60 }
             continue
         }

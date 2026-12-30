@@ -1,8 +1,17 @@
 ﻿# ---------------------------------------------------------------- scanning (runs in time slices)
 
 function Test-ScanRunning { return [bool]($script:Job -and $script:Job.Phase -in @('restore', 'enumerate', 'partial', 'hash', 'folders')) }
-# Moving, or removing duplicates: either one keeps other tasks (and the idle shutdown) waiting.
-function Test-ApplyRunning { return [bool](($script:ApplyJob -and $script:ApplyJob.Phase -in @('moving', 'paused')) -or ($script:DedupeJob -and $script:DedupeJob.Phase -eq 'running')) }
+# Moving (running or paused), or removing duplicates: either one keeps other tasks (and the idle shutdown) waiting.
+function Test-ApplyRunning { return [bool]((Test-MoveUnderWay) -or (Test-DedupeRunning)) }
+# What runs now: 'scan' (paused too), 'move' (moving or paused), 'removal' (removing duplicates) or 'none'. One at most: a
+# scan, a move and a removal each refuse to start while another runs (Start-ScanJob, Start-ApplyJob, Invoke-Dedupe).
+# Prevent sleep, the main loop and the photo review go by it.
+function Get-RunningWork {
+    if (Test-ScanRunning) { return 'scan' }
+    if (Test-MoveUnderWay) { return 'move' }
+    if (Test-DedupeRunning) { return 'removal' }
+    return 'none'
+}
 
 function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false) {
     if (Test-ScanRunning) { throw 'A scan is already running.' }
