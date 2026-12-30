@@ -7,8 +7,7 @@ const { readInfo, listFiles } = require('../support/common');
 // organizer starts: its source is on a letter no drive has, its target on the made-up second drive; nothing exists at either.
 // The note says the drive is not connected, "Forget this move" asks to confirm, and drops the record: no file is touched.
 // Run with: FO_MOVE_RECORD=1 npx.cmd playwright test s23-forget zz-nothing
-// @pending: needs S23 (one-organizer), in main with the next release.
-test.describe('a cut-off move with a drive that is not connected @pending', () => {
+test.describe('a cut-off move with a drive that is not connected', () => {
   test.skip(!process.env.FO_MOVE_RECORD, 'run with FO_MOVE_RECORD=1 to put the made-up record in place');
 
   test('the note names the missing drive, and Forget this move drops the record after a confirm', async ({ page, request }, testInfo) => {
