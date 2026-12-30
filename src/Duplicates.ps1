@@ -938,9 +938,11 @@ function Get-KeepReason($Keeper, $Next, [bool]$Tie, [bool]$Book = $false) {
 # anyway (locked) first, then a copy in a folder you keep in place (step 11, from the list the scan started with),
 # then project, game or program internals (protected), then the best-described path and the preferred drive, then
 # the shallowest (closest to the top of its drive: the fewest parts in its path as the scan saw it), then the newest.
-# A copy inside a folder that is itself being removed is never the keeper. When the best two are equally locked, kept
-# and protected and score the same, the group is a TIE: either copy is fine. A copy in a folder you keep in place that
-# is not the keeper is never ticked for you (tier R, see Complete-Group).
+# $Deleted (folders whose copies are never the keeper) is passed by no caller today, so the suggestion looks at one row
+# at a time. What keeps a copy at removal is Get-KeptCopyPlan (Duplicates-Removal.ps1): the copy that stays is never
+# one ticked or inside a folder taken in the same removal, and with no such copy left the row is left alone. When the
+# best two are equally locked, kept and protected and score the same, the group is a TIE: either copy is fine. A copy
+# in a folder you keep in place that is not the keeper is never ticked for you (tier R, see Complete-Group).
 function Set-GroupKeeper($Group, $Deleted, [bool]$Suggest) {
     $isFiles = $Group.Kind -eq 'files'
     # Copies of one book, zipped or not (step 22b): after the guards and the path score, a zip is kept over a plain file.

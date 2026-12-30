@@ -669,6 +669,23 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             & $view (& $rank @((& $copy 'Q:\Pictures\Old\Backup\Trip' 200), (& $copy 'Q:\Pictures\Trip' 100)) 'IDENTICAL' 'folders') |
                 Should Be 'Q:\Pictures\Trip | TIE: names score the same; closer to the top of its drive | Q:\Pictures\Trip, Q:\Pictures\Old\Backup\Trip | ticked: Q:\Pictures\Old\Backup\Trip | tie: True'
         }
+        It 'uses the same order in the duplicates listed while a scan runs' {
+            $saved = @{ Job = $script:Job; Files = $script:Files; Keep = $script:ScanKeepFolders }
+            try {
+                $script:Files = New-Object 'System.Collections.Generic.List[object]'
+                # The deeper copy is the newer one; no name has a word of three letters, so the paths score the same.
+                foreach ($c in @(@('22\33\44\p.jpg', [long]636000010000000000), @('11\p.jpg', [long]636000000000000000))) {
+                    $path = "$keepDrive\$($c[0])"
+                    [void]$script:Files.Add([pscustomobject]@{ Path = $path; Name = 'p.jpg'; Dir = (Split-Path $path); Size = [long]4096; Ticks = $c[1]; Hash = 'H39'; Category = 'Pictures' })
+                }
+                (Get-PathScore "$keepDrive\11\p.jpg" $false) | Should Be (Get-PathScore "$keepDrive\22\33\44\p.jpg" $false)
+                $count = New-Object 'System.Collections.Generic.Dictionary[string,int]'; $count['H39'] = 2
+                $script:ScanKeepFolders = @()
+                $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveTotals = $null; LiveSorted = $null }
+                $live = Get-LiveDuplicates ([pscustomobject]@{ category = 'All'; offset = 0; limit = 100; sort = ''; desc = $false })
+                (@($live.Groups[0].Members | ForEach-Object { "$($_.Path)|$($_.Keep)" }) -join ', ') | Should Be "$keepDrive\11\p.jpg|True, $keepDrive\22\33\44\p.jpg|False"
+            } finally { $script:Job = $saved.Job; $script:Files = $saved.Files; $script:ScanKeepFolders = $saved.Keep }
+        }
         It 'in a scan: the older copy closer to the top stays, and the newer one deeper down is ticked' {
             $letter = Get-FreeDriveLetter
             $place = Join-Path $runRoot 'keeper-depth'
