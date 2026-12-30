@@ -34,11 +34,12 @@ const startKeys = [];
 for (const g of groups) for (const m of g.Members) if (m.Delete && !m.Locked) startKeys.push(g.Id + '|' + m.Path);
 
 // The page, run in a context of its own, with the organizer's answers stood in for. openPage() starts it again with
-// other photo groups (the folder rows below): the names here then point to that page.
+// other photo groups (the folder rows below): the names here then point to that page. hash: the part of its address
+// after "#" (the size range the Duplicates page sends), none if left out.
 let byId, document, calls, sandbox, ev, seq = 1;
 const reply = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => { if (body === undefined) throw new Error('not JSON'); return body; } });
 const vm = require('vm');
-function openPage(photos, startKeys) {
+function openPage(photos, startKeys, hash) {
   const ids = {}, made = [];
   const doc = {
     createElement: t => new El(t), createTextNode: t => { const e = new El('#text'); e._text = String(t); return e; },
@@ -50,9 +51,10 @@ function openPage(photos, startKeys) {
     document: doc, console, Blob: class { constructor(p) { this.parts = p; } },
     window: { listeners: {}, addEventListener(t, f) { (box.window.listeners[t] = box.window.listeners[t] || []).push(f); }, scrollTo() {} },
     navigator: { sendBeacon(url) { (box.__beacons = box.__beacons || []).push(url); return true; } },
-    location: { reload() { box.__reloaded = (box.__reloaded || 0) + 1; } },
+    location: { hash: hash || '', reload() { box.__reloaded = (box.__reloaded || 0) + 1; } },
     __intervals: [], setInterval(f, ms) { box.__intervals.push({ f, ms }); return box.__intervals.length; }, clearInterval() {},
-    setTimeout(f) { return 0; }, clearTimeout() {},
+    // Timers are recorded, and run only by a check.
+    setTimeout(f, ms) { (box.__timeouts = box.__timeouts || []).push({ f, ms }); return box.__timeouts.length; }, clearTimeout() {},
     Node: El,
     fetch: async (url, opts) => {
       const route = url.replace(/^\/__SESSION__/, ''), method = (opts && opts.method) || 'GET';
@@ -238,6 +240,7 @@ const posts = () => calls.filter(c => c.method === 'POST' && c.route === '/api/p
   } catch (e) { console.log('FAIL  exception: ' + e.stack); }
   await folderChecks();
   await sizeChecks();
+  await rangeChecks();
 })();
 
 // 15. Folder rows: a whole folder of photos the same as another (identical folders, here three copies with 70 photos),
@@ -437,5 +440,98 @@ async function sizeChecks() {
   await check('rows per page: 25 groups or fewer show no pager at all', async () => {
     openPage(results(sg.slice(0, 25)), keys.slice(0, 25)); await settle();
     return [byId.pagerTop.children.length === 0 && byId.pagerBottom.children.length === 0 && shown().length === 25, byId.pagerTop.textContent];
+  });
+}
+
+// 17. The size range (S30): the Duplicates page sends its range after "#" when 🖼 Visual compare is clicked; the tab
+// fills its own boxes from it and shows only the groups in it, each by its size as on that page. Files of 500 KB,
+// 3 MB and 2 GB, identical folders of 10 MB, a folder of 1.5 MB inside another, 55 files of 1,000 bytes, and one
+// group between photo sets (never filtered). Each check opens the tab again, so each stands on its own.
+async function rangeChecks() {
+  let rp = 0;
+  const KB = 1024, MB = 1048576, GB = 1073741824;
+  const filesGroup = (id, size) => ({ Id: id, Relation: 'IDENTICAL', Category: 'Pictures', Size: size, Between: false, Members: [
+    member(rp++, 'W:\\Pics\\A\\' + id + '.png', { Keep: true, Size: size }), member(rp++, 'W:\\Pics\\B\\' + id + '.png', { Delete: true, Size: size })] });
+  const folderGroup = (id, kind, size) => ({ Id: id, Kind: kind, Relation: kind === 'contained' ? 'INSIDE' : 'IDENTICAL', Category: 'Pictures', Size: size, FileCount: 4, Between: false, Full: true, DifferingCount: 0, DifferingBytes: 0, OnlyInBCount: 0, PhotoCount: 4, OtherCount: 0, Source: 'W:\\Keep\\' + id,
+    Members: [member(rp++, 'W:\\Keep\\' + id, { Keep: true, Size: size, FileCount: 4, Role: kind === 'contained' ? 'container' : null, Locked: kind === 'contained', LockReason: kind === 'contained' ? 'keeps the files of the other folder, so it always stays' : null }),
+      member(rp++, 'W:\\Copy\\' + id, { Delete: true, Size: size, FileCount: 4, Role: kind === 'contained' ? 'inside' : null })] });
+  const rg = [filesGroup('r1', 500 * KB), filesGroup('r2', 3 * MB), filesGroup('r3', 2 * GB), folderGroup('r4', 'folders', 10 * MB), folderGroup('r5', 'contained', 1.5 * MB)];
+  for (let i = 1; i <= 55; i++) rg.push(filesGroup('t' + i, 1000));
+  rg.push(Object.assign(filesGroup('r9', 5 * GB), { Between: true }));
+  rg[rg.length - 1].Members.forEach(m => { m.Locked = true; m.LockReason = 'inside the photo set W:\\Sets'; m.Delete = false; });
+  const keys = rg.filter(g => !g.Between).map(g => g.Id + '|' + g.Members[1].Path);
+  const results = { Rv: 7, ScanId: '3', ScanFinished: '2026-12-23 21:40', Busy: null, Groups: rg };
+  const open = async hash => { openPage(results, keys, hash); await settle(); };
+  const check = async (name, fn) => { let cond = false, detail = ''; try { [cond, detail] = await fn(); } catch (e) { detail = 'exception: ' + e.message; } ok(name, cond, detail); };
+  const shown = () => all(byId.groups, 'section').map(s => s.dataset.group).join(',');
+  const input = id => all(byId.sizeBar, 'input').find(x => x.attrs.id === id);
+  const unit = label => all(byId.sizeBar, 'select').find(x => x.attrs['aria-label'] === label);
+  const note = () => { const n = all(byId.sizeBar, 'span').find(x => x.attrs.id === 'sizeNote'); return n ? n.textContent : ''; };
+  const clear = () => all(byId.sizeBar, 'button').find(x => x.attrs.id === 'sizeClear');
+  const outside = () => { const n = all(byId.summary, 'span').find(x => x.attrs.id === 'outsideText'); return n ? n.textContent : ''; };
+  // A box or unit changed: the tab is drawn again by a timer of 0 ms (once the focus has moved), run here by hand.
+  const runLater = () => { const due = (sandbox.__timeouts || []).filter(x => x.ms === 0); sandbox.__timeouts = (sandbox.__timeouts || []).filter(x => x.ms !== 0); due.forEach(x => x.f()); };
+
+  await check('size range: with no range in the address every group shows; the bar has empty boxes in MB, Clear off, no note', async () => {
+    await open('');
+    return [/Page 1 of 2 · 60 groups/.test(byId.pagerTop.textContent) && !byId.sizeBar.hidden && input('sizeMin').value === '' && input('sizeMax').value === '' && unit('Smallest size, unit').value === 'MB' && clear().disabled === true && note() === '' && outside() === '', byId.pagerTop.textContent];
+  });
+  await check('size range: from the address, from 1 MB: the 3 MB and 2 GB files, the 10 MB folders and the 1.5 MB folder inside; one page', async () => {
+    await open('#min=1&minUnit=MB&max=&maxUnit=MB&n=5');
+    return [shown() === 'r2,r3,r4,r5' && byId.pagerTop.children.length === 0 && input('sizeMin').value === '1' && note() === 'Outside this size: 56 groups hidden.' && clear().disabled !== true, shown() + ' / ' + note()];
+  });
+  await check('size range: the totals count the groups shown; ticked copies outside the range get a line of their own', async () => {
+    await open('#min=1&minUnit=MB&max=&maxUnit=MB&n=5');
+    const s = byId.summary.textContent;
+    return [s.includes('2 groups of identical photos · 4 copies · 2 folder groups of photos') && s.includes('4 ticked for removal (2 folders)') && outside() === '56 more ticked copies are in groups outside this size. They stay ticked: what goes is decided on the organizer\'s page, by its own filters.', s];
+  });
+  await check('size range: "1,5" from the address, both limits in the range: only the folder of exactly 1.5 MB', async () => {
+    await open('#min=1%2C5&minUnit=MB&max=1%2C5&maxUnit=MB&n=1');
+    return [shown() === 'r5' && input('sizeMin').value === '1,5' && input('sizeMax').value === '1,5', shown()];
+  });
+  await check('size range: a unit that is not KB, MB or GB is MB; a part that cannot be read is no limit', async () => {
+    await open('#min=2&minUnit=TB&max=%E0%A4%A&maxUnit=GB&n=2');
+    return [unit('Smallest size, unit').value === 'MB' && input('sizeMax').value === '' && shown() === 'r2,r3,r4', shown()];
+  });
+  await check('size range: up to 1 KB: the 55 small groups on two pages, counted as shown', async () => {
+    await open('#min=&minUnit=MB&max=1&maxUnit=KB&n=3');
+    return [/Page 1 of 2 · 55 groups/.test(byId.pagerTop.textContent) && all(byId.groups, 'section').length === 50 && note() === 'Outside this size: 5 groups hidden.', byId.pagerTop.textContent];
+  });
+  await check('size range: the large view walks only the groups shown', async () => {
+    await open('#min=1&minUnit=MB&max=&maxUnit=MB&n=5');
+    return [ev('pageGroups().map(g => g.Id).join(",")') === 'r2,r3,r4,r5', ev('pageGroups().map(g => g.Id).join(",")')];
+  });
+  await check('size range: typing in a box applies it on change and goes back to page 1, drawn once the focus has moved, which it keeps', async () => {
+    await open('');
+    all(byId.pagerTop, 'button').find(b => b.textContent === 'Next ▶').click(); await settle();
+    const before = ev('page');
+    const focused = [], ownFocus = El.prototype.focus; El.prototype.focus = function () { focused.push(this.id || this.attrs.id); };
+    const box = input('sizeMax'); box.value = ' 600 '; box.dispatch('change'); await settle();
+    const notYet = ev('page');
+    document.activeElement = unit('Largest size, unit'); runLater(); await settle();
+    const k = unit('Largest size, unit'); k.value = 'KB'; k.dispatch('change'); runLater(); await settle();
+    El.prototype.focus = ownFocus; delete document.activeElement;
+    return [notYet === 1 && focused[0] === 'sizeMaxUnit' && before === 1 && ev('page') === 0 && ev('sizeSet.max') === '600' && shown().split(',').length === 50 && shown().startsWith('r1,t1,') && /Page 1 of 2 · 56 groups/.test(byId.pagerTop.textContent), `${before} ${ev('page')} ${byId.pagerTop.textContent}`];
+  });
+  await check('size range: crossed or not a number: said in red; crossed shows no group, with a box saying so; a bad box leaves the other limit applied', async () => {
+    await open('#min=1&minUnit=GB&max=500&maxUnit=MB&n=4');
+    const crossedShown = shown(), crossed = note(), crossedBad = all(byId.sizeBar, 'span').find(x => x.attrs.id === 'sizeNote').className, empty = all(byId.groups, 'div').some(d => d.attrs.id === 'sizeEmpty');
+    const box = input('sizeMin'); box.value = 'abc'; box.dispatch('change'); runLater(); await settle();
+    return [crossedShown === '' && crossed === '⛔ The smallest size is larger than the largest: no group can match.' && /\bbad\b/.test(crossedBad) && empty && /\bbad\b/.test(input('sizeMin').className) && note() === 'Type a number, such as 1.5 or 1,5: the smallest size is not applied. Outside this size: 1 group hidden.' && /Page 1 of 2 · 59 groups/.test(byId.pagerTop.textContent), `${crossed} | ${note()}`];
+  });
+  await check('size range: Clear shows every group again', async () => {
+    await open('#min=1&minUnit=MB&max=&maxUnit=MB&n=5');
+    clear().click(); await settle();
+    return [/Page 1 of 2 · 60 groups/.test(byId.pagerTop.textContent) && input('sizeMin').value === '' && clear().disabled === true && note() === '' && outside() === '', byId.pagerTop.textContent];
+  });
+  await check('size range: the groups between photo sets are not filtered', async () => {
+    await open('#min=&minUnit=MB&max=1&maxUnit=KB&n=3');
+    return [/Copies in different photo sets \(1\)/.test(byId.betweenTitle.textContent), byId.betweenTitle.textContent.slice(0, 60)];
+  });
+  await check('size range: a new click on Visual compare (a new "#") loads the tab again, to take the new range', async () => {
+    await open('#min=1&minUnit=MB&max=&maxUnit=MB&n=5');
+    const was = sandbox.__reloaded || 0;
+    (sandbox.window.listeners.hashchange || []).forEach(f => f());
+    return [(sandbox.__reloaded || 0) === was + 1, String(sandbox.__reloaded)];
   });
 }

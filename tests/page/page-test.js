@@ -125,9 +125,10 @@ setTimeout(async () => {
     ok('tier and games filters present, on a row of their own after the other toolbars', !!tierSel && !!unitSel && tierSel.children.map(o => o.attrs.value || o.value).join(',') === 'All,A,B,R' && tierSel.parent.parent === unitSel.parent.parent && all.indexOf(tierSel) > all.findIndex(x => x.attrs['aria-label'] === 'Filter by drive'), labels.join(' | '));
     ok('tier choices are a word or two, without the letters A, B, R', labels.join('|') === 'All|Sure|Tie|Review' && labels.every(l => l.split(' ').length <= 2 && !/\b[ABR]\b/.test(l)), labels.join(' | '));
     // Every filter has an eyebrow: its name and a few words on what it does, above it.
-    const brows = all.map(s => { const f = s.parent; const e = f && f.className === 'field' ? f.children.find(c => c.className === 'eyebrow') : null; return e ? e.textContent : '(none)'; });
-    ok('an eyebrow above every dropdown', brows.join(' / ') === 'Category · what kind of files / Match · how the copies match / Drive · rows with a copy on it / Tier · how sure the removal is / Games and programs · rows that have them or not', brows.join(' / '));
-    ok('the toolbars line the eyebrowed dropdowns up with their buttons', all.every(s => /^toolbar fields( bubble)?$/.test(s.parent.parent.className)), '');
+    const filterSels = all.filter(s => /^Filter by/.test(s.attrs['aria-label'] || ''));
+    const brows = filterSels.map(s => { const f = s.parent; const e = f && f.className === 'field' ? f.children.find(c => c.className === 'eyebrow') : null; return e ? e.textContent : '(none)'; });
+    ok('an eyebrow above every filter dropdown (the size units sit by their boxes)', brows.join(' / ') === 'Category · what kind of files / Match · how the copies match / Drive · rows with a copy on it / Tier · how sure the removal is / Games and programs · rows that have them or not', brows.join(' / '));
+    ok('the toolbars line the eyebrowed dropdowns up with their buttons', filterSels.every(s => /^toolbar fields( bubble)?$/.test(s.parent.parent.className)), '');
     // Tier column: right after Remove, the word for each copy that can go, a dash for the rest; sortable.
     const heads = content.querySelectorAll('th').map(x => x.textContent.replace(/[▲▼ ]+$/, ''));
     ok('Tier is a column of its own, after Remove', heads.slice(0, 3).join(',') === 'Remove,Tier,Name' && heads.length === 7, heads.join(','));
@@ -457,8 +458,8 @@ setTimeout(async () => {
       const bubblesEl = content.children.find(c => c.className === 'filter-bubbles');
       const bubbleList = bubblesEl ? bubblesEl.children : [];
       const labelsOf = b => b.querySelectorAll('span').filter(x => x.className === 'eyebrow').map(x => x.textContent.split(' · ')[0]).join('+');
-      ok('bubbles: the three filter groups sit side by side in one wrapping container, each its own bubble with its labels inside', !!bubblesEl && bubbleList.length === 3 && bubbleList.every(b => /\bbubble\b/.test(b.className)) && labelsOf(bubbleList[0]) === 'Category' && labelsOf(bubbleList[1]) === 'Match+Drive' && labelsOf(bubbleList[2]) === 'Tier+Games and programs', bubbleList.map(labelsOf).join(' | '));
-      ok('bubbles: the bubbles hold only filters (no total, no Export, no red button, no Tick buttons)', bubbleList.every(b => !b.querySelectorAll('button').length && !b.querySelectorAll('span').some(x => x.attrs.id === 'dupSummary')), '');
+      ok('bubbles: the four filter groups sit side by side in one wrapping container, each its own bubble with its labels inside', !!bubblesEl && bubbleList.length === 4 && bubbleList.every(b => /\bbubble\b/.test(b.className)) && labelsOf(bubbleList[0]) === 'Category' && labelsOf(bubbleList[1]) === 'Match+Drive' && labelsOf(bubbleList[2]) === 'Tier+Games and programs' && labelsOf(bubbleList[3]) === 'Smallest+Largest', bubbleList.map(labelsOf).join(' | '));
+      ok('bubbles: the bubbles hold only filters (no total, no Export, no red button, no Tick buttons; the size\'s own Clear)', bubbleList.every(b => b.querySelectorAll('button').every(x => x.attrs.id === 'dupSizeClear') && !b.querySelectorAll('span').some(x => x.attrs.id === 'dupSummary')), '');
       const pageSrc = fs.readFileSync(process.env.PAGE_FILE, 'utf8');
       ok('bubbles: styled as light bordered cards in the page colors, wrapping on a narrow window', /\.filter-bubbles\{display:flex;flex-wrap:wrap;gap:10px/.test(pageSrc) && /\.filter-bubbles>\.bubble\{background:var\(--panel\);border:1px solid var\(--line\);border-radius:10px/.test(pageSrc), '');
       ok('bubbles: the tier help and the Tick row stay under the bubbles, before the table', content.children.indexOf(bubblesEl) < content.children.findIndex(c => c.attrs && c.attrs.id === 'tierHelp') && content.children.findIndex(c => c.attrs && c.attrs.id === 'tierHelp') < content.children.indexOf(selRow) && content.children.indexOf(selRow) < content.children.findIndex(c => c.querySelectorAll && c.querySelectorAll('table').length), '');
@@ -627,7 +628,7 @@ setTimeout(async () => {
       open('cat:Pictures');
       const vbP = content.querySelectorAll('button').find(b => b.attrs.id === 'visualBtn');
       sandbox.__winOpened = []; if (vbP) vbP.click();
-      ok('Visual compare: on the Pictures page too (on no other category page), opening the review tab', noVisual && !!vbP && vbP.textContent === '🖼 Visual compare' && sandbox.__winOpened.length === 1 && /\/photos$/.test(sandbox.__winOpened[0].url), JSON.stringify(sandbox.__winOpened));
+      ok('Visual compare: on the Pictures page too (on no other category page), opening the review tab', noVisual && !!vbP && vbP.textContent === '🖼 Visual compare' && sandbox.__winOpened.length === 1 && /\/photos#min=&minUnit=MB&max=&maxUnit=MB&n=\d+$/.test(sandbox.__winOpened[0].url), JSON.stringify(sandbox.__winOpened));
       s2.DupSummary = Object.assign({}, saveSummary, { TotalsByCategory: Object.assign({}, saveSummary.TotalsByCategory, { Documents: 9 }) });
       open('cat:Documents');
       const limit = content.querySelectorAll('div').find(d => d.attrs.id === 'catDupLimit');
@@ -694,6 +695,135 @@ setTimeout(async () => {
       ok('after a removal from a category page, its "Scan again" opens that page again; Rescan opens the first page', !!again && afterAgain === 'cat:Documents' && ev('view') === 'dups', `${afterAgain} then ${ev('view')}`);
       sandbox.__dedupe = null;
       s2.Duplicates = saveDups; s2.ScanId = saveScanId; ev('render()'); await settle();
+    }
+    // ---------- The size filter: the smallest and the largest size of a row (S30) ----------
+    {
+      const saveDups = s2.Duplicates, saveScanId = s2.ScanId;
+      const ev = x => t.ev(x), settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
+      const KB = 1024, MB = 1048576, GB = 1073741824;
+      const base = JSON.parse(JSON.stringify(dg));
+      const mk = (id, cat, size, extra) => {
+        const g = JSON.parse(JSON.stringify(base)); g.Id = id; g.ParentId = ''; g.Between = false; g.Category = cat; g.Tie = false; g.Relation = 'IDENTICAL'; g.Badges = []; g.Kind = 'files'; g.Size = size;
+        g.Members = [0, 1].map(i => Object.assign({}, g.Members[i], { Path: 'D:\\' + id + '\\f' + i + '.dat', Name: id + '-' + i + '.dat', Location: 'D:\\' + id, Size: size, Keep: i === 0, Delete: i === 1, Locked: false, Tier: 'A', Role: 'file', Note: '', KeptIn: '', Unit: '', UnitPath: '', LockReason: '', Category: cat }));
+        if (extra) extra(g); return g;
+      };
+      const folder = (role0, role1) => g => { g.Members[0].Role = role0; g.Members[1].Role = role1; };
+      // Files of 500 KB, 3 MB and 2 GB; identical folders of 10 MB; a folder of 1.5 MB inside another; a pair of folders
+      // (50 MB shared) with files of 100 KB and 5 MB under it; an overlap of 20 MB with files of 200 KB and 2 MB under it.
+      s2.Duplicates = [
+        mk('zF1', 'Pictures', 500 * KB), mk('zF2', 'Pictures', 3 * MB), mk('zF3', 'Music', 2 * GB),
+        mk('zD1', 'Documents', 10 * MB, g => { g.Kind = 'folders'; folder('folder', 'folder')(g); }),
+        mk('zC1', 'Documents', 1.5 * MB, g => { g.Kind = 'contained'; g.Relation = 'INSIDE'; g.Full = true; g.Differing = []; g.DifferingCount = 0; g.DifferingBytes = 0; folder('inside', 'container')(g); g.Members[1].Delete = false; g.Members[0].Delete = true; g.Members[0].Keep = false; g.Members[1].Keep = true; }),
+        mk('zP', 'Other', 50 * MB, g => { g.Kind = 'pair'; g.Relation = 'SAME_FILES'; g.ChildCount = 2; g.Members.forEach((m, i) => { m.Role = i ? 'pairB' : 'pairA'; m.Delete = false; m.Keep = false; m.Tier = ''; }); }),
+        mk('zP1', 'Other', 100 * KB, g => { g.ParentId = 'zP'; }), mk('zP2', 'Other', 5 * MB, g => { g.ParentId = 'zP'; }),
+        mk('zO', 'Other', 20 * MB, g => { g.Kind = 'contained'; g.Relation = 'OVERLAP'; g.Pct = 60; g.Differing = []; g.DifferingCount = 0; g.DifferingBytes = 0; folder('inside', 'container')(g); g.Members.forEach(m => { m.Delete = false; m.Tier = 'R'; }); }),
+        mk('zO1', 'Other', 200 * KB, g => { g.ParentId = 'zO'; }), mk('zO2', 'Other', 2 * MB, g => { g.ParentId = 'zO'; }),
+      ];
+      const reset = () => ev('dupFilter = "All"; dupRelation = "All"; dupDrive = "All"; dupTier = "All"; dupUnit = "All"; dupSize = { min: "", minUnit: "MB", max: "", maxUnit: "MB" }; dupChecks.clear(); view = "dups"; listPages.clear(); dupSort.key = null; renderView()');
+      const setSize = (min, minUnit, max, maxUnit) => ev(`dupSize = { min: ${JSON.stringify(min)}, minUnit: ${JSON.stringify(minUnit)}, max: ${JSON.stringify(max)}, maxUnit: ${JSON.stringify(maxUnit)} }; refilter()`);
+      // The rows the table shows (top rows and rows under them), read from the drawn table, and the same by the filter.
+      const dupTable = () => content.querySelectorAll('table').find(x => x.attrs.id !== 'moveTable' && !content.querySelectorAll('details').some(d => d.querySelectorAll('table').includes(x)));
+      const drawn = () => { const tb = dupTable(); return tb ? [...new Set((tb.textContent.match(/\bz[A-Z]\d?-\d\.dat/g) || []).map(x => x.split('-')[0]))].sort().join(',') : ''; };
+      const byFilter = () => ev('(() => { const f = dupRowFilter(); return state.Duplicates.filter(g => f.shown(g)).map(g => g.Id).sort().join(","); })()');
+      const noteEl = () => content.querySelectorAll('p').find(p => p.attrs.id === 'dupSizeNote');
+      const sizeNote = () => { const n = noteEl(); return !n ? 'no note' : n.hidden ? '' : n.textContent; };
+      const total = () => ev('selectedDups().reduce((a, s) => a + s.members.length, 0)');
+      const hiddenNote = () => ev('(() => { const n = $("dupHiddenNote"); return n.hidden ? "" : n.textContent; })()');
+      const allTicked = () => ev('state.Duplicates.filter(g => g.Members.some(m => dupChecks.get(key(g, m)))).map(g => g.Id).sort().join(",")');
+      const press = name => content.querySelectorAll('button').filter(x => x.textContent === name).slice(-1)[0].click();
+      const input = id => content.querySelectorAll('input').find(x => x.attrs.id === id);
+      const unitOf = label => content.querySelectorAll('select').find(x => x.attrs['aria-label'] === label);
+      const clearBtn = () => content.querySelectorAll('button').find(x => x.attrs.id === 'dupSizeClear');
+      // 1. Reading a size: a dot or a comma, KB / MB / GB 1024-based like the sizes shown, empty = no limit.
+      const parse = (txt, unit) => ev(`JSON.stringify(sizeBytes(${JSON.stringify(txt)}, ${JSON.stringify(unit)}))`);
+      ok('size: "1.5" and "1,5" MB are the same 1,572,864 bytes; ".5" KB is 512; "2" GB is 2,147,483,648; spaces around are fine',
+        parse('1.5', 'MB') === '{"bytes":1572864,"bad":false}' && parse('1,5', 'MB') === '{"bytes":1572864,"bad":false}' && parse('.5', 'KB') === '{"bytes":512,"bad":false}' && parse('2', 'GB') === '{"bytes":2147483648,"bad":false}' && parse(' 3 ', 'MB') === '{"bytes":3145728,"bad":false}', parse('1,5', 'MB'));
+      ok('size: an empty box is no limit; a word, a minus, two dots or a thousands comma is no limit and marked bad',
+        parse('', 'MB') === '{"bytes":null,"bad":false}' && ['abc', '-1', '1.5.2', '1,000.5', '5 MB', '1e3'].every(x => parse(x, 'MB') === '{"bytes":null,"bad":true}'), ['abc', '-1', '1.5.2', '1,000.5', '5 MB', '1e3'].map(x => parse(x, 'MB')).join(' '));
+      setSize('1', 'GB', '500', 'MB');
+      ok('size: the smallest above the largest is crossed, across units too (1 GB to 500 MB)', ev('sizeRange().crossed') === true && ev('sizeRange().on') === true, JSON.stringify(ev('sizeRange()')));
+      // 2. Every kind of row, by the size its tick frees; a pair by the rows under it, each by its own size.
+      reset();
+      const everything = drawn();
+      ok('size: with no size every row is drawn, the bubble shows empty boxes in MB, Clear is off and there is no note', everything === 'zC1,zD1,zF1,zF2,zF3,zO,zO1,zO2,zP,zP1,zP2' && input('dupSizeMin').value === '' && input('dupSizeMax').value === '' && unitOf('Smallest size, unit').value === 'MB' && clearBtn().disabled === true && sizeNote() === '', everything);
+      setSize('1', 'MB', '', 'MB');
+      ok('size: from 1 MB: the 3 MB and 2 GB files, the 10 MB folders and the 1.5 MB folder inside; the pair with only its 5 MB row; the 20 MB overlap with its 2 MB row',
+        drawn() === 'zC1,zD1,zF2,zF3,zO,zO2,zP,zP2' && byFilter() === drawn(), drawn());
+      ok('size: the note under the filters counts the top rows the size hides (the 500 KB file)', sizeNote() === 'Outside this size: 1 row hidden.' && !/\bbad\b/.test(noteEl().className), sizeNote());
+      setSize('', 'MB', '1', 'MB');
+      ok('size: up to 1 MB: the 500 KB file, the pair with its 100 KB row, the overlap with its 200 KB row (shown for the row under it)',
+        drawn() === 'zF1,zO,zO1,zP,zP1' && byFilter() === drawn() && sizeNote() === 'Outside this size: 4 rows hidden.', drawn() + ' / ' + sizeNote());
+      setSize('1.5', 'MB', '1,5', 'MB');
+      ok('size: both limits are in the range: 1.5 MB to 1,5 MB shows the folder of exactly 1,572,864 bytes', drawn() === 'zC1', drawn());
+      setSize('2', 'GB', '', 'MB');
+      ok('size: from 2 GB shows the file of exactly 2 GB', drawn() === 'zF3', drawn());
+      setSize('1', 'GB', '500', 'MB');
+      const crossedNote = sizeNote();
+      ok('size: a crossed range shows no row, says why in red, and the table says no row matches',
+        drawn() === '' && crossedNote === '⛔ The smallest size is larger than the largest: no row can match.' && /\bbad\b/.test(noteEl().className) && content.querySelectorAll('p').some(p => p.attrs.id === 'dupNoRows'), crossedNote);
+      setSize('abc', 'MB', '', 'MB');
+      ok('size: a box that is not a number is not applied: every row, the box marked, the note says so',
+        drawn() === everything && /\bbad\b/.test(input('dupSizeMin').className) && !/\bbad\b/.test(input('dupSizeMax').className) && sizeNote() === 'Type a number, such as 1.5 or 1,5: the smallest size is not applied.', sizeNote());
+      setSize('x', 'MB', 'y', 'MB');
+      ok('size: both boxes bad: the note names both', sizeNote() === 'Type a number, such as 1.5 or 1,5: the smallest and the largest sizes are not applied.', sizeNote());
+      // 3. The boxes themselves: typing and leaving the box (its change), a unit, Clear.
+      // The page is drawn again once the focus has moved (a timer of 0 ms, run here by hand), and what has the focus then
+      // gets it back by its id (the stand-in has no focus of its own: activeElement is set here, and focus() recorded).
+      reset();
+      const runLater = before => { for (const [id, x] of [...sandbox.__timeouts.entries()]) if (!before.has(id) && x.ms === 0) { sandbox.__timeouts.delete(id); x.f(); } };
+      const focused = [], ownFocus = El.prototype.focus; El.prototype.focus = function () { focused.push(this.id || this.attrs.id); };
+      let before = new Set(sandbox.__timeouts.keys());
+      const minBox = input('dupSizeMin'); minBox.value = ' 2,5 '; minBox.dispatch('change');
+      const notYet = drawn(), keptText = ev('dupSize.min');
+      document.activeElement = input('dupSizeMax'); runLater(before);
+      const afterType = drawn();
+      before = new Set(sandbox.__timeouts.keys());
+      const unitSel = unitOf('Smallest size, unit'); unitSel.value = 'KB'; unitSel.dispatch('change');
+      document.activeElement = unitSel; runLater(before);
+      const afterUnit = drawn();
+      El.prototype.focus = ownFocus; delete document.activeElement;
+      ok('size: typing 2,5 in Smallest applies it on change (trimmed); choosing KB applies 2.5 KB', keptText === '2,5' && afterType === 'zD1,zF2,zF3,zO,zP,zP2' && afterUnit === everything && input('dupSizeMin').value === '2,5' && unitOf('Smallest size, unit').value === 'KB', `${afterType} | ${afterUnit}`);
+      ok('size: the page is drawn again only once the focus has moved, and the box or unit that has it then gets it back', notYet === everything && focused.join(',') === 'dupSizeMax,dupSizeMinUnit', `${notYet} | ${focused.join(',')}`);
+      ok('size: Clear is on once a box has a number', clearBtn().disabled !== true, '');
+      clearBtn().click();
+      ok('size: Clear empties both boxes and every row is back; the units stay as chosen', drawn() === everything && ev('dupSize.min') === '' && ev('dupSize.max') === '' && ev('dupSize.minUnit') === 'KB' && clearBtn().disabled === true && sizeNote() === '', drawn());
+      // 4. Ticks in rows the size hides: remembered, not counted, not in the CSV, not in the confirm list.
+      reset(); press('Tick all');
+      const allSuggested = allTicked(), allCount = total();
+      setSize('1', 'MB', '', 'MB');
+      ok('size: ticks in the rows it hides stay, and only the shown rows count', allTicked() === allSuggested && allSuggested === 'zC1,zD1,zF1,zF2,zF3,zO1,zO2,zP1,zP2' && total() === allCount - 3 && /^3 more ticked copies are in rows the filters hide\. They are not counted and won't be removed while hidden\.$/.test(hiddenNote()), `${allSuggested} ${total()} ${hiddenNote()}`);
+      sandbox.__exported = null; await t.exportSelected();
+      ok('size: the CSV holds only the ticked copies of the shown rows', !!sandbox.__exported && sandbox.__exported.groups.map(g => g.id).sort().join(',') === 'zC1,zD1,zF2,zF3,zO2,zP2', sandbox.__exported ? sandbox.__exported.groups.map(g => g.id).join(',') : 'none');
+      await ev('confirmRecycle()');
+      const modal = byId.modalBox.textContent;
+      ok('size: the confirm list holds only the shown ticked copies, and says how many more stay ticked but hidden', /move 6 items to the Recycle Bin/.test(modal) && !modal.includes('D:\\zF1\\') && !modal.includes('D:\\zP1\\') && !modal.includes('D:\\zO1\\') && modal.includes('D:\\zF2\\f1.dat') && /3 more ticked copies are in rows the filters hide, and are not removed now\./.test(modal), modal.slice(0, 200));
+      ev('closeModal()');
+      // 5. Tick all and Untick all act on the rows the size shows.
+      reset(); setSize('', 'MB', '1', 'MB'); press('Tick all');
+      ok('size: Tick all ticks only the rows in the range (the 500 KB file, the 100 KB and 200 KB rows)', allTicked() === 'zF1,zO1,zP1', allTicked());
+      reset(); press('Tick all'); setSize('', 'MB', '1', 'MB'); press('Untick all');
+      ok('size: Untick all unticks only the rows in the range; the others stay ticked', allTicked() === 'zC1,zD1,zF2,zF3,zO2,zP2' && total() === 0, allTicked());
+      // 6. One copy of every group stays: with the keeper ticked by hand, Tick all leaves the other copy.
+      reset(); ev('(() => { const g = state.Duplicates.find(x => x.Id === "zF1"); dupChecks.set(key(g, g.Members[0]), true); })()');
+      setSize('', 'MB', '1', 'MB'); press('Tick all');
+      ok('size: Tick all never ticks the last copy of a group', ev('(() => { const g = state.Duplicates.find(x => x.Id === "zF1"); return g.Members.filter(m => dupChecks.get(key(g, m))).length; })()') === 1, '');
+      // 7. The size is kept like the other filters: across a redraw, another page, a category page and a new scan.
+      reset(); setSize('1', 'MB', '', 'MB');
+      ev('view = "skipped"; renderView()'); ev('view = "dups"; renderView()');
+      const afterBack = drawn();
+      ev('view = "cat:Pictures"; renderNav(); renderView()');
+      const onCat = drawn(), catNote = sizeNote(), catBox = input('dupSizeMin') ? input('dupSizeMin').value : 'no box';
+      ok('size: kept when coming back to Duplicates, and on a category page (Pictures: only the 3 MB file, the 500 KB one hidden)', afterBack === 'zC1,zD1,zF2,zF3,zO,zO2,zP,zP2' && onCat === 'zF2' && catBox === '1' && catNote === 'Outside this size: 1 row hidden.', `${afterBack} | ${onCat} | ${catNote}`);
+      s2.ScanId = 'size-scan-1'; ev('render()'); await settle(); ev('view = "dups"; renderView()');
+      ok('size: kept after a new scan, in its box too', ev('dupSize.min') === '1' && input('dupSizeMin').value === '1' && drawn() === 'zC1,zD1,zF2,zF3,zO,zO2,zP,zP2', drawn());
+      // 8. Visual compare starts from the same range: it goes after "#", with a number new at every click.
+      reset(); setSize('1,5', 'GB', '', 'MB'); sandbox.__winOpened = [];
+      ev('openPhotoReview()'); ev('openPhotoReview()');
+      const urls = sandbox.__winOpened.map(w => w.url);
+      const nOf = u => Number((u.match(/&n=(\d+)$/) || [])[1]);
+      ok('size: Visual compare gets the range after "#" (the comma escaped), the same tab, a new number each time',
+        urls.length === 2 && /^\/__SESSION__\/photos#min=1%2C5&minUnit=GB&max=&maxUnit=MB&n=\d+$/.test(urls[0]) && nOf(urls[1]) === nOf(urls[0]) + 1 && sandbox.__winOpened.every(w => w.name === 'organizer-photo-review'), urls.join(' '));
+      s2.Duplicates = saveDups; s2.ScanId = saveScanId; reset(); ev('render()'); await settle();
     }
     // Duplicates table columns, read from the page's own source: vertical lines, and each header over its values.
     {
@@ -1167,7 +1297,7 @@ async function ticksShared() {
   ev('dupFilter = "Pictures"; renderView()');
   const vb = content.querySelectorAll('button').find(b => b.attrs.id === 'visualBtn');
   sandbox.__winOpened = []; if (vb) vb.click();
-  ok('Visual compare: a button with the Category filter on Pictures only, opening the review in a new tab under the same key', noButton && !!vb && vb.textContent === '🖼 Visual compare' && sandbox.__winOpened.length === 1 && sandbox.__winOpened[0].url === '/__SESSION__/photos' && sandbox.__winOpened[0].name === 'organizer-photo-review', JSON.stringify(sandbox.__winOpened));
+  ok('Visual compare: a button with the Category filter on Pictures only, opening the review in a new tab under the same key', noButton && !!vb && vb.textContent === '🖼 Visual compare' && sandbox.__winOpened.length === 1 && /^\/__SESSION__\/photos#min=&minUnit=MB&max=&maxUnit=MB&n=\d+$/.test(sandbox.__winOpened[0].url) && sandbox.__winOpened[0].name === 'organizer-photo-review', JSON.stringify(sandbox.__winOpened));
   sandbox.__popupBlocked = true; byId.notice.hidden = true; vb.click(); sandbox.__popupBlocked = false;
   ok('Visual compare: a blocked new tab is said, with what to do', !byId.notice.hidden && /blocked the new tab/.test(byId.notice.textContent), byId.notice.textContent);
   // New results: the ticks start from the suggested copies, then the organizer's ticks for them are read.

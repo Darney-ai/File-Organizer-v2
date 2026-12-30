@@ -22,6 +22,9 @@ input[type=checkbox]{width:16px;height:16px;cursor:pointer;accent-color:var(--re
 .box{border-radius:6px;padding:9px 12px;margin:10px 0}.box.amber{background:var(--amber-soft);color:var(--amber)}.box.red{background:var(--red-soft);color:var(--red)}
 .summary{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:10px 0}
 .summary .spacer{flex:1}
+.size-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 14px;margin:10px 0}.size-bar label{display:inline-flex;gap:6px;align-items:center;font-weight:600}
+.size-box{display:inline-flex;gap:4px;align-items:center}.size-box input,.size-box select{font:inherit;font-weight:400;border:1px solid #b8c4cf;border-radius:6px;padding:5px 8px;background:#fff;color:var(--ink)}.size-box input{width:5.5em}
+.size-box input.bad{border-color:var(--red);box-shadow:0 0 0 1px var(--red)}.size-note.bad{color:var(--red)}
 .pager{display:flex;gap:8px;align-items:center;margin:10px 0}.pager .spacer{flex:1}
 .group{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:12px 0}
 .group-head{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin-bottom:8px}.group-head b{font-size:14.5px}
@@ -59,8 +62,9 @@ details.between{margin-top:18px;border:1px solid var(--line);border-radius:8px;p
   <div id="goneBox" class="box red" hidden>The organizer is closed, so this tab shows nothing more. You can close it.</div>
   <div id="staleBox" class="box red" hidden></div>
   <div id="busyBox" class="box amber" hidden></div>
-  <p class="muted">Every copy of each group of identical photos (the same file, byte for byte) from the Duplicates page, as pictures. The marks are the Duplicates page's: <b>KEEP</b> stays, <b>REMOVE</b> is ticked for removal, and 🔒 cannot be removed here, with the reason. The ticks here and on the organizer's page are the same ticks. A whole folder of photos that is the same as another, or inside another, is one line with its folders, as on the Duplicates page, ticked as a whole: open it to see its photos, each once, from the folder that stays. Nothing is removed from this tab: the removal is confirmed on the organizer's page (Duplicates, or the Pictures page), whose red button shows the Final summary of exactly what is ticked. Copies in rows that page's filters hide stay ticked but are not removed while hidden.</p>
+  <p class="muted">Every copy of each group of identical photos (the same file, byte for byte) from the Duplicates page, as pictures. The marks are the Duplicates page's: <b>KEEP</b> stays, <b>REMOVE</b> is ticked for removal, and 🔒 cannot be removed here, with the reason. The ticks here and on the organizer's page are the same ticks. A whole folder of photos that is the same as another, or inside another, is one line with its folders, as on the Duplicates page, ticked as a whole: open it to see its photos, each once, from the folder that stays. Nothing is removed from this tab: the removal is confirmed on the organizer's page (Duplicates, or the Pictures page), whose red button shows the Final summary of exactly what is ticked. Copies in rows that page's filters hide stay ticked but are not removed while hidden. The size range under the totals comes from the Duplicates page each time 🖼 Visual compare is clicked there; changing it here only chooses the groups this tab shows.</p>
   <div id="summary" class="summary" hidden></div>
+  <div id="sizeBar" class="size-bar" hidden></div>
   <div id="pagerTop" class="pager"></div>
   <div id="groups"></div>
   <div id="pagerBottom" class="pager"></div>
@@ -193,16 +197,69 @@ async function load() {
   render();
 }
 const mainGroups = () => data.Groups.filter(g => !g.Between);
+/* ---------- the size range ---------- */
+// The groups shown can be limited by size, read as on the Duplicates page: a number with a dot or a comma times its
+// unit, 1024-based, each limit in the range, exact bytes compared, an empty box no limit, anything else not applied.
+// The range comes from the Duplicates page after "#" in the address; the boxes here change only this tab.
+const SIZE_UNITS = { KB: 1024, MB: 1048576, GB: 1073741824 };
+let sizeSet = { min: '', minUnit: 'MB', max: '', maxUnit: 'MB' };
+function sizeBytes(text, unit) {
+  const t = String(text || '').trim();
+  if (!t) return { bytes: null, bad: false };
+  if (!/^(\d+([.,]\d*)?|[.,]\d+)$/.test(t)) return { bytes: null, bad: true };
+  return { bytes: Math.round(parseFloat(t.replace(',', '.')) * (SIZE_UNITS[unit] || SIZE_UNITS.MB)), bad: false };
+}
+function sizeRange() {
+  const lo = sizeBytes(sizeSet.min, sizeSet.minUnit), hi = sizeBytes(sizeSet.max, sizeSet.maxUnit);
+  return { min: lo.bytes, max: hi.bytes, badMin: lo.bad, badMax: hi.bad, on: lo.bytes !== null || hi.bytes !== null, crossed: lo.bytes !== null && hi.bytes !== null && lo.bytes > hi.bytes };
+}
+function sizeIn(g, r) { const s = Number(g.Size || 0); return !r.on || (!r.crossed && (r.min === null || s >= r.min) && (r.max === null || s <= r.max)); }
+// The range in the address, as the Duplicates page writes it: "#min=1%2C5&minUnit=GB&max=&maxUnit=MB&n=…".
+function takeHash() {
+  const hash = String((typeof location !== 'undefined' && location.hash) || '').replace(/^#/, ''), got = {};
+  for (const part of hash.split('&')) { const i = part.indexOf('='); if (i > 0) { try { got[part.slice(0, i)] = decodeURIComponent(part.slice(i + 1)); } catch (_) {} } }
+  if (!('min' in got) && !('max' in got)) return;
+  const unit = u => SIZE_UNITS[u] ? u : 'MB';
+  sizeSet = { min: String(got.min || '').trim(), minUnit: unit(got.minUnit), max: String(got.max || '').trim(), maxUnit: unit(got.maxUnit) };
+}
+takeHash();
+// A new click on 🖼 Visual compare changes only the part after "#", which the browser does not load again by itself: the
+// tab loads again, as it did before the range came with it, and takes the new range.
+window.addEventListener('hashchange', () => location.reload());
+// The groups in the range, of every page.
+const shownGroups = () => { const r = sizeRange(); return mainGroups().filter(g => sizeIn(g, r)); };
+function setSize(change) { Object.assign(sizeSet, change); page = 0; render(); }
+// A box or unit changed: the tab is drawn again once the focus has moved (to the other box after a click or Tab, say),
+// and what has it then gets it back, by its id.
+function sizeChanged(change) { Object.assign(sizeSet, change); setTimeout(() => { const id = document.activeElement && document.activeElement.id; setSize({}); const el = id ? $(id) : null; if (el && el.focus) el.focus(); }, 0); }
+function renderSizeBar() {
+  const r = sizeRange(), bar = $('sizeBar'), all = mainGroups().length;
+  bar.hidden = !all;
+  const box = (which, label, bad) => h('span', { class: 'size-box' },
+    h('input', { type: 'text', inputmode: 'decimal', id: which === 'min' ? 'sizeMin' : 'sizeMax', class: bad ? 'bad' : null, value: sizeSet[which], placeholder: 'no limit', 'aria-label': label,
+      title: 'A number, such as 1.5 or 1,5; empty for no limit. The limit itself is in the range, and exact bytes are compared.',
+      onchange: e => sizeChanged({ [which]: String(e.target.value || '').trim() }) }),
+    (() => { const u = h('select', { id: which === 'min' ? 'sizeMinUnit' : 'sizeMaxUnit', 'aria-label': label + ', unit', onchange: e => sizeChanged({ [which + 'Unit']: e.target.value }) }, ...Object.keys(SIZE_UNITS).map(x => h('option', { value: x, text: x }))); u.value = sizeSet[which + 'Unit']; return u; })());
+  const bad = [r.badMin ? 'smallest' : '', r.badMax ? 'largest' : ''].filter(Boolean), parts = [];
+  if (bad.length) parts.push('Type a number, such as 1.5 or 1,5: ' + (bad.length > 1 ? 'the smallest and the largest sizes are' : 'the ' + bad[0] + ' size is') + ' not applied.');
+  if (r.crossed) parts.push('⛔ The smallest size is larger than the largest: no group can match.');
+  else if (r.on) parts.push('Outside this size: ' + plural(all - shownGroups().length, 'group') + ' hidden.');
+  bar.replaceChildren(h('span', { class: 'muted small', text: 'Size of a group:' }),
+    h('label', null, 'Smallest', box('min', 'Smallest size', r.badMin)), h('label', null, 'Largest', box('max', 'Largest size', r.badMax)),
+    h('button', { type: 'button', id: 'sizeClear', text: '✕ Clear', title: 'Shows groups of every size again', disabled: !sizeSet.min && !sizeSet.max, onclick: () => setSize({ min: '', max: '' }) }),
+    parts.length ? h('span', { id: 'sizeNote', class: 'small size-note' + (bad.length || r.crossed ? ' bad' : ' muted'), text: parts.join(' ') }) : null);
+}
 const betweenGroups = () => data.Groups.filter(g => g.Between);
 // The groups of the page shown, at the rows per page chosen.
-const pageGroups = () => mainGroups().slice(page * pageSize, (page + 1) * pageSize);
+const pageGroups = () => shownGroups().slice(page * pageSize, (page + 1) * pageSize);
 function render() {
   tiles.clear(); queue.length = 0; built = []; folderRows = []; folderViews.clear();
-  const groups = mainGroups(), pages = Math.max(1, Math.ceil(groups.length / pageSize));
+  const groups = shownGroups(), pages = Math.max(1, Math.ceil(groups.length / pageSize));
   page = Math.min(page, pages - 1);
-  renderSummary();
+  renderSummary(); renderSizeBar();
   const host = $('groups'); host.replaceChildren();
-  if (!groups.length) host.append(h('div', { class: 'box amber', text: 'No group of identical photos can be changed here: none of the duplicates is a group of photos only, or every one is between photo sets (below).' }));
+  if (!mainGroups().length) host.append(h('div', { class: 'box amber', text: 'No group of identical photos can be changed here: none of the duplicates is a group of photos only, or every one is between photo sets (below).' }));
+  else if (!groups.length) host.append(h('div', { id: 'sizeEmpty', class: 'box amber', text: 'No group is in this size range. ✕ Clear shows every group again.' }));
   for (const g of pageGroups()) host.append(groupBox(g, false));
   for (const id of ['pagerTop', 'pagerBottom']) {
     const p = $(id); p.replaceChildren();
@@ -229,8 +286,12 @@ function goPage(p) { page = p; render(); window.scrollTo(0, 0); }
 // other one (its different files are not counted there either).
 const freedBy = (g, m) => g.Kind === 'contained' ? Number(g.Size || 0) - Number(g.DifferingBytes || 0) : Number(m.Size || 0);
 function renderSummary() {
-  let n = 0, size = 0, copies = 0, groups = 0, folders = 0, foldersTicked = 0;
+  let n = 0, size = 0, copies = 0, groups = 0, folders = 0, foldersTicked = 0, outside = 0;
+  const r = sizeRange();
   for (const g of mainGroups()) {
+    const shown = sizeIn(g, r);
+    for (const m of g.Members) if (!shown && !m.Locked && ticks.keys.has(keyOf(g, m))) outside++;
+    if (!shown) continue;
     if (isFolder(g)) folders++; else groups++;
     for (const m of g.Members) {
       if (!isFolder(g)) copies++;
@@ -240,7 +301,9 @@ function renderSummary() {
   const s = $('summary'); s.hidden = false;
   s.replaceChildren(h('span', { text: plural(groups, 'group') + ' of identical photos · ' + copiesText(copies) + (folders ? ' · ' + plural(folders, 'folder group') + ' of photos' : '') }),
     h('span', { id: 'tickedText', class: n ? '' : 'muted', text: n ? num(n) + ' ticked for removal' + (foldersTicked ? ' (' + plural(foldersTicked, 'folder') + ')' : '') + ' · frees ' + bytes(size) : 'Nothing ticked for removal' }),
-    h('span', { class: 'spacer' }), h('span', { class: 'muted small', text: 'Confirm the removal on the organizer\'s page.' }));
+    h('span', { class: 'spacer' }), h('span', { class: 'muted small', text: 'Confirm the removal on the organizer\'s page.' }),
+    // Ticked copies in groups outside the size here: what goes is decided by the organizer's page and its own filters.
+    outside ? h('span', { id: 'outsideText', class: 'muted small', text: num(outside) + ' more ticked ' + (outside === 1 ? 'copy is' : 'copies are') + ' in groups outside this size. ' + (outside === 1 ? 'It stays' : 'They stay') + ' ticked: what goes is decided on the organizer\'s page, by its own filters.' }) : null);
 }
 function groupBox(g, viewOnly) {
   if (isFolder(g)) return folderBox(g, viewOnly);
