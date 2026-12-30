@@ -159,7 +159,7 @@ A card that lists the identical files found by step 3, while step 4 still compar
 Each entry has a name, a number on the right and a line under it. The entries sit under three headings: **Needs your attention** (Duplicates and Needs your choice), **Categories** and **Finish**.
 
 - **🗂️ Duplicates**: the number of rows in the duplicates list. Under it: "up to X to free", or "none found".
-  - A row is one match: a group of identical files, two matching folders, a folder inside another, or a pair of folders that share files. A pair counts as one row, with the duplicate files listed under it. Rows between different games, programs, projects and photo sets are not counted; they have [a section of their own](#the-three-sections-under-the-table).
+  - A row is one match: a group of identical files, two matching folders, a folder inside another, or a pair of folders that share files. A pair counts as one row, with the duplicate files listed under it. Rows between different games, programs, projects, photo sets and music albums are not counted; they have [a section of their own](#the-three-sections-under-the-table).
   - **up to X to free** is the space all the extra copies take: every copy but the one that stays, in every row, whether ticked or not. For a folder inside another, only the part also found in the other folder counts. Locked copies count too, so what can really be removed may free less; hence "up to".
   - It counts every row, also the ones the page doesn't list because of the limit per category (see the amber box on [Duplicates](#duplicates)).
 - **☁ Not counted above: X in N rows whose copies are all in cloud sync roots. Delete those extra copies in the provider.** Those rows are listed, but the organizer removes none of their copies, so their space isn't in "to free".
@@ -180,7 +180,7 @@ Each entry has a name, a number on the right and a line under it. The entries si
 
 The heading has the **DRY RUN** badge. Under it:
 
-- **The intro.** Folders are judged as a whole and matched by their contents, never by their own names. Only the highest matching folder is listed. Projects, games, programs, labs, versions and photo sets are only ever removed whole. One copy in every group always stays. The README explains [how the copies match and which one stays](README.md#duplicates-and-how-sure-each-one-is).
+- **The intro.** Folders are judged as a whole and matched by their contents, never by their own names. Only the highest matching folder is listed. Projects, games, programs, labs, versions, photo sets and music albums are only ever removed whole. One copy in every group always stays. The README explains [how the copies match and which one stays](README.md#duplicates-and-how-sure-each-one-is).
 - **↔ Removing duplicates and moving are separate jobs: nothing here moves anything.** It goes on with your folders not to move ("Kept in place: …" or "No folder is kept in place."), that they are still searched for duplicates, and "This scan was for duplicates only" after such a scan.
 - **No duplicates found. 🎉** when there are none.
 - **The amber box "Showing the N biggest of M duplicate groups (up to L per category, biggest savings first)…"**: the page lists at most L rows per category (`MaxGroupsShownPerCategory`, 1,000 by default). M is all of them. After removing the ones shown, scan again to see the next ones; the CSV next to the scan report lists them all.
@@ -269,7 +269,7 @@ Columns: **Remove**, **Tier**, **Name**, **Location**, **Category**, **Size**, *
   - **zipped**: a zip that holds this one book;
   - **inner names differ**: the same files as the keeper, some under other names;
   - **🎮 whole game** / **🧩 whole program**: the folder is a whole game or program, compared and removed only whole;
-  - **🎮 in game “name”** / **🧩 in program “name”**: inside one; such a copy is never removed on its own. Projects and photo sets are units too, but get no such badge: their 🔒 reason names them;
+  - **🎮 in game “name”** / **🧩 in program “name”**: inside one; such a copy is never removed on its own. Projects, photo sets and music albums are units too, but get no such badge: their 🔒 reason names them;
   - **📌 in a folder you keep in place**: in one of your folders not to move; kept for that reason, or never ticked for you (tick it by hand to remove it);
   - **1 of N files in “folder”, folder P% duplicated** (for files), or **folder P% duplicated** (on a pair's two folders): how much of the folder also exists elsewhere. A high percentage can mean the whole folder is a copy.
   - Then **🔒** with the reason it is locked, and **⚠** with a note to read before ticking it.
@@ -291,7 +291,7 @@ Rows under a pair or an overlap show 20 at first, then "▸ show N more duplicat
 
 They are closed; click one to open it. None of them counts in "up to … to free".
 
-- **🔗 Matches between different games, programs, projects and photo sets (N) — every copy sits inside one of them, so nothing here can be removed on its own; listed for checking**: copies inside one and the same unit are never compared; these sit inside different ones, which are only removed whole. With many, only the biggest are listed ("· the N biggest are listed").
+- **🔗 Matches between different games, programs, projects, photo sets and music albums (N) — every copy sits inside one of them, so nothing here can be removed on its own; listed for checking**: copies inside one and the same unit are never compared; these sit inside different ones, which are only removed whole. With many, only the biggest are listed ("· the N biggest are listed").
 - **📭 Empty folders (N) — not duplicates, listed for information**.
 - **🎮 Games and programs found (N) — each is compared and removed only as a whole; what is inside one is never compared with itself**: each with 🎮 or 🧩, its path, its size and how it was recognised. With many, only the biggest are listed ("· the N biggest are listed").
 
@@ -450,6 +450,7 @@ The heading has **DRY RUN** until a move starts, and not for the results a move 
 - **Chosen folders: moved as one group, or sorted item by item**: one row per folder you chose to scan.
   - A group is a chosen folder whose contents belong together, such as a backup, a copy of a flash drive or an old profile: it moves whole, and you choose where under Needs your choice. The items of the other chosen folders (drives, your user folders, Downloads, libraries, folders of games) are sorted one by one.
   - **Chosen folder**; **How it moves**: **📦 Moved as one group** or **🗂️ Sorted item by item**, "(your choice)" when you switched it; **Why**: the reason, "Profile folders side by side here move together, after you choose where: …", or "⛔ It stays where it is: …"; **Switch**: **Sort item by item** or **Move as one group**, or "always moves as a whole" / "always sorted item by item" when it can't switch.
+  - A chosen folder that is one game, program, project or music album moves as one group with no switch: "one music album (has folder.jpg): it moves only as a whole". A chosen folder inside one, such as a disc folder (CD 2) of a music album, is a group that stays where it is: "inside the music album (music in 3 disc folders) at …: it stays where it is; it is still searched for duplicates".
 - **Folders not to move**: the same block as on [the first screen](#the-first-screen-what-to-scan).
 - **⚠** a note, when a move to another drive was cut off (a crash, or the window closed): what is where. The page also shows it once as a notice.
   - When a drive of that move is not connected now (an external drive, say), the note says so, and the organizer keeps the move's record until you connect that drive and start the organizer again. Meanwhile no other move to another drive starts: its row says why.
@@ -531,7 +532,7 @@ A 🔒 copy can't be ticked; it stays where it is. The common kinds of reason:
 - "on a boot or recovery partition: never removed";
 - "a Windows user folder (or holds one): never removed as a whole": your profile folder and its Desktop, Documents, Downloads, Music, Pictures and Videos; the same for every other account in this Windows' Users folder (Public and Default too); or a folder that holds one, such as Users itself. A Users folder copied to another drive is an ordinary folder. The files inside can still be removed as duplicates;
 - "inside a running program or installed app (…): never removed", or "holds a running program or installed app (…)";
-- "inside the … at …: only the whole … can be removed": inside a game, program, project or photo set;
+- "inside the … at …: only the whole … can be removed": inside a game, program, project, photo set or music album;
 - "in the … sync root '…': never moved or removed, because … would sync the change to the cloud and to your other devices", or "holds the … sync root '…': …" for a folder that holds one. It names OneDrive or another provider, or says "a cloud sync root" and "the cloud provider";
 - a folder that wasn't fully compared, so it is never removed as a whole: "holds '…' (…), which is never removed", "holds a folder named '…' (…), and nothing in a folder with that name is removed", "holds a folder you chose to scan on its own, so this folder was not compared as a whole: …", or "holds …, so this folder was not fully compared" (a name starting with a dot, a link or junction, an online-only item, or a name ending in a dot or a space);
 - "a name in '…' ends in a dot or a space, which Windows drops, so the scan that found this row could have read another item in its place: the row cannot be trusted, and nothing in it is removed. Scan again": every copy of a row from results saved before such names were left out, when the row holds one (see the end of this section);
@@ -580,4 +581,4 @@ Under **Detected** and **Best guess and reasons**: what the score is made of.
 - **Summary by category**: **Files found**, **Size of files**, **Items to sort (top level)**, **Rows in the duplicates list**, **Extra copies (a folder counts as one)** and **Space to free (up to)**. Its key, under the table, says what each counts. The last three are the page's numbers: the rows add up to the Duplicates count, the extra copies are the Categories list's numbers, and the space adds up to "up to … to free". A ☁ line gives the space in rows whose copies are all in cloud sync roots.
 - **Where files were found, by category**: the top-level items, biggest first, by drive.
 - **Duplicates by category**: one row per match, with its relation, its coverage both ways, what it frees, which copy stays and why, and its tier (A sure, B a tie, R review by hand). Every copy is also listed in the CSV next to the report.
-- **Matches between different games, programs, projects and photo sets**, **Empty folders**, **Not scanned or skipped** and **Names starting with a dot (skipped)**: as on the page.
+- **Matches between different games, programs, projects, photo sets and music albums**, **Empty folders**, **Not scanned or skipped** and **Names starting with a dot (skipped)**: as on the page.
