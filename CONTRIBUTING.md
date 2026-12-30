@@ -4,7 +4,7 @@ This guide is for friends who test the File Organizer: how to download and start
 
 You got this link from a friend who is building it. Thank you for testing it. No programming, installation or setting changes are needed.
 
-**This is test version 2.0-beta.19.** What is new in it is [at the end of this page](#8-new-in-this-version).
+**This is test version 2.0-beta.20.** What is new in it is [at the end of this page](#8-new-in-this-version).
 
 **The short version**
 
@@ -34,7 +34,7 @@ For the test, scanning is enough. You don't need to move or remove anything.
    - **Don't run it from inside the ZIP archive.** Windows would extract only that one file, and the organizer needs all of them.
 3. Open the extracted folder `File-Organizer-v2-main` (usually also the folder of the same name inside it) until you see **Start File Organizer** (type: Windows Batch File).
 4. Double-click **Start File Organizer** (not `Organize-Files.ps1`, which opens in a text editor instead of running).
-5. A terminal window opens and shows the organizer's output. **Keep it open while you test.**
+5. A terminal window opens and shows the organizer's output; its last lines name the version and the page's address. **Keep it open while you test.**
 6. The organizer's page opens in your browser. If it doesn't, copy the address after `Organizer page:` from the terminal window into your browser.
 
 **Keep the extracted folder intact:** don't move single files out of it. When extracted, it holds only the organizer, its README and the user guide (this testers' guide is on GitHub only); as it runs, the organizer adds its settings file and the folders `Data` and `Reports`.
@@ -48,7 +48,7 @@ The files come from the internet, so Windows may ask before it runs them. What y
 - **Windows blocks it with no option to run it.** Delete the extracted folder. In the downloaded ZIP archive's **Properties**, tick **Unblock** and press **OK**. Then extract it again with **Extract All…** and start it from the new folder. If it is still blocked, tell your friend.
 - **Windows asks again at every start.** In the **Properties** of **Start File Organizer**, tick **Unblock** and press **OK**. This changes only that file.
 - **Never turn off a Windows protection to make it run.**
-- **You don't need to change the PowerShell execution policy.** Start File Organizer bypasses it for this one run only; nothing changes permanently.
+- **You don't need to change the PowerShell execution policy.** Start File Organizer bypasses it for this one run only; nothing changes permanently. A work or school PC can be the exception: when Group Policy sets the policy, the launcher can't bypass it. If the window says the script "is not digitally signed", delete the extracted folder, tick **Unblock** in the downloaded ZIP's **Properties**, and extract it again: that helps when the policy is RemoteSigned. If it still says so (AllSigned), or says that running scripts is disabled, the organizer can't run on that PC.
 
 ## 3. Test it
 
@@ -109,7 +109,7 @@ When you send the archive, a few words help:
   - your **Folders not to move** list;
   - the lists of what was removed, moved or exported in the sessions whose logs it holds, and the record of a move to another drive that is under way or was cut off;
   - its settings;
-  - facts about your computer: the Windows, PowerShell and .NET versions, language and time zone, processor and memory, the drives involved (type, size and free space), and your browser and window size.
+  - facts about your computer: the Windows, PowerShell and .NET versions, language and time zone, processor and memory, the drives involved (type, model, bus, media type such as SSD, size and free space), and your browser and window size.
 - **Hidden:**
   - every folder and file name is replaced by a code such as `N12`, and the same name always gets the same code. This holds everywhere in the archive, including the organizer's own messages and its older logs;
   - your Windows user name becomes `USER`, and your computer name becomes `COMPUTER`;
@@ -125,7 +125,7 @@ When you send the archive, a few words help:
 - Press **Quit** at the top right of the page, then **Quit** in the dialog. The page says "The organizer is closed. You can close this tab.", and the terminal window closes.
 - The Quit dialog also has a box, off by default: **Also remove the organizer from this PC** ([section 7](#7-a-new-test-version-and-removing-it)). Leave it off while you are still testing.
 - If you close the terminal window instead, the organizer stops at once. Within about 20 seconds the page says "The organizer is no longer running".
-- Closing the browser tab also works. The organizer stops by itself about 15 seconds later, or after 5 minutes if the browser closed without telling it.
+- Closing the browser tab also works. The organizer stops by itself about 15 seconds later, or after 5 minutes if the browser closed without telling it (counted from the end of a scan, a move or a removal that was running).
 - While it is moving or removing files, it doesn't stop by itself. It waits until that is finished, or until you press **Quit**.
 - If you close it during a scan, the scan's progress is saved. Next time, press **▶ Continue unfinished scan**.
 
@@ -134,8 +134,9 @@ When you send the archive, a few words help:
 - **The page doesn't open.** Copy the address after `Organizer page:` from the terminal window into your browser.
 - **The page says the organizer is closed or no longer running, or it stops answering.** The organizer has stopped. Start it again with **Start File Organizer**, and use the page it opens. Each start gets a new address, so an old tab doesn't work.
 - **Microsoft Defender or another antivirus blocks or removes Start File Organizer.** Don't turn the protection off. Tell the friend who sent you this link.
+- **The window says "Organize-Files.ps1 is not next to this file".** You started it from inside the ZIP archive, without extracting it. Close the window, extract the ZIP with **Extract All…**, and start it from the extracted folder.
 - **The terminal window shows "Organizer file missing" in red.** Some files were not extracted. Extract the ZIP archive again with **Extract All…**, and start it from the extracted folder.
-- **The terminal window shows "Organize-Files did not start: the organizer's own folder … cannot be written to" in red.** The organizer keeps its settings, logs and results in its own folder, so it needs a folder it can write to; one in Program Files, for example, is not. Extract the ZIP archive again to a folder you can write to, such as Downloads, and start it from there.
+- **The terminal window shows "File Organizer did not start: the organizer's own folder … cannot be written to" in red.** The organizer keeps its settings, logs and results in its own folder, so it needs a folder it can write to; one in Program Files, for example, is not. Extract the ZIP archive again to a folder you can write to, such as Downloads, and start it from there.
 - **The page says "No copy was made in the Downloads folder".** The reason follows in the same line. The archive and the key in the organizer's folder are complete: press **📂 Show zip** and send that archive, and mention the reason when you send it.
 - **The terminal window shows "This copy of the File Organizer was marked for removal and does not start." in red.** This is what is left of a copy you removed with **Quit** (section 7). Delete the folder. To use the organizer again, download it again.
 - **A warning says "Real-path lookup is not available".** While this warning shows, the organizer moves and removes nothing. Scanning and collecting the testing data still work. Restart it once. If the warning stays, collect the testing data and send it to your friend.
@@ -149,13 +150,30 @@ When you send the archive, a few words help:
   - The box can be ticked once a verified copy of your testing data is in your Downloads folder (section 4), or after you tick **I don't need the testing data**. It is not offered while a scan, a move or a removal is running, or when a move to another drive was cut off; the dialog says why.
   - It is not offered when the organizer's folder is in OneDrive: delete that folder by hand.
   - Only the organizer's own files go: the files that came in the ZIP archive, its settings, and the files it wrote in `Data` and `Reports`. Anything else in its folder stays, and so does the folder; the dialog lists those items before you quit.
-  - The removal starts once the organizer has closed. If another program has one of its files open (an open File Explorer window, a backup program or a virus scanner), a message box names what is left: close that program and delete the folder yourself.
+  - The removal starts once the organizer has closed. If another program has one of its files open (an open File Explorer window, a backup program, a virus scanner, or a Command Prompt or PowerShell window whose current folder is in the organizer's folder), a message box names what is left: close that program and delete the folder yourself.
 - **Or remove it by hand:** press **Quit**, then delete its folder and the ZIP archive you downloaded.
 - **The copy of the testing data stays** in your Downloads folder, in `File Organizer testing data`. Delete it yourself once your friend has looked at your results. If no copy was made, copy the archive and the key out of the organizer's folder `Reports\Testing data` before you remove the organizer.
 - **Deleting the folder and `File Organizer testing data` removes everything the organizer made.** Windows itself keeps small traces of any program that ran: your browser's history of the page's address and of the download, PowerShell's own log and start-up cache, and Windows' own record of programs that ran. None of them holds the names of your files.
 - **If you moved or removed anything,** those items are in the Windows Recycle Bin. A folder named `_to_delete` may also be on a drive. Delete these yourself when you no longer need them.
 
 ## 8. New in this version
+
+**2.0-beta.20:**
+
+- **Ready for a friend's first start.** This version is about the first minutes with the organizer on someone else's PC.
+  - **One name and a version you can see.** The page, its tab, the console window, the log and the testing data all say "File Organizer", and the page shows the version next to the name. A start that fails says "File Organizer did not start".
+  - **A PC that can't run it says why.** On a PC whose security policy limits PowerShell (Constrained Language mode, set by AppLocker, Device Guard or a work or school policy), the window now says so in words, says that nothing was changed and what to do, and stays open. A helper the organizer builds that the PC blocks is named in words too, instead of a raw error.
+  - **Started from inside the ZIP,** `Start File Organizer.bat` now says "Extract the whole ZIP first (right-click it, Extract All...), then start Start File Organizer in the extracted folder." and waits for a key.
+  - **README and this guide** say what Windows may show at the first start, what to do on a work or school PC whose policy is set for it (Unblock the ZIP helps under RemoteSigned; under AllSigned, or with scripts turned off, the organizer can't run there), and to extract the ZIP outside OneDrive.
+- **The console window.** It lists only the settings that differ from the built-in ones, or says "Settings: the built-in defaults." (every setting is still in the log). Its last lines are the version, "Organizer page:" with the page's address, the log file and how to stop. If the browser doesn't open, it says so with the address to open by hand, and the organizer keeps running. A click in the window no longer pauses the organizer: QuickEdit is off while it runs and on again when it ends.
+- **A scan is not stopped while the page is out of sight.** Five minutes without a sign of the page (a browser tab asleep in the background, say) no longer stop the organizer while a scan runs, as they already didn't while it moves or removes; they count from when that work ends or is paused. Closing the page still stops a running scan 15 seconds later, with its progress saved, and **Continue unfinished scan** goes on from there; moving and removing are never stopped by it.
+- **A warning when the organizer's own folder is in OneDrive.** An amber box at the top says that OneDrive uploads to your account what the organizer keeps there (the list of every scanned file with its hash, the logs, the testing data with its key), that "Quit and remove" isn't offered there, and how to move the folder out. **Got it** hides it until the next start, also after a reload. The organizer remembers that only while it runs, and the browser stores nothing.
+- **Removing empty folders writes a decisions CSV,** `Decisions-EmptyFolders-(time).csv` in `Reports`, as removing duplicates does: each folder, what was done or why it was left alone, and how to undo it. The result on the page names it.
+- **Clearer hints on the Duplicates page.** With a tier chosen (A, B or R), the hint says that "Tick all" ticks only that tier's copies, while the totals, the CSV and the red button count every ticked copy in the rows shown. Review names its two other cases: a copy in a folder you keep in place, and a copy whose kept copy is in OneDrive or another synced folder. The Drive filter's tooltip says that the copy ticked for removal in such a row can be on another drive.
+- **"Needs your choice" is now "Needs review",** with "folders to review" under it in the list on the left, and "N folders still need review before moving." with **Review now** before a move.
+- **No "Only look for duplicates" box.** A scan always looks for both what to move and the duplicates, and nothing is moved until you confirm it. Results and unfinished scans for duplicates only from an earlier version are still read as such.
+- **Quit and remove:** its last message comes up over other windows, after the cleanup has started. It says "1 item" or "N items", and names a Command Prompt or PowerShell window whose current folder is in the organizer's folder as one thing that can keep an item there.
+- **Smaller things:** the browser no longer asks the organizer for an icon; the CSV files use commas, and README and the user guide say how to open them in Excel set to a semicolon (**Data → From Text/CSV**).
 
 **2.0-beta.19:**
 

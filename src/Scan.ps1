@@ -4,7 +4,7 @@ function Test-ScanRunning { return [bool]($script:Job -and $script:Job.Phase -in
 # Moving, or removing duplicates: either one keeps other tasks (and the idle shutdown) waiting.
 function Test-ApplyRunning { return [bool](($script:ApplyJob -and $script:ApplyJob.Phase -in @('moving', 'paused')) -or ($script:DedupeJob -and $script:DedupeJob.Phase -eq 'running')) }
 
-function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false, [bool]$DuplicatesOnly = $false) {
+function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false) {
     if (Test-ScanRunning) { throw 'A scan is already running.' }
     if (Test-ApplyRunning) { throw 'Wait until moving or removing has finished.' }
     Sync-SettingsFile
@@ -38,9 +38,11 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false, [bool]$Duplicat
     }
     $script:ResultsNote = $null
     # Step 11: the folders not to move as this scan starts (its keeper choice uses them), and whether nothing from
-    # this scan is moved at all. Both are saved with its results; a changed list counts from the next scan.
+    # this scan is moved at all. Both are saved with its results; a changed list counts from the next scan. A new
+    # scan is never for duplicates only: only earlier versions offered that ("Only look for duplicates in this scan"),
+    # and one of their scans stays one when it is continued (Start-ScanStateRestore) or its results are read back.
     $script:ScanKeepFolders = @($script:KeepInPlace)
-    $script:ScanDuplicatesOnly = $DuplicatesOnly
+    $script:ScanDuplicatesOnly = $false
 
     $script:ScanId++
     $script:Scanned = $false
@@ -131,8 +133,10 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false, [bool]$Duplicat
             $script:Job.Stack.Clear(); $script:Job.RootIndex = 0; $script:Job.NextTop = 0; $script:Job.DirsScanned = 0; $script:Job.ElapsedOffset = 0.0
             $script:Job.OnlineOnly = 0; $script:Job.OnlineFolders = 0; $script:ScanSyncRoots.Clear()
             $script:Job.Phase = 'enumerate'
-            # Started again: the folders not to move as they are now.
+            # Started again: the folders not to move as they are now, and a scan like any new one, never for duplicates
+            # only (the saved progress may have set that before it failed).
             $script:ScanKeepFolders = @($script:KeepInPlace)
+            $script:ScanDuplicatesOnly = $false
         }
     } else {
         Remove-ScanState

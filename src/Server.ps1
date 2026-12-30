@@ -15,14 +15,16 @@ function Read-JsonBody([string]$Body) {
 # (Get-ResultsPart). Every other POST route calls Update-ResultsVersion before it runs, so a new route is safe until it is
 # put here; a test pins the routes and this list. Why each one is here:
 #   quit, browse, list, validate, open-folder: nothing of the results is touched (folders are only read or shown);
-#   settings-ack: only the settings warning is marked as read;
+#   settings-ack, onedrive-ack: only the settings warning, or the OneDrive one, is marked as read;
 #   update: the plan only (destinations, categories, skips, chosen folder roles), never a row;
 #   keep-in-place: the list of folders not to move; the plan follows at once, the rows only at the next scan (step 11);
 #   review, export-selection, save-scan, testing-data: they read the results and write files of their own;
 #   live-dups: reads the files of a scan under way (its own list, not the results);
 #   ticks, photo-ticks: the ticks of the duplicates list, which the page held alone before the photo review (no row changes);
 #   photo-open: shows a photo in File Explorer or opens it in the photo app.
-$script:ReadOnlyRoutes = @('/api/browse', '/api/export-selection', '/api/keep-in-place', '/api/list', '/api/live-dups', '/api/open-folder', '/api/photo-open', '/api/photo-ticks', '/api/quit', '/api/removal-check', '/api/review', '/api/save-scan', '/api/settings-ack', '/api/testing-data', '/api/ticks', '/api/update', '/api/validate')
+$script:ReadOnlyRoutes = @('/api/browse', '/api/export-selection', '/api/keep-in-place', '/api/list', '/api/live-dups', '/api/onedrive-ack', '/api/open-folder', '/api/photo-open', '/api/photo-ticks', '/api/quit', '/api/removal-check', '/api/review', '/api/save-scan', '/api/settings-ack', '/api/testing-data', '/api/ticks', '/api/update', '/api/validate')
+# Whether "Got it" was pressed under the OneDrive warning in this run (/api/onedrive-ack); never saved.
+$script:OneDriveAcknowledged = $false
 
 function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
     # The page closed (/close): the server stops 15 seconds later unless a request follows (Test-SelfStop). A request from
@@ -116,7 +118,12 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
             Write-Log 'Unknown settings warning acknowledged.'
             return New-StateResponse
         }
-        '/api/scan' { Start-ScanJob @($payload.paths | ForEach-Object { [string]$_ }) ([bool]$payload.resume) ([bool]$payload.duplicatesOnly); return New-StateResponse }
+        # "Got it" under the OneDrive warning: remembered for this run only (in memory), so a reload doesn't show it again.
+        '/api/onedrive-ack' {
+            $script:OneDriveAcknowledged = $true
+            return New-StateResponse
+        }
+        '/api/scan' { Start-ScanJob @($payload.paths | ForEach-Object { [string]$_ }) ([bool]$payload.resume); return New-StateResponse }
         '/api/keep-in-place' { [void](Set-KeepInPlace $payload); return New-StateResponse }
         '/api/scan-cancel' { Stop-ScanJob; return New-StateResponse }
         '/api/scan-pause' { Set-ScanPaused ([bool]$payload.paused); return New-JsonResponse (Get-ScanProgress) }
@@ -172,14 +179,21 @@ function Write-StopReason([string]$Text, [switch]$LogOnly) {
     Write-Log $Text
 }
 # The server stops by itself when the page was closed and no request followed within 15 seconds, or after five
-# minutes without any sign of the page; never while moving or removing (or while a move is paused). $true when it
-# stops; the reason is then on the console and in the log.
+# minutes without any sign of the page. $true when it stops; the reason is then on the console and in the log.
+# Work under way changes that, in two ways:
+# - Moving or removing (or a move paused): it never stops by itself, page closed or not (Test-ApplyRunning).
+# - A scan that runs (not paused): the five minutes without a sign do not stop it, because a tab can sleep or freeze
+#   for hours on a PC that keeps scanning. Closing the page still stops it 15 seconds later, as the friend chose; the
+#   scan's progress is saved (Stop-OrganizerWork), and "Continue unfinished scan" goes on from there.
+# For both, the five minutes count from when the work ended (or was paused), not from the page's last sign before it.
 # The page can give no sign while the PC sleeps or one long step (a very big file) holds up the server, and its requests
 # wait until this has run: after such a gap, the five minutes start again, and a photo review tab keeps the time it had
 # left before it.
 function Test-SelfStop {
     $why = $null
     $now = Get-Date
+    $applying = Test-ApplyRunning
+    if ($applying -or ((Test-ScanRunning) -and -not $script:Job.Paused)) { $script:LastHeartbeat = $now }
     $gap = if ($null -ne $script:LastStopCheck) { ($now - $script:LastStopCheck).TotalSeconds } else { 0 }
     $script:LastStopCheck = $now
     if ($gap -gt 60) {
@@ -195,7 +209,7 @@ function Test-SelfStop {
     # A photo review tab still open keeps the server: closing the Duplicates tab alone does not stop it.
     if ($null -ne $script:ClosingAt -and ((Get-Date) - $script:ClosingAt).TotalSeconds -gt 15 -and -not (Test-ReviewOpen)) { $why = 'No browser request followed page close; stopping the local server.' }
     elseif (((Get-Date) - $script:LastHeartbeat).TotalSeconds -gt 300) { $why = 'No browser heartbeat for five minutes; stopping the local server.' }
-    if (-not $why -or (Test-ApplyRunning)) { return $false }
+    if (-not $why -or $applying) { return $false }
     Write-StopReason $why
     return $true
 }
@@ -222,6 +236,57 @@ function Stop-OrganizerWork {
     Invoke-StopPart 'marking the record of the move as cut off' { Set-MoveJournalCutOff }
     Invoke-StopPart 'letting the PC sleep again' { Stop-PreventSleep }
     Write-Log 'Server stopped.'
+}
+
+# ---------------------------------------------------------------- the console window
+# The page opens in the default browser. When Windows cannot open it (no default browser, a broken link to one, a
+# policy), the address is printed to open by hand, and the organizer keeps running. Windows' call goes through
+# OpenBrowserCall, which the tests stand in for.
+$script:OpenBrowserCall = { param([string]$Url) Start-Process $Url }
+function Open-BrowserPage([string]$Url) {
+    try { & $script:OpenBrowserCall $Url }
+    catch {
+        Write-Host "The browser did not open ($($_.Exception.Message)). Open this address in your browser: $Url" -ForegroundColor Yellow
+        Write-Log "The browser did not open: $($_.Exception.Message)"
+    }
+}
+
+# While the organizer runs, QuickEdit is off, so a click in the window cannot pause the organizer in the middle of a move
+# (with QuickEdit, a click starts a selection, and the organizer waits at its next line until Esc or Enter). It is set back
+# when the organizer ends (Restore-OrganizerConsole). Windows' two calls go through ConsoleModeGet and ConsoleModeSet, which
+# the tests stand in for; without a console (output to a file) nothing changes. The code page is left as it is: the
+# window shows a name in any alphabet as written whatever the code page (PowerShell writes the window in Unicode), and
+# output to a file keeps the code page PowerShell started with, even when it is changed later.
+$script:ConsoleModeGet = {
+    if (-not ('Organizer.ConsoleMode' -as [type])) {
+        Add-Type -Namespace Organizer -Name ConsoleMode -MemberDefinition ('[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern System.IntPtr GetStdHandle(int nStdHandle);' +
+            '[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern bool GetConsoleMode(System.IntPtr hConsoleHandle, out uint lpMode);' +
+            '[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern bool SetConsoleMode(System.IntPtr hConsoleHandle, uint dwMode);')
+    }
+    $mode = [uint32]0
+    # STD_INPUT_HANDLE: QuickEdit belongs to the console's input.
+    if ([Organizer.ConsoleMode]::GetConsoleMode([Organizer.ConsoleMode]::GetStdHandle(-10), [ref]$mode)) { return $mode }
+    return $null
+}
+$script:ConsoleModeSet = { param([uint32]$Mode) return [bool][Organizer.ConsoleMode]::SetConsoleMode([Organizer.ConsoleMode]::GetStdHandle(-10), $Mode) }
+# ENABLE_QUICK_EDIT_MODE (0x40) off; ENABLE_EXTENDED_FLAGS (0x80) on, without which Windows does not take that change.
+function Get-QuickEditOffMode([uint32]$Mode) { return [uint32](([int64]$Mode -band (-bnot [int64]0x40)) -bor 0x80) }
+function Set-OrganizerConsole {
+    $was = [pscustomobject]@{ Mode = $null }
+    try {
+        $mode = & $script:ConsoleModeGet
+        if ($null -ne $mode) {
+            $off = Get-QuickEditOffMode $mode
+            if ($off -ne $mode -and (& $script:ConsoleModeSet $off)) { $was.Mode = [uint32]$mode }
+        }
+    } catch {}
+    return $was
+}
+# The mode as it was; one with QuickEdit goes back with ENABLE_EXTENDED_FLAGS too, or Windows would leave QuickEdit off.
+function Get-QuickEditBackMode([uint32]$Mode) { if ($Mode -band 0x40) { return [uint32]([int64]$Mode -bor 0x80) } return $Mode }
+function Restore-OrganizerConsole($Was) {
+    if (-not $Was) { return }
+    if ($null -ne $Was.Mode) { try { [void](& $script:ConsoleModeSet (Get-QuickEditBackMode $Was.Mode)) } catch {} }
 }
 
 # ---------------------------------------------------------------- one organizer per folder
@@ -416,7 +481,9 @@ function Write-HttpResponse($Stream, [int]$Status, [string]$Type, [object]$Body,
     $reason = switch ($Status) { 200 { 'OK' } 400 { 'Bad Request' } 404 { 'Not Found' } 409 { 'Conflict' } 422 { 'Unprocessable Entity' } 503 { 'Service Unavailable' } default { 'Internal Server Error' } }
     # (Assigned inside the branches: an if statement's output would hand the bytes on one by one.)
     if ($Body -is [byte[]]) { $bytes = $Body } else { $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes([string]$Body) }
-    if (-not $Policy) { $Policy = "default-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" }
+    # A page's pictures: its own, and data: ones, for the empty icon both pages name so the browser asks for no favicon.
+    # (img-src takes the place of default-src for pictures, so 'self' is named again.)
+    if (-not $Policy) { $Policy = "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'" }
     $headers = "HTTP/1.1 $Status $reason`r`nContent-Type: $Type`r`nContent-Length: $($bytes.Length)`r`nConnection: close`r`nCache-Control: no-store`r`nX-Content-Type-Options: nosniff`r`nReferrer-Policy: no-referrer`r`nContent-Security-Policy: $Policy`r`n`r`n"
     $headerBytes = [Text.Encoding]::ASCII.GetBytes($headers)
     $Stream.Write($headerBytes, 0, $headerBytes.Length)

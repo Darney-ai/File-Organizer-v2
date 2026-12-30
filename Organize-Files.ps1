@@ -7,11 +7,17 @@ if ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'THIS CO
     exit 1
 }
 
-# Local File Organizer and Duplicate Finder (Windows PowerShell 5.1, localhost only)
+# File Organizer: finds duplicates and sorts files into folders (Windows PowerShell 5.1, localhost only)
 #
 # Dry run first: scanning only reads. Nothing is moved or removed until you confirm on the page.
-# Removed items always go to the Recycle Bin, one copy of every duplicate group always stays,
-# and everything is logged to the Reports folder next to this script (log file + decision CSVs).
+# A removed item goes to the Recycle Bin; when its Recycle Bin cannot take it, to _to_delete on its own drive (setting
+# UseToDeleteFolder), and otherwise it stays where it is. One copy of every duplicate group always stays. The one thing
+# deleted for good is the organizer's own folder, after Quit with "Also remove the organizer from this PC".
+# Everything is logged to the Reports folder next to this script (log file + decision CSVs).
+
+# The version: on the console, on the page, in the log and in the testing data. A test release changes it here, together
+# with the version README.md and CONTRIBUTING.md name at their top (a test checks that the three are the same).
+$script:OrganizerVersion = '2.0-beta.20'
 
 # ================================ SETTINGS ================================
 $Settings = @{
@@ -184,6 +190,12 @@ $script:AppRoot = $PSScriptRoot
 # Everything the organizer makes goes into its own folder. Run as text (pasted, or a selection run in an editor), it
 # has no file and so no folder: it stops here, before anything is read or made.
 if ([string]::IsNullOrWhiteSpace($script:AppRoot)) { throw 'The organizer must be started from its folder: double-click "Start File Organizer.bat" there. It does not run as pasted or selected text, because it keeps everything it makes in its own folder.' }
+# A PC whose security policy limits PowerShell (Constrained Language mode) cannot run the organizer: its parts use classes
+# and compiled C#, which that mode refuses with an error that names neither. Said in words here, before any part is read.
+if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
+    Write-Host "File Organizer can't run on this PC: PowerShell is limited here (Constrained Language mode, set by the PC's security policy, such as AppLocker, Device Guard or a work or school policy). Nothing was changed. Ask whoever manages this PC, or use another PC." -ForegroundColor Red
+    exit 1
+}
 $script:SourceParts = @('Settings', 'Protection', 'Storage', 'Scan', 'Duplicates', 'Organize', 'TesterZip', 'Moving', 'Duplicates-Removal', 'Remover', 'Removal', 'Photos', 'Server') | ForEach-Object { Join-Path $script:AppRoot "src\$_.ps1" }
 $script:PartFiles = @($script:SourceParts) + @('OrganizerJson', 'OrganizerPhysical', 'OrganizerNameCoder' | ForEach-Object { Join-Path $script:AppRoot "csharp\$_.cs" }) + @('index', 'review' | ForEach-Object { Join-Path $script:AppRoot "web\$_.html" })
 # `exit` inside a part ends only that part, so a part that must stop the organizer sets ExitNow (a settings file that is broken).
@@ -201,6 +213,8 @@ foreach ($sourcePart in $script:SourceParts) { . ($sourcePart -replace '[`\[\]]'
 
 if ($TestMode) { return }
 
+# The console window: no QuickEdit while the organizer runs, set back when it ends (src\Server.ps1).
+$script:ConsoleWas = Set-OrganizerConsole
 $script:Listener = $null
 $client = $null
 # One organizer per folder (src\Server.ps1): a second start from this folder does not run next to the one that runs. A
@@ -214,14 +228,14 @@ try {
     if (-not $script:Instance.Runs -and -not (Test-OrganizerRemoved)) {
         $secondStart = Get-SecondStart $script:Instance
         if ($secondStart.Code) { Write-Host $secondStart.Text -ForegroundColor Yellow } else { Write-Host $secondStart.Text }
-        if ($secondStart.Url) { Write-Host "Organizer page: $($secondStart.Url)"; if (-not $NoBrowser) { Start-Process $secondStart.Url } }
+        if ($secondStart.Url) { Write-Host "Organizer page: $($secondStart.Url)"; if (-not $NoBrowser) { Open-BrowserPage $secondStart.Url } }
         if ($null -ne $secondStart.Code) { exit $secondStart.Code }
     }
     if (Test-OrganizerRemoved) { Write-Host $script:RemovalMarkerText -ForegroundColor Red; exit 1 }
     Publish-OrganizerPage 'starting'
     $serverRuns = $true
 } finally {
-    if (-not $serverRuns) { Exit-OrganizerInstance }
+    if (-not $serverRuns) { Exit-OrganizerInstance; Restore-OrganizerConsole $script:ConsoleWas }
 }
 
 try {
@@ -239,10 +253,6 @@ try {
     $script:Listener.Start()
     $port = ([Net.IPEndPoint]$script:Listener.LocalEndpoint).Port
     $url = "http://127.0.0.1:$port/$($script:Token)/"
-    Write-Host "Local File Organizer listening on 127.0.0.1:$port"
-    Write-Host "Organizer page: $url"
-    Write-Host "Log file: $($script:LogPath)"
-    Write-Host 'Close the page or click Quit to stop the server. No network interface is opened.'
     if ($script:SettingsNote) { Write-Log $script:SettingsNote }
     foreach ($line in $script:SettingsSummary) { Write-Log $line }
     foreach ($note in $script:RetiredNotes) { Write-Log $note }
@@ -253,9 +263,15 @@ try {
     }
     if ($script:Instance.Error) { Write-Log "WARNING: The organizer could not make sure that it is the only one running from this folder ($($script:Instance.Error)). It runs anyway; do not start it a second time from this folder." }
     elseif ($script:Instance.Abandoned) { Write-Log 'The organizer that ran before from this folder ended without stopping (its window was closed, or it ended on an error).' }
-    Write-Log "Organizer started (localhost port $port)."
+    Write-Log "File Organizer $($script:OrganizerVersion) started (localhost port $port)."
     Publish-OrganizerPage 'running' $url
-    if (-not $NoBrowser) { Start-Process $url }
+    # Last on the console, after any warning, so it is what the window shows: the version, the page, the log, how to stop.
+    Write-Host ''
+    Write-Host "File Organizer $($script:OrganizerVersion) is running on this PC only (listening on 127.0.0.1:$port; no network interface is opened)."
+    Write-Host "Organizer page: $url" -ForegroundColor Green
+    Write-Host "Log file: $($script:LogPath)"
+    Write-Host 'To stop it, click Quit on the page. Keep this window open while the organizer runs.'
+    if (-not $NoBrowser) { Open-BrowserPage $url }
 
     while (-not $script:StopServer) {
         # After every request and every slice of work: Prevent sleep follows the run that is going on (or none).
@@ -314,9 +330,11 @@ try {
     if ($client) { $client.Close() }
     if ($script:Listener) { $script:Listener.Stop(); $script:Listener = $null }
     Stop-OrganizerWork
-    Write-Host 'Local File Organizer server stopped.'
-    # Last: from here on, another start from this folder runs (src\Server.ps1).
+    Write-Host 'File Organizer server stopped.'
+    # From here on, another start from this folder runs (src\Server.ps1).
     Exit-OrganizerInstance
+    # Last: the console window as it was before the organizer started.
+    Restore-OrganizerConsole $script:ConsoleWas
 }
 # A settings file that broke while the server ran: exit code 1 keeps the window of "Start File Organizer.bat" open.
 if ($script:SettingsFatal) { exit 1 }

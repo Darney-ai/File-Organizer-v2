@@ -452,7 +452,7 @@ try {
                 $with = Invoke-SettingsCase $null $null { param($root) [IO.File]::WriteAllText((Join-Path $root 'Organize-Files.settings.json'), '{}', (New-Object System.Text.UTF8Encoding($false))); & $close $root }
                 foreach ($case in $without, $with) {
                     $case.ExitCode | Should Be 1
-                    $case.Output | Should Match "Organize-Files did not start: the organizer's own folder '.*' cannot be written to \(Windows denies access to it\)"
+                    $case.Output | Should Match "File Organizer did not start: the organizer's own folder '.*' cannot be written to \(Windows denies access to it\)"
                     $case.Output | Should Match 'Extract the ZIP archive to a folder you can write to, such as Downloads, and start it from there'
                     $case.Output | Should Not Match 'must be fixed first'
                     $case.Output | Should Not Match 'settings\.json'
@@ -471,13 +471,21 @@ try {
             $result.ExitCode | Should Be 0
             $result.Output | Should Match '\* ClassifySureMargin = 0'
         }
-        It 'prints the effective settings and marks values that differ from the defaults' {
-            $result = Invoke-SettingsCase '{"CheckpointMinutes": 3}'
+        It 'prints the settings that differ from the defaults, and keeps every setting for the log, marked' {
+            # SUMMARY: the list the log gets when the server starts.
+            $result = Invoke-SettingsCase '{"CheckpointMinutes": 3}' "foreach (`$line in `$script:SettingsSummary) { 'SUMMARY|' + `$line }"
             $result.ExitCode | Should Be 0
-            $result.Output | Should Match '\* CheckpointMinutes = 3'
-            $result.Output | Should Match '(?m)^    MinFolderFiles = 1'
+            # The console: only what differs, under one line that says where the rest is.
+            $result.Output | Should Match '(?m)^Settings that differ from the built-in defaults \(every setting is in the log file\):\r?\n  \* CheckpointMinutes = 3\r?$'
+            $result.Output | Should Not Match '(?m)^    MinFolderFiles = 1'
+            $result.Output | Should Not Match '(?m)^Effective settings'
+            $result.Output | Should Match '(?m)^SUMMARY\|Effective settings \(source: '
+            $result.Output | Should Match '(?m)^SUMMARY\|  \* CheckpointMinutes = 3'
+            $result.Output | Should Match '(?m)^SUMMARY\|    MinFolderFiles = 1'
             # Regular expressions read as they are meant, without JSON escapes.
-            $result.Output | Should Match '(?m)^    YearPattern = "\(\?<!\\d\)\(19\[5-9\]\\d\|20\[0-4\]\\d\)\(\?!\\d\)"'
+            $result.Output | Should Match '(?m)^SUMMARY\|    YearPattern = "\(\?<!\\d\)\(19\[5-9\]\\d\|20\[0-4\]\\d\)\(\?!\\d\)"'
+            # With the defaults, one line.
+            (Invoke-SettingsCase $null).Output | Should Match '(?m)^Settings: the built-in defaults\.\r?$'
         }
         It 'writes a readable default file that reads back unchanged' {
             $result = Invoke-SettingsCase $null
@@ -1356,6 +1364,9 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             $tdReadme | Should Match 'hash-cache\.tsv \(.+\): every file the organizer has read'
             $tdReadme | Should Match 'Time per step: 1 Find files \d\d:\d\d:\d\d'
             $tdReadme | Should Match 'PowerShell 5\.1'
+            # The version: in the title and in the line about the organizer.
+            $tdReadme | Should Match ('^\uFEFF?Testing data from File Organizer ' + [regex]::Escape($script:OrganizerVersion) + '\r?\n=+\r?\n')
+            $tdReadme | Should Match ('(?m)^  Organizer: version ' + [regex]::Escape($script:OrganizerVersion) + ', ')
             $tdInfo = $script:tdTexts['run-info.json'] | ConvertFrom-Json
             $tdInfo.System.Windows.Name | Should Match 'Windows'
             $tdInfo.System.Language.UI | Should Be (Get-UICulture).Name
@@ -2513,8 +2524,8 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
         $setList = { param([string[]]$Folders) Sync-KeepInPlace; [void](Set-KeepInPlace ([pscustomobject]@{ folders = @($Folders); base = @($script:KeepInPlace) })); Get-OrganizerState }
         $itemOf = { param($State, [string]$Path) @($State.Items | Where-Object { $_.Path -eq $Path -and $_.Kind -ne 'profiles' })[0] }
         $runScan = {
-            param([string[]]$Paths, [bool]$DuplicatesOnly)
-            Start-ScanJob $Paths $false $DuplicatesOnly
+            param([string[]]$Paths)
+            Start-ScanJob $Paths $false
             $slices = 0
             while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
             if (Test-ScanRunning) { throw 'The test scan did not finish.' }
@@ -2591,7 +2602,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             @($script:ScanRoots | Where-Object { $_ -eq 'C:\' }).Count | Should Be 0
         }
         It 'keeps a listed folder at once in the plan, not re-ranking the duplicates; profile folders by their own paths' {
-            & $runScan @("$keepDrive\") $false
+            & $runScan @("$keepDrive\")
             $row = & $photoRow
             $row.Members.Count | Should Be 3
             @($row.Members | Where-Object { $_.KeptIn }).Count | Should Be 0
@@ -2662,7 +2673,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             (Get-Content -LiteralPath (Join-Path $copy.Path 'README.txt') -Raw) | Should Match 'keep-in-place\.json\s+the folders not to move'
         }
         It 'prefers a copy in a kept folder as the keeper from the next scan; another copy there stays listed, unticked, tier R' {
-            & $runScan @("$keepDrive\") $false
+            & $runScan @("$keepDrive\")
             $row = & $photoRow
             $inPhotos = @($row.Members | Where-Object { $_.Path.StartsWith("$keepDrive\Photos\") })
             $inPhotos.Count | Should Be 2
@@ -2691,7 +2702,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
         }
         It 'keeps a group whole when a listed folder is inside it, never calls a group with no files empty, and keeping a drive wins over the folders chosen on it' {
             [void](& $setList @("$keepDrive\Backup 2018\sub"))
-            & $runScan @("$keepDrive\Backup 2018") $false
+            & $runScan @("$keepDrive\Backup 2018")
             $state = Get-OrganizerState
             $group = @($state.Items | Where-Object { $_.Kind -eq 'group' -and $_.Path -eq "$keepDrive\Backup 2018" })
             $group.Count | Should Be 1
@@ -2703,34 +2714,39 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             (Get-StayReason $plain).Status | Should Be 'blocked'
             # A whole drive on the list keeps everything on it, a folder chosen on it too.
             [void](& $setList @("$keepDrive\"))
-            & $runScan @("$keepDrive\Loose", "$keepDrive\Outer") $false
+            & $runScan @("$keepDrive\Loose", "$keepDrive\Outer")
             $state = Get-OrganizerState
             @($state.Items).Count | Should BeGreaterThan 0
             @($state.Items | Where-Object { $_.Status -ne 'stay' }).Count | Should Be 0
             @($state.Items | Where-Object { $_.Reason -ne "You chose not to move $keepDrive\" }).Count | Should Be 0
         }
-        It 'moves nothing from a scan for duplicates only, says so for every item, and keeps that with the results' {
+        It 'moves nothing from the read-back results of a scan for duplicates only (offered by earlier versions), and says so for every item' {
             [void](& $setList @())
-            & $runScan @("$keepDrive\") $true
+            & $runScan @("$keepDrive\")
             @($script:DupGroups).Count | Should BeGreaterThan 0
-            $state = Get-OrganizerState
-            $state.DuplicatesOnly | Should Be $true
-            @($state.Items | Where-Object { $_.Status -ne 'stay' -or $_.Reason -ne 'This scan was for duplicates only' }).Count | Should Be 0
-            $state.MoveCount | Should Be 0
-            ([IO.File]::ReadAllText((Join-Path $script:ResultsPath 'meta.json')) | ConvertFrom-Json).DuplicatesOnly | Should Be $true
-            [IO.File]::ReadAllText($script:LogPath) | Should Match 'This scan is for duplicates only: nothing from it is moved'
-            $script:ScanDuplicatesOnly = $false
+            # A new scan is never for duplicates only.
+            $script:ScanDuplicatesOnly | Should Be $false
+            $resultsMeta = Join-Path $script:ResultsPath 'meta.json'
+            $metaText = [IO.File]::ReadAllText($resultsMeta)
+            ([regex]::Matches($metaText, '"DuplicatesOnly":false')).Count | Should Be 1
+            # The same results as an earlier version saved them from a scan for duplicates only.
+            [IO.File]::WriteAllText($resultsMeta, $metaText.Replace('"DuplicatesOnly":false', '"DuplicatesOnly":true'), (New-Object System.Text.UTF8Encoding($false)))
             Import-ScanResults
             $script:ScanDuplicatesOnly | Should Be $true
-            @((Get-OrganizerState).Items | Where-Object { $_.Status -ne 'stay' }).Count | Should Be 0
-            # The next scan is a normal one again (the box is not remembered).
-            & $runScan @("$keepDrive\Loose") $false
+            $state = Get-OrganizerState
+            $state.DuplicatesOnly | Should Be $true
+            @($state.Items).Count | Should BeGreaterThan 0
+            @($state.Items | Where-Object { $_.Status -ne 'stay' -or $_.Reason -ne 'This scan was for duplicates only' }).Count | Should Be 0
+            $state.MoveCount | Should Be 0
+            # The next scan is a normal one again.
+            & $runScan @("$keepDrive\Loose")
             $script:ScanDuplicatesOnly | Should Be $false
             (Get-OrganizerState).DuplicatesOnly | Should Be $false
+            ([IO.File]::ReadAllText($resultsMeta) | ConvertFrom-Json).DuplicatesOnly | Should Be $false
         }
         It 'shows a protection reason before a kept folder: a protected item inside one stays blocked with that reason' {
             [void](& $setList @("$keepDrive\Photos", "$keepDrive\Loose"))
-            & $runScan @("$keepDrive\") $false
+            & $runScan @("$keepDrive\")
             $photosTop = @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$keepDrive\Photos" })[0]
             $looseTop = @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$keepDrive\Loose" })[0]
             $was = $photosTop.UnsafeReason
@@ -2752,10 +2768,12 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
         }
         It 'keeps the protection reason of a protected item in a scan for duplicates only; everything else stays for that scan' {
             [void](& $setList @())
-            & $runScan @("$keepDrive\") $true
+            & $runScan @("$keepDrive\")
             $photosTop = @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$keepDrive\Photos" })[0]
             $was = $photosTop.UnsafeReason
             try {
+                # Results of a scan for duplicates only, as an earlier version saved them and this one reads them back.
+                $script:ScanDuplicatesOnly = $true
                 $photosTop.UnsafeReason = 'Contains a link or junction: test'
                 $plan = Get-Plan
                 $photos = @($plan | Where-Object { $_.Top.Path -eq "$keepDrive\Photos" })[0]
@@ -2765,6 +2783,59 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 @($plan | Where-Object { $_.Top.UnsafeReason -and $_.Status -ne 'blocked' }).Count | Should Be 0
                 @($plan | Where-Object { $_.Status -eq 'move' -or $_.Status -eq 'ask' }).Count | Should Be 0
             } finally { $photosTop.UnsafeReason = $was; $script:ScanDuplicatesOnly = $false }
+        }
+        It 'continues a scan for duplicates only that an earlier version started as one: in the log, on the page and in its results' {
+            [void](& $setList @())
+            $pattern = 'This scan is for duplicates only: nothing from it is moved'
+            $logCount = { if ([IO.File]::Exists($script:LogPath)) { ([regex]::Matches([IO.File]::ReadAllText($script:LogPath), $pattern)).Count } else { 0 } }
+            # Stopped after finding the files, with its progress saved as an earlier version saved it.
+            Start-ScanJob @("$keepDrive\") $false
+            $script:ScanDuplicatesOnly | Should Be $false
+            while ($script:Job.Phase -eq 'enumerate') { Invoke-EnumerateStep }
+            Stop-ScanJob
+            $stateMeta = Join-Path $script:ScanStatePath 'meta.json'
+            $metaText = [IO.File]::ReadAllText($stateMeta)
+            ([regex]::Matches($metaText, '"DuplicatesOnly":false')).Count | Should Be 1
+            [IO.File]::WriteAllText($stateMeta, $metaText.Replace('"DuplicatesOnly":false', '"DuplicatesOnly":true'), (New-Object System.Text.UTF8Encoding($false)))
+            $before = & $logCount
+            Start-ScanJob @("$keepDrive\") $true
+            $script:Job.Phase | Should Be 'restore'
+            $script:ScanDuplicatesOnly | Should Be $true
+            (& $logCount) | Should Be ($before + 1)
+            $slices = 0
+            while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
+            Test-ScanRunning | Should Be $false
+            $state = Get-OrganizerState
+            $state.DuplicatesOnly | Should Be $true
+            @($state.Items).Count | Should BeGreaterThan 0
+            @($state.Items | Where-Object { $_.Status -ne 'stay' }).Count | Should Be 0
+            ([IO.File]::ReadAllText((Join-Path $script:ResultsPath 'meta.json')) | ConvertFrom-Json).DuplicatesOnly | Should Be $true
+            # Its saved list of files can't be read: it starts again from the beginning, as a normal scan.
+            Start-ScanJob @("$keepDrive\") $false
+            while ($script:Job.Phase -eq 'enumerate') { Invoke-EnumerateStep }
+            Stop-ScanJob
+            $metaText = [IO.File]::ReadAllText($stateMeta)
+            [IO.File]::WriteAllText($stateMeta, $metaText.Replace('"DuplicatesOnly":false', '"DuplicatesOnly":true'), (New-Object System.Text.UTF8Encoding($false)))
+            Remove-Item -LiteralPath (Join-Path $script:ScanStatePath 'files.tsv')
+            Start-ScanJob @("$keepDrive\") $true
+            $script:Job.Phase | Should Be 'enumerate'
+            $script:ScanDuplicatesOnly | Should Be $false
+            Stop-ScanJob
+            # The next scan is a normal one.
+            & $runScan @("$keepDrive\Loose")
+            $script:ScanDuplicatesOnly | Should Be $false
+        }
+        It 'starts a normal scan when an older page still sends duplicatesOnly' {
+            [void](& $setList @())
+            $sent = ConvertTo-Json -Compress ([pscustomobject]@{ paths = @("$keepDrive\Loose"); resume = $false; duplicatesOnly = $true })
+            $reply = Get-ApiResponse '/api/scan' 'POST' $sent
+            $script:ScanDuplicatesOnly | Should Be $false
+            (ConvertFrom-Json $reply.Body).DuplicatesOnly | Should Be $false
+            $slices = 0
+            while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
+            Test-ScanRunning | Should Be $false
+            (Get-OrganizerState).DuplicatesOnly | Should Be $false
+            ([IO.File]::ReadAllText((Join-Path $script:ResultsPath 'meta.json')) | ConvertFrom-Json).DuplicatesOnly | Should Be $false
         }
         It 'refuses a save from a page that loaded an older list (another tab, or a hand edit), and logs paths in quotes' {
             [void](& $setList @("$keepDrive\Photos"))
@@ -2913,12 +2984,13 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             $script:KeepInPlaceError | Should BeNullOrEmpty
         }
         It 'shows the block, the box, the status and the badge on the page' {
-            foreach ($text in 'Folders not to move · still searched for duplicates', '📁 Choose folders not to move…', '✕ Clear', 'Only look for duplicates in this scan: nothing from it is moved',
+            foreach ($text in 'Folders not to move · still searched for duplicates', '📁 Choose folders not to move…', '✕ Clear',
                     '📌 Stays: ', 'you chose not to move it', '📌 in a folder you keep in place', 'Removing duplicates and moving are separate jobs', 'Moving and removing duplicates are separate jobs', "purpose: 'keep'") {
                 $script:Html.Contains($text) | Should Be $true
             }
-            # No button to never move one item.
+            # No button to never move one item, and no box for a scan for duplicates only (only earlier versions offered one).
             $script:Html.Contains('Never move this folder') | Should Be $false
+            $script:Html.Contains('Only look for duplicates') | Should Be $false
             [void](& $setList @())
         }
     }
@@ -3086,11 +3158,11 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             foreach ($clause in $switches[0].Clauses) { [void]$routes.Add([string]$clause.Item1.Value) }
             # Every POST route, so that a new one is noticed here and classified.
             (@($routes) -join ', ') | Should Be ('/api/apply, /api/apply-pause, /api/apply-resume, /api/apply-stop, /api/browse, /api/dedupe, /api/export-selection, /api/forget-move, /api/keep-in-place, ' +
-                '/api/list, /api/live-dups, /api/open-folder, /api/photo-open, /api/photo-ticks, /api/prevent-sleep, /api/quit, /api/removal-check, /api/remove-empty, /api/review, /api/save-scan, /api/scan, /api/scan-cancel, ' +
+                '/api/list, /api/live-dups, /api/onedrive-ack, /api/open-folder, /api/photo-open, /api/photo-ticks, /api/prevent-sleep, /api/quit, /api/removal-check, /api/remove-empty, /api/review, /api/save-scan, /api/scan, /api/scan-cancel, ' +
                 '/api/scan-pause, /api/settings-ack, /api/testing-data, /api/ticks, /api/update, /api/validate')
             $readOnly = New-Object 'System.Collections.Generic.SortedSet[string]' ([StringComparer]::Ordinal)
             foreach ($route in $script:ReadOnlyRoutes) { [void]$readOnly.Add($route) }
-            (@($readOnly) -join ', ') | Should Be ('/api/browse, /api/export-selection, /api/keep-in-place, /api/list, /api/live-dups, /api/open-folder, /api/photo-open, /api/photo-ticks, /api/quit, /api/removal-check, /api/review, ' +
+            (@($readOnly) -join ', ') | Should Be ('/api/browse, /api/export-selection, /api/keep-in-place, /api/list, /api/live-dups, /api/onedrive-ack, /api/open-folder, /api/photo-open, /api/photo-ticks, /api/quit, /api/removal-check, /api/review, ' +
                 '/api/save-scan, /api/settings-ack, /api/testing-data, /api/ticks, /api/update, /api/validate')
             $readOnly.IsSubsetOf($routes) | Should Be $true
             (@($routes | Where-Object { -not $readOnly.Contains($_) }) -join ', ') | Should Be '/api/apply, /api/apply-pause, /api/apply-resume, /api/apply-stop, /api/dedupe, /api/forget-move, /api/prevent-sleep, /api/remove-empty, /api/scan, /api/scan-cancel, /api/scan-pause'
@@ -3716,7 +3788,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             # A name reads as generic by a pattern only where the pattern's own part is the whole name: "100APPLE", not
             # "100APPLE_Oleh"; the organizer's own files by their own kinds only.
             foreach ($tdName in '100APPLE_Oleh', '101CANON_Petryk', 'goggame-Olena.info', 'FileOrganizer-Olena-20261220-100000.log', 'Decisions-Olena-20261220-100000.csv') { $tdOne.IsReadable($tdName) | Should Be $false }
-            foreach ($tdName in '100APPLE', '101CANON', '100_PANA', 'DCIM', 'New folder (2)', 'FileOrganizer-20261220-100000.log', 'FileOrganizer-Moves-20261220-100000.txt', 'Decisions-Duplicates-20261220-100000.csv') { $tdOne.IsReadable($tdName) | Should Be $true }
+            foreach ($tdName in '100APPLE', '101CANON', '100_PANA', 'DCIM', 'New folder (2)', 'FileOrganizer-20261220-100000.log', 'FileOrganizer-Moves-20261220-100000.txt', 'Decisions-Duplicates-20261220-100000.csv', 'Decisions-EmptyFolders-20261220-100000.csv') { $tdOne.IsReadable($tdName) | Should Be $true }
             $tdOne.Code("Scanned: $tdDrive\DCIM\100APPLE_Oleh\IMG_0001.JPG; $tdDrive\DCIM\101CANON\IMG_0002.JPG") | Should Match '^Scanned: [A-Z]:\\DCIM\\N\d+\\IMG_0001\.JPG; [A-Z]:\\DCIM\\101CANON\\IMG_0002\.JPG$'
             # A line with thousands of a tester's words, plain or in the names of a path, is coded at once.
             $tdOne = New-NameCoder
@@ -3777,8 +3849,8 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             try {
                 # The tester's own words in the settings file, and a setting no longer used.
                 [IO.File]::WriteAllText($script:SettingsPath, '{ "AllowWholeSystemDrive": true, "NeverRemoveNames": ["dont remove please", "Скриня Остапа"], "_note": "Налаштування Тараса Петренка" }', $tdUtf8)
-                # A scan for duplicates only, stopped at once: one log line with the time of each step so far.
-                Start-ScanJob @("$tdDrive\Сімейний архів Петренків", "$moveSrc\Ігри Ярини") $false $true
+                # A scan stopped at once: one log line with the time of each step so far.
+                Start-ScanJob @("$tdDrive\Сімейний архів Петренків", "$moveSrc\Ігри Ярини") $false
                 Stop-ScanJob
                 $tdLog = [IO.File]::ReadAllText($script:LogPath)
                 $tdLog | Should Match ([regex]::Escape($script:RetiredSettings['AllowWholeSystemDrive']))
@@ -3812,6 +3884,9 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                         '2026-12-01 12.00.04  Kept Зоряна and Бойко: in use'), $tdUtf8)
                 [IO.File]::WriteAllLines($tdFaLog, @('1405-02-31 12:00:00  Scan started: Q:\Скриня Дарини (FolderNameMode=ignore_folder_name)'), $tdUtf8)
 
+                # As after reading back the results of a scan for duplicates only (offered by earlier versions): the
+                # testing data says so.
+                $script:ScanDuplicatesOnly = $true
                 $tdZip = New-TestingDataZip $null
                 $tdTexts = Read-ZipTexts $tdZip.Path
                 $tdEntries = @($tdTexts.Keys)
@@ -3826,7 +3901,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 (Find-NamesInZip $tdTexts (@($tdSerials) + @($env:USERNAME, $env:COMPUTERNAME)) -AnyCase) -join "`n" | Should BeNullOrEmpty
                 & $tdMissing ($tdTexts.Values -join "`n") @(
                     'Scan stopped by the user; checked files are saved for next time\. Time per step so far \(pauses not counted\): 1 Find files \d\d:\d\d:\d\d \S total \d\d:\d\d:\d\d\. Folders chosen: [A-Z]:\\N\d+; [A-Z]:\\N\d+'
-                    'Folders not to move for this scan''s keeper choice: "[A-Z]:\\N\d+(\\N\d+)?", "[A-Z]:\\N\d+(\\N\d+)?"\. This scan is for duplicates only'
+                    'Folders not to move for this scan''s keeper choice: "[A-Z]:\\N\d+(\\N\d+)?", "[A-Z]:\\N\d+(\\N\d+)?"'
                     'saved by an older version of the organizer, so they are not shown; scan again\. \(saved results version 1, this organizer needs 2\): .+\\Data\\results'
                     'Note: the setting AllowWholeSystemDrive is no longer used and is ignored\.'
                     'STOPPED: The list of folders not to move \(.+\\Data\\keep-in-place\.json\) is not valid JSON at line 3'
@@ -4105,7 +4180,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 Test-Path -LiteralPath "$removeDrive\E1\Empty\sub\desktop.ini" | Should Be $true
             } finally { & $restore }
         }
-        It 'sends an empty folder the Recycle Bin can take, lists each junk file that went with it, and keeps one that is not empty any more' {
+        It 'sends an empty folder the Recycle Bin can take, lists each junk file that went with it, keeps one that is not empty any more, and writes both to a decisions CSV' {
             $asked = New-Object 'System.Collections.Generic.List[object]'; $sent = New-Object 'System.Collections.Generic.List[string]'; $beforeBin = $null
             . $useBin
             try {
@@ -4127,6 +4202,16 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 @($r.Lines) -join '|' | Should Be ($lines -join '|')
                 [IO.File]::ReadAllText($script:LogPath).Contains($lines[3]) | Should Be $true
                 Test-Path -LiteralPath "$removeDrive\E2\Busy\real.txt" | Should Be $true
+                # The decisions CSV, as removing duplicates and moving write one: what was done with each folder, and the undo.
+                [IO.Path]::GetDirectoryName($r.CsvPath) | Should Be $script:ReportFolder
+                [IO.Path]::GetFileName($r.CsvPath) | Should Match '^Decisions-EmptyFolders-\d{8}-\d{6}\.csv$'
+                $rows = @(Import-Csv -LiteralPath $r.CsvPath)
+                $rows.Count | Should Be 2
+                "$($rows[0].Decision)|$($rows[0].Path)|$($rows[0].Result)|$($rows[0].JunkFiles)|$($rows[0].Undo)" | Should Be "Remove|$removeDrive\E2\Busy|Left alone: it is not empty any more||"
+                "$($rows[1].Decision)|$($rows[1].Path)|$($rows[1].Result)" | Should Be "Remove|$removeDrive\E2\Empty|Moved to Recycle Bin"
+                $rows[1].JunkFiles | Should Be "$removeDrive\E2\Empty\sub\desktop.ini; $removeDrive\E2\Empty\Thumbs.db"
+                $rows[1].Undo | Should Be "restore 'Empty' from the Recycle Bin (it goes back to $removeDrive\E2\Empty)"
+                [IO.File]::ReadAllText($script:LogPath).Contains("Decisions written to $($r.CsvPath)") | Should Be $true
             } finally { & $restore }
         }
         # A junction on the fixture drive to a folder beside it. Each drive's own answer is stood in for by path: the folder
@@ -4719,6 +4804,20 @@ Initialize-NameCoder
                 [IO.File]::ReadAllText((Join-Path $brFolder 'ran.txt')) | Should Be (Join-Path $brFolder 'Organize-Files.ps1')
             }
             [IO.File]::Exists((Join-Path $brRoot 'Start 2\ran.txt')) | Should Be $false
+            # Alone, as when it is opened from inside the ZIP (Explorer runs it from a temporary folder of its own): it says to
+            # extract the whole ZIP, waits for a key, and ends with 1. No PowerShell starts.
+            $brAlone = Join-Path $brRoot 'Temp1_File-Organizer.zip'
+            [void][IO.Directory]::CreateDirectory($brAlone)
+            [IO.File]::Copy((Join-Path $projectRoot 'Start File Organizer.bat'), (Join-Path $brAlone 'Start File Organizer.bat'))
+            $brAloneOut = Join-Path $brRoot 'alone-out.txt'
+            $brProcess = Start-Process -FilePath $env:ComSpec -ArgumentList ('/c ""' + (Join-Path $brAlone 'Start File Organizer.bat') + '""') -Wait -PassThru -NoNewWindow -RedirectStandardInput $brStdin -RedirectStandardOutput $brAloneOut -RedirectStandardError (Join-Path $brRoot 'alone-err.txt')
+            $brProcess.ExitCode | Should Be 1
+            $brAloneText = [IO.File]::ReadAllText($brAloneOut)
+            $brAloneText | Should Match '(?m)^File Organizer: Organize-Files\.ps1 is not next to this file\. Extract the whole ZIP first \(right-click it, Extract All\.\.\.\), then start Start File Organizer in the extracted folder\.\r?$'
+            @([IO.Directory]::GetFileSystemEntries($brAlone)).Count | Should Be 1
+            # The key: pause, right after the message (its own text is in Windows' language).
+            $brBat = @([IO.File]::ReadAllLines((Join-Path $projectRoot 'Start File Organizer.bat')))
+            $brBat[[array]::FindIndex($brBat, [Predicate[string]]{ param($l) $l -like 'echo File Organizer: Organize-Files.ps1 is not next to this file.*' }) + 1] | Should Be 'pause'
             # Its command ends as powershell -File did, which keeps the window open on an error: the script's own exit
             # code, 1 when the script cannot run (a mistake in it) or stops on an error, and 0 when it ends.
             $brLine = @([IO.File]::ReadAllLines((Join-Path $projectRoot 'Start File Organizer.bat')) | Where-Object { $_ -like 'powershell.exe *' })
@@ -4822,6 +4921,9 @@ Initialize-NameCoder
                 $role.Reason | Should Match '^inside the game \(.*\) at .*Games\\Foo: it stays where it is; it is still searched for duplicates$'
                 $script:TopById[$role.GroupId].UnsafeReason | Should Match '^Part of the game \(.*\) at .*Games\\Foo: only the whole game can be moved$'
                 @($script:Tops | Where-Object { $_.Root -eq $mods -and -not $_.UnsafeReason }).Count | Should Be 0
+                # The page's Switch column and the testing data say it stays, not that it moves as a whole.
+                $shown = @((Get-OrganizerState).Roots | Where-Object { $_.Path -eq $mods })[0]
+                "$($shown.Role) $($shown.CanSwitch) $($shown.Fixed)" | Should Be 'group False always stays where it is'
                 @($script:Tops | Where-Object { $_.Root -eq "$moveSrc\U21\Downloads" -and $_.UnsafeReason }).Count | Should Be 0
                 [IO.File]::ReadAllText($script:LogPath) | Should Match 'Chosen folder kept in place as one group \(inside a game\): .*Games\\Foo\\Mods'
                 [IO.File]::ReadAllText($script:LogPath) | Should Match 'The chosen folder .*Games\\Foo\\Mods is inside the game \(.*\) at .*Games\\Foo: it is searched for duplicates, but nothing in it is moved or removed\.'
@@ -5408,19 +5510,27 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             $warning = "WARNING: Real-path lookup is not available ($reason): nothing is removed or moved, and links are not recognised."
             $result.Output.Contains("!!  $warning") | Should Be $true
             $result.Log.Contains($warning) | Should Be $true
+            # Its C# could not be built: a second line says in words what may have blocked it.
+            $cause = 'Windows did not let File Organizer build this helper code (csharp\OrganizerPhysical.cs). Smart App Control, an antivirus or a policy of this PC may block it.'
+            $result.Output.Contains("!!  $cause") | Should Be $true
+            $result.Log.Contains($cause) | Should Be $true
             $result.Output.Contains("ASSERT=Real-path lookup is not available ($reason), so nothing is moved. Restart the organizer; if this message stays, see the log file.") | Should Be $true
             $result.Output | Should Match 'BIN=Real-path lookup is not available\r?\n'
             $result.Output.Contains("STATE=$reason") | Should Be $true
         }
-        It 'warns when the server starts, right after the settings warning (read from the script: the tests run no server)' {
+        It 'warns when the server starts, right after the settings warning, and names the page after both (read from the script: the tests run no server)' {
             $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $copyRoot 'Organize-Files.ps1'), [ref]$null, [ref]$null)
-            $watched = 'Import-ScanResults', 'Write-SettingsWarning', 'Write-PhysicalLookupWarning', 'Start-Process'
+            $watched = 'Import-ScanResults', 'Write-SettingsWarning', 'Write-PhysicalLookupWarning', 'Open-BrowserPage'
             $isCommand = { param($n) $n -is [System.Management.Automation.Language.CommandAst] }
             # The server's own try block: a second start opens the running one's page before it (Start-Process too).
             $server = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.TryStatementAst] }, $true) | Where-Object { @($_.Body.FindAll($isCommand, $true) | Where-Object { $_.GetCommandName() -eq 'Import-ScanResults' }).Count })
             $server.Count | Should Be 1
             $calls = @($server[0].Body.FindAll($isCommand, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $watched -contains $_ })
             $calls -join ',' | Should Be ($watched -join ',')
+            # The page's address comes after both warnings, last on the console with the log file and how to stop.
+            $body = $server[0].Body.Extent.Text
+            $body.IndexOf('Write-Host "Organizer page: $url"') | Should BeGreaterThan $body.IndexOf('Write-PhysicalLookupWarning')
+            $body.IndexOf('Write-Host "Log file: $($script:LogPath)"') | Should BeGreaterThan $body.IndexOf('Write-Host "Organizer page: $url"')
         }
         It 'gives no warning when the lookup works' {
             $script:PhysicalLookupError | Should BeNullOrEmpty
@@ -5493,6 +5603,134 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 "$(Test-Path -LiteralPath "$root\solo.txt") $(Test-Path -LiteralPath "$root\Empty\Thumbs.db")" | Should Be 'True True'
             } finally { $Settings.UseToDeleteFolder = $true; $script:ScanRoots = $saved.Roots; $script:Job = $saved.Job; $script:Files = $saved.Files; $script:Dirs = $saved.Dirs; Test-PhysicalLookup }
             $script:PhysicalLookupError | Should BeNullOrEmpty
+        }
+    }
+
+    Describe 'A PC that cannot run the organizer: it says why in words, and makes nothing' {
+        It 'stops in Constrained Language mode before any part is read, with the cause and what to do' {
+            $clRoot = Join-Path $runRoot ('clm-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+            [void][IO.Directory]::CreateDirectory($clRoot); Copy-OrganizerTree $clRoot
+            # The session is set to Constrained Language mode, as a PC's security policy sets it, then starts the copy.
+            $clProbe = Join-Path $runRoot ('clm-probe-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.ps1')
+            [IO.File]::WriteAllText($clProbe, "`$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'`n& '$((Join-Path $clRoot 'Organize-Files.ps1').Replace("'", "''"))' -TestMode`nexit `$LASTEXITCODE`n", (New-Object System.Text.UTF8Encoding($true)))
+            $clOut = Join-Path $runRoot 'clm-stdout.txt'; $clErr = Join-Path $runRoot 'clm-stderr.txt'
+            $clProcess = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $clProbe) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $clOut -RedirectStandardError $clErr
+            $clText = [IO.File]::ReadAllText($clOut) + "`n" + [IO.File]::ReadAllText($clErr)
+            $clProcess.ExitCode | Should Be 1
+            $clText | Should Match "File Organizer can't run on this PC: PowerShell is limited here \(Constrained Language mode, set by the PC's security policy"
+            $clText | Should Match 'Nothing was changed\. Ask whoever manages this PC, or use another PC\.'
+            $clText | Should Not Match 'Class keyword'
+            # Nothing was made in the copy's folder.
+            @(Get-ChildItem -LiteralPath $clRoot -Directory | Where-Object { $_.Name -in 'Data', 'Reports' }).Count | Should Be 0
+        }
+        It 'stops with the cause in words when its JSON reader cannot be built, and nothing is made' {
+            # The copy's csharp\OrganizerJson.cs does not compile, as when Windows does not let it be built.
+            $result = Invoke-SettingsCase $null $null { param($Folder)
+                [IO.File]::AppendAllText((Join-Path $Folder 'csharp\OrganizerJson.cs'), "`nint broken = ;`n")
+            }
+            $result.ExitCode | Should Be 1
+            $result.Output | Should Match ("File Organizer can't start: Windows did not let File Organizer build its helper code OrganizerJson\.cs \(" + [regex]::Escape((Join-Path $result.Folder 'csharp\OrganizerJson.cs')) + '\(\d+\) : \S')
+            $result.Output | Should Match 'Smart App Control, an antivirus or a policy of this PC may block it\. Nothing was changed\. If your antivirus says it blocked something, allow File Organizer there and start it again; otherwise use another PC\.'
+            $result.Log | Should BeNullOrEmpty
+            @(Get-ChildItem -LiteralPath $result.Folder -Directory | Where-Object { $_.Name -in 'Data', 'Reports' }).Count | Should Be 0
+        }
+    }
+
+    Describe 'One name, File Organizer, and one version' {
+        It 'has one version: the one README and CONTRIBUTING name, on the page, in the log and in the testing data' {
+            $script:OrganizerVersion | Should Match '^\d+\.\d+(-beta\.\d+)?$'
+            # A release changes the three together.
+            $readme = [IO.File]::ReadAllText((Join-Path $projectRoot 'README.md'))
+            $contributing = [IO.File]::ReadAllText((Join-Path $projectRoot 'CONTRIBUTING.md'))
+            ([regex]::Match($readme, '\*\*Current version: ([^,*]+),\*\*')).Groups[1].Value | Should Be $script:OrganizerVersion
+            ([regex]::Match($contributing, '\*\*This is test version ([^*]+?)\.\*\*')).Groups[1].Value | Should Be $script:OrganizerVersion
+            (Get-OrganizerState).Version | Should Be $script:OrganizerVersion
+            (Get-OrganizerVersion).Version | Should Be $script:OrganizerVersion
+            # The log's start line (read from the script: the tests run no server).
+            [IO.File]::ReadAllText($sourceScript).Contains('Write-Log "File Organizer $($script:OrganizerVersion) started (localhost port $port)."') | Should Be $true
+        }
+        It 'is called File Organizer everywhere in its code and pages' {
+            $text = Get-OrganizerSourceText $projectRoot
+            $text | Should Not Match 'Local File Organizer'
+            $text | Should Not Match 'Organize-Files did not start'
+        }
+    }
+
+    Describe 'The console window: a browser that does not open, and no QuickEdit while it runs' {
+        It 'prints the address to open by hand when the browser does not open, and goes on' {
+            $probe = @'
+$script:OpenBrowserCall = { param([string]$Url) throw 'no browser here (stand-in)' }
+Open-BrowserPage 'http://127.0.0.1:1/0123456789abcdef0123456789abcdef/'
+'AFTER'
+'@
+            $result = Invoke-SettingsCase $null $probe
+            $result.ExitCode | Should Be 0
+            $result.Output.Contains('The browser did not open (no browser here (stand-in)). Open this address in your browser: http://127.0.0.1:1/0123456789abcdef0123456789abcdef/') | Should Be $true
+            $result.Output | Should Match '(?m)^AFTER\r?$'
+            $result.Log | Should Match 'The browser did not open: no browser here \(stand-in\)'
+        }
+        It 'turns QuickEdit off while it runs and sets it back, leaving the code page as it is' {
+            # Windows' two console calls stood in for: a console whose mode has QuickEdit (0x40) and the extended flags (0x80).
+            $probe = @'
+$sets = New-Object 'System.Collections.Generic.List[uint32]'
+$script:ConsoleModeGet = { [uint32]0x1F7 }
+$script:ConsoleModeSet = { param([uint32]$Mode) [void]$sets.Add($Mode); $true }
+$before = [Console]::OutputEncoding.CodePage
+$was = Set-OrganizerConsole
+'DURING=' + ([Console]::OutputEncoding.CodePage -eq $before)
+Restore-OrganizerConsole $was
+'SETS=' + (@($sets | ForEach-Object { '0x{0:X}' -f $_ }) -join ',')
+# A console that cannot be asked (output to a file): its mode is not touched.
+$sets.Clear()
+$script:ConsoleModeGet = { $null }
+$quiet = Set-OrganizerConsole
+Restore-OrganizerConsole $quiet
+'QUIET=' + $sets.Count + ' ' + ($null -eq $quiet.Mode)
+'@
+            $result = Invoke-SettingsCase $null $probe
+            $result.ExitCode | Should Be 0
+            $result.Output | Should Match '(?m)^SETS=0x1B7,0x1F7\r?$'
+            $result.Output | Should Match '(?m)^DURING=True\r?$'
+            $result.Output | Should Match '(?m)^QUIET=0 True\r?$'
+            # A mode without QuickEdit is left as it is.
+            Get-QuickEditOffMode 0x1B7 | Should Be 0x1B7
+            Get-QuickEditOffMode 0x47 | Should Be 0x87
+            # Set back: QuickEdit with the flag that makes Windows take it, even when the mode read had no such flag.
+            Get-QuickEditBackMode 0x1F7 | Should Be 0x1F7
+            Get-QuickEditBackMode 0x47 | Should Be 0xC7
+            Get-QuickEditBackMode 0x7 | Should Be 0x7
+        }
+    }
+
+    Describe 'The organizer''s folder in OneDrive: the page warns what OneDrive uploads' {
+        It 'names the OneDrive folder that holds the organizer''s folder, and none for a folder outside it' {
+            $odRoot = 'D:\OneDrive'
+            # Inside, nested, the same folder, and given with a trailing backslash: in OneDrive.
+            Get-AppOneDriveRoot 'D:\OneDrive\Desktop\File-Organizer-v2-main' @($odRoot) | Should Be $odRoot
+            Get-AppOneDriveRoot 'd:\onedrive' @("$odRoot\") | Should Be $odRoot
+            Get-AppOneDriveRoot 'D:\OneDrive - Work\Tools\Organizer' @($odRoot, 'D:\OneDrive - Work') | Should Be 'D:\OneDrive - Work'
+            # A folder whose name only starts the same, a folder outside, no OneDrive, and an entry that is no path: none.
+            Get-AppOneDriveRoot 'D:\OneDriveBackup\Organizer' @($odRoot) | Should BeNullOrEmpty
+            Get-AppOneDriveRoot 'D:\Tools\File Organizer' @($odRoot) | Should BeNullOrEmpty
+            Get-AppOneDriveRoot 'D:\Tools\File Organizer' @() | Should BeNullOrEmpty
+            Get-AppOneDriveRoot 'D:\Tools\File Organizer' @('', "bad`0path") | Should BeNullOrEmpty
+            # The page's state: the folders "Quit and remove" uses (OneDrive's variables), stood in for this run's folder.
+            $odSaved = $env:OneDrive
+            try {
+                $env:OneDrive = [IO.Path]::GetDirectoryName($script:AppRoot)
+                $state = Get-OrganizerState
+                $state.AppFolder | Should Be $script:AppRoot
+                $state.AppOneDrive | Should Be ([IO.Path]::GetDirectoryName($script:AppRoot))
+                $state.AppOneDriveSeen | Should Be $false
+                # "Got it": remembered in memory for this run, with no change to the results (a read-only route).
+                $version = $script:ResultsVersion
+                $reply = Get-ApiResponse '/api/onedrive-ack' 'POST' '{}'
+                (ConvertFrom-Json $reply.Body).AppOneDriveSeen | Should Be $true
+                (Get-OrganizerState).AppOneDriveSeen | Should Be $true
+                $script:ResultsVersion | Should Be $version
+                $env:OneDrive = 'Q:\Not\Here'
+                (Get-OrganizerState).AppOneDrive | Should BeNullOrEmpty
+            } finally { $env:OneDrive = $odSaved; $script:OneDriveAcknowledged = $false }
         }
     }
 
@@ -6745,6 +6983,8 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
         It 'writes why it stops by itself to the log as well as the console, and where it was stopped from otherwise' {
             $whySaved = @{ Closing = $script:ClosingAt; Beat = $script:LastHeartbeat; Check = $script:LastStopCheck; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob; Reason = $script:StopReason; Quit = $script:QuitPressed }
             try {
+                # No scan under way: a running one keeps the five minutes from counting.
+                $whySaved.Job = $script:Job; $script:Job = $null
                 $script:ApplyJob = $null; $script:DedupeJob = $null; $script:QuitPressed = $false
                 $script:ClosingAt = $null; $script:LastHeartbeat = Get-Date
                 Test-SelfStop | Should Be $false
@@ -6778,7 +7018,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 Stop-OrganizerWork
                 & $whyLogSince $from | Should Not Match 'console window'
             } finally {
-                $script:ClosingAt = $whySaved.Closing; $script:LastHeartbeat = $whySaved.Beat; $script:LastStopCheck = $whySaved.Check; $script:ApplyJob = $whySaved.Apply; $script:DedupeJob = $whySaved.Dedupe
+                $script:Job = $whySaved.Job; $script:ClosingAt = $whySaved.Closing; $script:LastHeartbeat = $whySaved.Beat; $script:LastStopCheck = $whySaved.Check; $script:ApplyJob = $whySaved.Apply; $script:DedupeJob = $whySaved.Dedupe
                 $script:StopReason = $whySaved.Reason; $script:QuitPressed = $whySaved.Quit
                 Sync-PreventSleep
             }
@@ -6786,7 +7026,8 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
         It 'gives the page five minutes again after the PC slept or one step held up the server' {
             $gapSaved = @{ Closing = $script:ClosingAt; Beat = $script:LastHeartbeat; Check = $script:LastStopCheck; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob; Reason = $script:StopReason; Tabs = [Collections.Generic.Dictionary[string, datetime]]::new($script:ReviewTabs) }
             try {
-                # No review tab: one left from another test would move on with the gap and keep the server.
+                # No review tab: one left from another test would move on with the gap and keep the server. No scan either.
+                $gapSaved.Job = $script:Job; $script:Job = $null
                 $script:ApplyJob = $null; $script:DedupeJob = $null; $script:ClosingAt = $null; $script:ReviewTabs.Clear()
                 # Seven hours without a check or a sign of the page: the PC slept.
                 $script:LastStopCheck = (Get-Date).AddHours(-7); $script:LastHeartbeat = (Get-Date).AddHours(-7)
@@ -6802,9 +7043,79 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 Test-SelfStop | Should Be $true
             } finally {
                 $script:ReviewTabs.Clear(); foreach ($tab in $gapSaved.Tabs.Keys) { $script:ReviewTabs[$tab] = $gapSaved.Tabs[$tab] }
-                $script:ClosingAt = $gapSaved.Closing; $script:LastHeartbeat = $gapSaved.Beat; $script:LastStopCheck = $gapSaved.Check
+                $script:Job = $gapSaved.Job; $script:ClosingAt = $gapSaved.Closing; $script:LastHeartbeat = $gapSaved.Beat; $script:LastStopCheck = $gapSaved.Check
                 $script:ApplyJob = $gapSaved.Apply; $script:DedupeJob = $gapSaved.Dedupe; $script:StopReason = $gapSaved.Reason
             }
+        }
+        # Work under way and the two stops by itself (Test-SelfStop): the clock is stood in for by moving the times it reads,
+        # and each check comes right after the one before, so no gap (a PC that slept) is seen.
+        $workCheck = { $script:LastStopCheck = Get-Date; Test-SelfStop }
+        $workSave = { @{ Job = $script:Job; Closing = $script:ClosingAt; Beat = $script:LastHeartbeat; Check = $script:LastStopCheck; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob; Reason = $script:StopReason; Tabs = [Collections.Generic.Dictionary[string, datetime]]::new($script:ReviewTabs) } }
+        $workRestore = { param($Saved)
+            $script:ReviewTabs.Clear(); foreach ($tab in $Saved.Tabs.Keys) { $script:ReviewTabs[$tab] = $Saved.Tabs[$tab] }
+            $script:Job = $Saved.Job; $script:ClosingAt = $Saved.Closing; $script:LastHeartbeat = $Saved.Beat; $script:LastStopCheck = $Saved.Check
+            $script:ApplyJob = $Saved.Apply; $script:DedupeJob = $Saved.Dedupe; $script:StopReason = $Saved.Reason
+        }
+        # Moving, a move paused, removing.
+        $workApply = @{ Apply = @{ Phase = 'moving' } }, @{ Apply = @{ Phase = 'paused' } }, @{ Dedupe = @{ Phase = 'running' } }
+        It 'never stops for five minutes without a sign of the page while a scan runs or while moving or removing, and gives the page five minutes after the work' {
+            $saved = & $workSave
+            try {
+                $script:ApplyJob = $null; $script:DedupeJob = $null; $script:ClosingAt = $null; $script:ReviewTabs.Clear(); $script:StopReason = $null
+                # A scan runs, and the page has given no sign for ten minutes (a tab that sleeps, or froze).
+                $script:Job = @{ Phase = 'hash'; Paused = $false }
+                $script:LastHeartbeat = (Get-Date).AddMinutes(-10)
+                & $workCheck | Should Be $false
+                # The scan ends: the five minutes count from then. Four minutes later it still runs; six minutes later it stops.
+                $script:Job.Phase = 'done'
+                $script:LastHeartbeat = $script:LastHeartbeat.AddMinutes(-4)
+                & $workCheck | Should Be $false
+                $script:LastHeartbeat = $script:LastHeartbeat.AddMinutes(-2)
+                & $workCheck | Should Be $true
+                $script:StopReason | Should Be 'No browser heartbeat for five minutes; stopping the local server.'
+                # A paused scan is no work under way: the five minutes count.
+                $script:StopReason = $null; $script:Job = @{ Phase = 'hash'; Paused = $true }
+                $script:LastHeartbeat = (Get-Date).AddMinutes(-4)
+                & $workCheck | Should Be $false
+                $script:LastHeartbeat = (Get-Date).AddMinutes(-6)
+                & $workCheck | Should Be $true
+                # Moving, a move paused or removing: the same, and the five minutes count from when it ended too.
+                foreach ($work in $workApply) {
+                    $script:StopReason = $null; $script:Job = $null; $script:ApplyJob = $work.Apply; $script:DedupeJob = $work.Dedupe
+                    $script:LastHeartbeat = (Get-Date).AddMinutes(-10)
+                    & $workCheck | Should Be $false
+                    $script:ApplyJob = $null; $script:DedupeJob = $null
+                    $script:LastHeartbeat = $script:LastHeartbeat.AddMinutes(-4)
+                    & $workCheck | Should Be $false
+                    $script:StopReason | Should BeNullOrEmpty
+                }
+            } finally { & $workRestore $saved }
+        }
+        It 'stops 15 seconds after the page closed while a scan runs, with its progress saved, but never while moving or removing' {
+            $saved = & $workSave
+            $hashSaves = New-Object 'System.Collections.Generic.List[int]'
+            # The scan's checked files, saved for "Continue unfinished scan"; stood in for, so the run's own cache is left as it is.
+            function Save-HashCache { [void]$hashSaves.Add(1) }
+            try {
+                $script:ApplyJob = $null; $script:DedupeJob = $null; $script:ReviewTabs.Clear(); $script:StopReason = $null
+                $script:Job = @{ Phase = 'hash'; Paused = $false }; $script:LastHeartbeat = Get-Date
+                $script:ClosingAt = (Get-Date).AddSeconds(-10)
+                & $workCheck | Should Be $false
+                $script:ClosingAt = (Get-Date).AddSeconds(-16)
+                & $workCheck | Should Be $true
+                $script:StopReason | Should Be 'No browser request followed page close; stopping the local server.'
+                $from = & $whyLogLength
+                Stop-OrganizerWork
+                $hashSaves.Count | Should Be 1
+                & $whyLogSince $from | Should Match 'Server stopped during a scan; progress is saved, use "Continue unfinished scan" next time\.'
+                # Moving, a move paused or removing: never, however long ago the page closed.
+                foreach ($work in $workApply) {
+                    $script:StopReason = $null; $script:Job = $null; $script:ApplyJob = $work.Apply; $script:DedupeJob = $work.Dedupe
+                    $script:ClosingAt = (Get-Date).AddMinutes(-30); $script:LastHeartbeat = (Get-Date).AddMinutes(-30)
+                    & $workCheck | Should Be $false
+                    $script:StopReason | Should BeNullOrEmpty
+                }
+            } finally { & $workRestore $saved; Sync-PreventSleep }
         }
         It 'keeps a photo review tab open across such a gap: seen a minute before it keeps the server, six minutes before it does not' {
             $tabSaved = @{ Closing = $script:ClosingAt; Beat = $script:LastHeartbeat; Check = $script:LastStopCheck; Main = $script:MainClosed; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob; Reason = $script:StopReason; Tabs = [Collections.Generic.Dictionary[string, datetime]]::new($script:ReviewTabs) }
@@ -10304,6 +10615,64 @@ Read-InterruptedMove
             $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "' + $entry + '" -TestMode') -Wait -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $m.Root 'out.txt') -RedirectStandardError (Join-Path $m.Root 'err.txt')
             $process.ExitCode | Should Be 1
             [IO.File]::ReadAllText((Join-Path $m.Root 'out.txt')) | Should Match 'marked for removal and does not start'
+            $text | Should Match '\d+ items could not be, because another program has them open \(an open File Explorer window, a backup or a virus scanner often does, and so does a Command Prompt or PowerShell window whose current folder is in the organizer''s folder\):'
+        }
+        It 'says "1 item" when one item is left' {
+            $m = & $cNew
+            $readme = Join-Path $m.Folder 'README.md'; [IO.File]::WriteAllText($readme, 'open')
+            $stream = [IO.File]::Open($readme, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+            try { [void](& $cRun $m $false) } finally { $stream.Dispose() }
+            (& $cResult $m).Outcome | Should Be 'partly-removed'
+            @((& $cResult $m).Left).Count | Should Be 1
+            [IO.File]::ReadAllText($m.Message) | Should Match '(?m)^Most of the organizer was removed\. 1 item could not be, because another program has it open \('
+        }
+        It 'starts removing its own temp folder before the message, so a message nobody answers leaves nothing behind' {
+            $m = & $cNew
+            # A name that is not the organizer's own: the folder stays because of it, and the message says so.
+            [IO.File]::WriteAllText((Join-Path $m.Folder 'my notes.txt'), 'mine')
+            $hold = Join-Path $m.Root 'answered.txt'
+            [void][IO.Directory]::CreateDirectory($m.Tmp); $script:TestingCopy = $m.Record
+            $info = Start-OrganizerRemoval $false @{ Folder = $m.Folder; WaitPids = @(); TempRoot = $m.Tmp; MessageFile = $m.Message; MessageHoldFile = $hold; ResultFile = $m.Result; Retries = 3; RetryDelayMs = 200; TimeoutSeconds = 30 }
+            $remover = Get-Process -Id $info.ProcessId -ErrorAction SilentlyContinue
+            try {
+                for ($wait = 0; $wait -lt 300 -and -not [IO.File]::Exists($m.Message); $wait++) { Start-Sleep -Milliseconds 100 }
+                [IO.File]::ReadAllText($m.Message) | Should Match 'except for these items that are not its own'
+                # The message is up (the remover waits for an answer), and its temp folder goes meanwhile.
+                for ($wait = 0; $wait -lt 100 -and [IO.Directory]::Exists($info.Work); $wait++) { Start-Sleep -Milliseconds 200 }
+                [IO.Directory]::Exists($info.Work) | Should Be $false
+                $remover.HasExited | Should Be $false
+                (& $cResult $m).Outcome | Should Be 'kept-unknown'
+            } finally {
+                [IO.File]::WriteAllText($hold, 'ok')
+                if ($remover) { [void]$remover.WaitForExit(30000) }
+            }
+            $remover.HasExited | Should Be $true
+            @(Get-ChildItem -LiteralPath $m.Tmp -Force).Count | Should Be 0
+        }
+        It 'removes its temp folder with ping by its full path, so a ping.bat in its current folder never runs' {
+            $selfRoot = Join-Path $runRoot ('self-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            $target = Join-Path $selfRoot 'FileOrganizer-removal-Тест 1'
+            [void][IO.Directory]::CreateDirectory($target); [IO.File]::WriteAllText((Join-Path $target 'remove.ps1'), 'x')
+            # Something named ping in cmd's current folder, which cmd would run by name before PING.EXE on PATH.
+            $ran = Join-Path $selfRoot 'ping-ran.txt'
+            [IO.File]::WriteAllText((Join-Path $selfRoot 'ping.bat'), "@echo ran> `"%~dp0ping-ran.txt`"`r`n", [Text.Encoding]::ASCII)
+            $command = Get-SelfRemoveCommand $target
+            $ping = Join-Path ([Environment]::GetFolderPath('System')) 'PING.EXE'
+            [IO.File]::Exists($ping) | Should Be $true
+            $command | Should Be ('/c ""' + $ping + '" -n 3 127.0.0.1 >nul & rd /s /q "' + $target + '""')
+            # As on most PCs: cmd looks in its current folder first (this variable, when set, stops that).
+            $noCurrent = $env:NoDefaultCurrentDirectoryInExePath
+            try {
+                if (Test-Path Env:\NoDefaultCurrentDirectoryInExePath) { Remove-Item Env:\NoDefaultCurrentDirectoryInExePath }
+                # By name, the planted ping.bat runs: the case the full path is for.
+                Start-Process -FilePath $env:ComSpec -ArgumentList '/c ping -n 1 127.0.0.1 >nul' -WorkingDirectory $selfRoot -WindowStyle Hidden -Wait
+                [IO.File]::Exists($ran) | Should Be $true
+                [IO.File]::Delete($ran)
+                Start-Process -FilePath $env:ComSpec -ArgumentList $command -WorkingDirectory $selfRoot -WindowStyle Hidden -Wait
+            } finally { if ($null -ne $noCurrent) { $env:NoDefaultCurrentDirectoryInExePath = $noCurrent } }
+            [IO.Directory]::Exists($target) | Should Be $false
+            [IO.File]::Exists($ran) | Should Be $false
+            [IO.File]::Exists((Join-Path $selfRoot 'ping.bat')) | Should Be $true
         }
         It 'holds the folder''s mutex (one organizer per folder), and removes nothing when the organizer was started again from the folder after it quit' {
             $m = & $cNew
@@ -10800,6 +11169,20 @@ Read-InterruptedMove
             Test-BetweenUnits $row | Should Be $true
             ((Get-OrganizerState).DupSummary.Between -ge 1) | Should Be $true
             @($row.Members | Where-Object { $_.Delete }).Count | Should Be 0
+        }
+        It 'lets both pages show their empty icon: a page''s pictures may be its own or data: ones, and the rest stays as it was' {
+            $stream = New-Object IO.MemoryStream
+            try {
+                Write-HttpResponse $stream 200 'text/html; charset=utf-8' 'x'
+                $headers = [Text.Encoding]::ASCII.GetString($stream.ToArray())
+            } finally { $stream.Dispose() }
+            @($headers -split "`r`n" | Where-Object { $_ -like 'Content-Security-Policy:*' }) -join '|' | Should Be "Content-Security-Policy: default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+            # Both pages are sent with that policy (none of their own); a picture of the photo review keeps its stricter one.
+            $closing = @{ At = $script:ClosingAt; Main = $script:MainClosed }
+            try {
+                (Get-ApiResponse '/' 'GET' '').PSObject.Properties['Policy'] | Should BeNullOrEmpty
+                (Get-ApiResponse '/photos' 'GET' '').PSObject.Properties['Policy'] | Should BeNullOrEmpty
+            } finally { $script:ClosingAt = $closing.At; $script:MainClosed = $closing.Main }
         }
         It 'makes every picture itself: a new JPEG turned as its EXIF says, never the file''s own bytes, by version and number only' {
             $table = & $photoTable

@@ -37,10 +37,12 @@ function Test-TestingWorth {
     return [bool]($script:TestingEarlier -or $script:ScanThisRun -or $script:Scanned -or $script:LogProblem -or (Test-ScanRunning))
 }
 
-# The coder is compiled the first time testing data is collected, so starting the organizer takes no longer.
+# The coder is compiled the first time testing data is collected, so starting the organizer takes no longer. When
+# Windows does not let it be built, the page says why in words.
 function Initialize-NameCoder {
     if ('OrganizerNameCoder' -as [type]) { return }
-    Add-Type -LiteralPath (Join-Path $script:AppRoot 'csharp\OrganizerNameCoder.cs')
+    try { Add-Type -LiteralPath (Join-Path $script:AppRoot 'csharp\OrganizerNameCoder.cs') }
+    catch { throw ((Get-CodeBlockedText 'OrganizerNameCoder' $_.Exception.Message) + ' So testing data cannot be collected on this PC.') }
 }
 
 # The words of the organizer's own default settings file: names of settings, default values and notes.
@@ -214,7 +216,7 @@ function New-NameCoder {
             'All', 'App', 'Game', 'ask', 'blocked', 'contained', 'container', 'copy', 'done', 'enumerate', 'failed', 'files', 'folders', 'hash',
             'identical', 'inside', 'keep', 'move', 'moving', 'nodest', 'overlap', 'pair', 'pairA', 'pairB', 'partial', 'paused', 'restore', 'review',
             'running', 'same_content', 'same_files', 'alias', 'skip', 'sorted', 'tie', 'True', 'False')) { $coder.AddReadable($name) }
-    $coder.AddReadablePattern([regex]'(?i)^(FileOrganizer(-(Duplicates|Moves))?-\d{8}-\d{6}\.(log|txt)|Scan-Report-\d{8}-\d{4}(-duplicates)?\.(html|csv)|Scan-\d{8}-\d{4}(-\d+)?|Decisions-(Duplicates|Moves)-\d{8}-\d{6}\.csv|Selected-Duplicates-\d{8}-\d{6}\.csv|Testing-data-\d{8}-\d{6}(-\d+)?(\.zip| - KEY, keep it, do not send\.txt)|\d{8}-\d{4,6}|(files|dirs|dots|groups|members|snapshots|matches|differing|onlyinother)\.tsv|(meta|summary|roles|moving)\.json|keep-in-place\.json(\.bak|\.tmp)?|hash-cache\.tsv\.tmp|results(\.tmp)?|scan-state(\.tmp)?|Profile folders from [A-Za-z])$')
+    $coder.AddReadablePattern([regex]'(?i)^(FileOrganizer(-(Duplicates|Moves))?-\d{8}-\d{6}\.(log|txt)|Scan-Report-\d{8}-\d{4}(-duplicates)?\.(html|csv)|Scan-\d{8}-\d{4}(-\d+)?|Decisions-(Duplicates|Moves|EmptyFolders)-\d{8}-\d{6}\.csv|Selected-Duplicates-\d{8}-\d{6}\.csv|Testing-data-\d{8}-\d{6}(-\d+)?(\.zip| - KEY, keep it, do not send\.txt)|\d{8}-\d{4,6}|(files|dirs|dots|groups|members|snapshots|matches|differing|onlyinother)\.tsv|(meta|summary|roles|moving)\.json|keep-in-place\.json(\.bak|\.tmp)?|hash-cache\.tsv\.tmp|results(\.tmp)?|scan-state(\.tmp)?|Profile folders from [A-Za-z])$')
     # Settings the organizer no longer uses: their names stay readable in its notes about them.
     foreach ($name in @($script:RetiredSettings.Keys)) { $coder.AddReadable([string]$name) }
     # A file keeps its extension (N12.jpg) when it is one of these; any other ending is hidden with the name.
@@ -466,12 +468,12 @@ function Get-TestingEnvironment {
 
 function Get-OrganizerVersion {
     $path = if ($script:OrganizerFiles.Count) { $script:OrganizerFiles[0] } else { $script:AppScript }
-    if (-not $path -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return [ordered]@{ Script = 'not found' } }
+    if (-not $path -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return [ordered]@{ Version = $script:OrganizerVersion; Script = 'not found' } }
     $item = Get-Item -LiteralPath $path
     # Last changed: the newest of all its files (since step 19 the entry script alone says little), and which one.
     $newest = @(@($item) + @($script:PartFiles | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | ForEach-Object { Get-Item -LiteralPath $_ }) | Sort-Object LastWriteTimeUtc -Descending)[0]
     $newestName = if ($newest.FullName -eq $item.FullName) { $item.Name } else { (Split-Path -Leaf $newest.DirectoryName) + '\' + $newest.Name }
-    return [ordered]@{ Script = $item.Name; Changed = $newest.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture); ChangedFile = $newestName; Bytes = $item.Length; Sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash; PartsSha256 = (Get-OrganizerPartsHash) }
+    return [ordered]@{ Version = $script:OrganizerVersion; Script = $item.Name; Changed = $newest.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture); ChangedFile = $newestName; Bytes = $item.Length; Sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash; PartsSha256 = (Get-OrganizerPartsHash) }
 }
 
 # Seconds spent in each step of the last scan: from the scan in memory, else the scan report, else the saved state of
@@ -747,8 +749,8 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
                     "  $($coder.Code([string]$drive.Drive))  $($parts -join ', ')$size$(if ($drive.HoldsOrganizer) { ' (holds the organizer)' })"
                 })
             $lines = @(
-                'Testing data from the Local File Organizer'
-                '=========================================='
+                "Testing data from File Organizer $($info.Organizer.Version)"
+                ('=' * "Testing data from File Organizer $($info.Organizer.Version)".Length)
                 "Collected $($Now.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)). Send this zip to us as it is."
                 ''
                 'WHAT IS HIDDEN'
@@ -775,7 +777,7 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
             ) + $(if ($leftOut.Count) { @($leftOut | ForEach-Object { "  $_" }) } else { @('  (nothing else)') }) + @(
                 ''
                 'THIS RUN'
-                "  Organizer: $($coder.Code([string]$info.Organizer.Script)), last changed $($info.Organizer.Changed) ($($coder.Code([string]$info.Organizer.ChangedFile))), SHA-256 $($info.Organizer.Sha256), all parts SHA-256 $($info.Organizer.PartsSha256)"
+                "  Organizer: version $($info.Organizer.Version), $($coder.Code([string]$info.Organizer.Script)), last changed $($info.Organizer.Changed) ($($coder.Code([string]$info.Organizer.ChangedFile))), SHA-256 $($info.Organizer.Sha256), all parts SHA-256 $($info.Organizer.PartsSha256)"
                 "  Windows: $($system.Windows.Name) $($system.Windows.Version), build $($system.Windows.Build), $($system.Windows.Architecture)"
                 "  PowerShell $($system.PowerShell.Version) ($($system.PowerShell.Edition)); $($system.DotNet.Framework) (release $($system.DotNet.Release)), CLR $($system.DotNet.Clr)"
                 "  Language: Windows display $($system.Language.UI), formats $($system.Language.Culture), code pages $($system.Language.AnsiCodePage) / console $($system.Language.ConsoleCodePage), time zone $($system.Language.TimeZone)"
@@ -1044,6 +1046,8 @@ function Get-ApplyStatus {
 function Get-OrganizerState($ResultsPart = $null) {
     Sync-KeepInPlace
     $result = [ordered]@{
+        # The version, in the page's header.
+        Version = $script:OrganizerVersion
         ScanId = $script:ScanId; Scanned = [bool]$script:Scanned; Finished = [bool]$script:Finished; ScanFinished = $script:ScanFinished
         ScanRoots = @($script:ScanRoots); Desktop = $script:Desktop; ResultsNote = $script:ResultsNote; MoveNote = $script:MoveNote; MoveNoteScanId = $script:MoveNoteScanId
         MoveKeptDrives = @($script:MoveKeptDrives | Where-Object { $_ })
@@ -1061,6 +1065,9 @@ function Get-OrganizerState($ResultsPart = $null) {
         DuplicatesOnly = [bool]$script:ScanDuplicatesOnly
         # Step 17: why the real-path lookup is missing (then nothing is removed or moved), or $null.
         PhysicalLookupError = $script:PhysicalLookupError
+        # The organizer's own folder, and the OneDrive folder that holds it ($null when none does): the page warns then,
+        # until "Got it" (AppOneDriveSeen, this run only).
+        AppFolder = $script:AppRoot; AppOneDrive = (Get-AppOneDriveRoot $script:AppRoot @(Get-RemovalOneDriveRoots)); AppOneDriveSeen = [bool]$script:OneDriveAcknowledged
     }
     if (-not $script:Scanned) { return [pscustomobject]$result }
 
@@ -1109,7 +1116,8 @@ function Get-OrganizerState($ResultsPart = $null) {
         $set = if ($root.SetId) { $script:TopById[[string]$root.SetId] } else { $null }
         [void]$roots.Add([pscustomobject]@{
             Path = $root.Path; Role = $role; AutoRole = $root.AutoRole; Overridden = ($role -ne $root.AutoRole); Reason = $root.Reason
-            CanSwitch = [bool]$root.CanSwitch; Fixed = $(if ($root.CanSwitch) { $null } elseif ($role -eq 'group') { 'always moves as a whole' } else { 'always sorted item by item' })
+            # A group that is blocked (inside a game or a running program, on a boot partition...) stays where it is.
+            CanSwitch = [bool]$root.CanSwitch; Fixed = $(if ($root.CanSwitch) { $null } elseif ($role -eq 'group' -and $group -and $group.UnsafeReason) { 'always stays where it is' } elseif ($role -eq 'group') { 'always moves as a whole' } else { 'always sorted item by item' })
             Items = [int]$itemsByRoot[[string]$root.Path]; GroupBlocked = $(if ($group) { $group.UnsafeReason } else { $null })
             ProfileSet = $(if ($set) { @(foreach ($id in @($set.Members)) { $member = $script:TopById[[string]$id]; if ($member) { $member.Name } }) } else { $null })
         })

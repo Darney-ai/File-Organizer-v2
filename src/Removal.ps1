@@ -18,6 +18,18 @@ function Get-RemovalExtraNever {
     return @($extra)
 }
 
+# The OneDrive folder that holds the organizer's own folder, or $null: the same folders and the same match as "Quit and
+# remove" (Get-RemovalOneDriveRoots, Get-RemovalPlan). The page then warns that OneDrive uploads what the organizer keeps
+# there. $Roots: the folders to look in (tests stand in for them).
+function Get-AppOneDriveRoot([string]$Folder, [string[]]$Roots) {
+    try { $app = [IO.Path]::GetFullPath($Folder).TrimEnd('\') } catch { return $null }
+    foreach ($oneDrive in @($Roots | Where-Object { $_ })) {
+        try { $root = [IO.Path]::GetFullPath($oneDrive).TrimEnd('\') } catch { continue }
+        if ($app.Equals($root, [StringComparison]::OrdinalIgnoreCase) -or $app.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { return $root }
+    }
+    return $null
+}
+
 # Whether the removal is available now, and why not: Available, Reasons (texts), Folder, Unknown (names that would stay),
 # NeedsNoData (the one reason a tick of "I don't need the testing data" lifts), Real (the folder's real path).
 function Get-OrganizerRemovalOffer([bool]$NoData = $false) {
@@ -88,7 +100,8 @@ function Start-OrganizerRemoval([bool]$NoData = $false, [hashtable]$Options = @{
     $plan = [ordered]@{ Folder = $folder; ExpectedReal = $real; Extra = @(Get-RemovalExtraNever); OneDriveRoots = @(Get-RemovalOneDriveRoots); NoData = $NoData; Copy = $copy; WaitPids = @($waitPids)
         MutexName = $(if ($Options.ContainsKey('MutexName')) { [string]$Options.MutexName } else { Get-OrganizerInstanceName $folder })
         TimeoutSeconds = $(if ($Options.TimeoutSeconds) { [int]$Options.TimeoutSeconds } else { 120 }); Retries = $(if ($Options.Retries) { [int]$Options.Retries } else { 10 })
-        RetryDelayMs = $(if ($Options.RetryDelayMs) { [int]$Options.RetryDelayMs } else { 1000 }); DryRun = [bool]$Options.DryRun; MessageFile = $Options.MessageFile; ResultFile = $Options.ResultFile }
+        RetryDelayMs = $(if ($Options.RetryDelayMs) { [int]$Options.RetryDelayMs } else { 1000 }); DryRun = [bool]$Options.DryRun; MessageFile = $Options.MessageFile; ResultFile = $Options.ResultFile
+        MessageHoldFile = $Options.MessageHoldFile }
     $utf8 = New-Object Text.UTF8Encoding($true)
     [IO.File]::WriteAllText((Join-Path $work 'plan.json'), (ConvertTo-Json -InputObject ([pscustomobject]$plan) -Depth 5), (New-Object Text.UTF8Encoding($false)))
     $text = [IO.File]::ReadAllText($remover) + "`nInvoke-OrganizerRemoval (Join-Path `$PSScriptRoot 'plan.json')`n"

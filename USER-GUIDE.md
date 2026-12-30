@@ -14,7 +14,7 @@ This guide goes through the organizer's page screen by screen. For every label, 
 - [The results: the list on the left](#the-results-the-list-on-the-left)
 - [Duplicates](#duplicates)
 - [Visual compare](#visual-compare)
-- [Needs your choice](#needs-your-choice)
+- [Needs review](#needs-review)
 - [A category](#a-category)
 - [Not touched](#not-touched)
 - [Names starting with a dot](#names-starting-with-a-dot)
@@ -26,13 +26,13 @@ This guide goes through the organizer's page screen by screen. For every label, 
 
 ## Opening the page
 
-**Start File Organizer** opens a terminal window. That window is the organizer: keep it open while you use the page. Closing it stops the organizer at once, and within about 20 seconds the page says so.
+**Start File Organizer** opens a terminal window. That window is the organizer: keep it open while you use the page. Its last lines name the version, the page's address (after `Organizer page:`, to open by hand if the browser does not open), the log file and how to stop. Closing it stops the organizer at once, and within about 20 seconds the page says so.
 
 When [Visual compare](#visual-compare) reads a damaged JPEG, Windows' own picture decoder can print a line of its own in that window, such as "Unsupported marker type 0xd9". It is harmless: that photo shows "No preview".
 
 The organizer opens its page in your default browser by itself. The page's address is shown in the terminal window after `Organizer page:`. It has the form `http://127.0.0.1:<port>/<key>/`, with a new key at every start. A request without the key gets "Not found", so an address from an earlier start no longer works: use the one the window shows now. More about how it runs is in the README, under [Where it runs](README.md#where-it-runs).
 
-Started again while it runs, the organizer doesn't start a second time from the same folder, because two would share its data. It opens the page of the one that runs instead, and its new window closes. That is also the way back to a page you closed while files were moving. If the one that runs is still starting, the new window says its page opens by itself; if it is stopping, the new window waits for it, up to a minute, and then starts (or, if it is still stopping then, says so: start it again in a moment). When the new window can't open that page, it says why and waits for a key.
+Started again while it runs, the organizer doesn't start a second time from the same folder, because two would share its data. It opens the page of the one that runs instead, and its new window closes. That is also the way back to a page you closed while files were moving. If the one that runs is still starting, the new window says its page opens by itself, and waits for a key, so the message stays readable if that page never comes up; if it is stopping, the new window waits for it, up to a minute, and then starts (or, if it is still stopping then, says so: start it again in a moment). When the new window can't open that page, it says why and waits for a key.
 
 ## How to read the page
 
@@ -60,8 +60,8 @@ Started again while it runs, the organizer doesn't start a second time from the 
 
 ## The top bar and the boxes under it
 
-- **📂 Local File Organizer**: the page's title.
-- **Scan finished on** a date **at** a time: when the results shown were made. The browser tab shows the short form, such as "Local File Organizer · Dec 20, 23:32", so several open pages can be told apart; during a scan, it shows "· scanning…".
+- **📂 File Organizer** and its version, such as 2.0-beta.17: the page's title, and the version you run (the console window says it too).
+- **Scan finished on** a date **at** a time: when the results shown were made. The browser tab shows the short form, such as "File Organizer · Dec 20, 23:32", so several open pages can be told apart; during a scan, it shows "· scanning…".
 - **Prevent sleep**: a switch that keeps Windows from going to sleep by itself while the organizer works. You can still put the PC to sleep from Start.
   - It turns on by itself when a scan, a move or a removal starts, and off when it pauses or ends. With `KeepAwakeWhileScanning` set to false in the settings file, it starts off, and you can turn it on while one runs.
   - It is greyed out while nothing runs, while the work is paused, and when Windows doesn't let the organizer ask for it ("Not available: …" in its tooltip).
@@ -76,6 +76,7 @@ Under the top bar, a box can show on every screen:
 - **⚠ The settings file has names the organizer does not know.** Each one is listed as "Unknown setting '…' was ignored. Did you mean '…'?". They are ignored, and no scan starts until you press **Acknowledge** or fix the file. After Acknowledge, a short line keeps them in view.
 - **⛔ … No scan starts and nothing is moved until the file is fixed.** The list of **Folders not to move** (`Data\keep-in-place.json`) can't be read. The text says what is wrong (for a JSON mistake, the line and position; otherwise the entry or the unknown name) and where the copy from before its last change is, and ends "…, then reload this page."
 - **⚠ Real-path lookup is not available (…): nothing is removed or moved, and links are not recognised.** The part of the organizer that finds where a path really leads (through links, junctions and `subst` drives) didn't load when it started. Restart the organizer; the details are in the log.
+- **☁ This organizer's folder is in OneDrive: ….** OneDrive uploads to your account what the organizer keeps in its folder: the hash cache (`Data\hash-cache.tsv`, every scanned file with its hash), the logs, and the testing data with its key. **Quit and remove** isn't offered there. To keep these on your PC only: Quit, move the folder out of OneDrive (for example to `C:\File Organizer`), and start it from there. **Got it** hides the box until the next start, also after a reload of the page.
 
 ## The first screen: what to scan
 
@@ -95,7 +96,6 @@ Under the top bar, a box can show on every screen:
   - **🔒 … is on a boot or recovery partition**: the partition itself, or a folder on it. The boot files are left out, everything else is searched for duplicates, and nothing on that partition is moved or removed.
 - **✕ Clear** empties the list. **📁 Choose folders or drives…** opens [the folder chooser](#the-folder-chooser). **Start scan** starts the scan; it is greyed out while the list is empty, while unknown settings wait for **Acknowledge**, or while the Folders not to move list is broken.
 - Before a scan of a drive or folder with Windows, or of a boot or recovery partition, the browser asks once, with the same explanation, and "Start the scan?".
-- **Only look for duplicates in this scan: nothing from it is moved**: ticked, the scan finds duplicates and sorts nothing: on the results, every item says "📌 Stays: this scan was for duplicates only", unless it is blocked for another reason (⛔). It applies to the next scan from this page only and isn't remembered.
 - **Folders not to move · still searched for duplicates**: your own list of folders and drives whose contents are never moved. Nothing in them, and no item that holds one, moves. Their copies are still found and listed as duplicates. From the next scan on, a copy in one of them is preferred as the one to keep, and is never ticked for you.
   - Each entry has a **×** ("Take out of the list"); with none: "None yet: every folder can be moved."
   - **✕ Clear** takes every folder off the list, after a question.
@@ -156,14 +156,14 @@ A card that lists the identical files found by step 3, while step 4 still compar
 
 ## The results: the list on the left
 
-Each entry has a name, a number on the right and a line under it. The entries sit under three headings: **Needs your attention** (Duplicates and Needs your choice), **Categories** and **Finish**.
+Each entry has a name, a number on the right and a line under it. The entries sit under three headings: **Needs your attention** (Duplicates and Needs review), **Categories** and **Finish**.
 
 - **🗂️ Duplicates**: the number of rows in the duplicates list. Under it: "up to X to free", or "none found".
   - A row is one match: a group of identical files, two matching folders, a folder inside another, or a pair of folders that share files. A pair counts as one row, with the duplicate files listed under it. Rows between different games, programs, projects, photo sets and music albums are not counted; they have [a section of their own](#the-three-sections-under-the-table).
   - **up to X to free** is the space all the extra copies take: every copy but the one that stays, in every row, whether ticked or not. For a folder inside another, only the part also found in the other folder counts. Locked copies count too, so what can really be removed may free less; hence "up to".
   - It counts every row, also the ones the page doesn't list because of the limit per category (see the amber box on [Duplicates](#duplicates)).
-- **☁ Not counted above: X in N rows whose copies are all in cloud sync roots. Delete those extra copies in the provider.** Those rows are listed, but the organizer removes none of their copies, so their space isn't in "to free".
-- **❓ Needs your choice** (only when there are any): the number of items it asks you about, with "unclear folders" under it; it counts the groups that move as one too.
+- **☁ Not counted above: X in N rows whose copies are all in OneDrive or another synced folder. Delete those extra copies in the provider.** Those rows are listed, but the organizer removes none of their copies, so their space isn't in "to free".
+- **❓ Needs review** (only when there are any): the number of items it asks you about, with "folders to review" under it; it counts the groups that move as one too.
 - **Categories**: Movies, Music, Pictures, Documents, Books, Games, Applications, Other. The number is how many items it found in that category: the items right inside the folders you chose (a folder counts as one item, judged as a whole), including those that stay or are blocked (they are under Not touched too). The line under it is the first of these that applies:
   - **N extra copies**: the extra copies in that category's rows of the duplicates list (a duplicate folder counts as one copy, however many files it holds);
   - **stays in place**: you chose to leave this category where it is;
@@ -181,7 +181,7 @@ Each entry has a name, a number on the right and a line under it. The entries si
 The heading has the **DRY RUN** badge. Under it:
 
 - **The intro.** Folders are judged as a whole and matched by their contents, never by their own names. Only the highest matching folder is listed. Projects, games, programs, labs, versions, photo sets and music albums are only ever removed whole. One copy in every group always stays. The README explains [how the copies match and which one stays](README.md#duplicates-and-how-sure-each-one-is).
-- **↔ Removing duplicates and moving are separate jobs: nothing here moves anything.** It goes on with your folders not to move ("Kept in place: …" or "No folder is kept in place."), that they are still searched for duplicates, and "This scan was for duplicates only" after such a scan.
+- **↔ Removing duplicates and moving are separate jobs: nothing here moves anything.** It goes on with your folders not to move ("Kept in place: …" or "No folder is kept in place."), that they are still searched for duplicates, and "This scan was for duplicates only" after a scan for duplicates only, which earlier versions offered.
 - **No duplicates found. 🎉** when there are none.
 - **The amber box "Showing the N biggest of M duplicate groups (up to L per category, biggest savings first)…"**: the page lists at most L rows per category (`MaxGroupsShownPerCategory`, 1,000 by default). M is all of them. After removing the ones shown, scan again to see the next ones; the CSV next to the scan report lists them all.
 
@@ -193,14 +193,14 @@ Each filter has a small heading that says what it does. They work together: a ro
   - With **🖼️ Pictures** chosen, **🖼 Visual compare** shows next to it ([Visual compare](#visual-compare)).
 - **Match** · how the copies match: **All relations**, or one of the badges (all of them but ZIPPED). Only the badges that some row has are offered (their meanings are under [The table](#the-table)).
 - **Drive** · rows with a copy on it: **All drives**, a drive letter such as **D:**, or **network** for a network path.
-  - **A trap:** this filter shows the rows that have *a* copy on that drive. The copy ticked in such a row can be on another drive. Choosing **D:** does not mean "remove only from D:". Check the **Location** column, and the list in the Final summary.
+  - As its tooltip says, the copy ticked for removal in such a row can be on another drive: choosing **D:** shows the rows with *a* copy on D:, and doesn't mean "remove only from D:". The **Location** column, and the list in the Final summary, show where each ticked copy is.
 - **Tier** · how sure the removal is: **All**, **Sure**, **Tie** or **Review**. The text under the filters says what the chosen one means:
   - **All**: "Choose Sure, Tie or Review to see only those rows and what they mean."
   - **Sure** (tier A): an exact duplicate, and the copy to keep is clearly the better one by its name, place or drive. **Tick all** ticks these.
   - **Tie** (tier B): an exact duplicate, but the copies are equally good by name, place and drive, so either one can stay. **Tick all** ticks all but one copy; check which one you'd rather keep.
-  - **Review** (tier R): never ticked for you. Look yourself first: the same files under other names, a folder that only partly matches, something inside project, game or program internals (`bin`, `saves`, `src`…), or what looks like personal papers (passport, taxes…). Two more cases are Review too, though the page's text doesn't name them: a copy in a folder you keep in place, and a copy whose kept copy is in a cloud sync root.
+  - **Review** (tier R): never ticked for you. Look yourself first: the same files under other names, a folder that only partly matches, something inside project, game or program internals (`bin`, `saves`, `src`…), or what looks like personal papers (passport, taxes…). It also covers a copy in a folder you keep in place, and a copy whose kept copy is in OneDrive or another synced folder.
   - A row shows when at least one of its copies has the chosen tier.
-  - **A trap:** with a tier chosen, **Tick all** ticks only that tier's copies, but the total, the per-tier sums, the CSV and the red button still count *every* ticked copy in the rows shown, of any tier, such as a copy you ticked earlier.
+  - Under a chosen tier, the text also says what the totals count: **Tick all** ticks only that tier's copies, but the total, the per-tier sums, the CSV and the red button count *every* ticked copy in the rows shown, of any tier, such as a copy you ticked earlier.
 - **Games and programs** · rows that have them or not: **All rows**, **🎮 Only rows with a game or program** (at least one copy is a game or program, or inside one), **Only rows without games or programs**.
 
 ### Buttons and totals
@@ -213,7 +213,7 @@ The buttons and numbers here cover the ticked copies in **the rows the filters s
   - N: the ticked copies in the rows shown, on every page. A copy is one file or one folder.
   - X: what removing them frees: the size of each ticked copy; for a folder inside another, only the part also found in the other folder.
   - Example: **525 selected · frees 3.2 GB** means 525 ticked copies, in all the rows the filters let through, whose removal frees 3.2 GB.
-- **⬇ Export selected to CSV**: writes the ticked copies of the rows shown to a CSV in the organizer's Reports folder (nothing is downloaded). The notice gives the file's path and a **📂 Open folder** button. With nothing ticked: "Tick the copies to export first."
+- **⬇ Export selected to CSV**: writes the ticked copies of the rows shown to a CSV in the organizer's Reports folder (nothing is downloaded). The organizer's CSV files use commas: if Excel shows each line in one column (it does when Windows' list separator is a semicolon, as in many regional settings), open the file with **Data → From Text/CSV** instead. The notice gives the file's path and a **📂 Open folder** button. With nothing ticked: "Tick the copies to export first."
 - **🗑 Move selected to Recycle Bin…**: opens [the Final summary](#removing-the-final-summary-and-after); nothing is removed before you confirm there. Greyed out while nothing is ticked.
 - **Selected per tier: A (sure) X · B (tie) Y · R (review) Z**: the same ticked copies, split by their tier. The three add up to the "frees" number, apart from rounding. R is usually 0 B, since Review copies are ticked only by hand.
 - **N more ticked copies are in rows the filters hide. They are not counted and won't be removed while hidden.** It shows when a filter is on and some ticked copies are in rows it hides.
@@ -256,7 +256,7 @@ Columns: **Remove**, **Tier**, **Name**, **Location**, **Category**, **Size**, *
 - **· keep “name”: reason** (for files, "keep “name” in" its folder): which copy stays and why ([the keep reasons](#keep-reasons)).
 - **▸ only in A / only in B** (overlaps and ties): the files that are in one folder and not the other, or "Nothing is only in one of them…".
 - **Removing the unzipped copy leaves the book only as a zip.**: under a SAME BOOK row with a plain copy.
-- **☁** a note when every copy is in a cloud sync root: the organizer removes none of them; delete the extra copies in the provider, which syncs the deletion to your other devices.
+- **☁** a note when every copy is in OneDrive or another synced folder: the organizer removes none of them; delete the extra copies in the provider, which syncs the deletion to your other devices.
 
 **A copy's line:**
 
@@ -378,7 +378,7 @@ Then:
 
 While this tab is open, the organizer keeps running, even if you close the main page.
 
-## Needs your choice
+## Needs review
 
 Items the organizer doesn't sort by itself, with "Each folder moves as one unit." Three kinds come here:
 
@@ -393,7 +393,7 @@ The table:
 - **Best guess and reasons**: the guessed category and its score from 0 to 100, "(unclear)" when it isn't sure, and the reasons, such as "pictures files (85% of size)" or "no file type stands out".
 - **Your choice**: a button per likely category, with its score (hover for its reasons), and **⏸ Leave it where it is**. Your choice puts the item in that category; it moves when that category has a destination.
 
-"All folders are decided. ✔" when nothing is left.
+"Nothing left to review. ✔" when nothing is left.
 
 ## A category
 
@@ -417,7 +417,7 @@ Each category (Movies, Music, Pictures, Documents, Books, Games, Applications, O
     - **Already in place**: it is already in the destination;
     - **Choose a destination above**;
     - **⛔** a reason: it never moves, such as "Shortcut: stays where it is", "Empty folder (no files found in it): stays where it is" or "Is or contains a destination folder";
-    - **📌 Stays: you chose not to move it** (in a folder not to move) or **📌 Stays: this scan was for duplicates only**;
+    - **📌 Stays: you chose not to move it** (in a folder not to move) or, after a scan for duplicates only that an earlier version started, **📌 Stays: this scan was for duplicates only**;
     - **❓ Unclear — choose a category**, with the choice buttons;
     - other reasons as they are, such as "Unticked by you" or "Category '…' stays where it is";
     - for an archive next to a folder of the same name, which goes where that folder goes: "Goes with the folder '…' next to it, once you choose for that folder", "Stays with the folder '…' next to it", or "⛔ Stays with the folder '…' next to it, which is not moved".
@@ -445,13 +445,13 @@ The heading has **DRY RUN** until a move starts, and not for the results a move 
 
 **Before moving:**
 
-- **❓ N folders still need your choice before moving.** with **Decide now** (to Needs your choice).
+- **❓ N folders still need review before moving.** with **Review now** (to Needs review).
 - **The table**: **Category** (a link to its page), **Items** (items to sort in it), **Will move** (how many of them move with the plan now), **Destination** ("Stays where it is", "No destination yet: stays where it is", or the folder).
 - **A card per destination drive**: **Drive** (letter), "X free · Y incoming", and "· about Z short: moving will pause there" when it looks too full (with the 200 MB margin). Incoming counts only what comes from other drives.
 - **Final summary of N moves…**: opens the summary. It is greyed out, with the reason next to it, until every question is answered ("Answer the open questions first.") and at least one item will move. Otherwise it says "Choose a destination for at least one category.", also when categories have destinations but every item in them is unticked or already in place.
 - **Chosen folders: moved as one group, or sorted item by item**: one row per folder you chose to scan.
-  - A group is a chosen folder whose contents belong together, such as a backup, a copy of a flash drive or an old profile: it moves whole, and you choose where under Needs your choice. The items of the other chosen folders (drives, your user folders, Downloads, libraries, folders of games) are sorted one by one.
-  - **Chosen folder**; **How it moves**: **📦 Moved as one group** or **🗂️ Sorted item by item**, "(your choice)" when you switched it; **Why**: the reason, "Profile folders side by side here move together, after you choose where: …", or "⛔ It stays where it is: …"; **Switch**: **Sort item by item** or **Move as one group**, or "always moves as a whole" / "always sorted item by item" when it can't switch.
+  - A group is a chosen folder whose contents belong together, such as a backup, a copy of a flash drive or an old profile: it moves whole, and you choose where under Needs review. The items of the other chosen folders (drives, your user folders, Downloads, libraries, folders of games) are sorted one by one.
+  - **Chosen folder**; **How it moves**: **📦 Moved as one group** or **🗂️ Sorted item by item**, "(your choice)" when you switched it; **Why**: the reason, "Profile folders side by side here move together, after you choose where: …", or "⛔ It stays where it is: …"; **Switch**: **Sort item by item** or **Move as one group**, or "always moves as a whole" / "always stays where it is" / "always sorted item by item" when it can't switch.
   - A chosen folder that is one game, program, project or music album moves as one group with no switch: "one music album (has folder.jpg): it moves only as a whole". A chosen folder inside one, such as a disc folder (CD 2) of a music album, is a group that stays where it is: "inside the music album (music in 3 disc folders) at …: it stays where it is; it is still searched for duplicates".
 - **Folders not to move**: the same block as on [the first screen](#the-first-screen-what-to-scan).
 - **⚠** a note, when a move to another drive was cut off (a crash, or the window closed): what is where. The page also shows it once as a notice.
@@ -515,9 +515,9 @@ On the results, these are at the bottom of the list on the left. On the first sc
 
 **It also stops by itself:**
 
-- 15 seconds after you closed the page, if no request followed (while a Visual compare tab is open, it waits for that tab too);
-- after five minutes without any sign of the page; time the PC was asleep doesn't count;
-- never while it is moving or removing files, or while a move is paused.
+- 15 seconds after you closed the page, if no request followed (while a Visual compare tab is open, it waits for that tab too). A scan that runs stops then too: its progress is saved, and **Continue unfinished scan** goes on from there;
+- after five minutes without any sign of the page; time the PC was asleep doesn't count, and neither does the time a scan runs. A browser tab can sleep or freeze during a long scan, so the scan goes on, and the page has five minutes after the scan ends (or is paused);
+- never while it is moving or removing files, or while a move is paused, even when you closed the page. The five minutes count from when that ends.
 
 Then, and after you closed its terminal window, an open page says: "The organizer is no longer running (its window was closed, or it stopped by itself after a while with no sign of this page). You can close this tab. To go on, start it again with Start File Organizer."
 
