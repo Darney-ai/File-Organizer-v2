@@ -18,7 +18,9 @@ class El {
   addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
   dispatch(t, e = {}) { for (const f of this.listeners[t] || []) f(Object.assign({ target: this, preventDefault() {} }, e)); }
   click() { this.dispatch('click'); }
-  _adopt(n) { if (!(n instanceof El)) { const t = new El('#text'); t._text = String(n); n = t; } if (n.parent) n.parent.children.splice(n.parent.children.indexOf(n), 1); n.parent = this; return n; }
+  // A browser shows null or undefined given as a child as the text "null" or "undefined", and so does this stand-in;
+  // each one given is also recorded (El.strayKids: the element it went into), for the checks that none was.
+  _adopt(n) { if (n === null || n === undefined) El.strayKids.push(this.tagName.toLowerCase() + (this.id ? '#' + this.id : '') + (this.className ? '.' + this.className.trim().split(/\s+/).join('.') : '')); if (!(n instanceof El)) { const t = new El('#text'); t._text = String(n); n = t; } if (n.parent) n.parent.children.splice(n.parent.children.indexOf(n), 1); n.parent = this; return n; }
   append(...ns) { for (const n of ns) this.children.push(this._adopt(n)); }
   appendChild(n) { this.append(n); return n; }
   replaceChildren(...ns) { this._detachAll(); this.append(...ns); }
@@ -37,6 +39,7 @@ class El {
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
   scrollIntoView() {} focus() {} select() {}
 }
+El.strayKids = [];
 // A page as the organizer serves it, as Read-PageText (src\Server.ps1) makes it: what both pages share, next to the
 // page, put in at its markers: the styles (web\common.css) where its stylesheet says /*__COMMON_CSS__*/, then the page
 // helpers (web\common.js) where its script says __COMMON__.

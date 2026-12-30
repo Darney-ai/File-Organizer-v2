@@ -245,6 +245,8 @@ const posts = () => calls.filter(c => c.method === 'POST' && c.route === '/api/p
   await rangeChecks();
   await errorChecks();
   await removalChecks();
+  // 19. No "null" text anywhere: the stand-in records each null or undefined the page gave an element as a child.
+  (() => { const s = El.strayKids; ok('no "null" text: nothing in these checks gave an element null or undefined as a child (a browser shows it as text)', s.length === 0, s.length ? s.length + ' times, into: ' + [...new Set(s)].join(', ') : ''); })();
   console.log('END  review-test.js: the last check ran');
 })();
 
@@ -580,7 +582,7 @@ async function errorChecks() {
   ev("notify('a notice after the organizer went')");
   ok('organizer gone: no notice shows after that', notice.hidden === true && notice.textContent !== 'a notice after the organizer went', notice.textContent);
 }
-// 16. Removing the ticked copies from this tab: Tick all, Untick all and the red button under the totals, with the
+// 18. Removing the ticked copies from this tab: Tick all, Untick all and the red button under the totals, with the
 // Duplicates page's Final summary, removal, progress and Done boxes (web\common.js), through the photo review's own
 // names for them. Groups of 3 MB, 1 MB, 2 KB, 4 KB (one copy locked) and 5 KB (both copies suggested), one between photo
 // sets, and two ticks in the Duplicates page's other rows, which this tab never shows.

@@ -4888,7 +4888,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 # The shared styles once, inside the page's own stylesheet.
                 $sheet = [regex]::Match($page[1], '(?s)<style>(.*?)</style>').Groups[1].Value
                 ([regex]::Matches($sheet, [regex]::Escape($styles))).Count | Should Be 1
-                foreach ($name in 'h', 'bytes', 'num', 'hms', 'plural', 'leaf', 'api', 'notify', 'showFatal', 'renderSleep', 'sleepSwitch', 'toggleSleep') { ([regex]::Matches($page[1], "(?m)^(async )?function $name\(")).Count | Should Be 1 }
+                foreach ($name in 'h', 'setKids', 'bytes', 'num', 'hms', 'plural', 'leaf', 'api', 'notify', 'showFatal', 'renderSleep', 'sleepSwitch', 'toggleSleep') { ([regex]::Matches($page[1], "(?m)^(async )?function $name\(")).Count | Should Be 1 }
                 ([regex]::Matches($page[1], '(?m)^const GONE_TEXT = ')).Count | Should Be 1
             }
         }

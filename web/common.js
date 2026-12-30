@@ -21,6 +21,9 @@ function h(tag, props, ...kids) {
   }
   return el;
 }
+// Puts kids into el in place of what it held, leaving out null, undefined and false as h() does: replaceChildren itself
+// shows null as the text "null".
+function setKids(el, ...kids) { el.replaceChildren(...kids.filter(k => k !== null && k !== undefined && k !== false)); }
 function bytes(v) { let n = Number(v || 0), u = ['B','KB','MB','GB','TB'], i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return (i ? n.toFixed(n >= 100 ? 0 : 1) : n.toFixed(0)) + ' ' + u[i]; }
 function num(v) { return Number(v || 0).toLocaleString(); }
 function hms(s) { s = Math.max(0, Math.floor(Number(s || 0))); const p = n => String(n).padStart(2, '0'); return p(Math.floor(s / 3600)) + ':' + p(Math.floor(s / 60) % 60) + ':' + p(s % 60); }
@@ -248,7 +251,7 @@ async function doRemoval(rp, sel, page = null) {
   } catch (e) { closeModal(); notify(e.message, 'error'); }
 }
 function openModal(title, body, buttons) {
-  $('modalBox').replaceChildren(h('h2', { text: title }), ...body.filter(Boolean),
+  setKids($('modalBox'), h('h2', { text: title }), ...body.filter(Boolean),
     buttons.length ? h('div', { class: 'modal-actions' }, ...buttons.map(b => h('button', { type: 'button', class: b.cls || '', text: b.label, onclick: async () => { closeModal(); if (b.action) await b.action(); } }))) : null);
   $('modal').hidden = false;
 }

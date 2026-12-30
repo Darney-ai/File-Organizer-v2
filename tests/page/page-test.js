@@ -1212,7 +1212,7 @@ setTimeout(async () => {
       const second = count(); more().dispatch('click', { target: more() });
       const third = count();
       ok('folder listing: every entry, 500 at a time', first === 500 && second === 1000 && third === 1234 && !more(), `${first} -> ${second} -> ${third}`);
-      testersBar().then(syncedRows).then(oneDriveAndIcon).then(ticksShared).then(rowsBox).then(sleepAndQuit).then(() => console.log('END  page-test.js: the last check ran')).catch(e => console.log('FAIL  exception: ' + e.stack));
+      testersBar().then(syncedRows).then(oneDriveAndIcon).then(ticksShared).then(rowsBox).then(sleepAndQuit).then(() => { const s = El.strayKids; ok('no "null" text: nothing in these checks gave an element null or undefined as a child (a browser shows it as text)', s.length === 0, s.length ? s.length + ' times, into: ' + [...new Set(s)].join(', ') : ''); }).then(() => console.log('END  page-test.js: the last check ran')).catch(e => console.log('FAIL  exception: ' + e.stack));
     });
   } catch (e) { console.log('FAIL  exception: ' + e.stack); }
 }, 50);

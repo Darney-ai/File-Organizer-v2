@@ -237,7 +237,7 @@ function renderSizeBar() {
   if (bad.length) parts.push('Type a number, such as 1.5 or 1,5: ' + (bad.length > 1 ? 'the smallest and the largest sizes are' : 'the ' + bad[0] + ' size is') + ' not applied.');
   if (r.crossed) parts.push('⛔ The smallest size is larger than the largest: no group can match.');
   else if (r.on) parts.push('Outside this size: ' + plural(all - shownGroups().length, 'group') + ' hidden.');
-  bar.replaceChildren(h('span', { class: 'muted small', text: 'Size of a group:' }),
+  setKids(bar, h('span', { class: 'muted small', text: 'Size of a group:' }),
     h('label', null, 'Smallest', box('min', 'Smallest size', r.badMin)), h('label', null, 'Largest', box('max', 'Largest size', r.badMax)),
     h('button', { type: 'button', id: 'sizeClear', text: '✕ Clear', title: 'Shows groups of every size again', disabled: !sizeSet.min && !sizeSet.max, onclick: () => setSize({ min: '', max: '' }) }),
     parts.length ? h('span', { id: 'sizeNote', class: 'small size-note' + (bad.length || r.crossed ? ' bad' : ' muted'), text: parts.join(' ') }) : null);
@@ -295,7 +295,7 @@ function renderSummary() {
     }
   }
   const s = $('summary'); s.hidden = false;
-  s.replaceChildren(h('span', { text: plural(groups, 'group') + ' of identical photos · ' + copiesText(copies) + (folders ? ' · ' + plural(folders, 'folder group') + ' of photos' : '') }),
+  setKids(s, h('span', { text: plural(groups, 'group') + ' of identical photos · ' + copiesText(copies) + (folders ? ' · ' + plural(folders, 'folder group') + ' of photos' : '') }),
     h('span', { id: 'tickedText', class: n ? '' : 'muted', text: n ? num(n) + ' ticked for removal' + (foldersTicked ? ' (' + plural(foldersTicked, 'folder') + ')' : '') + ' · frees ' + bytes(size) : 'Nothing ticked for removal' }),
     h('span', { class: 'spacer' }),
     // The Duplicates page's buttons, for the groups shown (in the size range, on every page).
@@ -411,7 +411,7 @@ function fillFolder(g, photos) {
 function folderFoot(g, view) {
   const got = folderPhotos.get(g.Id) || { photos: [], loading: true };
   const left = Number(g.PhotoCount || 0) - got.photos.length;
-  view.foot.replaceChildren(
+  setKids(view.foot,
     got.loading ? h('span', { class: 'muted small', text: got.photos.length ? 'Reading the next photos…' : 'Reading the list of its photos…' }) : null,
     got.error ? h('span', { class: 'note', text: '⚠ ' + got.error }) : null,
     got.error ? h('button', { type: 'button', text: 'Try again', onclick: () => loadFolder(g) }) : null,
