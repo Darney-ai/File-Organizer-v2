@@ -26,7 +26,7 @@ This guide goes through the organizer's page screen by screen. For every label, 
 
 ## Opening the page
 
-**Start File Organizer** opens a terminal window. That window is the organizer: keep it open while you use the page. Closing it stops the organizer at once, and within about 20 seconds the page says so.
+**Start File Organizer** opens a terminal window. That window is the organizer: keep it open while you use the page. Its last lines name the version, the page's address (after `Organizer page:`, to open by hand if the browser does not open), the log file and how to stop. Closing it stops the organizer at once, and within about 20 seconds the page says so.
 
 When [Visual compare](#visual-compare) reads a damaged JPEG, Windows' own picture decoder can print a line of its own in that window, such as "Unsupported marker type 0xd9". It is harmless: that photo shows "No preview".
 

@@ -325,10 +325,15 @@ function Set-SettingsState($Loaded) {
     }
 }
 
-# The effective settings on the console, and unknown names as a warning that cannot be missed (printed
-# again next to the page link when the server starts).
+# The settings on the console, in short: the built-in defaults, or only the settings that differ from them, so the page's
+# address is not lost under a long list (every setting is in the log, when the server starts and when the file changes).
+# Unknown names give a warning that cannot be missed (printed again right before the page's address when the server starts).
 function Write-SettingsSummary {
-    foreach ($line in $script:SettingsSummary) { if ($line.StartsWith('  *')) { Write-Host $line -ForegroundColor Cyan } else { Write-Host $line } }
+    $changed = @($script:SettingsSummary | Where-Object { $_.StartsWith('  *') })
+    if ($changed.Count) {
+        Write-Host 'Settings that differ from the built-in defaults (every setting is in the log file):'
+        foreach ($line in $changed) { Write-Host $line -ForegroundColor Cyan }
+    } else { Write-Host 'Settings: the built-in defaults.' }
     foreach ($note in $script:RetiredNotes) { Write-Host $note }
     Write-SettingsWarning
 }

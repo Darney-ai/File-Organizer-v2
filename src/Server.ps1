@@ -224,6 +224,55 @@ function Stop-OrganizerWork {
     Write-Log 'Server stopped.'
 }
 
+# ---------------------------------------------------------------- the console window
+# The page opens in the default browser. When Windows cannot open it (no default browser, a broken link to one, a
+# policy), the address is printed to open by hand, and the organizer keeps running. Windows' call goes through
+# OpenBrowserCall, which the tests stand in for.
+$script:OpenBrowserCall = { param([string]$Url) Start-Process $Url }
+function Open-BrowserPage([string]$Url) {
+    try { & $script:OpenBrowserCall $Url }
+    catch {
+        Write-Host "The browser did not open ($($_.Exception.Message)). Open this address in your browser: $Url" -ForegroundColor Yellow
+        Write-Log "The browser did not open: $($_.Exception.Message)"
+    }
+}
+
+# While the organizer runs, QuickEdit is off, so a click in the window cannot pause the organizer in the middle of a move
+# (with QuickEdit, a click starts a selection, and the organizer waits at its next line until Esc or Enter). It is set back
+# when the organizer ends (Restore-OrganizerConsole). Windows' two calls go through ConsoleModeGet and ConsoleModeSet, which
+# the tests stand in for; without a console (output to a file) nothing changes. The code page is left as it is: the
+# window shows a name in any alphabet as written whatever the code page (PowerShell writes the window in Unicode), and
+# output to a file keeps the code page PowerShell started with, even when it is changed later.
+$script:ConsoleModeGet = {
+    if (-not ('Organizer.ConsoleMode' -as [type])) {
+        Add-Type -Namespace Organizer -Name ConsoleMode -MemberDefinition ('[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern System.IntPtr GetStdHandle(int nStdHandle);' +
+            '[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern bool GetConsoleMode(System.IntPtr hConsoleHandle, out uint lpMode);' +
+            '[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern bool SetConsoleMode(System.IntPtr hConsoleHandle, uint dwMode);')
+    }
+    $mode = [uint32]0
+    # STD_INPUT_HANDLE: QuickEdit belongs to the console's input.
+    if ([Organizer.ConsoleMode]::GetConsoleMode([Organizer.ConsoleMode]::GetStdHandle(-10), [ref]$mode)) { return $mode }
+    return $null
+}
+$script:ConsoleModeSet = { param([uint32]$Mode) return [bool][Organizer.ConsoleMode]::SetConsoleMode([Organizer.ConsoleMode]::GetStdHandle(-10), $Mode) }
+# ENABLE_QUICK_EDIT_MODE (0x40) off; ENABLE_EXTENDED_FLAGS (0x80) on, without which Windows does not take that change.
+function Get-QuickEditOffMode([uint32]$Mode) { return [uint32](([int64]$Mode -band (-bnot [int64]0x40)) -bor 0x80) }
+function Set-OrganizerConsole {
+    $was = [pscustomobject]@{ Mode = $null }
+    try {
+        $mode = & $script:ConsoleModeGet
+        if ($null -ne $mode) {
+            $off = Get-QuickEditOffMode $mode
+            if ($off -ne $mode -and (& $script:ConsoleModeSet $off)) { $was.Mode = [uint32]$mode }
+        }
+    } catch {}
+    return $was
+}
+function Restore-OrganizerConsole($Was) {
+    if (-not $Was) { return }
+    if ($null -ne $Was.Mode) { try { [void](& $script:ConsoleModeSet $Was.Mode) } catch {} }
+}
+
 # ---------------------------------------------------------------- one organizer per folder
 # Two organizers from one folder would share everything in Data: each start reads the record of a move to another drive
 # and deletes it (Read-InterruptedMove), even while the other organizer is still copying, and the results, the settings

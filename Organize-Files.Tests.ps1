@@ -469,13 +469,21 @@ try {
             $result.ExitCode | Should Be 0
             $result.Output | Should Match '\* ClassifySureMargin = 0'
         }
-        It 'prints the effective settings and marks values that differ from the defaults' {
-            $result = Invoke-SettingsCase '{"CheckpointMinutes": 3}'
+        It 'prints the settings that differ from the defaults, and keeps every setting for the log, marked' {
+            # SUMMARY: the list the log gets when the server starts.
+            $result = Invoke-SettingsCase '{"CheckpointMinutes": 3}' "foreach (`$line in `$script:SettingsSummary) { 'SUMMARY|' + `$line }"
             $result.ExitCode | Should Be 0
-            $result.Output | Should Match '\* CheckpointMinutes = 3'
-            $result.Output | Should Match '(?m)^    MinFolderFiles = 1'
+            # The console: only what differs, under one line that says where the rest is.
+            $result.Output | Should Match '(?m)^Settings that differ from the built-in defaults \(every setting is in the log file\):\r?\n  \* CheckpointMinutes = 3\r?$'
+            $result.Output | Should Not Match '(?m)^    MinFolderFiles = 1'
+            $result.Output | Should Not Match '(?m)^Effective settings'
+            $result.Output | Should Match '(?m)^SUMMARY\|Effective settings \(source: '
+            $result.Output | Should Match '(?m)^SUMMARY\|  \* CheckpointMinutes = 3'
+            $result.Output | Should Match '(?m)^SUMMARY\|    MinFolderFiles = 1'
             # Regular expressions read as they are meant, without JSON escapes.
-            $result.Output | Should Match '(?m)^    YearPattern = "\(\?<!\\d\)\(19\[5-9\]\\d\|20\[0-4\]\\d\)\(\?!\\d\)"'
+            $result.Output | Should Match '(?m)^SUMMARY\|    YearPattern = "\(\?<!\\d\)\(19\[5-9\]\\d\|20\[0-4\]\\d\)\(\?!\\d\)"'
+            # With the defaults, one line.
+            (Invoke-SettingsCase $null).Output | Should Match '(?m)^Settings: the built-in defaults\.\r?$'
         }
         It 'writes a readable default file that reads back unchanged' {
             $result = Invoke-SettingsCase $null
@@ -4986,15 +4994,19 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             $result.Output | Should Match 'BIN=Real-path lookup is not available\r?\n'
             $result.Output.Contains("STATE=$reason") | Should Be $true
         }
-        It 'warns when the server starts, right after the settings warning (read from the script: the tests run no server)' {
+        It 'warns when the server starts, right after the settings warning, and names the page after both (read from the script: the tests run no server)' {
             $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $copyRoot 'Organize-Files.ps1'), [ref]$null, [ref]$null)
-            $watched = 'Import-ScanResults', 'Write-SettingsWarning', 'Write-PhysicalLookupWarning', 'Start-Process'
+            $watched = 'Import-ScanResults', 'Write-SettingsWarning', 'Write-PhysicalLookupWarning', 'Open-BrowserPage'
             $isCommand = { param($n) $n -is [System.Management.Automation.Language.CommandAst] }
             # The server's own try block: a second start opens the running one's page before it (Start-Process too).
             $server = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.TryStatementAst] }, $true) | Where-Object { @($_.Body.FindAll($isCommand, $true) | Where-Object { $_.GetCommandName() -eq 'Import-ScanResults' }).Count })
             $server.Count | Should Be 1
             $calls = @($server[0].Body.FindAll($isCommand, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $watched -contains $_ })
             $calls -join ',' | Should Be ($watched -join ',')
+            # The page's address comes after both warnings, last on the console with the log file and how to stop.
+            $body = $server[0].Body.Extent.Text
+            $body.IndexOf('Write-Host "Organizer page: $url"') | Should BeGreaterThan $body.IndexOf('Write-PhysicalLookupWarning')
+            $body.IndexOf('Write-Host "Log file: $($script:LogPath)"') | Should BeGreaterThan $body.IndexOf('Write-Host "Organizer page: $url"')
         }
         It 'gives no warning when the lookup works' {
             $script:PhysicalLookupError | Should BeNullOrEmpty
@@ -5117,6 +5129,48 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             $text = Get-OrganizerSourceText $projectRoot
             $text | Should Not Match 'Local File Organizer'
             $text | Should Not Match 'Organize-Files did not start'
+        }
+    }
+
+    Describe 'The console window: a browser that does not open, and no QuickEdit while it runs' {
+        It 'prints the address to open by hand when the browser does not open, and goes on' {
+            $probe = @'
+$script:OpenBrowserCall = { param([string]$Url) throw 'no browser here (stand-in)' }
+Open-BrowserPage 'http://127.0.0.1:1/0123456789abcdef0123456789abcdef/'
+'AFTER'
+'@
+            $result = Invoke-SettingsCase $null $probe
+            $result.ExitCode | Should Be 0
+            $result.Output.Contains('The browser did not open (no browser here (stand-in)). Open this address in your browser: http://127.0.0.1:1/0123456789abcdef0123456789abcdef/') | Should Be $true
+            $result.Output | Should Match '(?m)^AFTER\r?$'
+            $result.Log | Should Match 'The browser did not open: no browser here \(stand-in\)'
+        }
+        It 'turns QuickEdit off while it runs and sets it back, leaving the code page as it is' {
+            # Windows' two console calls stood in for: a console whose mode has QuickEdit (0x40) and the extended flags (0x80).
+            $probe = @'
+$sets = New-Object 'System.Collections.Generic.List[uint32]'
+$script:ConsoleModeGet = { [uint32]0x1F7 }
+$script:ConsoleModeSet = { param([uint32]$Mode) [void]$sets.Add($Mode); $true }
+$before = [Console]::OutputEncoding.CodePage
+$was = Set-OrganizerConsole
+'DURING=' + ([Console]::OutputEncoding.CodePage -eq $before)
+Restore-OrganizerConsole $was
+'SETS=' + (@($sets | ForEach-Object { '0x{0:X}' -f $_ }) -join ',')
+# A console that cannot be asked (output to a file): its mode is not touched.
+$sets.Clear()
+$script:ConsoleModeGet = { $null }
+$quiet = Set-OrganizerConsole
+Restore-OrganizerConsole $quiet
+'QUIET=' + $sets.Count + ' ' + ($null -eq $quiet.Mode)
+'@
+            $result = Invoke-SettingsCase $null $probe
+            $result.ExitCode | Should Be 0
+            $result.Output | Should Match '(?m)^SETS=0x1B7,0x1F7\r?$'
+            $result.Output | Should Match '(?m)^DURING=True\r?$'
+            $result.Output | Should Match '(?m)^QUIET=0 True\r?$'
+            # A mode without QuickEdit is left as it is.
+            Get-QuickEditOffMode 0x1B7 | Should Be 0x1B7
+            Get-QuickEditOffMode 0x47 | Should Be 0x87
         }
     }
 
