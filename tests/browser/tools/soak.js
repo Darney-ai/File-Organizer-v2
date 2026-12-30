@@ -34,7 +34,7 @@ function analyze(rows, opts = {}) {
   const cyc = rows.filter(r => /^\d+$/.test(String(r.cycle)));   // the idle sample has cycle "idle"
   const body = cyc.filter(r => Number(r.cycle) > warm);
   const out = { cycles: cyc.length, checked: body.length, pass: true, failures: [], numbers: {} };
-  if (body.length < 12) { out.pass = false; out.failures.push('too few cycles after the warm-up to judge (' + body.length + ', need 12)'); return out; }
+  if (body.length < 12) { out.pass = false; out.failures.push('NOT JUDGED: too few cycles after the warm-up (' + body.length + ', need 12); the steps themselves are listed in the log'); return out; }
   const third = Math.floor(body.length / 3), mid = body.slice(third, 2 * third), last = body.slice(body.length - third);
   const col = (r, k) => Number(r[k]);
   const mem = body.map(r => col(r, 'private_bytes'));
@@ -119,8 +119,10 @@ async function run() {
 
   const cleanup = () => {
     try { if (browser) browser.close().catch(() => {}); } catch (_) {}
-    // server.js cleans up after itself on a normal stop (taskkill of the organizer, subst, run folder).
-    try { if (server && server.pid) { server.kill('SIGINT'); } } catch (_) {}
+    // A child's SIGINT does not run its handlers on Windows, so the server script is stopped with its tree and the run is cleaned from the ids in .run\info.json
+    // (the organizer's process if it is still a PowerShell, the drive letters if they still point at this run's folders, the run folder).
+    try { if (server && server.pid) spawnSync('taskkill', ['/PID', String(server.pid), '/T', '/F']); } catch (_) {}
+    try { cleanupFromInfo(); } catch (_) {}
   };
   const limitTimer = setTimeout(() => { log('LIMIT: ' + limitMin + ' minutes passed; stopping'); report.status = 'LIMIT'; finish(5); }, limitMin * 60000 + 5000);
   const report = { work, program, cycles, limitMin, status: 'running' };
@@ -142,6 +144,9 @@ async function run() {
     }, 6000);
   }
   process.on('SIGINT', () => { report.status = 'interrupted'; finish(130); });
+  // A crash of the driver itself must still stop the organizer and release the drive letters: the clean-up runs from finish().
+  process.on('unhandledRejection', e => { report.status = 'driver error: ' + String((e && e.message) || e).slice(0, 300); log(report.status); finish(1); });
+  process.on('uncaughtException', e => { report.status = 'driver error: ' + String((e && e.message) || e).slice(0, 300); log(report.status); finish(1); });
 
   // 1. the private organizer
   server = spawn(process.execPath, [path.join(__dirname, '..', 'support', 'server.js')], { cwd: path.join(__dirname, '..'), env: { ...process.env, FO_PROGRAM_ROOT: path.resolve(program), FO_CONSOLE_LOG: consoleLog }, windowsHide: true });
@@ -187,7 +192,7 @@ async function run() {
       fs.appendFileSync(csvPath, row.join(',') + '\n'); return s;
     });
   };
-  await page.goto('/'); await expect(page.locator('#results, #welcome, body')).toBeVisible();
+  await page.goto('/'); await expect(page.locator('body')).toBeVisible();
   await csvLine('0', 'ok', 0);
 
   // 3. the cycles
@@ -203,6 +208,9 @@ async function run() {
         const dirA = path.join(info.fixtureDir, 'Soak', 'c' + c, 'x'), dirB = path.join(info.fixtureDir, 'Soak', 'c' + c, 'y');
         fs.mkdirSync(dirA, { recursive: true }); fs.mkdirSync(dirB, { recursive: true });
         fs.writeFileSync(path.join(dirA, name), body); fs.writeFileSync(path.join(dirB, name), body);
+        // each folder also holds a file of its own, so the two folders are not twins (then the pair of files is listed by its file name)
+        fs.writeFileSync(path.join(dirA, 'only-x-' + c + '.txt'), 'only in x, cycle ' + c + ' ' + 'alpha '.repeat(40 + c));
+        fs.writeFileSync(path.join(dirB, 'only-y-' + c + '.txt'), 'only in y, cycle ' + c + ' other ' + 'beta '.repeat(45 + c));
         // (2) scan
         await scan();
         // (3) Duplicates > Documents: tick one copy of the new pair, remove it
@@ -269,7 +277,7 @@ async function run() {
 }
 
 // ---- after a killed run
-function cleanup() {
+function cleanupFromInfo() {
   if (!fs.existsSync(RUN_INFO)) { console.log('no .run\\info.json: nothing to clean'); return; }
   const info = readInfo();
   for (const pid of [info.organizerPid]) {
@@ -298,6 +306,6 @@ if (mode === 'run') run().catch(e => { console.error(e); process.exit(1); });
 else if (mode === 'analyze') { const f = process.argv[3]; const r = analyze(parseCsv(fs.readFileSync(f, 'utf8'))); console.log(JSON.stringify(r, null, 2)); process.exit(r.pass ? 0 : 1); }
 else if (mode === 'selftest') selftest();
 else if (mode === 'leftovers') console.log(JSON.stringify(leftovers(fs.existsSync(RUN_INFO) ? readInfo() : null), null, 2));
-else if (mode === 'cleanup') cleanup();
+else if (mode === 'cleanup') cleanupFromInfo();
 else if (mode === 'restart-check') restartCheck().catch(e => { console.error(e); process.exit(1); });
 else { console.error('usage: node tools\\soak.js run|analyze|selftest|leftovers|cleanup|restart-check (see the top of the file)'); process.exit(1); }
