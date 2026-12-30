@@ -1045,14 +1045,16 @@ function Get-LiveDuplicates($Payload) {
         if ($category -ne 'All' -and $list[0].Category -ne $category) { continue }
         $position++
         if ($position -le $offset) { continue }
-        # Same order as the final keeper choice (Set-GroupKeeper): a copy that cannot be removed anyway, then a copy in
-        # a folder you keep in place, then the best-described path, then the shallowest, then the newest.
+        # The keys of the results' keeper choice (Get-KeeperSortKeys), with a guard of this list's own: a copy that cannot
+        # be removed anyway, then a copy in a folder you keep in place, each counted on its own (of two copies that cannot
+        # be removed, the one in a kept folder first). Unlike the results (Set-GroupKeeper), this list does not rank
+        # project, game or program internals, a zipped book or the shorter path, so the two can name different keepers.
         $rows = foreach ($file in $list) {
             $lock = Get-LockReason $file.Path $false
             $kept = if ($script:ScanKeepFolders.Count) { Get-KeptInFolder $file.Path $false } else { '' }
-            [pscustomobject]@{ File = $file; Lock = $lock; KeptIn = [string]$kept; Score = (Get-PathScore $file.Path $false) }
+            [pscustomobject]@{ File = $file; Lock = $lock; KeptIn = [string]$kept; Score = (Get-PathScore $file.Path $false); Depth = (Get-PathDepth $file.Path); Ticks = $file.Ticks; Path = $file.Path }
         }
-        $scored = @($rows | Sort-Object @{ Expression = { [int][bool]$_.Lock }; Descending = $true }, @{ Expression = { [int][bool]$_.KeptIn }; Descending = $true }, @{ Expression = { [double]$_.Score }; Descending = $true }, @{ Expression = { $_.File.Path.Split('\').Length }; Descending = $false }, @{ Expression = { [long]$_.File.Ticks }; Descending = $true }, @{ Expression = { $_.File.Path }; Descending = $false })
+        $scored = @($rows | Sort-Object (Get-KeeperSortKeys { 2 * [int][bool]$_.Lock + [int][bool]$_.KeptIn }))
         $groupCategory = $list[0].Category
         $keeperPath = $scored[0].File.Path
         # The kept copy is in a cloud provider's sync root: the note on the other copies says why the results never tick

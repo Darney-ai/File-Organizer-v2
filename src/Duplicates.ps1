@@ -881,7 +881,7 @@ function New-FolderMember($DirRecord, [bool]$WithSnapshot, [bool]$CheckInside) {
         Unit = $(if ($unit) { $unit.Kind } else { '' }); UnitPath = $(if ($unit) { $unit.Path } else { '' })
         Path = $DirRecord.Path; Name = $DirRecord.Name; Location = [IO.Path]::GetDirectoryName($DirRecord.Path)
         Category = (Get-FolderCategory $unit $files); Size = $DirRecord.Size; FileCount = $DirRecord.Count; Modified = $modified; Ticks = $ticks
-        Depth = $DirRecord.Path.Split('\').Length
+        Depth = Get-PathDepth $DirRecord.Path
         Delete = $false; Keep = $false; Tie = $false; Locked = [bool]$lock; LockReason = $lock; Note = $note; Protected = $protected; NamesDiffer = $false; FolderPct = $null
         FolderFiles = $DirRecord.Count; Tier = ''
         Volume = $DirRecord.Volume; Role = 'copy'; Score = (Get-PathScore $DirRecord.Path $true); Fp = $DirRecord.Fp
@@ -918,6 +918,29 @@ function New-DupGroup([string]$Kind, [string]$Relation, $Members) {
     }
 }
 
+# How far a copy is from the top of its drive: the parts of its path as the scan saw it (a copy on a drive letter made
+# with subst counts from that letter, one on \\server\share\ three parts deeper than the same folders at a drive's top).
+function Get-PathDepth($Path) {
+    return $Path.Split('\').Length
+}
+
+# The order of the copies of a row, the copy kept first. The results (Set-GroupKeeper) and the list shown during step 4
+# (Get-LiveDuplicates, Duplicates-Removal.ps1) both sort with these keys, highest guard first: $Guard (what keeps a copy
+# first whatever its path), then the best-described path (Score), then $Zip when given (a zipped copy of a book over a
+# plain one), then the closest to the top of its drive (Depth, Get-PathDepth), then the newest (Ticks), then with
+# -ByLength the shortest path, then the path. The rows give Score, Depth, Ticks and Path.
+function Get-KeeperSortKeys([scriptblock]$Guard, [scriptblock]$Zip, [switch]$ByLength) {
+    $keys = New-Object 'System.Collections.Generic.List[object]'
+    [void]$keys.Add(@{ Expression = $Guard; Descending = $true })
+    [void]$keys.Add(@{ Expression = { [double]$_.Score }; Descending = $true })
+    if ($Zip) { [void]$keys.Add(@{ Expression = $Zip; Descending = $true }) }
+    [void]$keys.Add(@{ Expression = { [int]$_.Depth }; Descending = $false })
+    [void]$keys.Add(@{ Expression = { [long]$_.Ticks }; Descending = $true })
+    if ($ByLength) { [void]$keys.Add(@{ Expression = { $_.Path.Length }; Descending = $false }) }
+    [void]$keys.Add(@{ Expression = { $_.Path }; Descending = $false })
+    return , $keys.ToArray()
+}
+
 # Words for why the kept copy was chosen over the next best one.
 function Get-KeepReason($Keeper, $Next, [bool]$Tie, [bool]$Book = $false) {
     if (-not $Next) { return 'the only copy left to keep' }
@@ -934,10 +957,11 @@ function Get-KeepReason($Keeper, $Next, [bool]$Tie, [bool]$Book = $false) {
     return $prefix + 'shorter path'
 }
 
-# Picks the copy to keep and which copies to suggest for removal. Order: a copy that cannot be removed
-# anyway (locked) first, then a copy in a folder you keep in place (from the list the scan started with),
+# Picks the copy to keep and which copies to suggest for removal. Order (Get-KeeperSortKeys): a copy that cannot be
+# removed anyway (locked) first, then a copy in a folder you keep in place (from the list the scan started with),
 # then project, game or program internals (protected), then the best-described path and the preferred drive, then
-# the shallowest (closest to the top of its drive: the fewest parts in its path as the scan saw it), then the newest.
+# a zipped copy of a book, then the shallowest (closest to the top of its drive: the fewest parts in its path as the
+# scan saw it), then the newest, then the shorter path.
 # The suggestion looks at one row at a time (the group has two copies or more). What keeps a copy at removal is
 # Get-KeptCopyPlan (Duplicates-Removal.ps1): the copy that stays is never one ticked or inside a folder taken in the same
 # removal, and with no such copy left the row is left alone. When the best two are equally locked, kept and protected
@@ -950,7 +974,7 @@ function Set-GroupKeeper($Group, [bool]$Suggest) {
     foreach ($member in $Group.Members) { $member.Keep = $false; $member.Tie = $false; $member.Delete = $false }
     $Group.Tie = $false
     $guard = { if ($_.Locked) { 3 } elseif ($_.KeptIn) { 2 } elseif ($_.Protected) { 1 } else { 0 } }
-    $ranked = @($Group.Members | Sort-Object @{ Expression = $guard; Descending = $true }, @{ Expression = { [double]$_.Score }; Descending = $true }, @{ Expression = { if (& $isZip $_) { 1 } else { 0 } }; Descending = $true }, @{ Expression = { [int]$_.Depth }; Descending = $false }, @{ Expression = { [long]$_.Ticks }; Descending = $true }, @{ Expression = { $_.Path.Length }; Descending = $false }, @{ Expression = { $_.Path }; Descending = $false })
+    $ranked = @($Group.Members | Sort-Object (Get-KeeperSortKeys $guard { if (& $isZip $_) { 1 } else { 0 } } -ByLength))
     $keeper = $ranked[0]
     $keeper.Keep = $true
     $same = { param($a, $b) [bool]$a.Locked -eq [bool]$b.Locked -and [bool]$a.KeptIn -eq [bool]$b.KeptIn -and [bool]$a.Protected -eq [bool]$b.Protected -and [double]$a.Score -eq [double]$b.Score -and [bool](& $isZip $a) -eq [bool](& $isZip $b) }
@@ -1099,7 +1123,7 @@ function New-FileMember($File, [string]$Lock) {
     return [pscustomobject]@{
         Unit = $(if ($unit) { $unit.Kind } else { '' }); UnitPath = $(if ($unit) { $unit.Path } else { '' })
         Path = $File.Path; Name = $File.Name; Location = $File.Dir; Category = $File.Category; Size = $File.Size; FileCount = 1
-        Modified = (Format-FileTime $File.Ticks); Ticks = $File.Ticks; Depth = $File.Path.Split('\').Length
+        Modified = (Format-FileTime $File.Ticks); Ticks = $File.Ticks; Depth = (Get-PathDepth $File.Path)
         Delete = $false; Keep = $false; Tie = $false; Locked = [bool]$Lock; LockReason = $(if ($Lock) { $Lock } else { $null })
         Note = (Get-ReviewReason $File.Path $false $null); Protected = [bool](Get-SegmentReview $File.Path $false); NamesDiffer = $false
         FolderPct = $(if ($dirRecord -and $dirRecord.Size -gt 0) { [int][Math]::Floor(100 * [double]$dirRecord.SharedBytes / [double]$dirRecord.Size) } else { $null })
@@ -1175,7 +1199,7 @@ function New-PairGroup([string]$DirA, [string]$DirB, $Fold) {
         [pscustomobject]@{
             Unit = $(if ($unit) { $unit.Kind } else { '' }); UnitPath = $(if ($unit) { $unit.Path } else { '' })
             Path = $Path; Name = $name; Location = [IO.Path]::GetDirectoryName($Path.TrimEnd('\')); Category = (Get-FolderCategory $unit $Files); Size = $Measured.Bytes; FileCount = $Measured.Count
-            Modified = $modified; Ticks = $ticks; Depth = $Path.Split('\').Length
+            Modified = $modified; Ticks = $ticks; Depth = (Get-PathDepth $Path)
             Delete = $false; Keep = $false; Tie = $false; Locked = $true; LockReason = 'shown so you can see where the duplicates are: folders are not removed from here; tick the duplicate files under it'
             Note = $null; Protected = $false; NamesDiffer = $false
             FolderPct = $(if ($record -and $record.Size -gt 0) { [int][Math]::Floor(100 * [double]$record.SharedBytes / [double]$record.Size) } else { $null })
