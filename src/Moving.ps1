@@ -40,7 +40,8 @@ function Get-ResultsPart([switch]$Fresh) {
     # Rows under a pair or an overlap go to the page together with it.
     $shownParents = New-Object 'System.Collections.Generic.HashSet[string]'
     $picked = New-Object 'System.Collections.Generic.List[object]'
-    # Rows between different games, programs and projects: the biggest ones, apart from the per-category limit.
+    # Rows between different units (games, programs, projects, photo sets, music albums): the biggest ones, apart from
+    # the per-category limit.
     $betweenShown = New-Object 'System.Collections.Generic.HashSet[string]'
     $betweenCount = 0
     foreach ($group in $groups) {

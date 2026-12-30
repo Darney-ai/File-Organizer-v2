@@ -407,7 +407,7 @@ function Add-ScannedFile([IO.FileInfo]$Info, $Top, $DirRecord, [int]$RootLength)
     if ($lower -eq 'steam_api.dll' -or $lower -eq 'steam_api64.dll' -or $lower -eq 'steam_appid.txt' -or $lower -eq 'galaxy.dll' -or $lower -eq 'galaxy64.dll' -or $lower -like 'goggame-*') { $stats.SteamGog = $true }
     if ($lower -eq 'unityplayer.dll' -or $lower -eq 'globalgamemanagers' -or $lower -eq 'gameassembly.dll') { $stats.Unity = $true }
     if ($extension -eq '.uasset' -or $extension -eq '.uexp' -or $extension -eq '.ucas' -or $extension -eq '.utoc') { $stats.Unreal = $true }
-    if ($lower -match '^(folder|cover|front|albumart[^.]*)\.(jpe?g|png)$') { $stats.AlbumArt = $true }
+    if ($script:AlbumArtRegex.IsMatch($name)) { $stats.AlbumArt = $true }
 }
 
 function Invoke-EnumerateStep {
@@ -443,6 +443,8 @@ function Invoke-EnumerateStep {
         if (-not $frame.Dir.Online) { $frame.Dir.Online = $frame.Path }
         $job.OnlineFolders += 1
         Add-SkippedEntry ([IO.Path]::GetFileName($frame.Path)) $frame.Path $script:OnlineFolderReason
+        # Nothing in it is listed: no folder of covers or disc of a music album (Test-AlbumArtFolder, Get-MusicShare).
+        $frame.Dir.Unlisted = 1
         return
     }
     try { $children = ([IO.DirectoryInfo]$frame.Path).GetFileSystemInfos() }
@@ -452,6 +454,8 @@ function Invoke-EnumerateStep {
         Add-SkippedEntry ([IO.Path]::GetFileName($frame.Path)) $frame.Path "Folder could not be read, so it was not compared: $($_.Exception.Message)"
         # A line of its own, like steps 2 and 3 write for a file; the path in quotes, so the testing zip codes it whole.
         Write-Log "Could not read the folder '$($frame.Path)': $($_.Exception.Message)"
+        # Nothing in it is listed: no folder of covers or disc of a music album (Test-AlbumArtFolder, Get-MusicShare).
+        $frame.Dir.Unlisted = 1
         return
     }
     $job.DirsScanned += 1
@@ -463,8 +467,9 @@ function Invoke-EnumerateStep {
     $context = if ($installRoot) { New-SkipContext $frame.Path $isInstallRoot $installRoot } else { $script:PlainSkipContext }
     $kinds = Get-ListingKinds $frame.Path $children
     $frameSynced = $null
-    $onlineHere = 0
+    $onlineHere = 0; $foldersHere = 0
     foreach ($child in $children) {
+        if ($child -is [IO.DirectoryInfo]) { $foldersHere++ }
         $kind = if ($kinds.Count) { $kinds[$child.Name] } else { $null }
         if ($kind -eq 'link') {
             if (-not $top.UnsafeReason) { $top.UnsafeReason = "Contains a link or junction: $($child.FullName)" }
@@ -548,6 +553,8 @@ function Invoke-EnumerateStep {
         }
     }
     if ($onlineHere) { Add-SkippedEntry $frame.Dir.Name $frame.Path (Get-OnlineFilesReason $onlineHere) }
+    # Every folder found here that was not listed above, whatever left it out (a link, an online-only or dot folder...).
+    $frame.Dir.Unlisted = $foldersHere - $frame.Dir.Subdirs.Count
 }
 
 function Register-FileHash($File) {
