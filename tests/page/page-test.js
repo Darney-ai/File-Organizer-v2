@@ -63,6 +63,8 @@ const sandbox = {
     else if (route === '/api/ping') { if (sandbox.__pingFail) throw new TypeError('Failed to fetch'); sandbox.__pings = (sandbox.__pings || 0) + 1; body = { ok: true, PreventSleep: sandbox.__pingSleep || null, TestingWorth: sandbox.__pingWorth, TicksSeq: sandbox.__pingTicks }; }
     else if (route === '/api/prevent-sleep') { const p = JSON.parse(opts.body); sandbox.__sleepPosted = p; body = { On: !!p.on, Active: !!p.on, Work: 'scan', Paused: false, OnContinue: false, Auto: true, Available: true }; }
     else if (route === '/api/apply-status') body = sandbox.__applyStatus || null;
+    // "Forget this move": the organizer drops the record and answers with the state, without the note.
+    else if (route === '/api/forget-move') { sandbox.__forgot = (sandbox.__forgot || 0) + 1; body = sandbox.__t.getState(); body.MoveNote = null; body.MoveNoteScanId = null; body.MoveKeptDrives = []; }
     else if (route === '/api/removal-check') { const p = JSON.parse(opts.body); (sandbox.__removalChecks = sandbox.__removalChecks || []).push(p);
       body = sandbox.__offerFor ? sandbox.__offerFor(p) : { Available: false, Reasons: ['No verified copy of the testing data was saved.'], Folder: 'C:\\org', Unknown: [], NeedsNoData: true, Real: 'C:\\org' }; }
     else if (route === '/api/quit') {
@@ -563,6 +565,29 @@ setTimeout(async () => {
     for (const phase of ['moving', 'paused', 'done']) { s2.Apply = moveAt(phase); t.ev('renderView()'); ok('review & move: no DRY RUN badge with a move ' + phase, !dryShown(), ''); }
     s2.Apply = null; s2.Finished = true; t.ev('renderView()');
     ok('review & move: no DRY RUN badge after moving finished', !dryShown(), '');
+    // A cut-off move whose record waits for a drive that is not connected: "Forget this move" by its note, only then. Its
+    // confirmation names the drive and says no file is touched; declined, the organizer is asked nothing; confirmed, the
+    // record goes and so does the note.
+    {
+      const settleForget = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
+      const noteBox = () => byId.content.children.find(c => c.attrs.id === 'moveNote');
+      const forgetBtn = () => { const box = noteBox(); return box ? box.querySelectorAll('button').find(b => b.textContent === 'Forget this move') : undefined; };
+      s2.Finished = false; s2.MoveNote = 'A move to another drive was cut off, and the drive E:\\ is not connected now.'; s2.MoveKeptDrives = []; t.ev('renderView()');
+      ok('review & move: no "Forget this move" by a note whose record waits for no drive', !!noteBox() && !forgetBtn(), '');
+      s2.MoveKeptDrives = ['E:\\']; t.ev('renderView()');
+      ok('review & move: "Forget this move" by the note of a record that waits for a drive', !!forgetBtn(), '');
+      sandbox.__forgot = 0; sandbox.__confirmAnswer = false;
+      forgetBtn().click(); await settleForget();
+      ok('forget this move: the confirmation names the drive as it was when the record was read, says no file is touched, and that a drive back means the record is read instead', /Its drive E:\\ was not connected when the organizer read its record/.test(sandbox.__confirmText || '') && /If it is connected now, the record is read instead, and nothing is forgotten\./.test(sandbox.__confirmText || '') && /no file is touched, on any drive/.test(sandbox.__confirmText || ''), sandbox.__confirmText);
+      ok('forget this move, declined: the organizer is asked nothing and the note stays', sandbox.__forgot === 0 && !!forgetBtn(), '');
+      s2.MoveKeptDrives = ['E:\\', 'F:\\']; t.ev('renderView()');
+      forgetBtn().click(); await settleForget();
+      ok('forget this move: two drives are named, and neither is called not connected now', /Its drives E:\\ and F:\\ were not connected when the organizer read its record/.test(sandbox.__confirmText || '') && /If they are all connected now/.test(sandbox.__confirmText || '') && !/are not connected/.test(sandbox.__confirmText || ''), sandbox.__confirmText);
+      sandbox.__confirmAnswer = true;
+      forgetBtn().click(); await settleForget();
+      ok('forget this move, confirmed: asked once, and the note and the button go', sandbox.__forgot === 1 && !noteBox() && /was forgotten\. No file was touched\./.test(byId.notice.textContent), byId.notice.textContent);
+      delete sandbox.__confirmAnswer; delete s2.MoveKeptDrives;
+    }
     s2.Finished = false; s2.MoveNote = 'A move was cut off.'; t.ev('renderView()');
     ok('the Duplicates found so far button names the step it comes with, step 4', /id="liveBtn"[^>]*title="Available shortly after step 4 \(Compare folders\) begins"/.test(pageFileText) && !/step 3 has begun comparing folders/.test(pageFileText), '');
     ok('no per-item "Never move this folder" button anywhere', !/Never move this folder/.test(js), '');

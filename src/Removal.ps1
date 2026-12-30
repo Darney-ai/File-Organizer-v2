@@ -29,7 +29,17 @@ function Get-OrganizerRemovalOffer([bool]$NoData = $false) {
         if (Test-ScanRunning) { [void]$reasons.Add('A scan is running; stop it or wait until it has finished.') }
         if (Test-ApplyRunning) { [void]$reasons.Add('Moving or removing duplicates is running; wait until it has finished.') }
         if (Test-DedupeRunning) { [void]$reasons.Add('Removing duplicates is running; wait until it has finished.') }
-        if ([IO.File]::Exists($script:MoveJournalPath)) { [void]$reasons.Add('A move to another drive was cut off and is not finished; Data holds the only record of how to finish it. Finish it first.') }
+        # Also a .tmp with no record beside it that could not take the record's place (Restore-MoveJournalFromTemporary):
+        # it may be the only record of a move cut off.
+        if ([IO.File]::Exists($script:MoveJournalPath) -or ($script:MoveRecordUnread -and [IO.File]::Exists($script:MoveJournalPath + '.tmp'))) {
+            # A record kept for a drive that is not connected (Read-InterruptedMove) names that drive, and the way to drop it.
+            if ($script:MoveKeptDrives) { [void]$reasons.Add("A move to another drive was cut off on a drive that is not connected now ($($script:MoveKeptDrives -join ', ')), and Data keeps its record until $(if (@($script:MoveKeptDrives).Count -gt 1) { 'those drives are connected again. Connect them' } else { 'that drive is connected again. Connect it' }) and start the organizer again, or use ""Forget this move"" by its note in Review & move.") }
+            # The record of a move under way in another window of the organizer from this folder (Read-InterruptedMove).
+            elseif ($script:MoveUnderWay) { [void]$reasons.Add('A move to another drive is under way in another window of the organizer from this folder, and Data holds its record. Wait until it has finished there.') }
+            # One that could not be read, or a damaged one that could not be set aside, at the last try (Read-InterruptedMove).
+            elseif ($script:MoveRecordUnread) { [void]$reasons.Add('Data holds the record of a move to another drive that was cut off (or only a temporary file of it), and it could not be read, mended or set aside just now. Its note in Review & move says why and what to do.') }
+            else { [void]$reasons.Add('A move to another drive was cut off and is not finished; Data holds the only record of how to finish it. Finish it first.') }
+        }
         $real = $null
         try { $real = Get-CopyRealPath $folder } catch { [void]$reasons.Add($_.Exception.Message) }
         if ($real) {
@@ -48,8 +58,8 @@ function Get-OrganizerRemovalOffer([bool]$NoData = $false) {
 }
 
 # Starts the remover, detached, and logs that before the server stops. $Options (tests): Folder, WaitPids, TempRoot,
-# MessageFile, ResultFile, DryRun, Retries, RetryDelayMs, TimeoutSeconds. Throws when it cannot start: the caller must
-# not quit then.
+# MessageFile, ResultFile, DryRun, Retries, RetryDelayMs, TimeoutSeconds, MutexName. Throws when it cannot start: the caller
+# must not quit then. MutexName: the folder's mutex (src\Server.ps1), which the remover holds while it removes the folder.
 function Start-OrganizerRemoval([bool]$NoData = $false, [hashtable]$Options = @{}) {
     $folder = if ($Options.Folder) { [string]$Options.Folder } else { Get-RemovalFolder }
     $remover = Join-Path $script:AppRoot 'src\Remover.ps1'
@@ -76,6 +86,7 @@ function Start-OrganizerRemoval([bool]$NoData = $false, [hashtable]$Options = @{
     [void][IO.Directory]::CreateDirectory($work)
     try {
     $plan = [ordered]@{ Folder = $folder; ExpectedReal = $real; Extra = @(Get-RemovalExtraNever); OneDriveRoots = @(Get-RemovalOneDriveRoots); NoData = $NoData; Copy = $copy; WaitPids = @($waitPids)
+        MutexName = $(if ($Options.ContainsKey('MutexName')) { [string]$Options.MutexName } else { Get-OrganizerInstanceName $folder })
         TimeoutSeconds = $(if ($Options.TimeoutSeconds) { [int]$Options.TimeoutSeconds } else { 120 }); Retries = $(if ($Options.Retries) { [int]$Options.Retries } else { 10 })
         RetryDelayMs = $(if ($Options.RetryDelayMs) { [int]$Options.RetryDelayMs } else { 1000 }); DryRun = [bool]$Options.DryRun; MessageFile = $Options.MessageFile; ResultFile = $Options.ResultFile }
     $utf8 = New-Object Text.UTF8Encoding($true)
