@@ -6581,7 +6581,7 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
 
 function Write-Log { param([string]`$Text) }
 try { Add-Type -LiteralPath '$((Join-Path $copyRoot 'csharp\OrganizerPhysical.cs').Replace("'", "''"))' } catch {}
-'LEVEL=' + (@(whoami /groups /fo csv /nh) -match '"S-1-16-[0-9]+"' -replace '^.*"(S-1-16-[0-9]+)".*`$', '`$1')
+'LEVEL=' + (@(& (Join-Path `$env:SystemRoot 'System32\whoami.exe') /groups /fo csv /nh) -match '"S-1-16-[0-9]+"' -replace '^.*"(S-1-16-[0-9]+)".*`$', '`$1')
 try { `$m = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting('$pageName', 'Read'); `$m.Dispose(); 'OPEN=yes' } catch { 'OPEN=' + `$_.Exception.InnerException.GetType().Name }
 `$s = Get-SecondStart ([pscustomobject]@{ Name = '$name'; Denied = `$false })
 'CODE=' + `$s.Code
@@ -6714,7 +6714,8 @@ public static class OrganizerTestPageLabel {
         } finally { LocalFree(descriptor); } }
 }
 '@
-                $ownLevel = [string](@(whoami /groups /fo csv /nh) -match '"S-1-16-[0-9]+"' -replace '^.*"(S-1-16-[0-9]+)".*$', '$1')
+                # Windows' own whoami: by name, a run started from Git Bash would find Git's, which knows no /groups.
+                $ownLevel = [string](@(& (Join-Path $env:SystemRoot 'System32\whoami.exe') /groups /fo csv /nh) -match '"S-1-16-[0-9]+"' -replace '^.*"(S-1-16-[0-9]+)".*$', '$1')
                 $ownLevel | Should Match '^S-1-16-[0-9]+$'
                 # This account as the owner of the memory in the two cases below, so that each is turned away for its label
                 # alone also when the tests run as administrator (memory made then has the Administrators group as owner).
