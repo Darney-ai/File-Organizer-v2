@@ -1021,6 +1021,8 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             Stage = 'fingerprint'; I = 0; Order = $order
             Groups = New-Object 'System.Collections.Generic.List[object]'
             Clusters = $null; ClusterGroups = New-Object 'System.Collections.Generic.List[object]'
+            # Every folder with an identical twin, known when the folders are fingerprinted (Get-LiveGroupList).
+            TwinDirs = $null
             Covered = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
             ContainCovered = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
             Outers = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
@@ -1088,6 +1090,14 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 [void]$list.Add($record)
             }
             $f.Clusters = @($byKey.Values | Where-Object { $_.Count -ge 2 } | Sort-Object @{ Expression = { $_[0].Size }; Descending = $true }, @{ Expression = { $_[0].Depth }; Descending = $false })
+            # Every folder of those matches, the ones inside them too: what is inside one is never listed on its own in
+            # "Duplicates found so far", which opens only after this (Get-LiveGroupList), since the final list compares
+            # such folders as whole folders. All of them, not only those the rows will list (Covered): a folder with
+            # identical twins can also sit inside a folder matched later (an "inside" row). The final list (FileExclude)
+            # can still list a few of their files, next to a copy outside, when no row takes their folder: those wait
+            # for the end.
+            $f.TwinDirs = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
+            foreach ($list in $f.Clusters) { foreach ($record in $list) { [void]$f.TwinDirs.Add($record.Path) } }
             $f.Order = $null
             $f.Stage = 'zips'; $f.I = 0
             $job.FoldStage = 'Looking inside zips'; $job.FoldDone = 0; $job.FoldTotal = 0
@@ -1172,7 +1182,6 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                     if ($null -eq $copies) { continue }
                     $seen = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
                     foreach ($copy in $copies) {
-                        if ($job.Removed.Contains($copy.Path)) { continue }
                         if ($copy.Dir.Equals($inner.Path, [StringComparison]::OrdinalIgnoreCase) -or $copy.Dir.StartsWith($innerPrefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
                         # A copy inside a folder that is itself suggested for removal does not count.
                         $chain.Clear(); $blocked = $false
@@ -1363,8 +1372,6 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 $picked = New-Object 'System.Collections.Generic.List[object]'
                 $states = New-Object 'System.Collections.Generic.List[string]'
                 foreach ($file in (Get-FileGroupSource $f $job $key)) {
-                    # Already sent to the Recycle Bin from the list shown during step 4.
-                    if ($job.Removed.Contains($file.Path)) { continue }
                     # A copy of a book (a zip, or a plain file checked with one) is grouped under the hash of the book only.
                     if ($file.Ident -and $file.Ident -ne $key) { continue }
                     $state = Get-DirState $file.Dir $f
@@ -1472,14 +1479,6 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             }
             $job.FoldDone = $f.I
             if ($f.I -lt $f.Ordered.Length) { return }
-            # Folder groups found before a file inside them was removed during step 4 no longer hold.
-            if ($job.Removed.Count) {
-                $removedList = @($job.RemovedAt.GetEnumerator())
-                $f.Ordered = @($f.Ordered | Where-Object {
-                    $group = $_
-                    $group.Kind -eq 'files' -or -not @($group.Members | Where-Object { $memberPath = $_.Path; @($removedList | Where-Object { $_.Value -gt $group.Created -and (Test-Under $_.Key $memberPath) }).Count }).Count
-                })
-            }
             # Rows inside a pair or an overlap: link them to it, add up what they free, and pick the category
             # with the most bytes. A row whose pair went away stands on its own.
             $present = New-Object 'System.Collections.Generic.HashSet[object]'
