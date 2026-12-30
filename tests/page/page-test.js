@@ -52,10 +52,14 @@ const sandbox = {
     else if (route === '/api/export-selection') { const p = JSON.parse(opts.body); body = { Path: 'Reports\\x.csv', Name: 'x.csv', Count: p.groups.length }; sandbox.__exported = p; }
     else if (route === '/api/save-scan') { sandbox.__saved = (sandbox.__saved || 0) + 1; body = { Path: 'C:\\org\\Reports\\Baselines\\Scan-20261220-2332', Files: 12, Bytes: 15728640 }; }
     else if (route === '/api/open-folder') { sandbox.__opened = JSON.parse(opts.body).path; body = { ok: true, Path: sandbox.__opened }; }
-    else if (route === '/api/browse' && sandbox.__browse) body = sandbox.__browse(JSON.parse(opts.body).path);
-    else if (route === '/api/browse') { const p = JSON.parse(opts.body).path; body = { CurrentPath: p || 'C:\\', Parent: null, CanChoose: true, ListingError: null,
-      Drives: [{ Root: 'C:\\', Label: '', Free: 1073741824, CanScan: !!sandbox.__cCanScan, HoldsWindows: true }, { Root: 'D:\\', Label: 'Data', Free: 1073741824, CanScan: true, HoldsWindows: false }],
-      Folders: [{ Name: 'Users', Path: 'C:\\Users' }, { Name: 'Photos', Path: 'C:\\Photos' }] }; }
+    else if (route === '/api/browse') {
+      // Every request is recorded; the drives view ("view": "drives") has the drives only, no folder open.
+      const b = JSON.parse(opts.body); (sandbox.__browsed = sandbox.__browsed || []).push(b);
+      const listing = p => sandbox.__browse ? sandbox.__browse(p) : { CurrentPath: p || 'C:\\', Parent: null, CanChoose: true, ListingError: null,
+        Drives: [{ Root: 'C:\\', Label: '', Free: 1073741824, CanScan: !!sandbox.__cCanScan, HoldsWindows: true }, { Root: 'D:\\', Label: 'Data', Free: 1073741824, CanScan: true, HoldsWindows: false }],
+        Folders: [{ Name: 'Users', Path: 'C:\\Users' }, { Name: 'Photos', Path: 'C:\\Photos' }] };
+      body = b.view === 'drives' ? Object.assign(listing('C:\\'), { CurrentPath: '', Parent: null, CanChoose: false, AtDrives: true, InstallRoot: false, Folders: [] }) : listing(b.path);
+    }
     else if (route === '/api/validate') { const p = JSON.parse(opts.body); (sandbox.__validated = sandbox.__validated || []).push(p); body = { Results: p.paths.map(x => ({ Input: x, Path: x, Error: null, HoldsWindows: /^C:\\$/.test(x) })) }; }
     else if (route === '/api/keep-in-place') { const p = JSON.parse(opts.body); sandbox.__keepBase = p.base; sandbox.__keepExcept = p.except; sandbox.__keepBaseExcept = p.baseExcept; if (sandbox.__keepStale || (sandbox.__serverKeep && JSON.stringify(p.base) !== JSON.stringify(sandbox.__serverKeep))) return { ok: false, status: 400, json: async () => ({ Error: 'The list changed since this page loaded. Reload the page.' }) }; sandbox.__keepPosted = p.folders; body = Object.assign({}, sandbox.__t.getState(), { KeepInPlace: p.folders, KeepExcept: p.except || [] }); }
     else if (route === '/api/live-dups') body = sandbox.__live;
@@ -577,6 +581,65 @@ setTimeout(async () => {
     Object.assign(t.getState(), keepBefore);
     sandbox.__browse = undefined;
     t.ev('setupMode = false; chipsOpen.clear(); browserSel.clear(); browserOut.clear()'); byId.folderModal.hidden = true;
+    }
+    {
+    // ---------- S36: the chooser opens on the drives, and its button names the open folder ----------
+    const folders = { 'C:\\': ['Users'], 'D:\\': ['Games', 'Photos', 'Steam'], 'D:\\Games': ['Holiday pictures from the summer of 2019'], 'D:\\Photos': ['2019'] };
+    sandbox.__browse = p => { const cur = p || 'C:\\'; const up = /^[A-Z]:\\$/.test(cur) ? null : cur.replace(/\\[^\\]+$/, '').replace(/^([A-Z]:)$/, '$1\\');
+      return { CurrentPath: cur, Parent: up, CanChoose: true, ListingError: null, InstallRoot: false, AtDrives: false,
+        Drives: [{ Root: 'C:\\', Label: '', Free: 1073741824, CanScan: true, HoldsWindows: true }, { Root: 'D:\\', Label: 'Data', Free: 1073741824, CanScan: true, HoldsWindows: false }],
+        Folders: (folders[cur] || []).map(n => ({ Name: n, Path: (cur.endsWith('\\') ? cur : cur + '\\') + n })) }; };
+    const drive = l => byId.driveList.children.find(r => r.children[1].textContent.startsWith('💽 ' + l));
+    const row = n => byId.folderList.children.find(r => r.children[1] && r.children[1].textContent === '📁 ' + n);
+    const tick = r => { const cb = r.children[0]; cb.checked = !cb.checked; cb.dispatch('change'); };
+    const st = r => (r.children[0].indeterminate ? 'partial' : r.children[0].checked ? 'on' : 'off') + (r.children[2].hidden ? '' : '+excluded');
+    const lastBrowse = () => JSON.stringify((sandbox.__browsed || []).slice(-1)[0]);
+    const focusWas = El.prototype.focus; El.prototype.focus = function () { sandbox.__focused = this; };
+    const button = byId.chooseCurrent;
+    t.ev('scanPaths = []; scanOut = []; windowsRoots.clear(); installSeen.clear(); chipsOpen.clear()');
+    sandbox.__browsed = []; sandbox.__focused = null;
+    byId.browseScan.click(); await settle();
+    ok('chooser: “Choose folders or drives…” opens on the drives: no folder is asked for, “This PC”, Up off', lastBrowse() === '{"view":"drives"}' && sandbox.__browsed.length === 1 && byId.browserPath.textContent === 'This PC' && byId.browseUp.disabled === true, lastBrowse());
+    ok('chooser: in the drives view the list says what to do', byId.folderList.textContent === 'Open a drive to see its folders, or tick a whole drive.', byId.folderList.textContent);
+    ok('chooser: in the drives view the button reads “Tick the open folder”, off, “Open a folder first”', button.textContent === 'Tick the open folder' && button.disabled === true && button.title === 'Open a folder first', button.textContent + ' | ' + button.title);
+    ok('focus: as the chooser opens, on the first drive\'s name', sandbox.__focused === drive('C:').children[1], sandbox.__focused && sandbox.__focused.textContent);
+    drive('D:').children[1].click(); await settle();
+    ok('focus: after a drive opens, on its first folder', sandbox.__focused === row('Games').children[1] && lastBrowse() === '{"path":"D:\\\\"}', sandbox.__focused && sandbox.__focused.textContent);
+    ok('button: names the open drive, “Tick “D:\\””, with the path in its tooltip; Up is on at a drive', button.textContent === 'Tick “D:\\”' && button.disabled === false && button.title === 'D:\\' && byId.browseUp.disabled === false, button.textContent);
+    tick(row('Photos'));
+    byId.browseUp.click(); await settle();
+    ok('Up from a drive goes back to the drives; focus on the drive just left', lastBrowse() === '{"view":"drives"}' && byId.browserPath.textContent === 'This PC' && sandbox.__focused === drive('D:').children[1], lastBrowse());
+    ok('drives view: a drive with a ticked folder inside shows the partial mark', st(drive('D:')) === 'partial' && st(drive('C:')) === 'off', st(drive('D:')));
+    drive('D:').children[1].click(); await settle();
+    row('Games').children[1].click(); await settle();
+    ok('button: names the open folder by its last name, “Tick “Games””', button.textContent === 'Tick “Games”', button.textContent);
+    row('Holiday pictures from the summer of 2019').children[1].click(); await settle();
+    ok('button: a long name is cut to 21 letters and “…”, “Tick “Holiday pictures from…””, the tooltip the full path', button.textContent === 'Tick “Holiday pictures from…”' && button.title === 'D:\\Games\\Holiday pictures from the summer of 2019' && button.disabled === false, button.textContent);
+    ok('focus: a folder with no folders in it puts the focus on Up', sandbox.__focused === byId.browseUp && byId.folderList.textContent === 'No subfolders here.', sandbox.__focused && sandbox.__focused.textContent);
+    byId.browseUp.click(); await settle();
+    ok('Up from a folder goes to the folder above; focus on the row just left', byId.browserPath.textContent === 'D:\\Games' && sandbox.__focused === row('Holiday pictures from the summer of 2019').children[1], byId.browserPath.textContent);
+    // On an excluded folder the button ticks it again.
+    byId.browseUp.click(); await settle();
+    tick(drive('D:')); tick(row('Steam'));
+    row('Steam').children[1].click(); await settle();
+    ok('button: on an excluded folder it is on, “Tick “Steam””', button.textContent === 'Tick “Steam”' && button.disabled === false && button.title === 'D:\\Steam', button.textContent + ' ' + button.disabled);
+    button.click(); await settle();
+    ok('button: a click includes the excluded folder again; then it is off, “Already included with D:\\”', t.ev('browserOut.size') === 0 && button.disabled === true && button.title === 'Already included with D:\\', t.ev('JSON.stringify([...browserOut.values()])') + ' ' + button.title);
+    byId.folderModal.hidden = true;
+    // Keep mode opens on the drives too; the destination choice opens at its destination, and its drives view chooses
+    // nothing.
+    Object.assign(t.getState(), { KeepInPlaceError: null, Apply: null });
+    t.ev('setupMode = true; renderSetup()');
+    byId.keepSetup.querySelectorAll('button').find(b => b.textContent === '📁 Choose folders not to move…').click(); await settle();
+    ok('keep mode: the chooser opens on the drives too', lastBrowse() === '{"view":"drives"}' && byId.browserTitle.textContent === 'Choose folders not to move' && button.disabled === true, lastBrowse());
+    byId.folderModal.hidden = true;
+    t.ev('openBrowser({ kind: "dest", name: "Pictures" }, "D:\\\\Photos")'); await settle();
+    ok('destination: the chooser opens at the destination, “Choose this folder”', lastBrowse() === '{"path":"D:\\\\Photos"}' && button.textContent === 'Choose this folder' && button.disabled === false, lastBrowse());
+    byId.browseUp.click(); await settle(); byId.browseUp.click(); await settle();
+    ok('destination: Up from a drive goes to the drives too, where nothing can be chosen', byId.browserPath.textContent === 'This PC' && button.textContent === 'Choose this folder' && button.disabled === true && button.title === 'Open a folder first' && byId.folderList.textContent === 'Open a drive to see its folders.', byId.folderList.textContent);
+    byId.folderModal.hidden = true;
+    El.prototype.focus = focusWas; sandbox.__browse = undefined;
+    t.ev('setupMode = false; scanPaths = []; scanOut = []; chipsOpen.clear(); browserSel.clear(); browserOut.clear()');
     }
     // The category view, Not touched and the nav count.
     const s2 = t.getState();

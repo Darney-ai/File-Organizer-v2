@@ -832,10 +832,15 @@ function Resolve-SafeScanRoot([string]$Path, $Roots) {
     return $resolved
 }
 
-function Get-BrowseState([string]$Path) {
-    if ([string]::IsNullOrWhiteSpace($Path)) { $Path = $script:Desktop }
+# $View 'drives': the drives only, as the chooser opens ("This PC"): no folder is open and none is read, the Desktop
+# neither; nothing can be chosen there. Otherwise the folder $Path (empty: the Desktop) with its folders.
+function Get-BrowseState([string]$Path, [string]$View) {
     Sync-PartitionTypes $script:PartitionTypeWaitMs.Browse
     Clear-InstallRootCache
+    if ($View -eq 'drives') {
+        return [pscustomobject]@{ CurrentPath = ''; Parent = $null; CanChoose = $false; InstallRoot = $false; AtDrives = $true; Folders = @(); Drives = @(Get-BrowseDrives); ListingError = $null }
+    }
+    if ([string]::IsNullOrWhiteSpace($Path)) { $Path = $script:Desktop }
     $current = Resolve-ExistingFolder $Path 'Folder'
     if (Get-SystemPathReason $current $true) { throw 'Protected Windows folders cannot be browsed.' }
     $folders = New-Object 'System.Collections.Generic.List[object]'
@@ -863,8 +868,23 @@ function Get-BrowseState([string]$Path) {
     } catch {
         $listingError = $_.Exception.Message
     }
-    # Every ready drive can be chosen. HoldsWindows, BootFiles (a boot or recovery partition): the page notes what a
-    # scan of it leaves out.
+    $parent = [IO.Directory]::GetParent($current)
+    return [pscustomobject]@{
+        CurrentPath  = $current
+        Parent       = if ($parent) { Normalize-Path $parent.FullName } else { $null }
+        CanChoose    = $true
+        # The open folder is the root of an installation (S36: the chooser's "Sort" box under it), as the drive is.
+        InstallRoot  = [bool]($context -and $context.IsInstallRoot)
+        AtDrives     = $false
+        Folders      = @($folders.ToArray() | Sort-Object Name)
+        Drives       = @(Get-BrowseDrives)
+        ListingError = $listingError
+    }
+}
+
+# Every ready drive can be chosen. HoldsWindows, BootFiles (a boot or recovery partition): the page notes what a scan of
+# it leaves out.
+function Get-BrowseDrives {
     $drives = New-Object 'System.Collections.Generic.List[object]'
     foreach ($drive in [IO.DriveInfo]::GetDrives()) {
         try {
@@ -873,18 +893,7 @@ function Get-BrowseState([string]$Path) {
             [void]$drives.Add([pscustomobject]@{ Root = $drive.Name; Label = $drive.VolumeLabel; Free = [long]$drive.AvailableFreeSpace; CanScan = $true; HoldsWindows = ($kind -eq 'Windows'); BootFiles = ($kind -eq 'Boot') })
         } catch {}
     }
-    $parent = [IO.Directory]::GetParent($current)
-    return [pscustomobject]@{
-        CurrentPath  = $current
-        Parent       = if ($parent) { Normalize-Path $parent.FullName } else { $null }
-        CanChoose    = $true
-        # The open folder is the root of a Windows installation or of a boot or recovery partition: in the chooser's
-        # tree, a folder ticked inside it stays a chosen folder of its own, which is sorted (its "Sort" box).
-        InstallRoot  = [bool]($context -and $context.IsInstallRoot)
-        Folders      = @($folders.ToArray() | Sort-Object Name)
-        Drives       = @($drives.ToArray())
-        ListingError = $listingError
-    }
+    return $drives.ToArray()
 }
 
 # One folder level for the expandable tree in the page. Only folders inside the scanned folders.

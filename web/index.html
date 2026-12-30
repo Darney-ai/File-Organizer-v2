@@ -200,6 +200,8 @@ let browserBase = [], browserBaseExcept = [];
 // focus stays where it was.
 const browserOut = new Map();
 let treeRows = [];
+// The name button of each row as drawn (lower case path to button), for the keyboard focus.
+let browserNames = new Map();
 // Roots of a Windows installation or of a boot or recovery partition seen while browsing (lower case): a folder ticked
 // inside a ticked one stays a chosen folder of its own, which is sorted (its "Sort" box).
 const installSeen = new Set();
@@ -457,7 +459,7 @@ function renderKeepBlock(host, where) {
       : [h('p', { class: 'muted small', style: 'margin:0', text: 'None yet: every folder can be moved.' })])),
     h('div', { class: 'row' },
       h('button', { type: 'button', text: '✕ Clear', disabled: !list.length || off, onclick: () => { if (confirm('Take every folder off the list of folders not to move? They can be moved again after that.')) saveKeep([], list, [], except); } }),
-      h('button', { type: 'button', text: '📁 Choose folders not to move…', disabled: off, onclick: () => openBrowser({ kind: 'keep' }, state.Desktop) })),
+      h('button', { type: 'button', text: '📁 Choose folders not to move…', disabled: off, onclick: () => openBrowser({ kind: 'keep' }) })),
     moving ? h('p', { id: where + 'KeepMoving', class: 'muted small', style: 'margin:6px 0 0', text: 'Finish or stop the move to change this list' }) : '');
 }
 
@@ -1616,7 +1618,9 @@ function treeBox(path, label, selectable, open, folder) {
   folder = folder && !keepTree();
   const sortCb = folder ? h('input', { type: 'checkbox', 'aria-label': 'Sort ' + path, onchange: e => { sortClick(path, e.target.checked); paintTree(); } }) : null;
   const sort = folder ? h('label', { class: 'sort-box' }, sortCb, 'Sort') : null;
-  const box = h('div', { class: 'pick' }, cb, h('button', { type: 'button', text: label, onclick: open }), tag, sort);
+  const name = h('button', { type: 'button', text: label, onclick: open });
+  browserNames.set(lc(path), name);
+  const box = h('div', { class: 'pick' }, cb, name, tag, sort);
   treeRows.push({ path, box, cb, tag, sort, sortCb, selectable });
   return box;
 }
@@ -1652,10 +1656,14 @@ function paintTree() {
         : 'Sort this folder: what is in it is moved by category. Without it, it is only searched for duplicates: nothing right in ' + win + ' is moved.';
     }
   }
-  if (browserState) {
+  // "Tick “Desktop”": the button names the open folder (its full path in the tooltip). Off in the drives view, and when
+  // the open folder is included already (kept, in keep mode); on an excluded folder it ticks it again.
+  if (browserState && browserState.AtDrives) Object.assign($('chooseCurrent'), { textContent: 'Tick the open folder', disabled: true, title: 'Open a folder first' });
+  else if (browserState) {
     const s = treeState(browserState.CurrentPath, browserSel, browserOut);
+    $('chooseCurrent').textContent = 'Tick “' + shortFolderName(browserState.CurrentPath) + '”';
     $('chooseCurrent').disabled = !browserState.CanChoose || s.included;
-    $('chooseCurrent').title = s.included ? (keepTree() ? 'Already kept with ' : 'Already included with ') + s.by : '';
+    $('chooseCurrent').title = s.included ? (keepTree() ? 'Already kept with ' : 'Already included with ') + s.by : browserState.CurrentPath;
   }
   updateSelCount();
 }
@@ -1675,11 +1683,33 @@ function openBrowser(target, start) {
   $('addSelected').hidden = !multi; $('selCount').hidden = !multi; $('clearSelected').hidden = !multi; $('selPanel').hidden = !multi;
   $('chooseCurrent').textContent = multi ? 'Tick the open folder' : 'Choose this folder';
   $('chooseCurrent').className = multi ? '' : 'primary'; $('chooseCurrent').title = '';
-  $('browserError').hidden = true; $('folderModal').hidden = false; loadBrowser(start || state.Desktop);
+  // Scan and keep mode open on the drives ("This PC"): nothing is open or read until a drive or folder is clicked. The
+  // destination choice opens at the destination.
+  $('browserError').hidden = true; $('folderModal').hidden = false;
+  if (start) loadBrowser(start, 'start'); else if (multi) loadDrives('start'); else loadBrowser(state.Desktop, 'start');
 }
-async function loadBrowser(path) {
-  try { browserState = await api('/api/browse', 'POST', { path: path || '' }); renderBrowser(); }
+// how: why it is loaded, for the keyboard focus: 'start' (the dialog opens), 'open' (a drive or folder was clicked),
+// 'up' (Up). The drives view: loadDrives.
+function loadBrowser(path, how) { return browse({ path: path || '' }, how); }
+function loadDrives(how) { return browse({ view: 'drives' }, how); }
+async function browse(body, how) {
+  const from = browserState ? browserState.CurrentPath : '';
+  try { browserState = await api('/api/browse', 'POST', body); renderBrowser(); placeBrowserFocus(how, from); }
   catch (e) { $('browserError').textContent = e.message; $('browserError').hidden = false; }
+}
+// Where the keyboard focus goes: as the dialog opens, to the first drive's name; after Up, to the row just left; after a
+// drive or folder opens, to its first folder, or to Up when it has none.
+function placeBrowserFocus(how, from) {
+  if (!how || $('folderModal').hidden) return;
+  const firstDrive = browserState.Drives.length ? browserNames.get(lc(browserState.Drives[0].Root)) : null;
+  const firstFolder = browserState.Folders.length ? browserNames.get(lc(browserState.Folders[0].Path)) : null;
+  const target = how === 'start' ? firstDrive : how === 'up' ? (from && browserNames.get(lc(from))) || firstDrive : firstFolder || $('browseUp');
+  if (target) target.focus();
+}
+// The open folder's name for "Tick “…”": its last name, or the drive ("D:\"), cut to 21 letters and "…" past 24.
+function shortFolderName(p) {
+  const name = /^[A-Za-z]:\\$/.test(p) ? p : String(p).replace(/\\+$/, '').split('\\').pop();
+  return name.length > 24 ? name.slice(0, 21).trimEnd() + '…' : name;
 }
 function pickBox(path, label, selectable, open, folder) {
   if (browserTarget.kind === 'scan' || browserTarget.kind === 'keep') return treeBox(path, label, selectable, open, folder);
@@ -1687,7 +1717,9 @@ function pickBox(path, label, selectable, open, folder) {
   const box = h('div', { class: 'pick' + (browserSel.has(path.toLowerCase()) ? ' sel' : '') });
   if (multi) box.append(h('input', { type: 'checkbox', checked: browserSel.has(path.toLowerCase()), disabled: !selectable, title: selectable ? 'Select' : 'This cannot be scanned as a whole',
     onchange: e => { if (e.target.checked) browserSel.set(path.toLowerCase(), path); else browserSel.delete(path.toLowerCase()); box.classList.toggle('sel', e.target.checked); updateSelCount(); } }));
-  box.append(h('button', { type: 'button', text: label, onclick: open }));
+  const name = h('button', { type: 'button', text: label, onclick: open });
+  browserNames.set(lc(path), name);
+  box.append(name);
   return box;
 }
 function updateSelCount() {
@@ -1704,17 +1736,21 @@ function updateSelCount() {
   $('selChips').replaceChildren(...(chips.length ? chips : [h('span', { class: 'muted small', text: 'Nothing ticked: pressing OK leaves the list empty.' })]));
 }
 function renderBrowser() {
-  $('browserPath').textContent = browserState.CurrentPath;
-  $('browseUp').disabled = !browserState.Parent;
+  const atDrives = !!browserState.AtDrives, multi = browserTarget.kind === 'scan' || browserTarget.kind === 'keep';
+  $('browserPath').textContent = atDrives ? 'This PC' : browserState.CurrentPath;
+  // Up: from a drive to the drives; nothing above the drives.
+  $('browseUp').disabled = atDrives;
   $('chooseCurrent').disabled = !browserState.CanChoose;
+  $('chooseCurrent').title = atDrives ? 'Open a folder first' : '';
+  browserNames = new Map();
   // What holds Windows or the files that start it, as the organizer just said: a folder ticked inside it stays a chosen
   // folder of its own (the tree's "Sort" box).
   for (const d of browserState.Drives) if (d.HoldsWindows || d.BootFiles) installSeen.add(lc(d.Root));
   if (browserState.InstallRoot) installSeen.add(lc(browserState.CurrentPath));
   treeRows = [];
-  $('driveList').replaceChildren(...browserState.Drives.map(d => pickBox(d.Root, '💽 ' + d.Root + (d.Label ? ' ' + d.Label : '') + (d.Free === null ? '' : ' · ' + bytes(d.Free) + ' free') + (d.HoldsWindows ? ' · holds Windows' : d.BootFiles ? ' · boot or recovery partition' : ''), browserTarget.kind === 'keep' || d.CanScan, () => loadBrowser(d.Root))));
-  $('folderList').replaceChildren(...browserState.Folders.map(f => pickBox(f.Path, '📁 ' + f.Name, true, () => loadBrowser(f.Path), true)));
-  if (!browserState.Folders.length) $('folderList').append(h('div', { class: 'muted small', text: 'No subfolders here.' }));
+  $('driveList').replaceChildren(...browserState.Drives.map(d => pickBox(d.Root, '💽 ' + d.Root + (d.Label ? ' ' + d.Label : '') + (d.Free === null ? '' : ' · ' + bytes(d.Free) + ' free') + (d.HoldsWindows ? ' · holds Windows' : d.BootFiles ? ' · boot or recovery partition' : ''), browserTarget.kind === 'keep' || d.CanScan, () => loadBrowser(d.Root, 'open'))));
+  $('folderList').replaceChildren(...browserState.Folders.map(f => pickBox(f.Path, '📁 ' + f.Name, true, () => loadBrowser(f.Path, 'open'), true)));
+  if (!browserState.Folders.length) $('folderList').append(h('div', { class: 'muted small', text: !atDrives ? 'No subfolders here.' : multi ? 'Open a drive to see its folders, or tick a whole drive.' : 'Open a drive to see its folders.' }));
   if (browserState.ListingError) { $('browserError').textContent = browserState.ListingError; $('browserError').hidden = false; } else $('browserError').hidden = true;
   if (browserTarget.kind === 'scan' || browserTarget.kind === 'keep') paintTree(); else updateSelCount();
 }
@@ -1770,7 +1806,7 @@ async function chooseCurrent() {
 }
 
 /* ---------- wiring ---------- */
-$('browseScan').addEventListener('click', () => openBrowser({ kind: 'scan' }, state.Desktop));
+$('browseScan').addEventListener('click', () => openBrowser({ kind: 'scan' }));
 $('startScan').addEventListener('click', () => startScan(scanPaths, false, scanOut));
 /* ---------- column sorting, like File Explorer ---------- */
 // Click a header to sort by it, click again to reverse. Size and Modified start with the biggest / newest.
@@ -1911,7 +1947,7 @@ function showGone() {
     fatal ? h('div', { class: 'notice error fatal', text: fatal }) : null);
 }
 $('closeBrowser').addEventListener('click', () => { $('folderModal').hidden = true; });
-$('browseUp').addEventListener('click', () => { if (browserState && browserState.Parent) loadBrowser(browserState.Parent); });
+$('browseUp').addEventListener('click', () => { if (!browserState || browserState.AtDrives) return; if (browserState.Parent) loadBrowser(browserState.Parent, 'up'); else loadDrives('up'); });
 $('chooseCurrent').addEventListener('click', chooseCurrent);
 $('addSelected').addEventListener('click', addSelected);
 $('clearSelected').addEventListener('click', () => { browserSel.clear(); browserOut.clear(); renderBrowser(); });

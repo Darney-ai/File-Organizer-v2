@@ -88,7 +88,7 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
             return New-JsonResponse ([pscustomobject]@{ ok = $true; Removing = $removing })
         }
         '/api/prevent-sleep' { return New-JsonResponse (Set-PreventSleep ([bool]$payload.on)) }
-        '/api/browse' { return New-JsonResponse (Get-BrowseState ([string]$payload.path)) }
+        '/api/browse' { return New-JsonResponse (Get-BrowseState ([string]$payload.path) ([string]$payload.view)) }
         '/api/list' { return New-JsonResponse (Get-FolderListing ([string]$payload.path)) }
         '/api/validate' {
             $roots = Get-ProtectedRoots

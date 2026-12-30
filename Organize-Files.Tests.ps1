@@ -12807,6 +12807,22 @@ Read-InterruptedMove
             while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
             @($script:Files | Where-Object { $_.Path -like "$exBase\Media\*" }).Count | Should Be 0
         }
+        It 'opens the chooser on the drives: lists only the drives, reads no folder, and offers nothing to choose' {
+            $desktop = $script:Desktop
+            try {
+                # A Desktop that is not there stops a folder view; the drives view does not look at it, nor at any folder.
+                $script:Desktop = "$moveSrc\No such Desktop"
+                $view = Get-BrowseState '' 'drives'
+                "$($view.AtDrives)|$($view.CurrentPath)|$($view.Parent)|$($view.CanChoose)|$(@($view.Folders).Count)|$($view.ListingError)" | Should BeExactly 'True|||False|0|'
+                [bool]@($view.Drives | Where-Object { $_.Root -eq "$windowsDrive\" })[0].HoldsWindows | Should Be $true
+                (Get-ErrorText { Get-BrowseState '' }) | Should Not BeNullOrEmpty
+                $page = (Get-ApiResponse '/api/browse' 'POST' '{"view":"drives"}').Body | ConvertFrom-Json
+                "$($page.AtDrives)|$($page.CanChoose)|$(@($page.Folders).Count)" | Should Be 'True|False|0'
+            } finally { $script:Desktop = $desktop }
+            # A folder view says it is one, with the drives as before.
+            $folderView = Get-BrowseState "$windowsDrive\"
+            "$($folderView.AtDrives)|$([bool]@($folderView.Drives | Where-Object { $_.Root -eq "$windowsDrive\" })[0].HoldsWindows)" | Should Be 'False|True'
+        }
         It 'codes an excluded folder''s name in the testing data, though nothing in it was read' {
             & $exScan @($exBase, $exSaves) $exList
             $texts = Read-ZipTexts (New-TestingDataZip $null).Path
