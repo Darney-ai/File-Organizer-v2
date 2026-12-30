@@ -878,6 +878,9 @@ function Get-BrowseState([string]$Path) {
         CurrentPath  = $current
         Parent       = if ($parent) { Normalize-Path $parent.FullName } else { $null }
         CanChoose    = $true
+        # The open folder is the root of a Windows installation or of a boot or recovery partition: in the chooser's
+        # tree, a folder ticked inside it stays a chosen folder of its own, which is sorted (its "Sort" box).
+        InstallRoot  = [bool]($context -and $context.IsInstallRoot)
         Folders      = @($folders.ToArray() | Sort-Object Name)
         Drives       = @($drives.ToArray())
         ListingError = $listingError

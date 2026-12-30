@@ -1825,6 +1825,9 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             (@($browse.Folders | ForEach-Object { $_.Name }) -join ',') | Should Be 'Data,Users'
             [bool]@($browse.Drives | Where-Object { $_.Root -eq "$windowsDrive\" })[0].HoldsWindows | Should Be $true
             [bool]@($browse.Drives | Where-Object { $_.Root -eq "$protectDrive\" })[0].HoldsWindows | Should Be $false
+            # The open folder is the root of an installation (S36: the chooser's "Sort" box under it), here the drive
+            # and the copy of a PC in a folder; a folder in one is not, nor is a drive without one.
+            "$($browse.InstallRoot)|$((Get-BrowseState "$protectDrive\Old PC").InstallRoot)|$((Get-BrowseState "$windowsDrive\Users").InstallRoot)|$((Get-BrowseState "$protectDrive\").InstallRoot)" | Should BeExactly 'True|True|False|False'
             (@((Get-BrowseState "$windowsDrive\Users").Folders | ForEach-Object { $_.Name }) -join ',') | Should Be 'Ann,Public'
             (@((Get-BrowseState "$windowsDrive\Users\Ann").Folders | ForEach-Object { $_.Name }) -join ',') | Should Be 'Desktop,Downloads'
             (@((Get-BrowseState "$protectDrive\").Folders | ForEach-Object { $_.Name }) -join ',') | Should Be 'Git project,Has AppData,Has SVI,Has Trash,Loose,Old PC,Plain,Sorted,Unity proj'
