@@ -201,7 +201,7 @@ test.describe('size filter and category pages @pending', () => {
     if (await box.isVisible()) await box.getByRole('button', { name: /Cancel|Close/ }).first().click();
 
     // Tick all and Untick all touch only the shown rows; Untick all's tip says so.
-    expect(await page.locator('#untickAllBtn').getAttribute('title')).toContain('every filter on All and no size');
+    expect(await page.locator('#untickAllBtn').getAttribute('title')).toContain('every filter on All, no size and no category left out');
     await page.locator('#untickAllBtn').click();
     expect(await tickedBoxes(page), 'Untick all unticked the shown rows').toBe(0);
     expect(await hiddenCount(page), 'and left the hidden ticks').toBe(hidden);
