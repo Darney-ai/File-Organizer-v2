@@ -22,7 +22,7 @@ $script:RemovalRunFolders = @('Data', 'Reports')
 # file of a friend's in src, csharp or web, whatever its kind, is not one of them and stays.
 $script:RemovalCodeFiles = @('src\Settings.ps1', 'src\Protection.ps1', 'src\Storage.ps1', 'src\Scan.ps1', 'src\Duplicates.ps1', 'src\Organize.ps1', 'src\TesterZip.ps1', 'src\Moving.ps1',
     'src\Duplicates-Removal.ps1', 'src\Remover.ps1', 'src\Removal.ps1', 'src\Photos.ps1', 'src\Server.ps1', 'csharp\OrganizerJson.cs', 'csharp\OrganizerPhysical.cs', 'csharp\OrganizerNameCoder.cs',
-    'web\index.html', 'web\review.html')
+    'web\index.html', 'web\review.html', 'web\common.js')
 # The names the organizer writes in Data and Reports, as paths relative to its folder (a person's own file there, such as
 # notes.txt or budget.json, is not one of them and stays). From the code that writes them: the hash cache, the last scan,
 # the list of folders not to move, the record of a move to another drive (with its temporary files, and one set aside as

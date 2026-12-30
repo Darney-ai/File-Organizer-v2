@@ -488,6 +488,13 @@ function Write-HttpResponse($Stream, [int]$Status, [string]$Type, [object]$Body,
     $Stream.Flush()
 }
 
-$script:Html = [IO.File]::ReadAllText((Join-Path $script:AppRoot 'web\index.html'), (New-Object System.Text.UTF8Encoding($false)))
+# A page as it is served: the page helpers both pages share (web\common.js, next to the page) go into its script where
+# it says __COMMON__. The testing data reads the pages' words the same way (Get-OrganizerPageWordsText).
+function Read-PageText([string]$Path) {
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $common = [IO.File]::ReadAllText((Join-Path (Split-Path -Parent $Path) 'common.js'), $utf8)
+    return [IO.File]::ReadAllText($Path, $utf8).Replace('__COMMON__', $common)
+}
+$script:Html = Read-PageText (Join-Path $script:AppRoot 'web\index.html')
 # The photo review's page (src\Photos.ps1), opened in a tab of its own.
-$script:ReviewHtml = [IO.File]::ReadAllText((Join-Path $script:AppRoot 'web\review.html'), (New-Object System.Text.UTF8Encoding($false)))
+$script:ReviewHtml = Read-PageText (Join-Path $script:AppRoot 'web\review.html')

@@ -18,7 +18,7 @@ function Copy-OrganizerTree([string]$Destination) {
 # The text of all its files, the script first (with -ScriptsOnly: the .ps1 files, as one script).
 function Get-OrganizerSourceText([string]$Root, [switch]$ScriptsOnly) {
     $files = @(Join-Path $Root 'Organize-Files.ps1') + @(Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Filter *.ps1 | Sort-Object Name | ForEach-Object FullName)
-    if (-not $ScriptsOnly) { $files += @(Get-ChildItem -LiteralPath (Join-Path $Root 'csharp') -Filter *.cs | Sort-Object Name | ForEach-Object FullName); $files += @('index', 'review' | ForEach-Object { Join-Path $Root "web\$_.html" }) }
+    if (-not $ScriptsOnly) { $files += @(Get-ChildItem -LiteralPath (Join-Path $Root 'csharp') -Filter *.cs | Sort-Object Name | ForEach-Object FullName); $files += @('index.html', 'review.html', 'common.js' | ForEach-Object { Join-Path $Root "web\$_" }) }
     return (($files | ForEach-Object { [IO.File]::ReadAllText($_) }) -join "`n")
 }
 Copy-OrganizerTree $copyRoot
@@ -4834,11 +4834,23 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
     }
     function Remove-UnitFixture { if (Test-Path -LiteralPath "$moveSrc\U21") { Remove-Item -LiteralPath "$moveSrc\U21" -Recurse -Force -ErrorAction SilentlyContinue } }
     Describe 'The organizer is in several files (step 19)' {
+        It 'puts the page helpers both pages share (web\common.js) into each page where it says __COMMON__, and leaves no marker' {
+            $utf8 = New-Object System.Text.UTF8Encoding($false)
+            $common = [IO.File]::ReadAllText((Join-Path $copyRoot 'web\common.js'), $utf8)
+            foreach ($page in @(@('index', $script:Html), @('review', $script:ReviewHtml))) {
+                $file = [IO.File]::ReadAllText((Join-Path $copyRoot "web\$($page[0]).html"), $utf8)
+                ([regex]::Matches($file, '__COMMON__')).Count | Should Be 1
+                $page[1].Contains('__COMMON__') | Should Be $false
+                $page[1].Contains($common) | Should Be $true
+                foreach ($name in 'h', 'bytes', 'num', 'hms', 'plural', 'leaf') { ([regex]::Matches($page[1], "(?m)^function $name\(")).Count | Should Be 1 }
+            }
+        }
         It 'loads every file of src, lists every part among its own files and has a page' {
             $names = @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'src') -Filter *.ps1 | ForEach-Object Name | Sort-Object)
             (@($script:SourceParts | ForEach-Object { Split-Path -Leaf $_ } | Sort-Object) -join '|') | Should Be ($names -join '|')
-            foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'csharp') -Filter *.cs) + @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'web') -Filter *.html)) { $script:PartFiles -contains $file.FullName | Should Be $true }
+            foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'csharp') -Filter *.cs) + @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'web') -Filter *.html) + @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'web') -Filter *.js)) { $script:PartFiles -contains $file.FullName | Should Be $true }
             @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'web') -Filter *.html).Count | Should Be 2
+            @(Get-ChildItem -LiteralPath (Join-Path $copyRoot 'web') -Filter *.js).Count | Should Be 1
             foreach ($part in $script:PartFiles) { $script:OrganizerFiles -contains (Normalize-Path $part) | Should Be $true }
             $script:Html.StartsWith('<!doctype html>') | Should Be $true
             $script:ReviewHtml.StartsWith('<!doctype html>') | Should Be $true

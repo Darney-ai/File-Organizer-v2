@@ -4,9 +4,9 @@
 // answers are stood in for.
 'use strict';
 const fs = require('fs');
-const { El } = require('./dom.js');
+const { El, servedPage } = require('./dom.js');
 if (!process.env.REVIEW_FILE) { console.log('FAIL  REVIEW_FILE is not set: run run-page-tests.ps1'); process.exit(1); }
-const pageText = fs.readFileSync(process.env.REVIEW_FILE, 'utf8');
+const pageText = servedPage(process.env.REVIEW_FILE);
 const scriptStart = pageText.indexOf('<script>'), scriptEnd = pageText.lastIndexOf('</script>');
 if (scriptStart < 0 || scriptEnd < scriptStart) { console.log('FAIL  no <script> in ' + process.env.REVIEW_FILE); process.exit(1); }
 let js = pageText.slice(scriptStart + '<script>'.length, scriptEnd);

@@ -4,9 +4,10 @@
 // The fixture (fixture-state.json) uses made-up names only.
 const fs = require('fs');
 const path = require('path');
+const { servedPage } = require('./dom.js');
 const dir = __dirname;
 if (!process.env.PAGE_FILE) { console.log('FAIL  PAGE_FILE is not set: run run-page-tests.ps1'); process.exit(1); }
-const pageFileText = fs.readFileSync(process.env.PAGE_FILE, 'utf8');
+const pageFileText = servedPage(process.env.PAGE_FILE);
 const scriptStart = pageFileText.indexOf('<script>'), scriptEnd = pageFileText.lastIndexOf('</script>');
 if (scriptStart < 0 || scriptEnd < scriptStart) { console.log('FAIL  no <script> in ' + process.env.PAGE_FILE); process.exit(1); }
 let js = pageFileText.slice(scriptStart + '<script>'.length, scriptEnd);
@@ -152,7 +153,7 @@ setTimeout(async () => {
     const help = () => { const el = helpBox(); const on = el ? el.children.filter(c => c.className === 'on') : []; return on.length === 1 ? on[0].textContent : '(' + on.length + ' explanations shown)'; };
     const helpKept = () => { const el = helpBox(); return !!el && el.children.length === 4 && el.children.every(c => c.textContent.length > 20); };
     ok('with all rows: a short hint, every explanation kept in the same box', /^Choose Sure, Tie or Review/.test(help()) && helpKept(), help());
-    const pageText = fs.readFileSync(process.env.PAGE_FILE, 'utf8');
+    const pageText = servedPage(process.env.PAGE_FILE);
     ok('explanations share one place, only the chosen one visible (no shift)', /\.tier-help\{display:grid;[^}]*\}\.tier-help>div\{grid-area:1\/1;visibility:hidden\}\.tier-help>div\.on\{visibility:visible\}/.test(pageText), '');
     const titlesNow = () => content.querySelectorAll('tr').filter(r => r.className.includes('group-row') && !r.className.includes('child-row')).length;
     const kidsOf = id => st.Duplicates.filter(g => g.ParentId === id);
@@ -476,7 +477,7 @@ setTimeout(async () => {
       const labelsOf = b => b.querySelectorAll('span').filter(x => x.className === 'eyebrow').map(x => x.textContent.split(' · ')[0]).join('+');
       ok('bubbles: the four filter groups sit side by side in one wrapping container, each its own bubble with its labels inside', !!bubblesEl && bubbleList.length === 4 && bubbleList.every(b => /\bbubble\b/.test(b.className)) && labelsOf(bubbleList[0]) === 'Category+Leave out' && labelsOf(bubbleList[1]) === 'Match+Drive' && labelsOf(bubbleList[2]) === 'Tier+Games and programs' && labelsOf(bubbleList[3]) === 'Smallest+Largest', bubbleList.map(labelsOf).join(' | '));
       ok('bubbles: the bubbles hold only filters (no total, no Export, no red button, no Tick buttons; the size\'s own Clear and the Leave out buttons)', bubbleList.every(b => b.querySelectorAll('button').every(x => x.attrs.id === 'dupSizeClear' || /^leaveOut-/.test(x.attrs.id || '')) && !b.querySelectorAll('span').some(x => x.attrs.id === 'dupSummary')), '');
-      const pageSrc = fs.readFileSync(process.env.PAGE_FILE, 'utf8');
+      const pageSrc = servedPage(process.env.PAGE_FILE);
       ok('bubbles: styled as light bordered cards in the page colors, wrapping on a narrow window', /\.filter-bubbles\{display:flex;flex-wrap:wrap;gap:10px/.test(pageSrc) && /\.filter-bubbles>\.bubble\{background:var\(--panel\);border:1px solid var\(--line\);border-radius:10px/.test(pageSrc), '');
       ok('bubbles: the tier help and the Tick row stay under the bubbles, before the table', content.children.indexOf(bubblesEl) < content.children.findIndex(c => c.attrs && c.attrs.id === 'tierHelp') && content.children.findIndex(c => c.attrs && c.attrs.id === 'tierHelp') < content.children.indexOf(selRow) && content.children.indexOf(selRow) < content.children.findIndex(c => c.querySelectorAll && c.querySelectorAll('table').length), '');
       ok('clear buttons: both the scan list and the keep list say just "✕ Clear"', /id="clearScan"[^>]*>✕ Clear<\/button>/.test(pageSrc) && /text: '✕ Clear', disabled: !list\.length/.test(pageSrc) && !/✕ Clear list/.test(pageSrc), '');
@@ -1278,7 +1279,7 @@ async function testersBar() {
 // ---------- Notices with a button, Prevent sleep, Quit and a closed console window (last: Quit ends the page) ----------
 async function sleepAndQuit() {
   const settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
-  const pageText = fs.readFileSync(process.env.PAGE_FILE, 'utf8');
+  const pageText = servedPage(process.env.PAGE_FILE);
   const notice = byId.notice, hideTimers = () => [...sandbox.__timeouts.values()].filter(x => x.ms === 7000);
   // Notices: one with a button stays until the next notice or a click; one without goes after 7 s, as before.
   t.ev("notify('Exported 2 rows to C:\\\\a\\\\long\\\\path.csv', 'info', { text: '📂 Open folder', onclick: () => {} })");
@@ -1445,7 +1446,7 @@ async function syncedRows() {
   const iCats = nav.children.findIndex(c => c.className === 'nav-heading' && c.textContent === 'Categories');
   ok('left list: "Needs your attention" heads Duplicates and Needs review, before Categories', iHead === 0 && nav.children.indexOf(dupsItem()) === 1 && nav.children.indexOf(askItem()) > 1 && nav.children.indexOf(askItem()) < iCats && JSON.stringify(heads()) === JSON.stringify(['Needs your attention', 'Categories', 'Finish']), JSON.stringify(heads()));
   // "Needs review" (named "Needs your choice" before): the item, its view, its empty text and the reminder before moving.
-  ok('Needs review: the item says "folders to review" under it, and no "Needs your choice" is left on the page', /Needs review/.test(askItem().textContent) && /folders to review/.test(askItem().textContent) && !/your choice before|Needs your choice|Decide now|folders to decide|unclear folders/.test(fs.readFileSync(process.env.PAGE_FILE, 'utf8')), askItem().textContent);
+  ok('Needs review: the item says "folders to review" under it, and no "Needs your choice" is left on the page', /Needs review/.test(askItem().textContent) && /folders to review/.test(askItem().textContent) && !/your choice before|Needs your choice|Decide now|folders to decide|unclear folders/.test(servedPage(process.env.PAGE_FILE)), askItem().textContent);
   const keepItems = st.Items, viewBefore = t.ev('view');
   st.Items = keepItems.filter(i => i.Status !== 'ask').concat([{ Id: 'nr1', Name: 'Old stuff', Path: 'D:\\Old stuff', Location: 'D:\\', IsDirectory: true, Size: 10, FileCount: 2, Modified: '2026-12-01', Category: 'Documents', AutoCategory: 'Documents', Overridden: false, Score: 40, Sure: false, Reasons: [], Choices: [], Status: 'ask' }]);
   t.ev("view = 'ask'; renderView()");
@@ -1478,7 +1479,7 @@ async function syncedRows() {
 // ---------- The organizer's folder in OneDrive: an amber box until "Got it"; and no favicon request ----------
 async function oneDriveAndIcon() {
   const st = t.getState(), box = byId.oneDriveBox;
-  const pageText = fs.readFileSync(process.env.PAGE_FILE, 'utf8'), reviewText = fs.readFileSync(process.env.REVIEW_FILE, 'utf8');
+  const pageText = servedPage(process.env.PAGE_FILE), reviewText = servedPage(process.env.REVIEW_FILE);
   const settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
   const keep = { one: st.AppOneDrive, folder: st.AppFolder, seen: st.AppOneDriveSeen };
   try {

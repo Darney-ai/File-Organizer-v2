@@ -160,11 +160,13 @@ function Get-OrganizerAllWordsText([string]$Path) {
     return $texts -join "`n"
 }
 
-# The words of the page file: its text, and the quoted texts of its script (as for the page in the old single file).
+# The words of the page file: its text as served, with the shared page helpers in it (Read-PageText), and the quoted
+# texts of its script (as for the page in the old single file).
 function Get-OrganizerPageWordsText([string]$Path) {
-    $cacheKey = $Path + '|' + [IO.File]::GetLastWriteTimeUtc($Path).Ticks
+    $common = Join-Path (Split-Path -Parent $Path) 'common.js'
+    $cacheKey = $Path + '|' + [IO.File]::GetLastWriteTimeUtc($Path).Ticks + '|' + [IO.File]::GetLastWriteTimeUtc($common).Ticks
     if ($script:OrganizerWordsCache.ContainsKey($cacheKey)) { return $script:OrganizerWordsCache[$cacheKey] }
-    $text = [IO.File]::ReadAllText($Path, (New-Object System.Text.UTF8Encoding($false)))
+    $text = Read-PageText $Path
     $parts = foreach ($block in [regex]::Matches($text, '(?is)<script\b[^>]*>(.*?)</script>')) { Get-ScriptTexts $block.Groups[1].Value }
     $parts = @($parts) + @(Get-ProseText ([regex]::Replace($text, '(?is)<script\b[^>]*>.*?</script>', ' ')))
     $script:OrganizerWordsCache[$cacheKey] = $parts -join "`n"
