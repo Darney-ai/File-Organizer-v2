@@ -12868,6 +12868,31 @@ Read-InterruptedMove
                 [IO.Directory]::Delete("$exBase\Kit", $true)
             }
         }
+        It 'reads no excluded folder below a dot folder or deeper below an emptied one, and moves or removes nothing that holds one' {
+            # Old\Sub\Cache is excluded and holds only junk: Old is empty but for it once its copy of dup.txt goes.
+            # Proj\.cache\big is excluded inside a dot folder, which the scan only measures.
+            & $exFile 'Old\dup.txt' 'oscar'; & $exFile 'Keep\dup.txt' 'oscar'; & $exFile 'Old\Sub\Cache\Thumbs.db' 'thumb'
+            & $exFile 'Proj\a.txt' 'papa'; & $exFile 'Proj\.cache\big\secret.txt' 'secret'
+            try {
+                & $exScan @($exBase) @("$exBase\Old\Sub\Cache", "$exBase\Proj\.cache\big")
+                # The excluded folder in the dot folder is not measured, and the item that holds it never moves; the move
+                # check right before moving stops at it too.
+                $proj = @($script:Tops | Where-Object { $_.Path -eq "$exBase\Proj" })[0]
+                "$($proj.UnsafeReason) / $($proj.MoveSize)" | Should Be "Holds $exBase\Proj\.cache\big, which you excluded from the scan / 400"
+                (Get-ErrorText { Get-FolderSize "$exBase\Proj" }) | Should Be "Holds $exBase\Proj\.cache\big, which you excluded from the scan"
+                # The copy in Old may go; then Old is not offered as left empty, and is refused as an empty folder.
+                $oldCopy = @((& $exGroupOf "$exBase\Keep\dup.txt").Members | Where-Object { $_.Path -eq "$exBase\Old\dup.txt" })[0]
+                [bool]$oldCopy.Locked | Should Be $false
+                [IO.File]::Delete("$exBase\Old\dup.txt")
+                @(Get-FoldersEmptiedBy @("$exBase\Old\dup.txt")).Count | Should Be 0
+                Test-FolderHasNothing "$exBase\Old" | Should Be $false
+                Get-EmptyFolderBlock "$exBase\Old" | Should Be "a folder that holds $exBase\Old\Sub\Cache, which you excluded from the scan"
+                Get-EmptyFolderBlock "$exBase\Old\Sub" | Should Be "inside $exBase\Old\Sub, which holds $exBase\Old\Sub\Cache, a folder you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed"
+            } finally {
+                if ([IO.File]::Exists("$exBase\Keep\dup.txt")) { [IO.File]::Delete("$exBase\Keep\dup.txt") }
+                foreach ($folder in "$exBase\Old", "$exBase\Proj") { if ([IO.Directory]::Exists($folder)) { [IO.Directory]::Delete($folder, $true) } }
+            }
+        }
         It 'codes an excluded folder''s name in the testing data, though nothing in it was read' {
             & $exScan @($exBase, $exSaves) $exList
             $texts = Read-ZipTexts (New-TestingDataZip $null).Path

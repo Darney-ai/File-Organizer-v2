@@ -186,6 +186,9 @@ function Get-FolderSize([string]$Path) {
         $children = ([IO.DirectoryInfo]$folder).GetFileSystemInfos()
         $kinds = Get-ListingKinds $folder $children
         foreach ($child in $children) {
+            # A folder you excluded from the scan: never read, and the move check stops (results saved before it was known
+            # to block the item, too).
+            if (($child -is [IO.DirectoryInfo]) -and $script:ScanExcludedSet.Count -and $script:ScanExcludedSet.Contains($child.FullName)) { throw "Holds $($child.FullName), which you excluded from the scan" }
             # A link, a synced item or an online-only one: the move check stops (moving would follow, upload or download it).
             if ($kinds.Count -and $kinds.ContainsKey($child.Name)) { throw (Get-KindStop $kinds[$child.Name] $child.FullName) }
             if (Test-LeftOutName $child.Name) { throw "Holds $(Get-LeftOutWhat $child.Name) (not compared): $($child.FullName)" }

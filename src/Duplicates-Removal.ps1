@@ -571,6 +571,8 @@ function Test-FolderHasNothing([string]$Path, [int]$Depth = 0) {
     # listing it would ask the provider for it, and it is not empty. A link in it makes it not empty; the folder itself
     # is read through here, and Move-ToRecycleBin refuses it at the call when it is a link.
     if ($Depth -eq 0 -and (Get-PathKind $Path) -eq 'online') { return $false }
+    # A folder you excluded from the scan is never read, nor anything in it: it is not empty, and nor is one that holds it.
+    if ($Depth -eq 0 -and (Test-InExcluded $Path)) { return $false }
     try { $info = [IO.DirectoryInfo]$Path; if (-not $info.Exists) { return $false }; $entries = $info.GetFileSystemInfos() } catch { return $false }
     foreach ($entry in $entries) {
         # A name Windows would trim, or one it reserves for a device (Test-LeftOutName), is never opened: read by its name,
@@ -578,6 +580,7 @@ function Test-FolderHasNothing([string]$Path, [int]$Depth = 0) {
         if (Test-LeftOutName $entry.Name) { return $false }
         # A link, a synced item or an online-only one: the folder is not empty.
         if ((Get-EntryAttributes $entry) -band $script:KindBits) { return $false }
+        if ($entry -is [IO.DirectoryInfo] -and $script:ScanExcludedSet.Count -and $script:ScanExcludedSet.Contains($entry.FullName)) { return $false }
         if ($entry -is [IO.DirectoryInfo]) { if (-not (Test-FolderHasNothing $entry.FullName ($Depth + 1))) { return $false } }
         elseif (-not $script:JunkSet.Contains($entry.Name)) { return $false }
     }
@@ -599,6 +602,10 @@ function Get-EmptyFolderBlock([string]$Path) {
     # Inside a folder you excluded from the scan, or one that holds it: a game there may not be recognised (S36).
     $excluded = Get-ExcludedNearReason $normalized
     if ($excluded) { return $excluded }
+    # A folder you excluded anywhere below it: removed, it would take what was never read along.
+    foreach ($excludedFolder in $script:ScanExcluded) {
+        if ((Test-Under $excludedFolder $normalized) -and -not $excludedFolder.TrimEnd('\').Equals($normalized.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) { return "a folder that holds $excludedFolder, which you excluded from the scan" }
+    }
     # A cloud provider keeps it in sync, or it is online-only: read on the disk now (Get-ProtectionReason asks too).
     $synced = Get-SyncReason $normalized $true $true
     if ($synced) { return $(if ($synced.StartsWith('holds ')) { 'a folder that ' + $synced } else { $synced }) }
