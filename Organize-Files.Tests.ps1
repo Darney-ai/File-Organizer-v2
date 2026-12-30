@@ -12913,6 +12913,22 @@ Read-InterruptedMove
                 foreach ($folder in "$exBase\Back", "$exBase\Back2") { if ([IO.Directory]::Exists($folder)) { [IO.Directory]::Delete($folder, $true) } }
             }
         }
+        It 'allows a destination in an excluded folder, and says the next scan won''t see what is moved there' {
+            & $exScan @($exBase, $exSaves) $exList
+            # In the excluded Steam, Steam itself, in the folder chosen inside the excluded Media (the next scan reads it),
+            # and in a folder that is scanned.
+            $dest = [ordered]@{ Pictures = "$exBase\Steam\Shots"; Books = "$exBase\Steam"; Documents = "$exSaves\Docs"; Music = "$exBase\Keep" }
+            foreach ($folder in $dest.Values) { [void][IO.Directory]::CreateDirectory($folder) }
+            try {
+                Set-OrganizerPlan ([pscustomobject]@{ categories = @(foreach ($name in $dest.Keys) { [pscustomobject]@{ name = $name; destination = $dest[$name]; skip = $false } }) })
+                $byName = @{}; foreach ($category in @((Get-OrganizerState).Categories)) { $byName[$category.Name] = $category }
+                (@($dest.Keys | ForEach-Object { "$_ $($byName[$_].Destination -eq $dest[$_]) $($byName[$_].DestinationExcluded)" }) -join ', ') | Should Be 'Pictures True True, Books True True, Documents True False, Music True False'
+                $byName['Movies'].DestinationExcluded | Should Be $false
+            } finally {
+                Set-OrganizerPlan ([pscustomobject]@{ categories = @(foreach ($name in $dest.Keys) { [pscustomobject]@{ name = $name; destination = ''; skip = $false } }) })
+                foreach ($folder in "$exBase\Steam\Shots", "$exSaves\Docs") { if ([IO.Directory]::Exists($folder)) { [IO.Directory]::Delete($folder) } }
+            }
+        }
         It 'codes an excluded folder''s name in the testing data, though nothing in it was read' {
             & $exScan @($exBase, $exSaves) $exList
             $texts = Read-ZipTexts (New-TestingDataZip $null).Path

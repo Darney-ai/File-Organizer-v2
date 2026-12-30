@@ -410,6 +410,7 @@ Each category (Movies, Music, Pictures, Documents, Books, Games, Applications, O
 - **Move** (category) **to**: the destination folder, or "No folder chosen — items stay where they are". **📁 Browse…** chooses it, and **Clear** takes it away.
 - **Leave this category where it is**: nothing in it moves, whatever its destination.
 - **Drive** (letter) **· X free · Y comes from other drives**: the destination drive's free space, and how much of this category would come to it from other drives (a move on the same drive is a rename, which needs no space). "· free space unknown" when it can't be read.
+- "In a folder excluded from this scan: the next scan with this list won't see what is moved there." when the destination is in a folder you excluded from the scan. Such a destination is allowed (you may exclude what is already sorted); **Review & move** shows the note by it too.
   - **This drive looks too full: about X short (incl. a safety margin). Moving will pause there and ask you, instead of skipping.** It shows only when this category brings something from another drive, and the shortfall counts every category going to that drive. The margin is 200 MB (`FreeSpaceMarginBytes`).
   - **Free space could not be checked: …**
 - **The table**:

@@ -1304,6 +1304,8 @@ function renderAsk() {
 }
 
 /* ---------- category view ---------- */
+// Under a destination in a folder excluded from the scan, and by it in the Review & move table.
+const EXCLUDED_DEST_NOTE = "In a folder excluded from this scan: the next scan with this list won't see what is moved there.";
 function renderCategory(name) {
   const host = $('content'); host.replaceChildren();
   const c = state.Categories.find(x => x.Name === name); const items = state.Items.filter(i => i.Category === name);
@@ -1318,6 +1320,7 @@ function renderCategory(name) {
     c.Destination ? h('button', { type: 'button', text: 'Clear', onclick: () => setDestination(name, '') }) : null),
     h('label', { class: 'row', style: 'font-weight:500;margin-top:8px' }, h('input', { type: 'checkbox', checked: c.Skipped, onchange: e => updatePlan(p => { p.categories.find(x => x.name === name).skip = e.target.checked; }) }), 'Leave this category where it is'));
   if (c.DestinationDrive) dest.append(h('div', { class: 'muted small', style: 'margin-top:6px', text: 'Drive ' + c.DestinationDrive + ' · ' + (c.Free === null ? 'free space unknown' : bytes(c.Free) + ' free') + (c.Required ? ' · ' + bytes(c.Required) + ' comes from other drives' : '') }));
+  if (c.Destination && c.DestinationExcluded) dest.append(h('div', { class: 'muted small', style: 'margin-top:6px', text: EXCLUDED_DEST_NOTE }));
   if (c.Missing > 0) dest.append(h('div', { class: 'warn-box', text: 'This drive looks too full: about ' + bytes(c.Missing) + ' short (incl. a safety margin). Moving will pause there and ask you, instead of skipping.' }));
   if (c.Error) dest.append(h('div', { class: 'warn-box', text: 'Free space could not be checked: ' + c.Error }));
   host.append(dest);
@@ -1493,7 +1496,7 @@ function renderOrganize() {
   for (const c of state.Categories.filter(x => x.ItemCount > 0)) {
     const where = c.Skipped ? 'Stays where it is' : (c.Destination || 'No destination yet: stays where it is');
     tbody.append(h('tr', null, h('td', null, h('button', { type: 'button', class: 'link', text: ICON[c.Name] + ' ' + c.Name, onclick: () => { view = 'cat:' + c.Name; renderNav(); renderView(); } })),
-      h('td', { class: 'num', text: num(c.ItemCount) }), h('td', { class: 'num', text: num(c.MoveCount) }), h('td', { class: c.Destination && !c.Skipped ? 'path' : 'muted', text: where })));
+      h('td', { class: 'num', text: num(c.ItemCount) }), h('td', { class: 'num', text: num(c.MoveCount) }), h('td', { class: c.Destination && !c.Skipped ? 'path' : 'muted' }, where, c.Destination && !c.Skipped && c.DestinationExcluded ? h('div', { class: 'muted small', text: EXCLUDED_DEST_NOTE }) : null)));
   }
   host.append(h('div', { class: 'table-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', { text: 'Category' }), h('th', { class: 'num', text: 'Items' }), h('th', { class: 'num', text: 'Will move' }), h('th', { text: 'Destination' }))), tbody)));
   if (state.Space.length) host.append(h('div', { class: 'space-grid' }, ...state.Space.map(d => h('div', { class: 'space-card' + (d.Missing > 0 || d.Error ? ' bad' : '') },

@@ -1159,6 +1159,9 @@ function Get-OrganizerState($ResultsPart = $null) {
         $stat = $categoryStats[$category]
         [pscustomobject]@{
             Name = $category; Destination = $destination; DestinationDrive = $drive; Skipped = [bool]$script:CategorySkipped[$category]
+            # A destination in a folder you excluded from the scan is allowed (you exclude what is already sorted); the page
+            # says that the next scan with this list won't see what is moved there.
+            DestinationExcluded = [bool]($destination -and (Test-InExcluded $destination))
             ItemCount = $stat.ItemCount; TotalSize = $stat.TotalSize; MoveCount = $stat.MoveCount; Required = $stat.Required
             DupCount = [int]$dupByCategory[$category].Copies
             Free = if ($info) { $info.Free } else { $null }

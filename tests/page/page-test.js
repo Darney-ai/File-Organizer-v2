@@ -791,6 +791,23 @@ setTimeout(async () => {
       ok('columns: Name header is indented to the file icon, like the names', /th\.name-head\{padding-left:31px\}/.test(src) && /sortHeader\('Name', 'name', dupSort, refilter, 'name-head'\)/.test(src), '');
       // That group rows stay one cell over all the columns is checked above ("group title rows span all 7 columns").
     }
+    // A destination in a folder excluded from the scan (S36): allowed, with a note under its chooser and in the Review &
+    // move table; none for a destination elsewhere, nor for a category left where it is.
+    {
+      const pics = s2.Categories.find(c => c.Name === 'Pictures');
+      const kept = { Destination: pics.Destination, DestinationExcluded: pics.DestinationExcluded, Skipped: pics.Skipped, Finished: s2.Finished, Apply: s2.Apply };
+      const noteRe = /In a folder excluded from this scan: the next scan with this list won't see what is moved there\./;
+      const destText = () => { t.ev('view = "cat:Pictures"; listPages.clear(); renderNav(); renderView()'); return byId.content.querySelectorAll('div.dest')[0].textContent; };
+      const rowText = () => { t.ev('view = "organize"; renderView()'); const row = byId.content.querySelectorAll('tr').find(r => /Pictures/.test(r.textContent)); return row ? row.textContent : ''; };
+      s2.Finished = false; s2.Apply = null; pics.Destination = 'D:\\Sorted\\Pictures'; pics.Skipped = false; pics.DestinationExcluded = true;
+      const inDest = destText(), inRow = rowText();
+      ok('destination in an excluded folder: a note under its chooser and in the Review & move table', noteRe.test(inDest) && noteRe.test(inRow) && /D:\\Sorted\\Pictures/.test(inRow), inRow.slice(0, 160));
+      pics.Skipped = true; const skippedRow = rowText();
+      pics.Skipped = false; pics.DestinationExcluded = false; const elseDest = destText(), elseRow = rowText();
+      ok('destination elsewhere, or a category left where it is: no such note', !noteRe.test(skippedRow) && !noteRe.test(elseDest) && !noteRe.test(elseRow), elseRow.slice(0, 160));
+      pics.Destination = kept.Destination; pics.Skipped = kept.Skipped; s2.Finished = kept.Finished; s2.Apply = kept.Apply;
+      if (kept.DestinationExcluded === undefined) delete pics.DestinationExcluded; else pics.DestinationExcluded = kept.DestinationExcluded;
+    }
     // Review & move: the line under the intro, and the block under everything else.
     s2.Roots = [{ Path: 'C:\\', Role: 'container', AutoRole: 'container', Overridden: false, Reason: 'a whole drive', CanSwitch: false, Fixed: 'always sorted item by item', Items: 3, GroupBlocked: null, ProfileSet: null }];
     s2.MoveNote = 'A move was cut off.'; s2.Finished = false; s2.Apply = null; s2.DuplicatesOnly = true;
