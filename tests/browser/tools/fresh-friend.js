@@ -1,7 +1,7 @@
 // "Fresh friend" check: what a friend sees who downloads the ZIP, extracts it and starts the organizer. NOT part of the Playwright suite
 // (it sits in tools\, outside the test folder; nothing in `npx playwright test` or `npm test` runs it). Run it by hand, in a test turn.
 //
-//   node tools\fresh-friend.js <zip-url | local.zip> [--commit <sha> --repo <git folder>] [--skip scan,remove,clm,short] [--defender] [--keep]
+//   node tools\fresh-friend.js <zip-url | local.zip> [--commit <sha> --repo <git folder>] [--skip scan,remove,clm,short] [--defender] [--walk] [--keep]
 //
 // What it does (everything under %TEMP%\e2e-test\fresh-friend-<time>\ only; it refuses any other place):
 //   1. Gets the ZIP: a URL is downloaded plainly and through a real Edge and Chrome (their Mark of the Web is compared with a hand-made
@@ -17,6 +17,8 @@
 //   5. "50% off! (copy)": start, first page, Quit (skip with --skip short).
 //   6. Constrained Language Mode, simulated inside the launched session: records what the friend sees (skip with --skip clm).
 //   7. --defender: a Windows Defender custom scan of one extracted copy (report only).
+//   8. --walk: after the scan, every page a friend would open with a screenshot and its text kept, the start console checked against the
+//      expected lines, and the renamed strings searched for (tools\walk.js; findings go in the report, nothing is removed or moved).
 // It never opens the user's browser or profile, never touches a real drive or the Downloads folder, and removes its copies at the end
 // (--keep leaves them). It uses a random port and one subst letter (M to Z) during the scan, so run it only in a test turn.
 const fs = require('fs');
@@ -30,7 +32,7 @@ const { freeLetter, releaseLetter } = require('../support/common.js');
 const args = process.argv.slice(2);
 const flag = n => { const i = args.indexOf('--' + n); return i < 0 ? null : (args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : true); };
 const source = args.find(a => !a.startsWith('--') && args[args.indexOf(a) - 1] !== '--commit' && args[args.indexOf(a) - 1] !== '--repo' && args[args.indexOf(a) - 1] !== '--skip');
-if (!source) { console.error('usage: node tools\\fresh-friend.js <zip-url | local.zip> [--commit <sha> --repo <git folder>] [--skip scan,remove,clm,short] [--defender] [--keep]'); process.exit(1); }
+if (!source) { console.error('usage: node tools\\fresh-friend.js <zip-url | local.zip> [--commit <sha> --repo <git folder>] [--skip scan,remove,clm,short] [--defender] [--walk] [--keep]'); process.exit(1); }
 const skip = String(flag('skip') || '').split(',').filter(Boolean);
 const SAFE = path.join(os.tmpdir(), 'e2e-test') + path.sep;
 const W = path.join(SAFE, 'fresh-friend-' + new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)) + path.sep;
@@ -161,6 +163,12 @@ async function runCopy(copy, label, steps, opts = {}) {
           const navs = await page.locator('#nav .nav-item').allInnerTexts();
           for (let i = 0; i < navs.length; i++) { await page.locator('#nav .nav-item').nth(i).click(); await page.waitForTimeout(300); }
           s.scan = { fixture: made.stdout.trim().split('\n').pop(), scanOk: r.ok(), scanned: !!(state && state.Scanned), nav: navs.map(n => n.replace(/\s+/g, ' ')), problems: problems.slice() };
+          // --walk: every page a friend would open, with screenshots and the page texts kept (tools\walk.js); the console of the start is checked too
+          if (flag('walk')) {
+            const w = require('./walk.js');
+            s.consoleCheck = w.checkConsole(out, null, note);
+            s.walk = await w.walk(page, { url, shotDir: W + 'walk-' + label.replace(/\W+/g, '-') + '\\', note });
+          }
         } finally { releaseLetter(letter, fx); try { fs.rmSync(fx, { recursive: true, force: true }); } catch (_) {} }
       }
     }
