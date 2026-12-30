@@ -673,7 +673,7 @@ setTimeout(async () => {
       const second = count(); more().dispatch('click', { target: more() });
       const third = count();
       ok('folder listing: every entry, 500 at a time', first === 500 && second === 1000 && third === 1234 && !more(), `${first} -> ${second} -> ${third}`);
-      testersBar().then(syncedRows).then(oneDriveAndIcon).then(ticksShared).then(sleepAndQuit).catch(e => console.log('FAIL  exception: ' + e.stack));
+      testersBar().then(syncedRows).then(oneDriveAndIcon).then(ticksShared).then(sleepAndQuit).then(() => console.log('END  page-test.js: the last check ran')).catch(e => console.log('FAIL  exception: ' + e.stack));
     });
   } catch (e) { console.log('FAIL  exception: ' + e.stack); }
 }, 50);

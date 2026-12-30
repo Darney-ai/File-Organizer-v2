@@ -1,0 +1,12 @@
+{
+  "name": "file-organizer-browser-tests",
+  "private": true,
+  "description": "Browser tests of the organizer's pages (Playwright Test, in the installed Edge and Chrome). Run: npm ci, then npx.cmd playwright test.",
+  "scripts": {
+    "test": "playwright test",
+    "test:merged": "playwright test --grep-invert @pending"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1"
+  }
+}
