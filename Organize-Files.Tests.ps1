@@ -10,6 +10,58 @@ $sourceScript = Join-Path $projectRoot 'Organize-Files.ps1'
 $runRoot = Join-Path $env:TEMP ('organize-files-tests-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
 $copyRoot = Join-Path $runRoot 'organizer'
 New-Item -ItemType Directory -Path $copyRoot | Out-Null
+
+# A run that did not end cleanly (stopped, or its window closed) leaves its subst letters mapped into its folder, and
+# the letters stay taken until Windows restarts. Each run writes its owner (this process and when it started) into its
+# folder; at the start of the next run, a letter that leads into a test folder whose owner is gone is released. One
+# whose owner still runs is left alone, and so is every other letter. A folder with no owner (made by a version of these
+# tests from before) counts as gone only when the time in its name is more than 2 hours ago: a whole run takes about 15
+# minutes. The old folders themselves stay.
+$runOwnerName = 'run-owner.txt'
+function Get-RunOwnerText {
+    $self = [Diagnostics.Process]::GetCurrentProcess()
+    try { return "$($self.Id) $($self.StartTime.ToUniversalTime().Ticks)" } finally { $self.Dispose() }
+}
+function Test-RunOwnerLive([string]$RunFolder) {
+    $owner = Join-Path $RunFolder $runOwnerName
+    if (-not [IO.File]::Exists($owner)) { return $false }
+    $parts = ([IO.File]::ReadAllText($owner)).Trim() -split ' '
+    $id = 0; if ($parts.Count -ne 2 -or -not [int]::TryParse($parts[0], [ref]$id)) { return $false }
+    $process = $null
+    try { $process = [Diagnostics.Process]::GetProcessById($id); return [string]$process.StartTime.ToUniversalTime().Ticks -eq $parts[1] }
+    catch { return $false }
+    finally { if ($process) { $process.Dispose() } }
+}
+function Test-TestRunGone([string]$RunFolder, [datetime]$Now) {
+    if ([IO.File]::Exists((Join-Path $RunFolder $runOwnerName))) { return -not (Test-RunOwnerLive $RunFolder) }
+    if ([IO.Path]::GetFileName($RunFolder) -notmatch '^organize-files-tests-(\d{8}-\d{6})-') { return $false }
+    $started = [datetime]::MinValue
+    if (-not [datetime]::TryParseExact($matches[1], 'yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$started)) { return $false }
+    return ($Now - $started).TotalHours -gt 2
+}
+# The letters (without the colon) of $SubstLines (as subst.exe prints them) that lead into a test folder right in one of
+# $TempRoots whose run is gone (Test-TestRunGone).
+function Get-StaleTestLetters([string[]]$SubstLines, [string[]]$TempRoots, [datetime]$Now = (Get-Date)) {
+    $stale = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($line in @($SubstLines)) {
+        if ([string]$line -notmatch '^([A-Za-z]):\\: => (.+)$') { continue }
+        $letter = $matches[1].ToUpperInvariant(); $target = $matches[2].Trim()
+        foreach ($temp in @($TempRoots)) {
+            if (-not $temp) { continue }
+            $prefix = $temp.TrimEnd('\') + '\'
+            if (-not $target.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            $folder = ($target.Substring($prefix.Length) -split '\\')[0]
+            if ($folder -like 'organize-files-tests-*' -and (Test-TestRunGone ($prefix + $folder) $Now)) { [void]$stale.Add($letter) }
+            break
+        }
+    }
+    return ,$stale
+}
+[IO.File]::WriteAllText((Join-Path $runRoot $runOwnerName), (Get-RunOwnerText))
+foreach ($staleLetter in (Get-StaleTestLetters @(& subst.exe) @($env:TEMP, [IO.Path]::GetTempPath()))) {
+    [void](& subst.exe "$($staleLetter):" /D)
+    Write-Host "Released $($staleLetter): it was left mapped into the folder of a test run that did not end cleanly."
+}
 # The organizer is several files (step 19): its script, src\*.ps1, csharp\*.cs and web\index.html. A copy takes all of them.
 function Copy-OrganizerTree([string]$Destination) {
     Copy-Item -LiteralPath $sourceScript -Destination $Destination
@@ -13110,6 +13162,31 @@ Read-InterruptedMove
             Clear-VolumeFacts
             $script:RecycleVolumes | Should BeNullOrEmpty
             [object]::ReferenceEquals((Get-VolumeFacts $root 'Id'), $facts) | Should Be $true
+        }
+        It 'releases at its start the subst letters a run that did not end cleanly left, and no other (B11)' {
+            # Made-up subst lines into made-up test folders: one whose owner is this run, one whose owner is gone (a
+            # process ID with another start), two with no owner (made 10 minutes and 3 hours ago), one with no owner
+            # and no time in its name, one more letter of the gone one, and other places.
+            $temp = Join-Path $runRoot 'b11-temp'
+            $now = Get-Date
+            $young = 'organize-files-tests-' + $now.AddMinutes(-10).ToString('yyyyMMdd-HHmmss') + '-aaaaaa'
+            $old = 'organize-files-tests-' + $now.AddHours(-3).ToString('yyyyMMdd-HHmmss') + '-bbbbbb'
+            foreach ($name in 'organize-files-tests-live', 'organize-files-tests-gone', $young, $old, 'organize-files-tests-none') { [void][IO.Directory]::CreateDirectory((Join-Path $temp $name)) }
+            [IO.File]::WriteAllText((Join-Path $temp "organize-files-tests-live\$runOwnerName"), (Get-RunOwnerText))
+            [IO.File]::WriteAllText((Join-Path $temp "organize-files-tests-gone\$runOwnerName"), "$PID 1")
+            $lines = @(
+                "P:\: => $temp\organize-files-tests-live\fixture",
+                "Q:\: => $temp\organize-files-tests-gone\fixture",
+                "r:\: => $temp\$young\fixture",
+                "S:\: => $temp\$old\move\src",
+                "T:\: => $temp\organize-files-tests-none",
+                "V:\: => $($temp.ToUpperInvariant())\organize-files-tests-gone\move\src",
+                "W:\: => $temp\other-folder\organize-files-tests-x",
+                "X:\: => C:\Data",
+                'not a subst line')
+            ((Get-StaleTestLetters $lines @('', "$temp\") $now).ToArray() -join '|') | Should Be 'Q|S|V'
+            # This run's own folder is owned by this run.
+            Test-RunOwnerLive $runRoot | Should Be $true
         }
         It 'lets go of a read of partition types it gave up on, once that read has ended (B9)' {
             $saved = @{ Reader = $script:PartitionTypeReader; GiveUp = $script:PartitionTypeWaitMs.GiveUp }
