@@ -434,14 +434,15 @@ function Get-ParentRecord($Record) {
 # Files, the files the scan would list (no link, online-only, junk or dot file, nor a hidden system file inside a Windows
 # installation: all of C:\); Online, the online-only files, whose names alone count as the signs of a program; Folders,
 # the folders it would list; Unlisted, how many it would leave out (a link, an online-only, dot or hidden system folder,
-# or one whose name ends in a dot or a space);
+# or one whose name ends in a dot or a space, or one Windows reserves for a device);
 # Link, the first link (to a file too: the scan's Links); Dots, the names starting with a dot. $InWindows: whether $Dir is
 # inside a Windows installation (Get-InstallRootOf), when known already. Names only, nothing is opened, and an online-only
 # folder is not listed (that would fetch its listing from the cloud). $null when it can't be read.
 function Read-ProbeFolder([string]$Dir, $InWindows = $null) {
-    # A name ending in a dot or a space is never opened (Test-TrimmedName): listed, it would list the folder Windows opens
-    # in its place. Such a folder is not read, and such a name in it is left out, as the scan leaves it out.
-    if (Test-TrimmedPath $Dir) { return $null }
+    # A name ending in a dot or a space, or one Windows reserves for a device, is never opened (Test-LeftOutName):
+    # listed, it would list the folder or device Windows opens in its place. Such a folder is not read, and such a name
+    # in it is left out, as the scan leaves it out.
+    if (Test-LeftOutPath $Dir) { return $null }
     try { $entries = ([IO.DirectoryInfo]$Dir).GetFileSystemInfos() } catch { return $null }
     if ($null -eq $InWindows) { $InWindows = [bool](Get-InstallRootOf $Dir) }
     $kinds = Get-ListingKinds $Dir $entries
@@ -456,7 +457,7 @@ function Read-ProbeFolder([string]$Dir, $InWindows = $null) {
         if ($kind -eq 'link') { if (-not $listing.Link) { $listing.Link = $entry.FullName }; if ($isFolder) { $listing.Unlisted++ }; continue }
         if ($kind -eq 'online') { if ($isFolder) { $listing.Unlisted++ } else { [void]$listing.Online.Add($entry) }; continue }
         # The scan counts such a folder among those it does not list (Unlisted), and leaves such a file out.
-        if (Test-TrimmedName $entry.Name) { if ($isFolder) { $listing.Unlisted++ }; continue }
+        if (Test-LeftOutName $entry.Name) { if ($isFolder) { $listing.Unlisted++ }; continue }
         # Inside a Windows installation, hidden system files and folders are Windows' own, and the scan leaves them out:
         # Windows Media Player writes its Folder.jpg and AlbumArtSmall.jpg so.
         if ($InWindows -and ($entry.Attributes -band [IO.FileAttributes]::Hidden) -and ($entry.Attributes -band [IO.FileAttributes]::System)) {
@@ -772,8 +773,8 @@ function Get-ReviewReason([string]$Path, [bool]$IsFolder, $Files) {
 }
 
 # Something below a folder that stops it from being removed as a whole: a folder that is never removed, or names
-# starting with a dot, links, online-only items or names ending in a dot or a space, which are not scanned, so the
-# folder was not fully compared.
+# starting with a dot, links, online-only items, or names ending in a dot or a space or reserved by Windows for a
+# device, which are not scanned, so the folder was not fully compared.
 function Get-SubtreeBlock($DirRecord) {
     $pending = New-Object 'System.Collections.Generic.Stack[object]'
     $pending.Push($DirRecord)
@@ -786,7 +787,7 @@ function Get-SubtreeBlock($DirRecord) {
         if ($record.Dots) { return "holds '$($record.Dots.Split('|')[0])' in $($record.Path): names starting with a dot are not scanned, so this folder was not fully compared" }
         if ($record.Links) { return "holds a link or junction ($($record.Links)) that is not followed, so this folder was not fully compared" }
         if ($record.Online) { return "holds an online-only item ($($record.Online)) that is not downloaded, so this folder was not fully compared" }
-        if ($record.Trimmed) { return "holds a name ending in a dot or a space ($($record.Trimmed)), which is never opened, so this folder was not fully compared" }
+        if ($record.Trimmed) { return "holds $(Get-LeftOutWhat $record.Trimmed) ($($record.Trimmed)), which is never opened, so this folder was not fully compared" }
         foreach ($sub in $record.Subdirs) { $pending.Push($script:Dirs[$sub]) }
     }
     return $null
@@ -986,7 +987,7 @@ function Get-FolderFingerprint($record, $hashCount) {
     Update-ProgramFacts $record
     [long]$size = 0; $count = 0; [long]$shared = 0; $complete = $true
     # Something below was not scanned (a name starting with a dot, a link that is not followed, an online-only item, a
-    # name ending in a dot or a space).
+    # name ending in a dot or a space or reserved by Windows for a device).
     $hasDots = [bool]$record.Dots -or [bool]$record.Links -or [bool]$record.Online -or [bool]$record.Trimmed
     $named = New-Object 'System.Collections.Generic.List[string]'
     $content = New-Object 'System.Collections.Generic.List[string]'
