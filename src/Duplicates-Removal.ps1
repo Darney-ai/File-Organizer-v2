@@ -660,7 +660,11 @@ function Remove-EmptyFolders($Payload) {
     Add-Type -AssemblyName Microsoft.VisualBasic
     $script:OpLog = New-Object 'System.Collections.Generic.List[string]'
     $removed = 0; $leftAlone = 0
+    # The decisions CSV, as removing duplicates and moving write one: each folder, what was done and why, and how to undo it.
+    $csv = New-Object 'System.Collections.Generic.List[object]'
     foreach ($path in @(@($Payload.paths) | Where-Object { $_ } | ForEach-Object { [string]$_ } | Sort-Object -Unique)) {
+        $row = [pscustomobject]@{ Time = (Get-Date -Format 's'); Decision = 'Remove'; Path = $path; Result = $null; JunkFiles = ''; Undo = '' }
+        [void]$csv.Add($row)
         try {
             # A folder Windows would reach under another name (Test-TrimmedPath): listed by a scan saved before such names
             # were left out. Nothing is opened.
@@ -676,14 +680,18 @@ function Remove-EmptyFolders($Payload) {
             Move-ToRecycleBin $path $true $folderId
             Add-Report "Empty folder moved to Recycle Bin: $path"
             foreach ($file in $junk.Files) { Add-Report "Junk file moved to the Recycle Bin with its folder: $file" }
+            $row.Result = 'Moved to Recycle Bin'; $row.JunkFiles = (@($junk.Files) -join '; ')
+            $row.Undo = "restore '$([IO.Path]::GetFileName($path))' from the Recycle Bin (it goes back to $path)"
             $removed++
         } catch {
             Add-Report "Empty folder left alone ($($_.Exception.Message)): $path"
+            $row.Result = "Left alone: $($_.Exception.Message)"
             $leftAlone++
         }
     }
+    $csvPath = if ($csv.Count) { Save-DecisionsCsv 'EmptyFolders' $csv } else { $null }
     Write-Log "Empty folders after removal: $removed moved to the Recycle Bin, $leftAlone left alone."
-    return [pscustomobject]@{ Removed = $removed; LeftAlone = $leftAlone; Lines = @($script:OpLog.ToArray()) }
+    return [pscustomobject]@{ Removed = $removed; LeftAlone = $leftAlone; Lines = @($script:OpLog.ToArray()); CsvPath = $csvPath }
 }
 
 # ---------------------------------------------------------------- duplicates found so far, while step 4 runs

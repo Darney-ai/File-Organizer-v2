@@ -3724,7 +3724,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             # A name reads as generic by a pattern only where the pattern's own part is the whole name: "100APPLE", not
             # "100APPLE_Oleh"; the organizer's own files by their own kinds only.
             foreach ($tdName in '100APPLE_Oleh', '101CANON_Petryk', 'goggame-Olena.info', 'FileOrganizer-Olena-20261220-100000.log', 'Decisions-Olena-20261220-100000.csv') { $tdOne.IsReadable($tdName) | Should Be $false }
-            foreach ($tdName in '100APPLE', '101CANON', '100_PANA', 'DCIM', 'New folder (2)', 'FileOrganizer-20261220-100000.log', 'FileOrganizer-Moves-20261220-100000.txt', 'Decisions-Duplicates-20261220-100000.csv') { $tdOne.IsReadable($tdName) | Should Be $true }
+            foreach ($tdName in '100APPLE', '101CANON', '100_PANA', 'DCIM', 'New folder (2)', 'FileOrganizer-20261220-100000.log', 'FileOrganizer-Moves-20261220-100000.txt', 'Decisions-Duplicates-20261220-100000.csv', 'Decisions-EmptyFolders-20261220-100000.csv') { $tdOne.IsReadable($tdName) | Should Be $true }
             $tdOne.Code("Scanned: $tdDrive\DCIM\100APPLE_Oleh\IMG_0001.JPG; $tdDrive\DCIM\101CANON\IMG_0002.JPG") | Should Match '^Scanned: [A-Z]:\\DCIM\\N\d+\\IMG_0001\.JPG; [A-Z]:\\DCIM\\101CANON\\IMG_0002\.JPG$'
             # A line with thousands of a tester's words, plain or in the names of a path, is coded at once.
             $tdOne = New-NameCoder
@@ -4113,7 +4113,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 Test-Path -LiteralPath "$removeDrive\E1\Empty\sub\desktop.ini" | Should Be $true
             } finally { & $restore }
         }
-        It 'sends an empty folder the Recycle Bin can take, lists each junk file that went with it, and keeps one that is not empty any more' {
+        It 'sends an empty folder the Recycle Bin can take, lists each junk file that went with it, keeps one that is not empty any more, and writes both to a decisions CSV' {
             $asked = New-Object 'System.Collections.Generic.List[object]'; $sent = New-Object 'System.Collections.Generic.List[string]'; $beforeBin = $null
             . $useBin
             try {
@@ -4135,6 +4135,16 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 @($r.Lines) -join '|' | Should Be ($lines -join '|')
                 [IO.File]::ReadAllText($script:LogPath).Contains($lines[3]) | Should Be $true
                 Test-Path -LiteralPath "$removeDrive\E2\Busy\real.txt" | Should Be $true
+                # The decisions CSV, as removing duplicates and moving write one: what was done with each folder, and the undo.
+                [IO.Path]::GetDirectoryName($r.CsvPath) | Should Be $script:ReportFolder
+                [IO.Path]::GetFileName($r.CsvPath) | Should Match '^Decisions-EmptyFolders-\d{8}-\d{6}\.csv$'
+                $rows = @(Import-Csv -LiteralPath $r.CsvPath)
+                $rows.Count | Should Be 2
+                "$($rows[0].Decision)|$($rows[0].Path)|$($rows[0].Result)|$($rows[0].JunkFiles)|$($rows[0].Undo)" | Should Be "Remove|$removeDrive\E2\Busy|Left alone: it is not empty any more||"
+                "$($rows[1].Decision)|$($rows[1].Path)|$($rows[1].Result)" | Should Be "Remove|$removeDrive\E2\Empty|Moved to Recycle Bin"
+                $rows[1].JunkFiles | Should Be "$removeDrive\E2\Empty\sub\desktop.ini; $removeDrive\E2\Empty\Thumbs.db"
+                $rows[1].Undo | Should Be "restore 'Empty' from the Recycle Bin (it goes back to $removeDrive\E2\Empty)"
+                [IO.File]::ReadAllText($script:LogPath).Contains("Decisions written to $($r.CsvPath)") | Should Be $true
             } finally { & $restore }
         }
         # A junction on the fixture drive to a folder beside it. Each drive's own answer is stood in for by path: the folder

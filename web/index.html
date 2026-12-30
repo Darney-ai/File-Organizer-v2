@@ -1174,7 +1174,8 @@ async function doRecycle(sel) {
       if (!paths.length) return startScan(state.ScanRoots);
       try {
         const e = await api('/api/remove-empty', 'POST', { paths });
-        openModal('Empty folders', [h('p', { text: e.Removed + ' moved to the Recycle Bin, ' + e.LeftAlone + ' left alone.' }), h('div', { class: 'modal-list' }, ...e.Lines.map(l => h('div', { text: l })))],
+        openModal('Empty folders', [h('p', { text: e.Removed + ' moved to the Recycle Bin, ' + e.LeftAlone + ' left alone.' }), h('div', { class: 'modal-list' }, ...e.Lines.map(l => h('div', { text: l }))),
+          e.CsvPath ? h('p', { class: 'muted small', text: 'Decisions CSV: ' + e.CsvPath }) : null],
           [{ label: 'Scan again', cls: 'primary', action: () => startScan(state.ScanRoots) }]);
       } catch (err) { notify(err.message, 'error'); }
     };
