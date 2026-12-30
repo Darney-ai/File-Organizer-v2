@@ -25,11 +25,11 @@ test.describe('a page load is clean', () => {
     await page.goto('/');
     await expect(page.locator('#results')).toBeVisible();
     await page.waitForTimeout(800);
-    expect(await violations(page), 'first page: CSP violations').toEqual([]);
+    expect.soft(await violations(page), 'first page: CSP violations').toEqual([]);
 
     await openDuplicates(page);
     await page.waitForTimeout(500);
-    expect(await violations(page), 'Duplicates page: CSP violations').toEqual([]);
+    expect.soft(await violations(page), 'Duplicates page: CSP violations').toEqual([]);
 
     // Visual compare, in its own tab
     await page.locator('#content').getByLabel('Filter by category').selectOption('Pictures');
@@ -37,14 +37,14 @@ test.describe('a page load is clean', () => {
     await review.waitForLoadState('domcontentloaded');
     await expect(review.getByText('folder groups of photos')).toBeVisible();
     await review.waitForTimeout(800);
-    expect(await violations(review), 'Visual compare: CSP violations').toEqual([]);
+    expect.soft(await violations(review), 'Visual compare: CSP violations').toEqual([]);
     await review.close();
 
     // the page of folders that need a look: "Needs review" (S26), "Needs your choice" before it; skipped when this build has none in the left list
     const nav = page.locator('#nav .nav-item', { hasText: /Needs (review|your choice)/ }).first();
-    if (await nav.count()) { await nav.click(); await page.waitForTimeout(600); expect(await violations(page), 'review page: CSP violations').toEqual([]); }
+    if (await nav.count()) { await nav.click(); await page.waitForTimeout(600); expect.soft(await violations(page), 'review page: CSP violations').toEqual([]); }
     else test.info().annotations.push({ type: 'review page', description: 'no "Needs review" item in the left list of this scan: not looked at' });
 
-    expect(problems, 'what the browser logged: ' + problems.join(' | ')).toEqual([]);
+    expect.soft(problems, 'what the browser logged: ' + problems.join(' | ')).toEqual([]);
   });
 });
