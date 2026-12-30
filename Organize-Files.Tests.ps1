@@ -10069,6 +10069,64 @@ Read-InterruptedMove
             $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "' + $entry + '" -TestMode') -Wait -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $m.Root 'out.txt') -RedirectStandardError (Join-Path $m.Root 'err.txt')
             $process.ExitCode | Should Be 1
             [IO.File]::ReadAllText((Join-Path $m.Root 'out.txt')) | Should Match 'marked for removal and does not start'
+            $text | Should Match '\d+ items could not be, because another program has them open \(an open File Explorer window, a backup or a virus scanner often does, and so does a Command Prompt or PowerShell window whose current folder is in the organizer''s folder\):'
+        }
+        It 'says "1 item" when one item is left' {
+            $m = & $cNew
+            $readme = Join-Path $m.Folder 'README.md'; [IO.File]::WriteAllText($readme, 'open')
+            $stream = [IO.File]::Open($readme, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+            try { [void](& $cRun $m $false) } finally { $stream.Dispose() }
+            (& $cResult $m).Outcome | Should Be 'partly-removed'
+            @((& $cResult $m).Left).Count | Should Be 1
+            [IO.File]::ReadAllText($m.Message) | Should Match '(?m)^Most of the organizer was removed\. 1 item could not be, because another program has it open \('
+        }
+        It 'starts removing its own temp folder before the message, so a message nobody answers leaves nothing behind' {
+            $m = & $cNew
+            # A name that is not the organizer's own: the folder stays because of it, and the message says so.
+            [IO.File]::WriteAllText((Join-Path $m.Folder 'my notes.txt'), 'mine')
+            $hold = Join-Path $m.Root 'answered.txt'
+            [void][IO.Directory]::CreateDirectory($m.Tmp); $script:TestingCopy = $m.Record
+            $info = Start-OrganizerRemoval $false @{ Folder = $m.Folder; WaitPids = @(); TempRoot = $m.Tmp; MessageFile = $m.Message; MessageHoldFile = $hold; ResultFile = $m.Result; Retries = 3; RetryDelayMs = 200; TimeoutSeconds = 30 }
+            $remover = Get-Process -Id $info.ProcessId -ErrorAction SilentlyContinue
+            try {
+                for ($wait = 0; $wait -lt 300 -and -not [IO.File]::Exists($m.Message); $wait++) { Start-Sleep -Milliseconds 100 }
+                [IO.File]::ReadAllText($m.Message) | Should Match 'except for these items that are not its own'
+                # The message is up (the remover waits for an answer), and its temp folder goes meanwhile.
+                for ($wait = 0; $wait -lt 100 -and [IO.Directory]::Exists($info.Work); $wait++) { Start-Sleep -Milliseconds 200 }
+                [IO.Directory]::Exists($info.Work) | Should Be $false
+                $remover.HasExited | Should Be $false
+                (& $cResult $m).Outcome | Should Be 'kept-unknown'
+            } finally {
+                [IO.File]::WriteAllText($hold, 'ok')
+                if ($remover) { [void]$remover.WaitForExit(30000) }
+            }
+            $remover.HasExited | Should Be $true
+            @(Get-ChildItem -LiteralPath $m.Tmp -Force).Count | Should Be 0
+        }
+        It 'removes its temp folder with ping by its full path, so a ping.bat in its current folder never runs' {
+            $selfRoot = Join-Path $runRoot ('self-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            $target = Join-Path $selfRoot 'FileOrganizer-removal-Тест 1'
+            [void][IO.Directory]::CreateDirectory($target); [IO.File]::WriteAllText((Join-Path $target 'remove.ps1'), 'x')
+            # Something named ping in cmd's current folder, which cmd would run by name before PING.EXE on PATH.
+            $ran = Join-Path $selfRoot 'ping-ran.txt'
+            [IO.File]::WriteAllText((Join-Path $selfRoot 'ping.bat'), "@echo ran> `"%~dp0ping-ran.txt`"`r`n", [Text.Encoding]::ASCII)
+            $command = Get-SelfRemoveCommand $target
+            $ping = Join-Path ([Environment]::GetFolderPath('System')) 'PING.EXE'
+            [IO.File]::Exists($ping) | Should Be $true
+            $command | Should Be ('/c ""' + $ping + '" -n 3 127.0.0.1 >nul & rd /s /q "' + $target + '""')
+            # As on most PCs: cmd looks in its current folder first (this variable, when set, stops that).
+            $noCurrent = $env:NoDefaultCurrentDirectoryInExePath
+            try {
+                if (Test-Path Env:\NoDefaultCurrentDirectoryInExePath) { Remove-Item Env:\NoDefaultCurrentDirectoryInExePath }
+                # By name, the planted ping.bat runs: the case the full path is for.
+                Start-Process -FilePath $env:ComSpec -ArgumentList '/c ping -n 1 127.0.0.1 >nul' -WorkingDirectory $selfRoot -WindowStyle Hidden -Wait
+                [IO.File]::Exists($ran) | Should Be $true
+                [IO.File]::Delete($ran)
+                Start-Process -FilePath $env:ComSpec -ArgumentList $command -WorkingDirectory $selfRoot -WindowStyle Hidden -Wait
+            } finally { if ($null -ne $noCurrent) { $env:NoDefaultCurrentDirectoryInExePath = $noCurrent } }
+            [IO.Directory]::Exists($target) | Should Be $false
+            [IO.File]::Exists($ran) | Should Be $false
+            [IO.File]::Exists((Join-Path $selfRoot 'ping.bat')) | Should Be $true
         }
         It 'holds the folder''s mutex (one organizer per folder), and removes nothing when the organizer was started again from the folder after it quit' {
             $m = & $cNew

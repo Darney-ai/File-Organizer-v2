@@ -219,9 +219,39 @@ function Remove-RemovalItem([string]$Path, [bool]$IsFolder, [int]$Retries, [int]
     return $false
 }
 
+# The command that removes the remover's own temp folder once the remover has ended, for cmd.exe /c. ping waits about
+# 2 seconds first, so that this script has ended and lets go of the folder. ping goes by its full path: by name, cmd would
+# look in its current folder first (%TEMP%, where anything named ping.bat could be), unless the PC sets
+# NoDefaultCurrentDirectoryInExePath. The outer pair of quotes is needed: cmd /c takes away the first and the last quote
+# of a line that starts with one, and the two inner pairs stay.
+function Get-SelfRemoveCommand([string]$Folder) {
+    $ping = Join-Path ([Environment]::GetFolderPath('System')) 'PING.EXE'
+    return '/c ""' + $ping + '" -n 3 127.0.0.1 >nul & rd /s /q "' + $Folder + '""'
+}
+
+# The message at the end, after the remover's own temp folder has started to go: a message box over every other window,
+# which the PC may leave unanswered without anything being left behind. Tests: the text goes to MessageFile instead, and
+# MessageHoldFile stands in for a box nobody answers (the remover waits until that file is there, at most 60 seconds).
+function Show-RemovalMessage($Plan, [string]$Text) {
+    if (-not $Text) { return }
+    if ($Plan.MessageFile) {
+        [IO.File]::WriteAllText([string]$Plan.MessageFile, $Text, (New-Object Text.UTF8Encoding($false)))
+        if ($Plan.MessageHoldFile) { for ($wait = 0; $wait -lt 300 -and -not [IO.File]::Exists([string]$Plan.MessageHoldFile); $wait++) { Start-Sleep -Milliseconds 200 } }
+        return
+    }
+    $owner = $null
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        # An owner form that is never shown: a box it owns comes up over every other window.
+        $owner = New-Object Windows.Forms.Form
+        $owner.TopMost = $true
+        [void][Windows.Forms.MessageBox]::Show($owner, $Text, 'File Organizer', [Windows.Forms.MessageBoxButtons]::OK, [Windows.Forms.MessageBoxIcon]::Information)
+    } catch {} finally { if ($owner) { $owner.Dispose() } }
+}
+
 # The script's whole job, run after the organizer has quit. $PlanPath is the JSON the organizer wrote next to it:
 # Folder, ExpectedReal, Extra, NoData, Copy, WaitPids, MutexName, TimeoutSeconds, Retries, RetryDelayMs, DryRun, MessageFile
-# and ResultFile (tests: where the message and the result go instead of a message box and nothing).
+# and ResultFile (tests: where the message and the result go instead of a message box and nothing), MessageHoldFile (tests).
 function Invoke-OrganizerRemoval([string]$PlanPath) {
     $plan = [pscustomobject]@{}
     # The folder's mutex while the remover holds it (one organizer per folder, src\Server.ps1). It is let go when the work
@@ -231,15 +261,14 @@ function Invoke-OrganizerRemoval([string]$PlanPath) {
     $scriptFolder = $PSScriptRoot
     $retries = 10; $delay = 1000; $timeout = 120
     $result = [ordered]@{ Outcome = $null; Text = $null; Kept = @(); Left = @() }
+    # The message is shown at the very end (Show-RemovalMessage), after the temp folder has started to go.
+    $message = @{ Text = $null }
     $finish = {
         param([string]$Outcome, [string]$Text, [bool]$Show)
         $result.Outcome = $Outcome; $result.Text = $Text
         if ($plan.ResultFile) { [IO.File]::WriteAllText([string]$plan.ResultFile, (ConvertTo-Json -InputObject ([pscustomobject]$result) -Compress), (New-Object Text.UTF8Encoding($false))) }
         & $letGo
-        if ($Show -and $Text) {
-            if ($plan.MessageFile) { [IO.File]::WriteAllText([string]$plan.MessageFile, $Text, (New-Object Text.UTF8Encoding($false))) }
-            else { try { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($Text, 'File Organizer', [Windows.Forms.MessageBoxButtons]::OK, [Windows.Forms.MessageBoxIcon]::Information) } catch {} }
-        }
+        if ($Show -and $Text) { $message.Text = $Text }
     }
     try {
         # A plan that cannot be read is a failure like any other: the message box says so, and the temp folder goes.
@@ -254,7 +283,7 @@ function Invoke-OrganizerRemoval([string]$PlanPath) {
             $process = Get-Process -Id ([int]$waitPid) -ErrorAction SilentlyContinue
             if ($process) {
                 $left = [int][Math]::Max(1, ($deadline - (Get-Date)).TotalMilliseconds)
-                if (-not $process.WaitForExit($left)) { & $finish 'still-running' "The organizer was not removed: a program that was running it (process $waitPid) did not end within $timeout seconds. Nothing was changed. Delete the folder $($plan.Folder) yourself if you want it gone." $true; return }
+                if (-not $process.WaitForExit($left)) { & $finish 'still-running' "The organizer was not removed: a program that was running it (process $waitPid, such as the Command Prompt window it was started from) did not end within $timeout seconds. Nothing was changed. Close it, then delete the folder $($plan.Folder) yourself if you want it gone." $true; return }
             }
         }
         # One organizer per folder (src\Server.ps1): from here until its work ends ($finish), the remover holds the folder's
@@ -322,7 +351,8 @@ function Invoke-OrganizerRemoval([string]$PlanPath) {
         if ($notRemoved.Count -or $unknown.Count) {
             $lines = New-Object 'System.Collections.Generic.List[string]'
             if ($notRemoved.Count) {
-                [void]$lines.Add("Most of the organizer was removed. $($notRemoved.Count) items could not be, because another program has them open (an open Explorer window, a backup or a virus scanner often does):")
+                $what = if ($notRemoved.Count -eq 1) { '1 item could not be, because another program has it open' } else { "$($notRemoved.Count) items could not be, because another program has them open" }
+                [void]$lines.Add("Most of the organizer was removed. $what (an open File Explorer window, a backup or a virus scanner often does, and so does a Command Prompt or PowerShell window whose current folder is in the organizer's folder):")
                 foreach ($path in @($notRemoved | Select-Object -First 20)) { [void]$lines.Add("  $path") }
                 if ($notRemoved.Count -gt 20) { [void]$lines.Add("  ... and $($notRemoved.Count - 20) more") }
                 [void]$lines.Add("Close that program and delete the folder by hand: $folder")
@@ -349,9 +379,11 @@ function Invoke-OrganizerRemoval([string]$PlanPath) {
         & $finish 'failed' "The organizer could not be removed: $($_.Exception.Message)" $true
     } finally {
         & $letGo
-        # Nothing of the remover stays: this script and its folder go, from a command that outlives it.
+        # Nothing of the remover stays: this script and its folder go, from a command that outlives it. It starts before the
+        # message box, so a box left unanswered leaves nothing behind (the remover's current folder is %TEMP%, not its own).
         if ($scriptFolder -and [IO.Path]::GetFileName($scriptFolder).StartsWith('FileOrganizer-removal-') -and [IO.Directory]::Exists($scriptFolder)) {
-            Start-Process -FilePath ([Environment]::GetEnvironmentVariable('ComSpec')) -ArgumentList ('/c ping -n 3 127.0.0.1 >nul & rd /s /q "' + $scriptFolder + '"') -WorkingDirectory ([IO.Path]::GetDirectoryName($scriptFolder)) -WindowStyle Hidden
+            try { Start-Process -FilePath ([Environment]::GetEnvironmentVariable('ComSpec')) -ArgumentList (Get-SelfRemoveCommand $scriptFolder) -WorkingDirectory ([IO.Path]::GetDirectoryName($scriptFolder)) -WindowStyle Hidden } catch {}
         }
+        Show-RemovalMessage $plan $message.Text
     }
 }

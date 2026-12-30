@@ -88,7 +88,8 @@ function Start-OrganizerRemoval([bool]$NoData = $false, [hashtable]$Options = @{
     $plan = [ordered]@{ Folder = $folder; ExpectedReal = $real; Extra = @(Get-RemovalExtraNever); OneDriveRoots = @(Get-RemovalOneDriveRoots); NoData = $NoData; Copy = $copy; WaitPids = @($waitPids)
         MutexName = $(if ($Options.ContainsKey('MutexName')) { [string]$Options.MutexName } else { Get-OrganizerInstanceName $folder })
         TimeoutSeconds = $(if ($Options.TimeoutSeconds) { [int]$Options.TimeoutSeconds } else { 120 }); Retries = $(if ($Options.Retries) { [int]$Options.Retries } else { 10 })
-        RetryDelayMs = $(if ($Options.RetryDelayMs) { [int]$Options.RetryDelayMs } else { 1000 }); DryRun = [bool]$Options.DryRun; MessageFile = $Options.MessageFile; ResultFile = $Options.ResultFile }
+        RetryDelayMs = $(if ($Options.RetryDelayMs) { [int]$Options.RetryDelayMs } else { 1000 }); DryRun = [bool]$Options.DryRun; MessageFile = $Options.MessageFile; ResultFile = $Options.ResultFile
+        MessageHoldFile = $Options.MessageHoldFile }
     $utf8 = New-Object Text.UTF8Encoding($true)
     [IO.File]::WriteAllText((Join-Path $work 'plan.json'), (ConvertTo-Json -InputObject ([pscustomobject]$plan) -Depth 5), (New-Object Text.UTF8Encoding($false)))
     $text = [IO.File]::ReadAllText($remover) + "`nInvoke-OrganizerRemoval (Join-Path `$PSScriptRoot 'plan.json')`n"
