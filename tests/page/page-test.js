@@ -900,11 +900,19 @@ setTimeout(async () => {
         two === 'qD1,qM1' && drawn() === 'qA1,qA2,qD1,qM1' && leftOut() === 'Other' && btnOf('Pictures').attrs['aria-pressed'] === 'false', two + ' | ' + drawn());
       // 3. The list is drawn again at each press: the focus goes to the new button with the same id.
       reset();
-      // As for the size boxes: the stand-in has no focus of its own, so focus() is recorded with the id it was given.
-      const focused = [], ownFocus = El.prototype.focus; El.prototype.focus = function () { focused.push(this.id || this.attrs.id); };
+      // The stand-in has no focus of its own, and its getElementById makes a placeholder: here it finds the drawn buttons,
+      // so the check sees which element gets the focus.
+      const focused = [], ownFocus = El.prototype.focus, ownGet = document.getElementById;
+      El.prototype.focus = function () { focused.push(this); };
+      document.getElementById = id => content.querySelectorAll('button').find(x => x.attrs.id === id) || ownGet(id);
+      const before35 = outBtn('Music');
       btnOf('Music').click();
-      El.prototype.focus = ownFocus;
-      ok('leave out: after a press the focus goes back to the same button', focused.join(',') === 'leaveOut-Music' && btnOf('Music').attrs['aria-pressed'] === 'true', focused.join(','));
+      const atBack = focused.slice(), firstInPage = !!atBack[0] && atBack[0].isConnected;
+      btnOf('Music').click();
+      El.prototype.focus = ownFocus; document.getElementById = ownGet;
+      ok('leave out: after a press, and after a press that brings it back, the focus is on the new button drawn in its place',
+        atBack.length === 1 && atBack[0] !== before35 && firstInPage && atBack[0].attrs.id === 'leaveOut-Music' && atBack[0].attrs['aria-pressed'] === 'true' &&
+        focused.length === 2 && focused[1].isConnected && focused[1] === outBtn('Music') && focused[1].attrs['aria-pressed'] === 'false', focused.map(x => (x.attrs && x.attrs.id) + ':' + x.isConnected).join(','));
       // 4. Ticks in the rows left out: kept, not counted, not in the CSV, the confirm list or the removal.
       reset(); press('Tick all');
       const allSuggested = allTicked(), allCount = total();
@@ -956,7 +964,23 @@ setTimeout(async () => {
       const kept = leftOut();
       s2.ScanId = 'leave-out-scan-1'; ev('render()'); await settle(); ev('view = "dups"; renderView()');
       ok('leave out: kept when coming back to Duplicates; a new scan brings every category back', kept === 'Pictures' && leftOut() === '' && drawn() === everything && btnOf('Pictures').attrs['aria-pressed'] === 'false', `${kept} | ${leftOut()}`);
-      // 10. A narrow window, and a reload.
+      // 10. A row under a pair goes by its own category here: a Pictures row under an Other pair is left out with
+      // Pictures, and a pair whose rows are all left out goes too. With one category chosen, Leave out waits.
+      const pairOf = (id, n) => mk(id, 'Other', g => { g.Kind = 'pair'; g.Relation = 'SAME_FILES'; g.ChildCount = n; g.Members.forEach((m, i) => { m.Role = i ? 'pairB' : 'pairA'; m.Delete = false; m.Keep = false; m.Tier = ''; }); });
+      const under = (id, cat, parent) => mk(id, cat, g => { g.ParentId = parent; });
+      s2.Duplicates = [mk('qA1', 'Pictures'), pairOf('qP', 2), under('qP1', 'Other', 'qP'), under('qP2', 'Pictures', 'qP'), pairOf('qQ', 1), under('qQ1', 'Movies', 'qQ')];
+      reset(); press('Tick all');
+      const mixedAll = drawn(), moviesBtn = !!outBtn('Movies');
+      btnOf('Pictures').click();
+      const noPics = drawn(), counted = ev('selectedDups().map(s => s.group.Id).sort().join(",")'), mixedNote = hiddenNote();
+      btnOf('Movies').click();
+      const noMovies = drawn();
+      pick('Other');
+      ok('leave out: a row under a pair of another category is left out with its own category, a pair with no row left goes, and with Other chosen they wait',
+        mixedAll === 'qA1,qP,qP1,qP2,qQ,qQ1' && moviesBtn && noPics === 'qP,qP1,qQ,qQ1' && counted === 'qP1,qQ1' && /^2 more ticked copies are in rows the filters hide\./.test(mixedNote) &&
+        noMovies === 'qP,qP1' && drawn() === 'qP,qP1,qP2,qQ,qQ1' && leftOut() === 'Movies,Pictures', `${noPics} | ${counted} | ${noMovies} | ${drawn()}`);
+      s2.Duplicates = rows();
+      // 11. A narrow window, and a reload.
       ok('leave out: the row wraps on a narrow window, a button never breaks inside, a left-out one is struck through; nothing keeps the set over a reload',
         /\.leave-out\{display:flex;flex-wrap:wrap/.test(pageFileText) && /\.leave-out button\{[^}]*white-space:nowrap/.test(pageFileText) && /\.leave-out button\.out \.name\{text-decoration:line-through\}/.test(pageFileText) &&
         !/(localStorage|sessionStorage)[^\n]*dupLeftOut|dupLeftOut[^\n]*(localStorage|sessionStorage)/.test(pageFileText), '');

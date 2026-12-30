@@ -869,9 +869,9 @@ function diffList(g) {
 }
 let dupRelation = 'All', dupDrive = 'All', dupTier = 'All', dupUnit = 'All', betweenOpen = false;
 // The categories left out of the Duplicates page by its Leave out buttons, with All categories chosen: their rows are
-// hidden like rows another filter hides. Like the Category filter, the Duplicates page's own (a category page always
-// shows its rows), and cleared by a new scan. The latest click wins: choosing a category brings it back, and leaving
-// out the chosen one goes back to All categories.
+// hidden like rows another filter hides, each row by its own category (also under a pair of another one). Like the
+// Category filter, the Duplicates page's own (a category page always shows its rows), and cleared by a new scan. The
+// latest click wins: choosing a category brings it back, and leaving out the chosen one goes back to All categories.
 const dupLeftOut = new Set();
 // The size filter: the smallest and the largest size of a row, as typed, each with its unit. Kept while the tab is open,
 // like the other filters (also across a new scan), on the Duplicates page and the category pages alike.
@@ -913,7 +913,7 @@ function hasApp(g) { return g.Members.some(m => m.Unit === 'Game' || m.Unit === 
 // The filters on the Duplicates page, in one place: the table, "Tick all" and "Untick all" use the same rows.
 // shown(g) is true for a row the table shows on some page: its category, match, drive, tier, games and size filters
 // pass, and for a row under a pair, the pair or the row passes. On a category page its category is the filter; on the
-// Duplicates page, with All categories, a category left out (dupLeftOut) hides its rows too.
+// Duplicates page, with All categories, a category left out (dupLeftOut) hides its rows too, under a pair as well.
 // noSize: as if no size were set (for the count of rows the size hides).
 function dupRowFilter(noSize) {
   const cat = dupCategory(), r = noSize ? { on: false } : sizeRange();
@@ -921,14 +921,19 @@ function dupRowFilter(noSize) {
   for (const g of state.Duplicates) { byId.set(g.Id, g); if (g.ParentId) { if (!childrenOf.has(g.ParentId)) childrenOf.set(g.ParentId, []); childrenOf.get(g.ParentId).push(g); } }
   const others = g => (dupRelation === 'All' || badgesOf(g).includes(dupRelation)) && (dupDrive === 'All' || groupDrives(g).includes(dupDrive))
     && (dupTier === 'All' || tierMatches(g)) && (dupUnit === 'All' || (dupUnit === 'with') === hasApp(g));
+  // The categories left out, on the Duplicates page with All categories (with one chosen, they wait). A row goes by its
+  // own category there, also under a pair or an overlap of another one, as its Category column shows: "Pictures is left
+  // out" means no Pictures copy is shown, counted or removed.
+  const leftOut = dupPage === null && cat === 'All' && dupLeftOut.size ? dupLeftOut : null;
+  const kept = g => !leftOut || !leftOut.has(g.Category);
   // A pair has no tick of its own, and its size is the files its folders share: with a size set, only the rows under it
-  // count, each by its own size.
-  const passes = g => others(g) && (g.Kind === 'pair' ? !r.on : sizeIn(g, r));
+  // count, each by its own size. With categories left out, a pair stays only while a row under it is not left out.
+  const passes = g => others(g) && (g.Kind === 'pair' ? !r.on && (!leftOut || (childrenOf.get(g.Id) || []).some(kept)) : sizeIn(g, r));
   // A row under a pair is shown with it; with a filter on, only the ones that pass, unless the pair itself passes. The
-  // size is the exception: a row under a pair or an overlap is shown only when its own size is in the range.
-  const showChild = (p, c) => sizeIn(c, r) && (others(p) || others(c));
-  const leftOut = dupPage === null ? dupLeftOut : null;
-  const topShown = g => !g.Between && (cat === 'All' ? !(leftOut && leftOut.has(g.Category)) : g.Category === cat) && (passes(g) || (childrenOf.get(g.Id) || []).some(c => showChild(g, c)));
+  // size and Leave out are the exceptions: a row under a pair or an overlap is shown only when its own size is in the
+  // range and its own category is not left out.
+  const showChild = (p, c) => kept(c) && sizeIn(c, r) && (others(p) || others(c));
+  const topShown = g => !g.Between && (cat === 'All' ? kept(g) : g.Category === cat) && (passes(g) || (childrenOf.get(g.Id) || []).some(c => showChild(g, c)));
   const shown = g => { if (g.Between) return false; if (!g.ParentId) return topShown(g); const p = byId.get(g.ParentId); return !!p && topShown(p) && showChild(p, g); };
   return { passes, childrenOf, showChild, topShown, shown };
 }
