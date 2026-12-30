@@ -1145,8 +1145,8 @@ function dupTools(host, mainDups) {
   const ds = state.DupSummary || {};
   // On a category page: its own count, from the same totals per category the scan report has.
   const catTotal = onCat ? Number((ds.TotalsByCategory || {})[cat] || 0) : 0;
-  if (onCat && catTotal > catTops.size) host.append(h('div', { id: 'catDupLimit', class: 'amber-box', style: 'margin:8px 0', text: 'Showing the ' + num(catTops.size) + ' biggest of ' + num(catTotal) + ' duplicate groups in ' + cat + ' (biggest savings first). After you remove these, scan again to see the next ones; the scan report CSV lists all of them.' }));
-  if (!onCat && ds.Groups > ds.Shown) host.append(h('div', { class: 'amber-box', style: 'margin:8px 0', text: 'Showing the ' + num(ds.Shown) + ' biggest of ' + num(ds.Groups) + ' duplicate groups (up to ' + num(ds.PerCategoryLimit) + ' per category, biggest savings first). After you remove these, scan again to see the next ones; the scan report CSV lists all of them.' }));
+  if (onCat && catTotal > catTops.size) host.append(h('div', { id: 'catDupLimit', class: 'amber-box', style: 'margin:8px 0', text: 'Showing the ' + num(catTops.size) + ' biggest of ' + num(catTotal) + ' duplicate groups in ' + cat + ' (biggest savings first). After you remove some, the next ones show here; the scan report CSV lists all of them.' }));
+  if (!onCat && ds.Groups > ds.Shown) host.append(h('div', { class: 'amber-box', style: 'margin:8px 0', text: 'Showing the ' + num(ds.Shown) + ' biggest of ' + num(ds.Groups) + ' duplicate groups (up to ' + num(ds.PerCategoryLimit) + ' per category, biggest savings first). After you remove some, the next ones show here; the scan report CSV lists all of them.' }));
   // Relation and drive filters, export and the selected bytes per tier (under the toolbar above).
   const relations = ['IDENTICAL', 'SAME BOOK', 'SAME CONTENT', 'A INSIDE B', 'SAME FILES', 'OVERLAP', 'TIE', 'REVIEW', 'ALIAS'].filter(t => rowsHere.some(g => badgesOf(g).includes(t)));
   const drives = [...new Set(rowsHere.flatMap(groupDrives))].sort();
@@ -1321,9 +1321,27 @@ async function confirmRecycle(changed) {
 }
 // The list the user confirmed is the list that is removed: it is passed on from the dialog, with the page it was
 // confirmed on (null: the Duplicates page).
+// The texts of the Done box, in one place.
+const DONE_TEXT = {
+  updated: ' The list is up to date: what went is no longer in it, and rows this removal changed are locked until the next scan.',
+  stale: ' The list could not be brought up to date (the log says why), so scan again.'
+};
+// Back to the page a removal came from (page: null for Duplicates, else a category), with the list the organizer
+// brought up to date, with no scan: what went is gone from it, the next biggest rows come in, and the filters and the
+// page number stay (the same scan). Rows new on the page take the organizer's ticks, read whole.
+async function backToList(page = null) {
+  try { state = await api('/api/state'); } catch (e) { notify(e.message, 'error'); return; }
+  if (!state.Scanned) { render(); return; }
+  tickSync.send = false;
+  try { for (const g of state.Duplicates) for (const m of g.Members) { const k = g.Id + '|' + m.Path; if (!dupChecks.has(k)) dupChecks.set(k, !!m.Delete && !m.Locked); } } finally { tickSync.send = true; }
+  view = page === null ? 'dups' : 'cat:' + page;
+  render();
+  tickSync.seq = -1;
+  await syncTicks(true);
+}
 async function doRecycle(sel, page = null) {
-  // Removed from a category page: the scan after it opens that page again.
-  const from = page === null ? null : 'cat:' + page, again = () => startScan(state.ScanRoots, false, from);
+  // Removed from a category page: the scan after it, or Back, opens that page again.
+  const from = page === null ? null : 'cat:' + page, again = () => startScan(state.ScanRoots, false, from), back = () => backToList(page);
   const payload = { groups: sel.map(s => ({ id: s.group.Id, delete: s.members.map(m => m.Path) })) };
   const progress = h('p', { class: 'muted small path' });
   openModal('Removing duplicates…', [h('p', { text: 'Each item and the copy that stays are hashed again and checked to be separate items on disk, then the item goes to the Recycle Bin. Large folders can take a while.' }), h('div', { class: 'bar indeterminate' }, h('div')), progress, sleepSwitch()], []);
@@ -1345,24 +1363,25 @@ async function doRecycle(sel, page = null) {
       h('strong', { text: '📭 ' + plural(empties.length, 'folder') + ' left empty by this removal' }),
       h('div', { class: 'muted small', text: 'Nothing is left in them (apart from junk files such as Thumbs.db). Untick any you want to keep.' }),
       h('div', { class: 'modal-list', style: 'margin-top:6px' }, ...empties.map((p, i) => h('label', { class: 'path', style: 'display:flex;gap:6px' }, ticks[i], h('span', { text: p }))))) : null;
+    // Back only when the organizer brought its list up to date; otherwise only a new scan shows what is left.
+    const onward = ok => ok ? [{ label: 'Back to ' + (page === null ? 'Duplicates' : page), cls: 'primary', action: back }, { label: 'Scan again', action: () => again() }] : [{ label: 'Scan again', cls: 'primary', action: () => again() }];
     const removeEmpty = async () => {
       const paths = ticks.filter(t => t.checked).map(t => t.dataset.path);
-      if (!paths.length) return again();
+      // None ticked: they are all kept, as Back or Scan again keeps them.
+      if (!paths.length) return r.Updated ? back() : again();
       try {
         const e = await api('/api/remove-empty', 'POST', { paths });
-        openModal('Empty folders', [h('p', { text: e.Removed + ' moved to the Recycle Bin, ' + e.LeftAlone + ' left alone.' }), h('div', { class: 'modal-list' }, ...e.Lines.map(l => h('div', { text: l }))),
+        openModal('Empty folders', [h('p', { text: e.Removed + ' moved to the Recycle Bin, ' + e.LeftAlone + ' left alone.' + (r.Updated && !e.Updated ? DONE_TEXT.stale : '') }), h('div', { class: 'modal-list' }, ...e.Lines.map(l => h('div', { text: l }))),
           e.CsvPath ? h('p', { class: 'muted small', text: 'Decisions CSV: ' + e.CsvPath }) : null],
-          [{ label: 'Scan again', cls: 'primary', action: () => again() }]);
+          onward(r.Updated && e.Updated));
       } catch (err) { notify(err.message, 'error'); }
     };
-    openModal('Done', [h('p', { text: r.Recycled + ' moved to the Recycle Bin, ' + (r.Parked ? r.Parked + ' moved to _to_delete on their own drive, ' : '') + r.LeftAlone + ' left alone.' + (empties.length ? '' : ' The folders are scanned again so the lists are up to date.') }),
+    openModal('Done', [h('p', { text: r.Recycled + ' moved to the Recycle Bin, ' + (r.Parked ? r.Parked + ' moved to _to_delete on their own drive, ' : '') + r.LeftAlone + ' left alone.' + (r.Updated ? DONE_TEXT.updated : DONE_TEXT.stale) }),
       r.Halted ? h('div', { class: 'warn-box', text: '⛔ Stopped: ' + r.Halted }) : null,
       emptyBox,
       h('p', { class: 'muted small', text: [r.ReportPath && 'Report: ' + r.ReportPath, r.CsvPath && 'Decisions CSV: ' + r.CsvPath].filter(Boolean).join(' · ') }),
       h('div', { class: 'modal-list' }, ...r.Lines.map(l => h('div', { text: l })))],
-      empties.length
-        ? [{ label: 'Keep them and scan again', action: () => again() }, { label: 'Move ticked empty folders to Recycle Bin', cls: 'danger-solid', action: removeEmpty }]
-        : [{ label: 'Scan again', cls: 'primary', action: () => again() }]);
+      onward(r.Updated).concat(empties.length ? [{ label: 'Move ticked empty folders to Recycle Bin', cls: 'danger-solid', action: removeEmpty }] : []));
   } catch (e) { closeModal(); notify(e.message, 'error'); }
 }
 

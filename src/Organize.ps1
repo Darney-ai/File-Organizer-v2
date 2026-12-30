@@ -658,12 +658,15 @@ function Get-DupTotalsByCategory($BetweenIds, $Groups = $script:DupGroups) {
         $entry.Copies += Get-ExtraCopies $group
         # A row of saved results found through a name ending in a dot or a space, or one Windows reserves for a device
         # (Import-ScanResults), counts as a row with its copies, but nothing in it is removed: its space is counted neither
-        # as space to free nor as synced.
+        # as space to free nor as synced. So does a row the last removal changed (Update-ResultsAfterRemoval): every copy
+        # carries its reason, so the first one tells.
         if ($group.Trimmed) { continue }
+        $firstCopy = $null
+        foreach ($member in $group.Members) { $firstCopy = $member; break }
+        if ($firstCopy -and [string]$firstCopy.LockReason -ceq $script:ChangedRowReason) { continue }
         $synced = $false
         if ($rootPaths.Count) {
-            $first = ''
-            foreach ($member in $group.Members) { $first = [string]$member.Path; break }
+            $first = [string]$firstCopy.Path
             foreach ($rootPath in $rootPaths) { if ($first.StartsWith($rootPath, [StringComparison]::OrdinalIgnoreCase)) { $synced = Test-SyncedRow $group; break } }
         }
         if ($synced) { if ($syncedTops.Add($topId)) { $entry.SyncedRows++ }; $entry.SyncedBytes += Get-ExtraBytes $group }

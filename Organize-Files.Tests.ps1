@@ -1051,14 +1051,13 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             }
             $expected = @(
                 'Add-DotItem.DotItems.Add', 'Add-ScannedFile.Category', 'Add-ScannedFile.FileCount', 'Add-ScannedFile.Name', 'Add-ScannedFile.Path',
-                'Add-ScannedFile.Size', 'Add-SkippedEntry.Skipped.Add', 'Add-TopLevelEntries.InstallRoots.Add', 'Add-TopLevelEntries.Name', 'Add-TopLevelEntries.Path',
-                'Add-TopLevelEntries.Volume', 'Complete-Group.Alias', 'Complete-Group.Badges', 'Complete-Group.Delete', 'Complete-Group.Freed',
-                'Complete-Group.LockReason', 'Complete-Group.Locked', 'Complete-Group.Note', 'Complete-Group.Tier', 'Get-FolderFingerprint.Size',
-                'Get-PhotoInfo.Modified', 'Get-PhotoInfo.Size', 'Import-ScanResults.AppUnits', 'Import-ScanResults.ChildCount', 'Import-ScanResults.Delete', 'Import-ScanResults.Differing',
+                'Add-ScannedFile.Size', 'Add-SkippedEntry.Skipped.Add', 'Add-TopLevelEntries.InstallRoots.Add', 'Add-TopLevelEntries.Name',
+                'Add-TopLevelEntries.Path', 'Add-TopLevelEntries.Volume', 'Complete-Group.Alias', 'Complete-Group.Badges', 'Complete-Group.Delete',
+                'Complete-Group.Freed', 'Complete-Group.LockReason', 'Complete-Group.Locked', 'Complete-Group.Note', 'Complete-Group.Tier',
+                'Get-FolderFingerprint.Size', 'Get-PhotoInfo.Modified', 'Get-PhotoInfo.Size', 'Import-ScanResults.AppUnits', 'Import-ScanResults.Delete',
                 'Import-ScanResults.Differing.Add', 'Import-ScanResults.DupGroups', 'Import-ScanResults.EmptyFolders', 'Import-ScanResults.GroupTops',
-                'Import-ScanResults.GroupTops.Add', 'Import-ScanResults.InstallRoots', 'Import-ScanResults.InstallRoots.Add', 'Import-ScanResults.Keep',
-                'Import-ScanResults.KeepReason', 'Import-ScanResults.LockReason', 'Import-ScanResults.Locked', 'Import-ScanResults.Members',
-                'Import-ScanResults.Members.Add', 'Import-ScanResults.OnlyInB', 'Import-ScanResults.OnlyInB.Add', 'Import-ScanResults.ParentId',
+                'Import-ScanResults.GroupTops.Add', 'Import-ScanResults.InstallRoots', 'Import-ScanResults.InstallRoots.Add', 'Import-ScanResults.KeepReason',
+                'Import-ScanResults.LockReason', 'Import-ScanResults.Locked', 'Import-ScanResults.Members.Add', 'Import-ScanResults.OnlyInB.Add',
                 'Import-ScanResults.RootRoles', 'Import-ScanResults.RootRoles.Add', 'Import-ScanResults.Skipped', 'Import-ScanResults.Skipped.Add',
                 'Import-ScanResults.Tier', 'Invoke-EnumerateStep.InstallRoots.Add', 'Invoke-EnumerateStep.Name', 'Invoke-EnumerateStep.Path',
                 'Invoke-EnumerateStep.Volume', 'Invoke-FolderStep.Category', 'Invoke-FolderStep.ChildCount', 'Invoke-FolderStep.CountA', 'Invoke-FolderStep.Delete',
@@ -1067,19 +1066,25 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
                 'Invoke-FolderStep.Keep', 'Invoke-FolderStep.KeepReason', 'Invoke-FolderStep.LockReason', 'Invoke-FolderStep.Locked',
                 'Invoke-FolderStep.MatchedCountA', 'Invoke-FolderStep.Members', 'Invoke-FolderStep.OnlyInB', 'Invoke-FolderStep.OnlyInBBytes',
                 'Invoke-FolderStep.OnlyInBCount', 'Invoke-FolderStep.ParentId', 'Invoke-FolderStep.Pct', 'Invoke-FolderStep.PctB', 'Invoke-FolderStep.Role',
-                'Invoke-FolderStep.Size', 'Invoke-RestoreStep.Category', 'Invoke-RestoreStep.Name', 'Invoke-RestoreStep.Path', 'Invoke-RestoreStep.Size', 'Invoke-ZipLookStep.Category',
-                'Measure-FolderPair.CountA', 'Measure-FolderPair.Differing.Add', 'Measure-FolderPair.DifferingBytes', 'Measure-FolderPair.DifferingCount',
-                'Measure-FolderPair.OnlyInB.Add', 'Measure-FolderPair.OnlyInBBytes', 'Measure-FolderPair.OnlyInBCount', 'New-PairGroup.CountA',
-                'New-PairGroup.Differing', 'New-PairGroup.DifferingBytes', 'New-PairGroup.DifferingCount', 'New-PairGroup.Full', 'New-PairGroup.KeepReason',
-                'New-PairGroup.MatchedCountA', 'New-PairGroup.Note', 'New-PairGroup.OnlyInB', 'New-PairGroup.OnlyInBBytes', 'New-PairGroup.OnlyInBCount',
-                'New-PairGroup.Pct', 'New-PairGroup.PctB', 'New-PairGroup.Size', 'New-ProbeRecord.Name', 'New-ProbeRecord.Path', 'New-RootRecords.Name', 'New-RootRecords.Path', 'New-RootRecords.Size',
-                'Read-DotItems.DotItems', 'Read-DotItems.DotItems.Add', 'Save-ScanReport.Files', 'Set-GroupKeeper.Delete', 'Set-GroupKeeper.Keep',
-                'Set-GroupKeeper.KeepReason', 'Set-GroupKeeper.Members', 'Set-GroupKeeper.Note', 'Set-GroupKeeper.Tie', 'Set-RootRoles.GroupTops',
-                'Set-RootRoles.GroupTops.Add', 'Set-RootRoles.RootRoles', 'Set-RootRoles.RootRoles.Add', 'Start-ScanJob.AppUnits', 'Start-ScanJob.DotItems',
-                'Start-ScanJob.DotItems.Clear', 'Start-ScanJob.DupGroups', 'Start-ScanJob.EmptyFolders', 'Start-ScanJob.GroupTops', 'Start-ScanJob.InstallRoots',
-                'Start-ScanJob.RootRoles', 'Start-ScanJob.Skipped', 'Start-ScanJob.Skipped.Clear', 'Start-ScanStateRestore.InstallRoots.Add',
-                'Start-ScanStateRestore.Name', 'Start-ScanStateRestore.Path', 'Start-ScanStateRestore.Volume', 'Step-CopyMove.Reason', 'Stop-CopyMove.Reason',
-                'Update-ClusterMarks.NamesDiffer', 'Update-TopUnits.AppUnits', 'script.AppUnits', 'script.DotItems', 'script.DupGroups', 'script.EmptyFolders',
+                'Invoke-FolderStep.Size', 'Invoke-RestoreStep.Category', 'Invoke-RestoreStep.Name', 'Invoke-RestoreStep.Path', 'Invoke-RestoreStep.Size',
+                'Invoke-ZipLookStep.Category', 'Measure-FolderPair.CountA', 'Measure-FolderPair.Differing.Add', 'Measure-FolderPair.DifferingBytes',
+                'Measure-FolderPair.DifferingCount', 'Measure-FolderPair.OnlyInB.Add', 'Measure-FolderPair.OnlyInBBytes', 'Measure-FolderPair.OnlyInBCount',
+                'New-PairGroup.CountA', 'New-PairGroup.Differing', 'New-PairGroup.DifferingBytes', 'New-PairGroup.DifferingCount', 'New-PairGroup.Full',
+                'New-PairGroup.KeepReason', 'New-PairGroup.MatchedCountA', 'New-PairGroup.Note', 'New-PairGroup.OnlyInB', 'New-PairGroup.OnlyInBBytes',
+                'New-PairGroup.OnlyInBCount', 'New-PairGroup.Pct', 'New-PairGroup.PctB', 'New-PairGroup.Size', 'New-ProbeRecord.Name', 'New-ProbeRecord.Path',
+                'New-RootRecords.Name', 'New-RootRecords.Path', 'New-RootRecords.Size', 'Read-DotItems.DotItems', 'Read-DotItems.DotItems.Add',
+                'Save-ScanReport.Files', 'Select-PresentCopies.ChildCount', 'Select-PresentCopies.Delete', 'Select-PresentCopies.Differing',
+                'Select-PresentCopies.Keep', 'Select-PresentCopies.LockReason', 'Select-PresentCopies.Locked', 'Select-PresentCopies.Members',
+                'Select-PresentCopies.OnlyInB', 'Select-PresentCopies.ParentId', 'Set-GroupKeeper.Delete', 'Set-GroupKeeper.Keep', 'Set-GroupKeeper.KeepReason',
+                'Set-GroupKeeper.Members', 'Set-GroupKeeper.Note', 'Set-GroupKeeper.Tie', 'Set-RootRoles.GroupTops', 'Set-RootRoles.GroupTops.Add',
+                'Set-RootRoles.RootRoles', 'Set-RootRoles.RootRoles.Add', 'Start-ScanJob.AppUnits', 'Start-ScanJob.DotItems', 'Start-ScanJob.DotItems.Clear',
+                'Start-ScanJob.DupGroups', 'Start-ScanJob.EmptyFolders', 'Start-ScanJob.GroupTops', 'Start-ScanJob.InstallRoots', 'Start-ScanJob.RootRoles',
+                'Start-ScanJob.Skipped', 'Start-ScanJob.Skipped.Clear', 'Start-ScanStateRestore.InstallRoots.Add', 'Start-ScanStateRestore.Name',
+                'Start-ScanStateRestore.Path', 'Start-ScanStateRestore.Volume', 'Step-CopyMove.Reason', 'Stop-CopyMove.Reason', 'Update-ClusterMarks.NamesDiffer',
+                'Update-ResultsAfterRemoval.AppUnits', 'Update-ResultsAfterRemoval.Delete', 'Update-ResultsAfterRemoval.DupGroups',
+                'Update-ResultsAfterRemoval.EmptyFolders', 'Update-ResultsAfterRemoval.FileCount', 'Update-ResultsAfterRemoval.GroupTops.Remove',
+                'Update-ResultsAfterRemoval.LockReason', 'Update-ResultsAfterRemoval.Locked', 'Update-ResultsAfterRemoval.Members',
+                'Update-ResultsAfterRemoval.Size', 'Update-TopUnits.AppUnits', 'script.AppUnits', 'script.DotItems', 'script.DupGroups', 'script.EmptyFolders',
                 'script.GroupTops', 'script.InstallRoots', 'script.RootRoles', 'script.Skipped'
             ) -join ', '
             (@($writers) -join ', ') | Should Be $expected
@@ -6895,6 +6900,250 @@ Restore-OrganizerConsole $quiet
     # Quit while moving: what has moved is in the Moves report and its decisions CSV, as after "Stop moving", and the next
     # "Collect testing data" takes them. Each test moves files of its own between the two move drives (or within one),
     # one smallest piece at a time; nothing outside this run's test folder is moved or removed.
+    # After a removal the list is brought up to date with no scan (Update-ResultsAfterRemoval). Rows made by hand over a
+    # small fixture of their own (what "went" is never made, so nothing is removed for them), and real removals on the
+    # move drive, where what goes is moved to _to_delete in the test folder (a subst drive has no Recycle Bin), or to a
+    # folder of the test standing in for the Recycle Bin.
+    Describe 'After a removal: the list brought up to date, with no scan' {
+        $s31 = Join-Path $runRoot 's31'
+        $s31File = { param([string]$Root, [string]$Relative) $path = Join-Path $Root $Relative; [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)); [IO.File]::WriteAllText($path, 'x' * 100); $path }
+        $s31Copy = {
+            param([string]$Path, [bool]$Keep, [bool]$Delete, [string]$Category = 'Documents', [string]$Role = 'copy')
+            [pscustomobject]@{ Path = $Path; Name = [IO.Path]::GetFileName($Path); Location = [IO.Path]::GetDirectoryName($Path); Category = $Category; Size = 100; FileCount = 1; Modified = '2026-01-01'
+                Delete = $Delete; Locked = $false; Role = $Role; Score = ''; Snapshot = $null; Ticks = 1; LockReason = $null; Keep = $Keep; Tie = $false; Note = $null; NamesDiffer = $false
+                FolderPct = $null; Volume = ''; Tier = $(if ($Delete) { 'A' } else { '' }); FolderFiles = $null; Protected = $false; Unit = ''; UnitPath = ''; KeptIn = ''; Synced = '' }
+        }
+        $s31Row = {
+            param([string]$Id, [string]$Kind, $Members, [string]$Category = 'Documents', [string]$ParentId = '', [int]$Children = 0)
+            [pscustomobject]@{ Id = $Id; Kind = $Kind; Relation = $(if ($Kind -eq 'pair') { 'PAIR' } else { 'IDENTICAL' }); Created = 0; Fingerprint = $null; Hash = "h$Id"; Category = $Category; Size = 100; FileCount = 1
+                Members = @($Members); Pct = 100; Full = $true; Differing = @(); DifferingCount = 0; DifferingBytes = 0; Matches = $null; PctB = 100; OnlyInB = @(); OnlyInBCount = 0; OnlyInBBytes = 0
+                CountA = 0; MatchedCountA = 0; Tie = $false; Note = $null; ParentId = $ParentId; Parent = $null; KeepReason = 'stand-in row'; Badges = @(); Alias = $null; Freed = 0; ChildCount = $Children }
+        }
+        # What went: a path without an extension is a folder here.
+        $s31Gone = { param([string]$Path, [long]$Size = 100, [int]$Files = 1) [pscustomobject]@{ Path = $Path; IsFolder = -not [IO.Path]::HasExtension($Path); Size = $Size; FileCount = $Files } }
+        # Results made by hand, saved in a folder of their own (the caller puts $script:ResultsPath back).
+        $s31Begin = {
+            param($Rows, [string]$Results)
+            $script:ResultsPath = $Results
+            $script:DupGroups = @($Rows); $script:Scanned = $true; $script:ScanId++
+            $script:Tops = New-Object 'System.Collections.Generic.List[object]'; $script:TopById = @{}
+            $script:GroupTops = New-Object 'System.Collections.Generic.List[object]'; $script:RootRoles = New-Object 'System.Collections.Generic.List[object]'
+            $script:EmptyFolders = @(); $script:AppUnits = @()
+            Update-ResultsVersion
+        }
+        $s31Top = {
+            param([string]$Root, [string]$Name)
+            $top = [pscustomobject]@{ Id = "t$Name"; Path = "$Root\$Name"; Name = $Name; IsDirectory = $true; Size = 1000; MoveSize = 1000; FileCount = 10; Root = $Root; RootLength = $Root.Length; UnsafeReason = $null; Stats = $null; Class = $null; Modified = '' }
+            [void]$script:Tops.Add($top); $script:TopById[$top.Id] = $top
+        }
+        $s31Rows = { param([string]$Root) @($script:DupGroups | ForEach-Object { $g = $_; $g.Id + ':' + (@($g.Members | ForEach-Object { $_.Path.Substring($Root.Length + 1) + $(if ($_.Keep) { '+' }) + $(if ($_.Locked) { '!' }) }) -join ',') }) -join ' ' }
+        $s31Steps = { $steps = 0; while ($script:DedupeJob.Phase -eq 'running' -and $steps -lt 1000) { [void](Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) 60000); $steps++ } }
+
+        It 'takes what went out of the rows: a row left with one copy goes, a gone keeper is made again, a row whose folder held some of it is locked, top items get smaller, and it is saved' {
+            $root = Join-Path $s31 ('a-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            $ax = & $s31File $root 'A\x.txt'; $ay = & $s31File $root 'A\y.txt'; $cy = & $s31File $root 'C\y.txt'
+            $lz = & $s31File $root 'P\Left\z.txt'; [void][IO.Directory]::CreateDirectory("$root\P\Right")
+            $lk = & $s31File $root 'L\k.txt'; $mk = & $s31File $root 'M\k.txt'; [void][IO.Directory]::CreateDirectory("$root\E")
+            # What went is never made: B\x.txt, B\y.txt, P\Right\z.txt and the folder K.
+            $bx = "$root\B\x.txt"; $by = "$root\B\y.txt"; $rz = "$root\P\Right\z.txt"; $kk = "$root\K\k.txt"
+            $rows = @(
+                (& $s31Row 'a1' 'files' @((& $s31Copy $ax $true $false), (& $s31Copy $bx $false $true))),
+                (& $s31Row 'a2' 'files' @((& $s31Copy $ay $true $false), (& $s31Copy $by $false $true), (& $s31Copy $cy $false $false))),
+                (& $s31Row 'a3' 'folders' @((& $s31Copy "$root\P\Left" $true $false), (& $s31Copy "$root\P\Right" $false $true))),
+                (& $s31Row 'a4' 'files' @((& $s31Copy $lz $true $false), (& $s31Copy $rz $false $true))),
+                (& $s31Row 'a5' 'files' @((& $s31Copy $kk $true $false), (& $s31Copy $lk $false $true), (& $s31Copy $mk $false $true)))
+            )
+            $saved = $script:ResultsPath
+            try {
+                & $s31Begin $rows (Join-Path $root 'results')
+                foreach ($name in 'A', 'B', 'K') { & $s31Top $root $name }
+                $script:AppUnits = @([pscustomobject]@{ Path = "$root\K"; Name = 'K' }, [pscustomobject]@{ Path = "$root\A"; Name = 'A' })
+                $scanId = $script:ScanId
+                $logBefore = if ([IO.File]::Exists($script:LogPath)) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 }
+                Invoke-ResultsUpdate @((& $s31Gone $bx), (& $s31Gone $rz), (& $s31Gone $by), (& $s31Gone "$root\K" 300 3)) @("a1|$bx", "a4|$rz", "a2|$by") @() @("$root\E") | Should Be $true
+                & $s31Rows $root | Should Be 'a2:A\y.txt+,C\y.txt a3:P\Left+!,P\Right! a5:L\k.txt+,M\k.txt'
+                @(@($script:DupGroups | Where-Object { $_.Id -eq 'a3' })[0].Members | ForEach-Object { "$($_.Delete) $($_.LockReason)" }) -join ' | ' | Should Be "False $script:ChangedRowReason | False $script:ChangedRowReason"
+                # The same scan: the page keeps its filters and its page.
+                $script:ScanId | Should Be $scanId
+                # Space to free: the row marked is not counted (a2 and a5: one extra copy of 100 bytes each).
+                (Get-ResultsPart).Fields.DupSummary.WastedBytes | Should Be 200
+                @($script:Tops | ForEach-Object { "$($_.Name) $($_.Size) $($_.MoveSize) $($_.FileCount)" }) -join ', ' | Should Be 'A 1000 1000 10, B 800 800 8'
+                $script:TopById.ContainsKey('tK') | Should Be $false
+                @($script:AppUnits | ForEach-Object { $_.Name }) -join ',' | Should Be 'A'
+                @($script:EmptyFolders | ForEach-Object { $_.Path.Substring($root.Length + 1) }) -join ',' | Should Be 'E'
+                [IO.File]::ReadAllText($script:LogPath).Substring($logBefore) | Should Match 'The list was brought up to date after the removal, with no scan: 4 copies left it, 2 rows went, 1 rows are marked as changed until the next scan, 1 top-level items went\.'
+                # Saved: loaded again, the same rows with the same marks and the folder left empty.
+                Import-ScanResults
+                & $s31Rows $root | Should Be 'a2:A\y.txt+,C\y.txt a3:P\Left+!,P\Right! a5:L\k.txt+,M\k.txt'
+                (Get-ResultsPart).Fields.DupSummary.WastedBytes | Should Be 200
+                @($script:EmptyFolders | ForEach-Object { $_.Path.Substring($root.Length + 1) }) -join ',' | Should Be 'E'
+            } finally { $script:ResultsPath = $saved }
+        }
+        It 'unticks the copies tried and those of a row it locked, ticks the suggestions of a row new on the page, keeps a copy of every row; the refusals hold' {
+            $root = Join-Path $s31 ('b-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            foreach ($rel in 'D\one.txt', 'D\two.txt', 'D2\two.txt', 'L\k.jpg', 'M\k.jpg', 'F1\inner.txt', 'O\a.txt', 'O2\a.txt', 'O3\a.txt') { [void](& $s31File $root $rel) }
+            [void][IO.Directory]::CreateDirectory("$root\F2")
+            # Never made, as gone: D2\one.txt, the folder K, F2\inner.txt.
+            $rows = @(
+                (& $s31Row 'r1' 'files' @((& $s31Copy "$root\D\one.txt" $true $false), (& $s31Copy "$root\D2\one.txt" $false $true))),
+                (& $s31Row 'r2' 'files' @((& $s31Copy "$root\D\two.txt" $true $false), (& $s31Copy "$root\D2\two.txt" $false $true))),
+                (& $s31Row 'r3' 'files' @((& $s31Copy "$root\K\k.jpg" $true $false 'Pictures'), (& $s31Copy "$root\L\k.jpg" $false $true 'Pictures'), (& $s31Copy "$root\M\k.jpg" $false $true 'Pictures')) 'Pictures'),
+                (& $s31Row 'r4' 'folders' @((& $s31Copy "$root\F1" $true $false 'Music'), (& $s31Copy "$root\F2" $false $true 'Music')) 'Music'),
+                (& $s31Row 'r6' 'files' @((& $s31Copy "$root\F1\inner.txt" $true $false 'Music'), (& $s31Copy "$root\F2\inner.txt" $false $true 'Music')) 'Music'),
+                (& $s31Row 'r5' 'files' @((& $s31Copy "$root\O\a.txt" $true $false 'Other'), (& $s31Copy "$root\O2\a.txt" $false $true 'Other'), (& $s31Copy "$root\O3\a.txt" $false $true 'Other')) 'Other')
+            )
+            $saved = @{ Results = $script:ResultsPath; Limit = $Settings.MaxGroupsShownPerCategory }
+            try {
+                # One row per category on the page: r2 comes on it only when r1 goes.
+                $Settings.MaxGroupsShownPerCategory = 1
+                & $s31Begin $rows (Join-Path $root 'results')
+                $selection = Get-Selection
+                $key = { param([string]$Id, [string]$Relative) "$Id|$root\$Relative" }
+                $shown = { @($selection.Set | Sort-Object | ForEach-Object { $_.Replace("$root\", '') }) -join ', ' }
+                & $shown | Should Be 'r1|D2\one.txt, r3|L\k.jpg, r3|M\k.jpg, r4|F2, r5|O2\a.txt, r5|O3\a.txt'
+                $seq = $script:SelectionSeq
+                # Tried: r1's copy (went), r6's (went) and r5's O2 (left alone, still there). The folder K went with
+                # another row, and F2 held r6's copy.
+                Invoke-ResultsUpdate @((& $s31Gone "$root\D2\one.txt"), (& $s31Gone "$root\K" 100 1), (& $s31Gone "$root\F2\inner.txt")) @((& $key 'r1' 'D2\one.txt'), (& $key 'r6' 'F2\inner.txt'), (& $key 'r5' 'O2\a.txt')) | Should Be $true
+                # r2 is new on the page, with its suggestion; r3 lost its keeper, so L is kept and unticked; r4 is locked;
+                # r5's O2 was tried; O3 was not, and stays ticked.
+                & $shown | Should Be 'r2|D2\two.txt, r3|M\k.jpg, r5|O3\a.txt'
+                $script:SelectionSeq | Should Be ($seq + 1)
+                (@((Get-TicksReply).Keys | Sort-Object | ForEach-Object { $_.Replace("$root\", '') }) -join ', ') | Should Be 'r2|D2\two.txt, r3|M\k.jpg, r5|O3\a.txt'
+                # The keep-one rule counts the copies as they are now: L is the last copy of r3 not ticked, and r4 is locked.
+                $reply = Set-Ticks ([pscustomobject]@{ scanId = $selection.ScanId; changes = @([pscustomobject]@{ key = (& $key 'r3' 'L\k.jpg'); on = $true }, [pscustomobject]@{ key = (& $key 'r4' 'F1'); on = $true }) })
+                (@($reply.Refused | ForEach-Object { $_.Replace("$root\", '') }) -join ', ') | Should Be 'r3|L\k.jpg, r4|F1'
+                $refused = Get-ErrorText { Invoke-Dedupe ([pscustomobject]@{ groups = @([pscustomobject]@{ id = 'r4'; delete = @("$root\F2") }) }) }
+                $refused | Should Be "'$root\F2' cannot be removed: $($script:ChangedRowReason)."
+            } finally { $script:ResultsPath = $saved.Results; $Settings.MaxGroupsShownPerCategory = $saved.Limit; Update-ResultsVersion }
+        }
+        It 'counts the file rows of a pair again, drops a pair left with none, and lets a row under a folder row that went stand on its own' {
+            $root = Join-Path $s31 ('c-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            foreach ($rel in 'Q1\c1.txt', 'Q1\c2.txt', 'Q2\c2.txt', 'G1\g.txt', 'H\h.txt', 'H2\h.txt') { [void](& $s31File $root $rel) }
+            $rows = @(
+                (& $s31Row 'p1' 'pair' @((& $s31Copy "$root\Q1" $false $false 'Documents' 'pairA'), (& $s31Copy "$root\Q2" $false $false 'Documents' 'pairB')) 'Documents' '' 2),
+                (& $s31Row 'c1' 'files' @((& $s31Copy "$root\Q1\c1.txt" $true $false), (& $s31Copy "$root\Q2\c1.txt" $false $true)) 'Documents' 'p1'),
+                (& $s31Row 'c2' 'files' @((& $s31Copy "$root\Q1\c2.txt" $true $false), (& $s31Copy "$root\Q2\c2.txt" $false $true)) 'Documents' 'p1'),
+                (& $s31Row 'f1' 'folders' @((& $s31Copy "$root\G1" $true $false), (& $s31Copy "$root\G2" $false $true)) 'Documents' '' 1),
+                (& $s31Row 'h1' 'files' @((& $s31Copy "$root\H\h.txt" $true $false), (& $s31Copy "$root\H2\h.txt" $false $true)) 'Documents' 'f1')
+            )
+            $saved = $script:ResultsPath
+            try {
+                & $s31Begin $rows (Join-Path $root 'results')
+                Invoke-ResultsUpdate @((& $s31Gone "$root\Q2\c1.txt"), (& $s31Gone "$root\G2" 100 1)) | Should Be $true
+                (@($script:DupGroups | ForEach-Object { "$($_.Id)($($_.ParentId),$($_.ChildCount))" }) -join ' ') | Should Be 'p1(,1) c2(p1,0) h1(,0)'
+                # A pair is not compared as a whole: the file that went from its folders does not lock it.
+                @(@($script:DupGroups | Where-Object { $_.Id -eq 'p1' })[0].Members | Where-Object { $_.Locked }).Count | Should Be 0
+                # The last shared file goes too (moved aside, in place of the Recycle Bin: a path still there marks its row).
+                Move-Item -LiteralPath "$root\Q2\c2.txt" -Destination "$root\c2-binned.txt"
+                Invoke-ResultsUpdate @(& $s31Gone "$root\Q2\c2.txt") | Should Be $true
+                (@($script:DupGroups | ForEach-Object { $_.Id }) -join ' ') | Should Be 'h1'
+            } finally { $script:ResultsPath = $saved }
+        }
+        It 'brings the list up to date when a real removal ends: what went leaves the list and Review & move, a row whose kept copy changed is locked, the ticks tried go, and it is saved' {
+            Remove-Fixture22
+            $stamp = $null
+            try {
+                foreach ($name in 'One', 'Two', 'Three') { New-Plain22 "S31\$name.txt" $name; New-Plain22 "S31\$name copy.txt" $name }
+                Invoke-TestScan @("$moveSrc\U22\S31")
+                $rowOf = { param([string]$Name) @($script:DupGroups | Where-Object { $_.Kind -eq 'files' -and @($_.Members | Where-Object { [IO.Path]::GetFileName($_.Path) -eq $Name }).Count })[0] }
+                $one = & $rowOf 'One.txt'; $two = & $rowOf 'Two.txt'; $three = & $rowOf 'Three.txt'
+                @(@($one, $two, $three) | Where-Object { $_ }).Count | Should Be 3
+                $drop = { param($Row) @($Row.Members | Where-Object { -not $_.Keep })[0].Path }
+                $kept = { param($Row) @($Row.Members | Where-Object { $_.Keep })[0].Path }
+                $selection = Get-Selection
+                [void](Set-Ticks ([pscustomobject]@{ scanId = $selection.ScanId; changes = @(foreach ($row in $one, $two, $three) { [pscustomobject]@{ key = $row.Id + '|' + (& $drop $row); on = $true } }) }))
+                $selection.Set.Count | Should Be 3
+                # The copy Two keeps changed after the scan: nothing of its row goes, and the row is locked.
+                [IO.File]::AppendAllText((& $kept $two), ' changed')
+                $dropOne = & $drop $one
+                [void](Invoke-Dedupe ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $one.Id; delete = @($dropOne) }, [pscustomobject]@{ id = $two.Id; delete = @(& $drop $two) }) }))
+                $scanId = $script:ScanId
+                & $s31Steps
+                $stamp = $script:DedupeJob.Stamp
+                $result = $script:DedupeJob.Result
+                "$($result.Parked) $($result.LeftAlone) $($result.Updated)" | Should Be '1 1 True'
+                $script:DedupeJob.Results["$($two.Id)|$(& $drop $two)"] | Should Match '^Left alone: the kept copy .+ changed since the scan$'
+                $script:ScanId | Should Be $scanId
+                @($script:DupGroups | Where-Object { $_.Id -eq $one.Id }).Count | Should Be 0
+                (@(@($script:DupGroups | Where-Object { $_.Id -eq $two.Id })[0].Members | ForEach-Object { "$($_.Locked) $($_.LockReason)" }) -join ' | ') | Should Be "True $script:ChangedRowReason | True $script:ChangedRowReason"
+                @(@($script:DupGroups | Where-Object { $_.Id -eq $three.Id })[0].Members | Where-Object { $_.Locked }).Count | Should Be 0
+                # Review & move: the copy that went is not an item any more.
+                @($script:Tops | Where-Object { $_.Path -eq $dropOne }).Count | Should Be 0
+                # The ticks: those tried went (Two's too, left alone); Three's stays.
+                (@($selection.Set) -join ',') | Should Be ($three.Id + '|' + (& $drop $three))
+                # Saved: loaded again, the same list.
+                Import-ScanResults
+                (@($script:DupGroups | Where-Object { $_.Kind -eq 'files' } | ForEach-Object { "$($_.Id) $(@($_.Members | Where-Object { $_.Locked }).Count)" } | Sort-Object) -join ', ') | Should Be ((@("$($two.Id) 2", "$($three.Id) 0") | Sort-Object) -join ', ')
+            } finally {
+                Remove-Fixture22
+                if ($stamp) { Remove-Item -LiteralPath "$moveSrc\_to_delete\$stamp\U22" -Recurse -Force -ErrorAction SilentlyContinue }
+            }
+        }
+        It 'brings the list up to date when empty folders go after it: they leave the list, and a folder row that held one is locked' {
+            Remove-Fixture22
+            # The Recycle Bin stood in for: what goes is moved to a folder of the test on its drive.
+            function Get-RecycleBinEligibility([string]$Path, [long]$Size) { return [pscustomobject]@{ Eligible = $true; Reason = $null } }
+            function Move-ToRecycleBin([string]$Path, [bool]$IsFolder, $ExpectedId = $null, [string[]]$KeptPaths = @()) {
+                $bin = [IO.Path]::GetPathRoot($Path) + 'U22-bin'
+                [void][IO.Directory]::CreateDirectory($bin)
+                [IO.Directory]::Move($Path, "$bin\" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+            }
+            try {
+                New-Plain22 'S31E\A\x.txt' 'X'; New-Plain22 'S31E\B\x.txt' 'X'
+                foreach ($folder in 'A\Sub', 'B\Sub', 'Alone') { [void][IO.Directory]::CreateDirectory("$moveSrc\U22\S31E\$folder") }
+                Invoke-TestScan @("$moveSrc\U22\S31E")
+                $row = @($script:DupGroups | Where-Object { $_.Kind -eq 'folders' })
+                $row.Count | Should Be 1
+                $empty = { @($script:EmptyFolders | ForEach-Object { $_.Path.Substring("$moveSrc\U22\S31E\".Length) }) -join ',' }
+                & $empty | Should Be 'A\Sub,Alone,B\Sub'
+                $r = Remove-EmptyFolders ([pscustomobject]@{ paths = @("$moveSrc\U22\S31E\A\Sub", "$moveSrc\U22\S31E\Alone") })
+                "$($r.Removed) $($r.LeftAlone) $($r.Updated)" | Should Be '2 0 True'
+                & $empty | Should Be 'B\Sub'
+                @($row[0].Members | Where-Object { $_.Locked -and $_.LockReason -eq $script:ChangedRowReason }).Count | Should Be 2
+            } finally {
+                Remove-Fixture22
+                Remove-Item -LiteralPath "$moveSrc\U22-bin" -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+        It 'says when the list could not be brought up to date: the removal still ends with its report and CSV, and the page is told' {
+            Remove-Fixture22
+            $stamp = $null
+            function Update-ResultsAfterRemoval { throw 'stand-in: the list could not be read' }
+            try {
+                New-Plain22 'S31F\One.txt' 'One'; New-Plain22 'S31F\One copy.txt' 'One'
+                Invoke-TestScan @("$moveSrc\U22\S31F")
+                $one = @($script:DupGroups | Where-Object { $_.Kind -eq 'files' })[0]
+                $logBefore = [IO.File]::ReadAllText($script:LogPath).Length
+                [void](Invoke-Dedupe ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $one.Id; delete = @(@($one.Members | Where-Object { -not $_.Keep })[0].Path) }) }))
+                & $s31Steps
+                $stamp = $script:DedupeJob.Stamp
+                "$($script:DedupeJob.Phase) $($script:DedupeJob.Result.Parked) $($script:DedupeJob.Result.Updated)" | Should Be 'done 1 False'
+                Test-Path -LiteralPath $script:DedupeJob.Result.CsvPath | Should Be $true
+                [IO.File]::ReadAllText($script:LogPath).Substring($logBefore) | Should Match 'The list could not be brought up to date after the removal, so scan again: stand-in: the list could not be read'
+            } finally {
+                Remove-Fixture22
+                if ($stamp) { Remove-Item -LiteralPath "$moveSrc\_to_delete\$stamp\U22" -Recurse -Force -ErrorAction SilentlyContinue }
+            }
+        }
+        It 'knows the reasons a removal gives for an item or a kept copy that changed, and only those' {
+            $source = [IO.File]::ReadAllText((Join-Path $projectRoot 'src\Duplicates-Removal.ps1'))
+            $changes = @('folder changed since the scan', "'D:\a.txt' changed since the scan", "the kept copy 'D:\b.txt' changed since the scan",
+                "the kept copy 'D:\b.txt' is missing or changed, so nothing more in this group is removed", "the kept copy 'D:\b.txt' is missing or changed",
+                'the copy you keep is missing, changed, or also being removed', 'It is not the item that was checked any more (replaced or moved since): D:\a.txt',
+                'Is a link or junction (not followed): D:\a.txt', "the copy you keep, 'D:\b.txt', is a link or junction now (not followed), so nothing in this row is removed")
+            $others = @('file is in use', "'D:\a.txt' is online-only now (not stored on this PC), so it is not downloaded to be checked again", 'no longer exists',
+                "not removed: the kept copy 'D:\b.txt' could not be found unchanged after removing 'D:\a.txt'; undo: x", 'not removed: stopped by Quit',
+                "could not read 'D:\a.txt' to check it again: denied", 'Kept in sync by OneDrive', 'the folder that keeps its files is also being removed')
+            foreach ($why in $changes) { "$why -> $(Test-ChangedReason $why)" | Should Be "$why -> True" }
+            foreach ($why in $others) { "$why -> $(Test-ChangedReason $why)" | Should Be "$why -> False" }
+            # Each as the removal writes it: a reason reworded there must be reworded here too.
+            foreach ($text in 'folder changed since the scan', "' changed since the scan", 'is missing or changed, so nothing more in this group is removed', 'the copy you keep is missing, changed, or also being removed',
+                'It is not the item that was checked any more (replaced or moved since)', 'Is a link or junction (not followed)', 'is a link or junction now (not followed)') {
+                "$text $($source.Contains($text))" | Should Be "$text True"
+            }
+        }
+    }
     Describe 'Quit while moving: the Moves report and its decisions CSV say what was done' {
         # Files to sort from a chosen folder of their own (sorted item by item) into $Destination; moving starts.
         $qmStart = {

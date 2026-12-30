@@ -1188,6 +1188,59 @@ function Save-ScanResults {
     } catch { Write-Log "Results could not be saved: $($_.Exception.Message)" }
 }
 
+# The copies of the rows that are no longer there leave them, when saved results are loaded (Import-ScanResults: every
+# row, each copy read on the disk) and after a removal (Update-ResultsAfterRemoval: $GoneKeys, the keys "row id|path" of
+# the copies that went, and $Only, the ids of the rows they were in; the other rows stay as they are). A row left with
+# fewer than two copies goes, and so does one whose copies are all inside one game (Test-InOneUnit). When the suggested
+# keeper went, the first copy not suggested for removal is kept. A row whose folder row went stands on its own, and a
+# folder pair with no file rows left goes. Returns the rows kept (a new array) and how many copies left.
+# On the disk, a name ending in a dot or a space, or one Windows reserves for a device (results saved before such names
+# were left out), is not looked up: Windows would answer for the item or device it opens in its place. It is kept as
+# saved, and the checks before removing, moving or opening anything leave it alone.
+function Select-PresentCopies($Groups, $GoneKeys = $null, $Only = $null) {
+    $kept = New-Object 'System.Collections.Generic.List[object]'
+    $gone = 0
+    foreach ($group in $Groups) {
+        if ($null -ne $Only -and -not $Only.Contains([string]$group.Id)) { [void]$kept.Add($group); continue }
+        $isFolder = $group.Kind -ne 'files'
+        $present = if ($null -ne $GoneKeys) { $prefix = [string]$group.Id + '|'; @($group.Members | Where-Object { -not $GoneKeys.Contains($prefix + [string]$_.Path) }) }
+            else { @($group.Members | Where-Object { (Test-LeftOutPath $_.Path) -or $(if ($isFolder) { [IO.Directory]::Exists($_.Path) } else { [IO.File]::Exists($_.Path) }) }) }
+        $gone += $group.Members.Count - $present.Count
+        if ($present.Count -lt 2) { continue }
+        if (Test-InOneUnit $present) { continue }
+        if ($group.Kind -notin @('contained', 'pair') -and -not @($present | Where-Object { $_.Keep }).Count) {
+            # The suggested keeper is gone: keep the first copy that was not suggested for removal.
+            $next = @($present | Where-Object { -not $_.Delete }) + @($present)
+            $next[0].Keep = $true; $next[0].Delete = $false
+        }
+        $group.Members = $present
+        # A row found through a name Windows would trim, or one it reserves for a device: every copy is locked with the
+        # reason and none is ticked, and its space is not counted as space to free (Get-DupTotalsByCategory), so the
+        # page, the totals and the removal agree.
+        $trimmedRow = Get-TrimmedGroupReason $group
+        if ($trimmedRow) {
+            foreach ($member in $present) { $member.Locked = $true; $member.Delete = $false; $member.LockReason = $trimmedRow }
+            $group | Add-Member -NotePropertyName Trimmed -NotePropertyValue $trimmedRow -Force
+        }
+        # Plain arrays: @() around a generic list fails in Windows PowerShell 5.1. Loaded rows have lists here; rows kept
+        # from a scan or brought up to date before have arrays already.
+        if ($group.Differing -is [System.Collections.Generic.List[object]]) { $group.Differing = $group.Differing.ToArray() }
+        if ($group.OnlyInB -is [System.Collections.Generic.List[object]]) { $group.OnlyInB = $group.OnlyInB.ToArray() }
+        [void]$kept.Add($group)
+    }
+    # A row whose folder row went away stands on its own; a folder pair with no file rows left goes away.
+    $keptIds = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($group in $kept) { [void]$keptIds.Add($group.Id) }
+    $children = @{}
+    foreach ($group in $kept) {
+        if ($group.ParentId -and -not $keptIds.Contains($group.ParentId)) { $group.ParentId = '' }
+        if ($group.ParentId) { $children[$group.ParentId] = [int]$children[$group.ParentId] + 1 }
+    }
+    $rows = @($kept | Where-Object { $_.Kind -ne 'pair' -or [int]$children[$_.Id] -gt 0 })
+    foreach ($group in $rows) { if ($group.Kind -eq 'pair' -or $group.ChildCount) { $group.ChildCount = [int]$children[$group.Id] } }
+    return [pscustomobject]@{ Groups = $rows; Gone = $gone }
+}
+
 function Import-ScanResults {
     $metaPath = Join-Path $script:ResultsPath 'meta.json'
     if (-not (Test-Path -LiteralPath $metaPath)) { return }
@@ -1287,48 +1340,10 @@ function Import-ScanResults {
             if (-not $group.KeepReason -or $group.KeepReason -eq 'nothing is removed automatically in an overlap') { $group.KeepReason = $script:OverlapKeepReason }
         }
 
-        # Leave out copies removed or moved since the results were saved. A name ending in a dot or a space, or one Windows
-        # reserves for a device (results saved before such names were left out), is not looked up, here or below: Windows
-        # would answer for the item or device it opens in its place. It is kept as saved, and the checks before removing,
-        # moving or opening anything leave it alone.
-        $kept = New-Object 'System.Collections.Generic.List[object]'
-        $gone = 0
-        foreach ($group in $order) {
-            $isFolder = $group.Kind -ne 'files'
-            $present = @($group.Members | Where-Object { (Test-LeftOutPath $_.Path) -or $(if ($isFolder) { [IO.Directory]::Exists($_.Path) } else { [IO.File]::Exists($_.Path) }) })
-            $gone += $group.Members.Count - $present.Count
-            if ($present.Count -lt 2) { continue }
-            if (Test-InOneUnit $present) { continue }
-            if ($group.Kind -notin @('contained', 'pair') -and -not @($present | Where-Object { $_.Keep }).Count) {
-                # The suggested keeper is gone: keep the first copy that was not suggested for removal.
-                $next = @($present | Where-Object { -not $_.Delete }) + @($present)
-                $next[0].Keep = $true; $next[0].Delete = $false
-            }
-            $group.Members = $present
-            # A row found through a name Windows would trim, or one it reserves for a device: every copy is locked with the
-            # reason and none is ticked, and its space is not counted as space to free (Get-DupTotalsByCategory), so the
-            # page, the totals and the removal agree.
-            $trimmedRow = Get-TrimmedGroupReason $group
-            if ($trimmedRow) {
-                foreach ($member in $present) { $member.Locked = $true; $member.Delete = $false; $member.LockReason = $trimmedRow }
-                $group | Add-Member -NotePropertyName Trimmed -NotePropertyValue $trimmedRow -Force
-            }
-            # Plain arrays: @() around a generic list fails in Windows PowerShell 5.1.
-            $group.Differing = $group.Differing.ToArray()
-            $group.OnlyInB = $group.OnlyInB.ToArray()
-            [void]$kept.Add($group)
-        }
-        # A row whose folder row went away stands on its own; a folder pair with no file rows left goes away.
-        $keptIds = New-Object 'System.Collections.Generic.HashSet[string]'
-        foreach ($group in $kept) { [void]$keptIds.Add($group.Id) }
-        $children = @{}
-        foreach ($group in $kept) {
-            if ($group.ParentId -and -not $keptIds.Contains($group.ParentId)) { $group.ParentId = '' }
-            if ($group.ParentId) { $children[$group.ParentId] = [int]$children[$group.ParentId] + 1 }
-        }
-        $kept = @($kept | Where-Object { $_.Kind -ne 'pair' -or [int]$children[$_.Id] -gt 0 })
-        foreach ($group in $kept) { if ($group.Kind -eq 'pair' -or $group.ChildCount) { $group.ChildCount = [int]$children[$group.Id] } }
-        $script:DupGroups = @($kept)
+        # Leave out copies removed or moved since the results were saved, read on the disk (Select-PresentCopies).
+        $present = Select-PresentCopies $order
+        $gone = $present.Gone
+        $script:DupGroups = $present.Groups
 
         $script:Tops = New-Object 'System.Collections.Generic.List[object]'
         $script:TopById = @{}
