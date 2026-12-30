@@ -4727,6 +4727,20 @@ Initialize-NameCoder
                 [IO.File]::ReadAllText((Join-Path $brFolder 'ran.txt')) | Should Be (Join-Path $brFolder 'Organize-Files.ps1')
             }
             [IO.File]::Exists((Join-Path $brRoot 'Start 2\ran.txt')) | Should Be $false
+            # Alone, as when it is opened from inside the ZIP (Explorer runs it from a temporary folder of its own): it says to
+            # extract the whole ZIP, waits for a key, and ends with 1. No PowerShell starts.
+            $brAlone = Join-Path $brRoot 'Temp1_File-Organizer.zip'
+            [void][IO.Directory]::CreateDirectory($brAlone)
+            [IO.File]::Copy((Join-Path $projectRoot 'Start File Organizer.bat'), (Join-Path $brAlone 'Start File Organizer.bat'))
+            $brAloneOut = Join-Path $brRoot 'alone-out.txt'
+            $brProcess = Start-Process -FilePath $env:ComSpec -ArgumentList ('/c ""' + (Join-Path $brAlone 'Start File Organizer.bat') + '""') -Wait -PassThru -NoNewWindow -RedirectStandardInput $brStdin -RedirectStandardOutput $brAloneOut -RedirectStandardError (Join-Path $brRoot 'alone-err.txt')
+            $brProcess.ExitCode | Should Be 1
+            $brAloneText = [IO.File]::ReadAllText($brAloneOut)
+            $brAloneText | Should Match '(?m)^File Organizer: Organize-Files\.ps1 is not next to this file\. Extract the whole ZIP first \(right-click it, Extract All\.\.\.\), then start Start File Organizer in the extracted folder\.\r?$'
+            @([IO.Directory]::GetFileSystemEntries($brAlone)).Count | Should Be 1
+            # The key: pause, right after the message (its own text is in Windows' language).
+            $brBat = @([IO.File]::ReadAllLines((Join-Path $projectRoot 'Start File Organizer.bat')))
+            $brBat[[array]::FindIndex($brBat, [Predicate[string]]{ param($l) $l -like 'echo File Organizer: Organize-Files.ps1 is not next to this file.*' }) + 1] | Should Be 'pause'
             # Its command ends as powershell -File did, which keeps the window open on an error: the script's own exit
             # code, 1 when the script cannot run (a mistake in it) or stops on an error, and 0 when it ends.
             $brLine = @([IO.File]::ReadAllLines((Join-Path $projectRoot 'Start File Organizer.bat')) | Where-Object { $_ -like 'powershell.exe *' })
