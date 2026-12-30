@@ -1378,6 +1378,9 @@ function Import-ScanResults {
         $gone = $present.Gone
         $script:DupGroups = $present.Groups
 
+        # Each collection that saved results hold is set from them here, not with Reset-ScanCollections: the others
+        # (the file list, the folders and the caches) are already empty when results are loaded, as the organizer
+        # starts, and a failed load (below) empties only what it may have begun to fill, as it always has.
         $script:Tops = New-Object 'System.Collections.Generic.List[object]'
         $script:TopById = @{}
         foreach ($saved in @($meta.Tops)) {

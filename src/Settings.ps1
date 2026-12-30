@@ -627,6 +627,40 @@ class DirRec {
     [string]$GameHint
 }
 
+# The collections of one scan's results and their caches, made empty: when the organizer starts (below) and when a
+# scan starts (Start-ScanJob, which then adds the running programs and installed apps to LockRootSet). Saved results
+# that are loaded fill them from what was saved instead (Import-ScanResults).
+function Reset-ScanCollections {
+    $script:Files = New-Object 'System.Collections.Generic.List[object]'
+    $script:Dirs = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
+    $script:Tops = New-Object 'System.Collections.Generic.List[object]'
+    $script:TopById = @{}
+    $script:DupGroups = @()
+    $script:EmptyFolders = @()
+    $script:Skipped = New-Object 'System.Collections.Generic.List[object]'
+    $script:DotItems = New-Object 'System.Collections.Generic.List[object]'
+    # The Windows installations and boot or recovery partitions met in the scan (saved with its results).
+    $script:InstallRoots = New-Object 'System.Collections.Generic.List[string]'
+    $script:UnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
+    $script:OuterUnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
+    # Step 21: the game, program or project ABOVE a chosen folder (not part of the scan), by folder; and the folders of
+    # running programs and installed apps inside the scanned folders, as a set (from the scan's start).
+    $script:AncestorCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
+    $script:LockRootSet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    # Step 4: the chosen folders themselves, as folder records (see New-RootRecords), and the games, programs
+    # and projects found (outermost ones only; saved with the results).
+    $script:RootRecs = $null
+    $script:AppUnits = @()
+    $script:ItemCategory = @{}
+    $script:ItemSkipped = @{}
+    # Step 8: each chosen folder's role (container or group, see Set-RootRoles), the group items made for chosen
+    # folders and for profile folders side by side on a drive (kept apart from $script:Tops), and the roles you switched.
+    $script:RootRoles = New-Object 'System.Collections.Generic.List[object]'
+    $script:GroupTops = New-Object 'System.Collections.Generic.List[object]'
+    $script:RoleOverrides = @{}
+    $script:RecycleBinCache = @{}
+}
+
 $script:Desktop = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
 if ([string]::IsNullOrWhiteSpace($script:Desktop)) { $script:Desktop = Join-Path $HOME 'Desktop' }
 
@@ -645,48 +679,22 @@ $script:LastHeartbeat = Get-Date
 $script:LastStopCheck = $null
 $script:ClosingAt = $null
 $script:ScanRoots = @()
-$script:Files = New-Object 'System.Collections.Generic.List[object]'
-$script:Dirs = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
-$script:Tops = New-Object 'System.Collections.Generic.List[object]'
-$script:TopById = @{}
-$script:DupGroups = @()
-$script:EmptyFolders = @()
-$script:Skipped = New-Object 'System.Collections.Generic.List[object]'
-$script:DotItems = New-Object 'System.Collections.Generic.List[object]'
-$script:UnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
-$script:OuterUnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
-# Step 21: the game, program or project ABOVE a chosen folder (not part of the scan), by folder; and the folders of
-# running programs and installed apps inside the scanned folders, as a set (from the scan's start).
-$script:AncestorCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
-$script:LockRootSet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-# Step 4: the chosen folders themselves, as folder records (see New-RootRecords), and the games, programs
-# and projects found (outermost ones only; saved with the results).
-$script:RootRecs = $null
-$script:AppUnits = @()
+Reset-ScanCollections
+# Step 4: the games, programs and projects found, by top-level item.
 $script:TopUnits = @{}
 $script:CategoryDestinations = @{}
 $script:CategorySkipped = @{}
-$script:ItemCategory = @{}
-$script:ItemSkipped = @{}
-# Step 8: each chosen folder's role (container or group, see Set-RootRoles), the group items made for chosen
-# folders and for profile folders side by side on a drive (kept apart from $script:Tops), and the roles you switched.
-$script:RootRoles = New-Object 'System.Collections.Generic.List[object]'
-$script:GroupTops = New-Object 'System.Collections.Generic.List[object]'
-$script:RoleOverrides = @{}
 $script:ProtectedRoots = New-Object 'System.Collections.Generic.List[string]'
 $script:ReviewedSignature = $null
 $script:OpLog = New-Object 'System.Collections.Generic.List[string]'
 $script:LastReportPath = $null
 $script:LastCsvPath = $null
-$script:RecycleBinCache = @{}
 $script:RecycleVolumes = $null
 $script:HashCache = $null
-# Chosen folders inside a chosen Windows installation (scanned on their own, skipped by its walk), the Windows
-# installations and boot or recovery partitions met in the last scan (saved with its results), and why saved results
-# were not loaded.
+# Chosen folders inside a chosen Windows installation (scanned on their own, skipped by its walk), and why saved
+# results were not loaded.
 $script:NestedRoots = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 $script:NestedParents = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-$script:InstallRoots = New-Object 'System.Collections.Generic.List[string]'
 $script:ResultsNote = $null
 # The context of a folder outside every Windows installation (Get-ScanSkip), made once.
 $script:PlainSkipContext = @{ Folder = $null; IsDriveRoot = $false; IsInstallRoot = $false; InstallRoot = $null; Kind = $null }

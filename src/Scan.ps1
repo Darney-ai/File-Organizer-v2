@@ -64,34 +64,16 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false) {
     $script:ScanRoots = @($finalRoots)
     $script:BootMounts = $null
     $script:ProtectedRoots = $protected
-    $script:Files = New-Object 'System.Collections.Generic.List[object]'
-    $script:Dirs = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
-    $script:Tops = New-Object 'System.Collections.Generic.List[object]'
-    $script:TopById = @{}
-    $script:DupGroups = @()
+    # The old results and their caches go, as when the organizer starts (Settings.ps1).
+    Reset-ScanCollections
     # The stored parts of the old results (the between-games answer, the page state part with its JSON) go at once.
     $script:BetweenStore = $null
     $script:ResultsPartStore = $null
-    $script:EmptyFolders = @()
-    $script:Skipped = New-Object 'System.Collections.Generic.List[object]'
-    $script:DotItems = New-Object 'System.Collections.Generic.List[object]'
     # Synced items this scan finds by their cloud tags outside the sync roots Windows lists (Add-ScanSyncRoot).
     $script:ScanSyncRoots = New-Object 'System.Collections.Generic.List[object]'
-    $script:InstallRoots = New-Object 'System.Collections.Generic.List[string]'
-    $script:UnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
-    $script:OuterUnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
-    $script:AncestorCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
     # Running programs and installed apps inside the scanned folders: nothing in them is ever removed (Get-LockReason).
-    $script:LockRootSet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    # Get-GuardRoots reads only the chosen folders ($script:ScanRoots, set above).
     foreach ($lockRoot in (Get-GuardRoots $protected)) { if ($lockRoot) { [void]$script:LockRootSet.Add(([string]$lockRoot).TrimEnd('\')) } }
-    $script:RootRecs = $null
-    $script:AppUnits = @()
-    $script:ItemCategory = @{}
-    $script:ItemSkipped = @{}
-    $script:RootRoles = New-Object 'System.Collections.Generic.List[object]'
-    $script:GroupTops = New-Object 'System.Collections.Generic.List[object]'
-    $script:RoleOverrides = @{}
-    $script:RecycleBinCache = @{}
     Clear-VolumeFacts
     $script:HashCache = Read-HashCache
     foreach ($category in $script:Categories) {
