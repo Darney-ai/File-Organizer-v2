@@ -938,27 +938,19 @@ function Get-KeepReason($Keeper, $Next, [bool]$Tie, [bool]$Book = $false) {
 # anyway (locked) first, then a copy in a folder you keep in place (from the list the scan started with),
 # then project, game or program internals (protected), then the best-described path and the preferred drive, then
 # the shallowest (closest to the top of its drive: the fewest parts in its path as the scan saw it), then the newest.
-# $Deleted (folders whose copies are never the keeper) is passed by no caller today, so the suggestion looks at one row
-# at a time. What keeps a copy at removal is Get-KeptCopyPlan (Duplicates-Removal.ps1): the copy that stays is never
-# one ticked or inside a folder taken in the same removal, and with no such copy left the row is left alone. When the
-# best two are equally locked, kept and protected and score the same, the group is a TIE: either copy is fine. A copy
-# in a folder you keep in place that is not the keeper is never ticked for you (tier R, see Complete-Group).
-function Set-GroupKeeper($Group, $Deleted, [bool]$Suggest) {
-    $isFiles = $Group.Kind -eq 'files'
+# The suggestion looks at one row at a time (the group has two copies or more). What keeps a copy at removal is
+# Get-KeptCopyPlan (Duplicates-Removal.ps1): the copy that stays is never one ticked or inside a folder taken in the same
+# removal, and with no such copy left the row is left alone. When the best two are equally locked, kept and protected
+# and score the same, the group is a TIE: either copy is fine. A copy in a folder you keep in place that is not the
+# keeper is never ticked for you (tier R, see Complete-Group).
+function Set-GroupKeeper($Group, [bool]$Suggest) {
     # Copies of one book, zipped or not: after the guards and the path score, a zip is kept over a plain file.
     $isBook = $Group.Relation -eq 'SAME_BOOK'
     $isZip = { param($m) $isBook -and $m.Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase) }
-    $candidates = New-Object 'System.Collections.Generic.List[object]'
-    $others = New-Object 'System.Collections.Generic.List[object]'
-    foreach ($member in $Group.Members) {
-        $member.Keep = $false; $member.Tie = $false; $member.Delete = $false
-        $parent = if ($isFiles) { $member.Location } else { [IO.Path]::GetDirectoryName($member.Path) }
-        if ($Deleted -and $parent -and (Test-UnderSet $parent $Deleted)) { [void]$others.Add($member) } else { [void]$candidates.Add($member) }
-    }
+    foreach ($member in $Group.Members) { $member.Keep = $false; $member.Tie = $false; $member.Delete = $false }
     $Group.Tie = $false
-    if (-not $candidates.Count) { $Group.Note = 'Every copy sits inside a folder suggested for removal'; $Group.KeepReason = 'none: every copy sits inside a folder suggested for removal'; return }
     $guard = { if ($_.Locked) { 3 } elseif ($_.KeptIn) { 2 } elseif ($_.Protected) { 1 } else { 0 } }
-    $ranked = @($candidates | Sort-Object @{ Expression = $guard; Descending = $true }, @{ Expression = { [double]$_.Score }; Descending = $true }, @{ Expression = { if (& $isZip $_) { 1 } else { 0 } }; Descending = $true }, @{ Expression = { [int]$_.Depth }; Descending = $false }, @{ Expression = { [long]$_.Ticks }; Descending = $true }, @{ Expression = { $_.Path.Length }; Descending = $false }, @{ Expression = { $_.Path }; Descending = $false })
+    $ranked = @($Group.Members | Sort-Object @{ Expression = $guard; Descending = $true }, @{ Expression = { [double]$_.Score }; Descending = $true }, @{ Expression = { if (& $isZip $_) { 1 } else { 0 } }; Descending = $true }, @{ Expression = { [int]$_.Depth }; Descending = $false }, @{ Expression = { [long]$_.Ticks }; Descending = $true }, @{ Expression = { $_.Path.Length }; Descending = $false }, @{ Expression = { $_.Path }; Descending = $false })
     $keeper = $ranked[0]
     $keeper.Keep = $true
     $same = { param($a, $b) [bool]$a.Locked -eq [bool]$b.Locked -and [bool]$a.KeptIn -eq [bool]$b.KeptIn -and [bool]$a.Protected -eq [bool]$b.Protected -and [double]$a.Score -eq [double]$b.Score -and [bool](& $isZip $a) -eq [bool](& $isZip $b) }
@@ -967,10 +959,9 @@ function Set-GroupKeeper($Group, $Deleted, [bool]$Suggest) {
         foreach ($member in $ranked) { if (& $same $member $keeper) { $member.Tie = $true } }
     }
     $Group.KeepReason = Get-KeepReason $keeper $(if ($ranked.Count -ge 2) { $ranked[1] } else { $null }) $Group.Tie $isBook
-    if ($others.Count) { $Group.KeepReason += '; the other copies sit inside folders suggested for removal' }
     # A kept copy in a cloud provider's sync root: the other copies are never ticked for you (Complete-Group says why).
     if ($Suggest -and -not $keeper.Synced) { foreach ($member in $ranked) { if (-not $member.Keep -and -not $member.Locked -and -not $member.Note -and -not $member.KeptIn) { $member.Delete = $true } } }
-    $Group.Members = @($ranked) + @($others.ToArray())
+    $Group.Members = @($ranked)
 }
 
 # Marks the folders of a group of matching folders for the steps that follow.
@@ -1408,7 +1399,7 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 $group = New-DupGroup 'folders' $(if ($sameNames) { 'IDENTICAL' } else { 'SAME_CONTENT' }) $memberObjects
                 $group.Fingerprint = $members[0].Cp; $group.Size = $members[0].Size; $group.FileCount = $members[0].Count
                 # Same content under different names inside: shown, never ticked for you.
-                Set-GroupKeeper $group $null $sameNames
+                Set-GroupKeeper $group $sameNames
                 Update-ClusterMarks $group
                 # When every copy is locked (never removed, or inside a project or other unit) nothing can be done
                 # here: it is not listed, but what is inside is still covered by it. Copies that all sit inside
@@ -1596,7 +1587,7 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                     $group.Members = @(); continue
                 }
                 $group.Members = $kept
-                Set-GroupKeeper $group $null ($group.Relation -eq 'IDENTICAL')
+                Set-GroupKeeper $group ($group.Relation -eq 'IDENTICAL')
                 Update-ClusterMarks $group
             }
             # A folder inside another that is reported higher up is covered by that row, so its own row goes.
@@ -1755,7 +1746,7 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 $group = $f.Ordered[$f.I]; $f.I++
                 $group.Id = 'g' + $f.I
                 if ($job.FoldDone -eq 0 -or ($f.I % 200) -eq 0) { $job.CurrentPath = $group.Members[0].Path }
-                if ($group.Kind -eq 'files') { Set-GroupKeeper $group $null $true; $group.Category = $group.Members[0].Category }
+                if ($group.Kind -eq 'files') { Set-GroupKeeper $group $true; $group.Category = $group.Members[0].Category }
                 # Every copy is checked to be a separate item on disk (ALIAS) and the kept copy to be readable.
                 Complete-Group $group
             }

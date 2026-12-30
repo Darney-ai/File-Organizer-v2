@@ -222,16 +222,6 @@ function Test-TrimmedName([string]$Name) {
     $last = $Name[$Name.Length - 1]
     return ($last -eq [char]'.' -or $last -eq [char]' ')
 }
-# Every path Test-TrimmedPath finds has a dot or a space before a separator or at its end, and so at the end of a line
-# when paths are joined one to a line (Multiline): a quick look before the full check, which costs a call for each name.
-# The same, with names Windows reserves for a device too: LeftOutHint.
-$script:TrimmedHint = New-Object regex '[. ](?:[\\/]|$)', ([Text.RegularExpressions.RegexOptions]'Compiled, Multiline')
-# The same for each name in a path (as typed, or as a scan saved it); a drive, a share and \\?\ have no such names.
-function Test-TrimmedPath([string]$Path) {
-    if (-not $script:TrimmedHint.IsMatch($Path)) { return $false }
-    foreach ($name in $Path.Split([char[]]@('\', '/'))) { if (Test-TrimmedName $name) { return $true } }
-    return $false
-}
 # Names Windows reserves for a device: CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9 and COM¹ COM² COM³ LPT¹ LPT² LPT³, in
 # any case, alone or before a dot ("con.txt", "nul.tar.gz"), with spaces before that dot or not ("COM1 .jpg"). Windows 10
 # opens the device for such a name wherever it stands in a path, Windows 11 still does for NUL, and PowerShell's own file

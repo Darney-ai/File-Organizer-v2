@@ -582,7 +582,7 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             $member = { param([string]$Name) [pscustomobject]@{ Path = "$folder\$Name"; Name = $Name; Location = $folder; Score = (Get-PathScore "$folder\$Name" $false); Ticks = 1; Depth = 3; Locked = $false; KeptIn = $null; Protected = $false; Synced = $false; Note = $null; Keep = $false; Tie = $false; Delete = $false } }
             $kept = foreach ($pair in @(@('Копия DSC00332.JPG', 'DSC00332.JPG'), @('Копия (2) DSC00332.JPG', 'DSC00332.JPG'), @('Копія IMG_1234.jpg', 'IMG_1234.jpg'), @('Copy (2) of IMG_1234.jpg', 'IMG_1234.jpg'), @('DSC00332 копия 2.JPG', 'DSC00332.JPG'), @('Копия Свадьба 2019.jpg', 'IMG_1234.jpg'))) {
                 $group = [pscustomobject]@{ Kind = 'files'; Relation = 'IDENTICAL'; Members = @((& $member $pair[0]), (& $member $pair[1])); Tie = $false; KeepReason = $null; Note = $null }
-                Set-GroupKeeper $group $null $true
+                Set-GroupKeeper $group $true
                 "$(@($group.Members | Where-Object { $_.Keep })[0].Name) > $(@($group.Members | Where-Object { $_.Delete })[0].Name)"
             }
             # The last pair: the copy's name says more (an event and a year) than a camera's, so it stays, as decided.
@@ -641,7 +641,7 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
         $rank = {
             param($Members, [string]$Relation = 'IDENTICAL', [string]$Kind = 'files')
             $g = [pscustomobject]@{ Kind = $Kind; Relation = $Relation; Members = @($Members); Tie = $false; KeepReason = $null; Note = $null }
-            Set-GroupKeeper $g $null $true
+            Set-GroupKeeper $g $true
             $g
         }
         # The kept copy, the reason, the order of the copies after it, the ticked ones and the TIE mark.
@@ -1076,7 +1076,7 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
                 'Save-ScanReport.Files', 'Select-PresentCopies.ChildCount', 'Select-PresentCopies.Delete', 'Select-PresentCopies.Differing',
                 'Select-PresentCopies.Keep', 'Select-PresentCopies.LockReason', 'Select-PresentCopies.Locked', 'Select-PresentCopies.Members',
                 'Select-PresentCopies.OnlyInB', 'Select-PresentCopies.ParentId', 'Set-GroupKeeper.Delete', 'Set-GroupKeeper.Keep', 'Set-GroupKeeper.KeepReason',
-                'Set-GroupKeeper.Members', 'Set-GroupKeeper.Note', 'Set-GroupKeeper.Tie', 'Set-RootRoles.GroupTops', 'Set-RootRoles.GroupTops.Add',
+                'Set-GroupKeeper.Members', 'Set-GroupKeeper.Tie', 'Set-RootRoles.GroupTops', 'Set-RootRoles.GroupTops.Add',
                 'Set-RootRoles.RootRoles', 'Set-RootRoles.RootRoles.Add', 'Start-ScanJob.AppUnits', 'Start-ScanJob.DotItems', 'Start-ScanJob.DotItems.Clear',
                 'Start-ScanJob.DupGroups', 'Start-ScanJob.EmptyFolders', 'Start-ScanJob.GroupTops', 'Start-ScanJob.InstallRoots', 'Start-ScanJob.RootRoles',
                 'Start-ScanJob.Skipped', 'Start-ScanJob.Skipped.Clear', 'Start-ScanStateRestore.InstallRoots.Add', 'Start-ScanStateRestore.Name',
@@ -12155,7 +12155,7 @@ Read-InterruptedMove
         It 'knows such a name, and nothing else, in a name or anywhere in a path' {
             # ". " and " ." are names too; "a." with a soft hyphen after the dot is not one (Windows keeps it as it is).
             (@('a.jpg.', 'a.jpg ', 'x...', '.', '..', '.git', 'a', '', '. ', ' .', '...', ('a.' + [char]0xAD)) | ForEach-Object { [int](Test-TrimmedName $_) }) -join '' | Should Be '111000001110'
-            (@('D:\Dot.\b.jpg', 'D:/x./y', 'D:\a\..\b', '\\?\C:\x', 'D:\', '\\server\share\x ', 'D:\x.\', 'D:\x\', '\\.\C:\x', '\\.\C:\x.') | ForEach-Object { [int](Test-TrimmedPath $_) }) -join '' | Should Be '1100011001'
+            (@('D:\Dot.\b.jpg', 'D:/x./y', 'D:\a\..\b', '\\?\C:\x', 'D:\', '\\server\share\x ', 'D:\x.\', 'D:\x\', '\\.\C:\x', '\\.\C:\x.') | ForEach-Object { [int]((Get-LeftOutPathKind $_) -eq 'trimmed') }) -join '' | Should Be '1100011001'
             # Every path a row holds, for the check before anything in it is removed: its members, the files of a folder
             # member, and the matching files of a container folder.
             $snapshot = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
@@ -12165,9 +12165,9 @@ Read-InterruptedMove
         }
 
         It 'looks at the text of a path first, and that quick look misses no such name, in a path or in a row' {
-            # Test-TrimmedPath (TrimmedHint), and Test-LeftOutPath, Get-LeftOutPart and the checks of a row (LeftOutHint, names
-            # Windows reserves for a device too), look at the text first: at a path, or at the paths of a row joined one to a
-            # line. Every path built from these names, against each rule name by name.
+            # Test-LeftOutPath, Get-LeftOutPathKind, Get-LeftOutPart and the checks of a row (LeftOutHint: names Windows would
+            # trim, and names it reserves for a device) look at the text first: at a path, or at the paths of a row joined one
+            # to a line. Every path built from these names, against each rule name by name.
             $names = @('a', 'a.', 'a ', '.', '..', 'a.b', '. ', ' .', '...', '.git', ('a.' + [char]0xAD), 'COM1.', 'aux', 'nul.txt')
             $paths = New-Object 'System.Collections.Generic.List[string]'
             foreach ($start in @('D:\', '\\server\share\', '\\?\C:\', 'D:/')) {
@@ -12178,17 +12178,16 @@ Read-InterruptedMove
             }
             $wrong = New-Object 'System.Collections.Generic.List[string]'
             foreach ($path in $paths) {
-                # The path as far as its first such name, name by name: a name Windows would trim, or any name left out.
-                $first = $null; $firstOut = $null; $at = 0
+                # The path as far as its first name left out, name by name, and which kind that name is (a name Windows
+                # would trim first: "COM1." is both).
+                $firstOut = $null; $firstKind = $null; $at = 0
                 foreach ($name in $path.Split([char[]]@('\', '/'))) {
-                    if ($null -eq $first -and (Test-TrimmedName $name)) { $first = $path.Substring(0, $at + $name.Length) }
-                    if ($null -eq $firstOut -and (Test-LeftOutName $name)) { $firstOut = $path.Substring(0, $at + $name.Length) }
+                    if ($null -eq $firstOut -and (Test-LeftOutName $name)) { $firstOut = $path.Substring(0, $at + $name.Length); $firstKind = if (Test-TrimmedName $name) { 'trimmed' } else { 'device' } }
                     $at += $name.Length + 1
                 }
                 $joined = [string]::Join("`n", [string[]]@('D:\x\y.jpg', $path, 'D:\Photos\Set 1\IMG_0001.jpg'))
-                $missed = ($null -ne $first -and -not ($script:TrimmedHint.IsMatch($path) -and $script:TrimmedHint.IsMatch($joined))) -or
-                    ($null -ne $firstOut -and -not ($script:LeftOutHint.IsMatch($path) -and $script:LeftOutHint.IsMatch($joined)))
-                if ($missed -or (Test-TrimmedPath $path) -ne ($null -ne $first) -or (Test-LeftOutPath $path) -ne ($null -ne $firstOut) -or [string](Get-LeftOutPart $path) -ne [string]$firstOut) { [void]$wrong.Add($path) }
+                $missed = $null -ne $firstOut -and -not ($script:LeftOutHint.IsMatch($path) -and $script:LeftOutHint.IsMatch($joined))
+                if ($missed -or (Test-LeftOutPath $path) -ne ($null -ne $firstOut) -or [string](Get-LeftOutPathKind $path) -ne [string]$firstKind -or [string](Get-LeftOutPart $path) -ne [string]$firstOut) { [void]$wrong.Add($path) }
             }
             ($wrong.ToArray() -join '|') | Should Be ''
             $paths.Count | Should Be 1736
@@ -12231,8 +12230,8 @@ Read-InterruptedMove
                 # Nothing else is said of them: not "in use", not "could not be read".
                 @($script:Skipped.ToArray() | Where-Object { $_.Path.StartsWith($base) -and $_.Reason -ne $script:TrimmedNameReason }).Count | Should Be 0
                 # No file, item or row holds such a name: the plain twins are files of their own, in no row.
-                @($script:Files.ToArray() | Where-Object { Test-TrimmedPath $_.Path }).Count | Should Be 0
-                @($script:Tops.ToArray() | Where-Object { Test-TrimmedPath $_.Path }).Count | Should Be 0
+                @($script:Files.ToArray() | Where-Object { Test-LeftOutPath $_.Path }).Count | Should Be 0
+                @($script:Tops.ToArray() | Where-Object { Test-LeftOutPath $_.Path }).Count | Should Be 0
                 $members = @($script:DupGroups | ForEach-Object { $_.Members } | ForEach-Object { $_.Path.Substring($base.Length + 1) } | Sort-Object -Unique)
                 ($members -join '|') | Should Be 'Real1|Real2'
                 # The item that holds one is never moved, and says why; a plain twin moves as any item.
@@ -12410,7 +12409,7 @@ Read-InterruptedMove
                     $slices = 0
                     while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ } }
                 $kindAsked.Count | Should BeGreaterThan 0
-                (@($kindAsked.ToArray() | Where-Object { Test-TrimmedPath $_ }) -join '|') | Should Be ''
+                (@($kindAsked.ToArray() | Where-Object { Test-LeftOutPath $_ }) -join '|') | Should Be ''
                 $log = [IO.File]::ReadAllText($script:LogPath)
                 $log = $(if ($log.Length -ge $logBefore) { $log.Substring($logBefore) } else { $log })
                 $log | Should Match ([regex]::Escape("Saved step 1 progress holds a name ending in a dot or a space ($base\A.), so step 1 starts again (files already read are not read again): $state"))
@@ -12422,7 +12421,7 @@ Read-InterruptedMove
                 # The item that holds them is never moved nor removed as a whole, nor taken for empty.
                 $names = [regex]::Escape("$base\Top\") + '(Dot|Lone)\.'
                 @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$base\Top" })[0].UnsafeReason | Should Match ('^Holds a name ending in a dot or a space \(not compared\): ' + $names + '$')
-                @($script:Tops.ToArray() | Where-Object { Test-TrimmedPath $_.Path }).Count | Should Be 0
+                @($script:Tops.ToArray() | Where-Object { Test-LeftOutPath $_.Path }).Count | Should Be 0
                 Get-SubtreeBlock $script:Dirs["$base\Top"] | Should Match ('^holds a name ending in a dot or a space \(' + $names + '\), which is never opened')
                 @($script:EmptyFolders | Where-Object { $_.Path.StartsWith($base) }).Count | Should Be 0
                 $log | Should Match 'names starting with a dot skipped, 3 names ending in a dot or a space left out \(never opened\)'
@@ -12505,10 +12504,10 @@ Read-InterruptedMove
                 } finally { $script:OpenedFiles = $null }
                 # The plain copies are read; nothing through a name with the dot.
                 @($opened | Where-Object { $_ -eq "$base\Y\a.jpg" }).Count | Should BeGreaterThan 0
-                (@($opened | Where-Object { Test-TrimmedPath $_ }) -join '|') | Should Be ''
+                (@($opened | Where-Object { Test-LeftOutPath $_ }) -join '|') | Should Be ''
                 $left = @($script:Skipped.ToArray() | Where-Object { $_.Path.StartsWith($base) } | ForEach-Object { $_.Name + ' ' + $_.Path.Substring($base.Length + 1) + ': ' + $(if ($_.Reason -eq $script:TrimmedNameReason) { 'left out' } else { $_.Reason }) } | Sort-Object)
                 ($left -join '|') | Should Be 'a.jpg. X\a.jpg.: left out|Gone. Z\In\Gone.: left out'
-                @($script:Files.ToArray() | Where-Object { Test-TrimmedPath $_.Path }).Count | Should Be 0
+                @($script:Files.ToArray() | Where-Object { Test-LeftOutPath $_.Path }).Count | Should Be 0
                 "$($script:Dirs["$base\X"].Trimmed) | $($script:Dirs["$base\Z\In"].Trimmed)" | Should Be "$base\X\a.jpg. | $base\Z\In\Gone.\b.jpg"
                 @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$base\X" })[0].UnsafeReason | Should Be "Holds a name ending in a dot or a space (not compared): $base\X\a.jpg."
                 @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$base\Z" })[0].UnsafeReason | Should Be "Holds a name ending in a dot or a space (not compared): $base\Z\In\Gone.\b.jpg"
@@ -12564,13 +12563,13 @@ Read-InterruptedMove
                     $opened = $script:OpenedFiles.ToArray()
                 } finally { $script:OpenedFiles = $null }
                 @($opened | Where-Object { $_.StartsWith($base) }).Count | Should BeGreaterThan 0
-                (@($opened | Where-Object { Test-TrimmedPath $_ }) -join '|') | Should Be ''
+                (@($opened | Where-Object { Test-LeftOutPath $_ }) -join '|') | Should Be ''
                 $log = [IO.File]::ReadAllText($script:LogPath)
                 $(if ($log.Length -ge $logBefore) { $log.Substring($logBefore) } else { $log }) | Should Match ([regex]::Escape("Saved step 1 progress was saved by an older version of the organizer, so step 1 starts again (files already read are not read again): $state"))
                 # Found as a fresh scan finds them: left out, and in no file, item or row.
                 @($script:Skipped.ToArray() | Where-Object { $_.Path.StartsWith($base) -and $_.Reason -eq $script:TrimmedNameReason }).Count | Should Be 12
-                @($script:Files.ToArray() | Where-Object { Test-TrimmedPath $_.Path }).Count | Should Be 0
-                @($script:Tops.ToArray() | Where-Object { Test-TrimmedPath $_.Path }).Count | Should Be 0
+                @($script:Files.ToArray() | Where-Object { Test-LeftOutPath $_.Path }).Count | Should Be 0
+                @($script:Tops.ToArray() | Where-Object { Test-LeftOutPath $_.Path }).Count | Should Be 0
                 @($script:DupGroups | Where-Object { Get-TrimmedRowReason (Get-RowPaths $_) }).Count | Should Be 0
 
                 # Results found and saved before such names were left out (the whole scan with Test-TrimmedName stood in for):
