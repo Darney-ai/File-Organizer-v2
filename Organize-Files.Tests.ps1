@@ -6607,6 +6607,54 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             }
         }
     }
+    # The copy that stays at removal (Get-KeptCopyPlan): never one ticked, nor one inside a folder the same removal takes.
+    # A scan never lists a file inside a matched folder in a row of its own (the folder row stands for it), so a row for
+    # the file alone stands in for one here, as in the Quit test above. The fixture drive is a subst drive: what goes is
+    # moved to _to_delete on it, never to the Recycle Bin.
+    Describe 'Removing: the copy that stays is never inside a folder the same removal takes' {
+        It 'leaves a file row alone when its kept copy is inside a folder this removal takes, in either order; the folder goes only while its twin is unchanged' {
+            $stamps = New-Object 'System.Collections.Generic.List[string]'
+            $case = {
+                param([bool]$FileRowFirst, [bool]$ChangeTwin)
+                Remove-Fixture22
+                foreach ($place in 'A', 'B') { New-Plain22 "P\$place\x.txt" 'X'; New-Plain22 "P\$place\y.txt" 'Y' }
+                $null = Invoke-TestScan @("$moveSrc\U22\P")
+                $folderGroup = @($script:DupGroups | Where-Object { $_.Kind -eq 'folders' })[0]
+                $drop = @($folderGroup.Members | Where-Object { -not $_.Keep })[0].Path
+                $twin = @($folderGroup.Members | Where-Object { $_.Keep })[0]
+                # A third copy of x.txt, outside both folders, made after the scan.
+                New-Plain22 'Loose\x.txt' 'X'
+                $loose = "$moveSrc\U22\Loose\x.txt"
+                $member = { param($Path, $Keep) [pscustomobject]@{ Path = $Path; Name = 'x.txt'; Role = 'copy'; Keep = $Keep; Delete = -not $Keep; Tier = 'A'; Size = (Get-Item -LiteralPath $Path).Length; Locked = $false; LockReason = $null } }
+                # The file row: its kept copy is the one inside the folder that goes, and the copy outside is ticked. Its hash
+                # is the scan's, so only the rule under test can leave the ticked copy alone.
+                $fileGroup = [pscustomobject]@{ Id = 'gk'; Kind = 'files'; Relation = 'IDENTICAL'; Alias = $null; ParentId = ''; Pct = 100; KeepReason = 'stand-in row'; Category = 'Documents'
+                    Hash = ([string]$twin.Snapshot['x.txt']).Split('|')[2]; Members = @((& $member "$drop\x.txt" $true), (& $member $loose $false)) }
+                $script:DupGroups = @($script:DupGroups) + $fileGroup
+                if ($ChangeTwin) { [IO.File]::AppendAllText("$($twin.Path)\y.txt", ' changed') }
+                $rows = @([pscustomobject]@{ id = $folderGroup.Id; delete = @($drop) }, [pscustomobject]@{ id = $fileGroup.Id; delete = @($loose) })
+                if ($FileRowFirst) { [array]::Reverse($rows) }
+                [void](Invoke-Dedupe ([pscustomobject]@{ groups = $rows }))
+                $n = 0
+                while ($script:DedupeJob.Phase -eq 'running' -and $n -lt 1000) { [void](Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) 60000); $n++ }
+                [void]$stamps.Add($script:DedupeJob.Stamp)
+                $left = [string]$script:DedupeJob.Results["gk|$loose"]
+                $why = if ($left -match '^Left alone.*the copy you keep is missing, changed, or also being removed') { 'left alone: kept copy also being removed' } else { $left }
+                # The content of x.txt: its copies still on disk.
+                $copies = @(@("$drop\x.txt", "$($twin.Path)\x.txt", $loose) | Where-Object { Test-Path -LiteralPath $_ })
+                "$why | folder gone: $(-not (Test-Path -LiteralPath $drop)) | copies left: $($copies.Count)"
+            }
+            try {
+                & $case $true $false | Should Be 'left alone: kept copy also being removed | folder gone: True | copies left: 2'
+                & $case $false $false | Should Be 'left alone: kept copy also being removed | folder gone: True | copies left: 2'
+                # The twin changed since the scan: the folder stays too, and every copy is still there.
+                & $case $true $true | Should Be 'left alone: kept copy also being removed | folder gone: False | copies left: 3'
+            } finally {
+                Remove-Fixture22
+                foreach ($stamp in $stamps) { Remove-Item -LiteralPath "$moveSrc\_to_delete\$stamp\U22" -Recurse -Force -ErrorAction SilentlyContinue }
+            }
+        }
+    }
     # Quit while moving: what has moved is in the Moves report and its decisions CSV, as after "Stop moving", and the next
     # "Collect testing data" takes them. Each test moves files of its own between the two move drives (or within one),
     # one smallest piece at a time; nothing outside this run's test folder is moved or removed.
