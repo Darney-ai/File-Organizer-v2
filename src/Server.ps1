@@ -302,9 +302,7 @@ $script:InstanceName = $null
 function Get-OrganizerInstanceName([string]$Folder) {
     $real = $Folder
     try { $real = Get-CopyRealPath $Folder -Loose } catch {}
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try { $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($real.TrimEnd('\').ToUpperInvariant()))).Replace('-', '').ToLowerInvariant() }
-    finally { $sha.Dispose() }
+    $hash = Get-TextHash ($real.TrimEnd('\').ToUpperInvariant()) -Lower
     return 'Global\FileOrganizer-' + $hash.Substring(0, 32)
 }
 # Takes the folder's mutex for this organizer. Runs: whether this organizer may run. Owned: it holds the mutex. Held:

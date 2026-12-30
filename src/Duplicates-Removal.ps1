@@ -388,7 +388,7 @@ function Step-RecheckHash($Item, [string]$Path, [Diagnostics.Stopwatch]$Watch, [
             $read = $part.Stream.Read($part.Buffer, 0, $part.Buffer.Length)
             if ($read -gt 0) { [void]$part.Sha.TransformBlock($part.Buffer, 0, $read, $null, 0); continue }
             [void]$part.Sha.TransformFinalBlock($part.Buffer, 0, 0)
-            $hash = ([BitConverter]::ToString($part.Sha.Hash)).Replace('-', '')
+            $hash = Get-HashText $part.Sha.Hash
         } while (-not $hash -and $Watch.ElapsedMilliseconds -lt $Milliseconds)
     } catch { Close-RecheckPart $Item; throw }
     if ($hash) { Close-RecheckPart $Item }

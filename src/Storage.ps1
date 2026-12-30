@@ -115,7 +115,7 @@ function Get-ZipInnerHash([string]$Path) {
                 [void]$sha.TransformBlock($buffer, 0, $read, $null, 0)
             }
             [void]$sha.TransformFinalBlock($buffer, 0, 0)
-            return ([BitConverter]::ToString($sha.Hash)).Replace('-', '')
+            return Get-HashText $sha.Hash
         } finally { $sha.Dispose() }
     } finally {
         if ($inner) { $inner.Dispose() }
@@ -124,9 +124,27 @@ function Get-ZipInnerHash([string]$Path) {
     }
 }
 
-function Get-TextHash([string]$Text) {
+# A SHA-256 as text, written one way everywhere: 64 hexadecimal digits in capitals, as the scan saves them and copies
+# are compared, or with -Lower in small letters (the organizer's instance name, the testing zip's copy check). The
+# remover (Remover.ps1) keeps its own copy: it runs alone, when the organizer's other files may be gone.
+function Get-HashText([byte[]]$Hash, [switch]$Lower) {
+    $text = [BitConverter]::ToString($Hash).Replace('-', '')
+    if ($Lower) { return $text.ToLowerInvariant() }
+    return $text
+}
+
+# The SHA-256 of a text's UTF-8 bytes.
+function Get-TextHash([string]$Text, [switch]$Lower) {
     $sha = [Security.Cryptography.SHA256]::Create()
-    try { return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text)))).Replace('-', '') }
+    try { return Get-HashText ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text))) -Lower:$Lower }
+    finally { $sha.Dispose() }
+}
+
+# The SHA-256 of a stream, read from where it stands to its end. The caller opens it as it must (Open-ReadStream for
+# the copies it compares) and closes it.
+function Get-StreamHash([IO.Stream]$Stream, [switch]$Lower) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return Get-HashText ($sha.ComputeHash($Stream)) -Lower:$Lower }
     finally { $sha.Dispose() }
 }
 
@@ -162,15 +180,14 @@ function Get-PartialHash([string]$Path, [byte[]]$Buffer) {
         [void]$stream.Seek(-$count, [IO.SeekOrigin]::End)
         $read = Read-Fully $stream $Buffer $count
         [void]$sha.TransformFinalBlock($Buffer, 0, $read)
-        return ([BitConverter]::ToString($sha.Hash)).Replace('-', '')
+        return Get-HashText $sha.Hash
     } finally { $sha.Dispose(); $stream.Dispose() }
 }
 
 function Get-WholeFileHash([string]$Path) {
     $stream = Open-ReadStream $Path
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try { return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '') }
-    finally { $sha.Dispose(); $stream.Dispose() }
+    try { return Get-StreamHash $stream }
+    finally { $stream.Dispose() }
 }
 
 function Get-FolderSize([string]$Path) {

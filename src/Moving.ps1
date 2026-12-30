@@ -1408,7 +1408,7 @@ function Step-CopyFiles($Copy, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds
             continue
         }
         [void]$part.Sha.TransformFinalBlock($c.Buffer, 0, 0)
-        $hash = ([BitConverter]::ToString($part.Sha.Hash)).Replace('-', '')
+        $hash = Get-HashText $part.Sha.Hash
         if ($part.Phase -eq 'write') {
             # The whole original is read: its copy goes to the disk, and the original must not have changed meanwhile.
             $part.Out.Flush($true)

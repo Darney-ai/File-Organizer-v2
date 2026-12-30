@@ -753,7 +753,7 @@ function Invoke-HashStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 $job.HashDone += $read
             } else {
                 [void]$current.Sha.TransformFinalBlock($job.Buffer, 0, 0)
-                $current.File.Hash = ([BitConverter]::ToString($current.Sha.Hash)).Replace('-', '')
+                $current.File.Hash = Get-HashText $current.Sha.Hash
                 $job.FullRead += 1
                 $job.FullBytes += $current.Read
                 Close-HashStream

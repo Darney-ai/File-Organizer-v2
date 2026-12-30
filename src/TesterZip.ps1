@@ -175,8 +175,7 @@ function Get-OrganizerPageWordsText([string]$Path) {
 function Get-OrganizerPartsHash {
     $hashes = foreach ($part in @($script:PartFiles)) { if ($part -and (Test-Path -LiteralPath $part -PathType Leaf)) { (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash } }
     if (-not $hashes) { return $null }
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try { return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($hashes -join '|')))) -replace '-', '') } finally { $sha.Dispose() }
+    return Get-TextHash ($hashes -join '|')
 }
 
 function New-NameCoder {
@@ -863,9 +862,8 @@ function Get-CopyDriveType([string]$Path) {
     try { return [string](New-Object System.IO.DriveInfo([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Path)))).DriveType } catch { return 'Unknown' }
 }
 function Get-FileSha256([string]$Path) {
-    $sha = [Security.Cryptography.SHA256]::Create()
     $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
-    try { return ([BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', '').ToLowerInvariant() } finally { $stream.Dispose(); $sha.Dispose() }
+    try { return Get-StreamHash $stream -Lower } finally { $stream.Dispose() }
 }
 # The path as it really is on disk (links, junctions and subst drives resolved). When that cannot be found it throws:
 # a comparison of plain paths would miss a junction into the folder that is removed. -Loose (for a folder that may not
