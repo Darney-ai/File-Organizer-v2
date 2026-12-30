@@ -651,8 +651,8 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
         It 'at the same depth keeps the newer copy, and with the same time the shorter path' {
             & $view (& $rank @((& $copy 'Q:\One\p.jpg' 100), (& $copy 'Q:\Two\p.jpg' 200))) |
                 Should Be 'Q:\Two\p.jpg | TIE: names score the same; newer copy | Q:\Two\p.jpg, Q:\One\p.jpg | ticked: Q:\One\p.jpg | tie: True'
-            & $view (& $rank @((& $copy 'Q:\Longer\p.jpg' 100), (& $copy 'Q:\Abc\p.jpg' 100))) |
-                Should Be 'Q:\Abc\p.jpg | TIE: names score the same; shorter path | Q:\Abc\p.jpg, Q:\Longer\p.jpg | ticked: Q:\Longer\p.jpg | tie: True'
+            & $view (& $rank @((& $copy 'Q:\Longer\p.jpg' 100), (& $copy 'Q:\Zz\p.jpg' 100))) |
+                Should Be 'Q:\Zz\p.jpg | TIE: names score the same; shorter path | Q:\Zz\p.jpg, Q:\Longer\p.jpg | ticked: Q:\Longer\p.jpg | tie: True'
         }
         It 'still puts a lock, a folder kept in place, a better name and a book''s zip before the depth' {
             $deep = 'Q:\Photos\Old\Backup\p.jpg'; $top = 'Q:\Photos\p.jpg'
@@ -674,16 +674,16 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             try {
                 $script:Files = New-Object 'System.Collections.Generic.List[object]'
                 # The deeper copy is the newer one; no name has a word of three letters, so the paths score the same.
-                foreach ($c in @(@('22\33\44\p.jpg', [long]636000010000000000), @('11\p.jpg', [long]636000000000000000))) {
+                foreach ($c in @(@('22\33\44\p.jpg', [long]636000010000000000), @('99\p.jpg', [long]636000000000000000))) {
                     $path = "$keepDrive\$($c[0])"
                     [void]$script:Files.Add([pscustomobject]@{ Path = $path; Name = 'p.jpg'; Dir = (Split-Path $path); Size = [long]4096; Ticks = $c[1]; Hash = 'H39'; Category = 'Pictures' })
                 }
-                (Get-PathScore "$keepDrive\11\p.jpg" $false) | Should Be (Get-PathScore "$keepDrive\22\33\44\p.jpg" $false)
+                (Get-PathScore "$keepDrive\99\p.jpg" $false) | Should Be (Get-PathScore "$keepDrive\22\33\44\p.jpg" $false)
                 $count = New-Object 'System.Collections.Generic.Dictionary[string,int]'; $count['H39'] = 2
                 $script:ScanKeepFolders = @()
                 $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveTotals = $null; LiveSorted = $null }
                 $live = Get-LiveDuplicates ([pscustomobject]@{ category = 'All'; offset = 0; limit = 100; sort = ''; desc = $false })
-                (@($live.Groups[0].Members | ForEach-Object { "$($_.Path)|$($_.Keep)" }) -join ', ') | Should Be "$keepDrive\11\p.jpg|True, $keepDrive\22\33\44\p.jpg|False"
+                (@($live.Groups[0].Members | ForEach-Object { "$($_.Path)|$($_.Keep)" }) -join ', ') | Should Be "$keepDrive\99\p.jpg|True, $keepDrive\22\33\44\p.jpg|False"
             } finally { $script:Job = $saved.Job; $script:Files = $saved.Files; $script:ScanKeepFolders = $saved.Keep }
         }
         It 'in a scan: the older copy closer to the top stays, and the newer one deeper down is ticked' {
@@ -6638,6 +6638,8 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 $n = 0
                 while ($script:DedupeJob.Phase -eq 'running' -and $n -lt 1000) { [void](Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) 60000); $n++ }
                 [void]$stamps.Add($script:DedupeJob.Stamp)
+                # Parked items go at once: two cases in the same second would share this stamp's folder.
+                Remove-Item -LiteralPath "$moveSrc\_to_delete\$($script:DedupeJob.Stamp)\U22" -Recurse -Force -ErrorAction SilentlyContinue
                 $left = [string]$script:DedupeJob.Results["gk|$loose"]
                 $why = if ($left -match '^Left alone.*the copy you keep is missing, changed, or also being removed') { 'left alone: kept copy also being removed' } else { $left }
                 # The content of x.txt: its copies still on disk.
