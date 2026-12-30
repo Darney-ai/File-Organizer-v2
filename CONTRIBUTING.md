@@ -48,7 +48,7 @@ The files come from the internet, so Windows may ask before it runs them. What y
 - **Windows blocks it with no option to run it.** Delete the extracted folder. In the downloaded ZIP archive's **Properties**, tick **Unblock** and press **OK**. Then extract it again with **Extract All…** and start it from the new folder. If it is still blocked, tell your friend.
 - **Windows asks again at every start.** In the **Properties** of **Start File Organizer**, tick **Unblock** and press **OK**. This changes only that file.
 - **Never turn off a Windows protection to make it run.**
-- **You don't need to change the PowerShell execution policy.** Start File Organizer bypasses it for this one run only; nothing changes permanently.
+- **You don't need to change the PowerShell execution policy.** Start File Organizer bypasses it for this one run only; nothing changes permanently. A work or school PC can be the exception: when Group Policy sets the policy, the launcher can't bypass it. If the window says the script "is not digitally signed", delete the extracted folder, tick **Unblock** in the downloaded ZIP's **Properties**, and extract it again: that helps when the policy is RemoteSigned. If it still says so (AllSigned), or says that running scripts is disabled, the organizer can't run on that PC.
 
 ## 3. Test it
 
@@ -109,7 +109,7 @@ When you send the archive, a few words help:
   - your **Folders not to move** list;
   - the lists of what was removed, moved or exported in the sessions whose logs it holds, and the record of a move to another drive that is under way or was cut off;
   - its settings;
-  - facts about your computer: the Windows, PowerShell and .NET versions, language and time zone, processor and memory, the drives involved (type, size and free space), and your browser and window size.
+  - facts about your computer: the Windows, PowerShell and .NET versions, language and time zone, processor and memory, the drives involved (type, model, bus, media type such as SSD, size and free space), and your browser and window size.
 - **Hidden:**
   - every folder and file name is replaced by a code such as `N12`, and the same name always gets the same code. This holds everywhere in the archive, including the organizer's own messages and its older logs;
   - your Windows user name becomes `USER`, and your computer name becomes `COMPUTER`;

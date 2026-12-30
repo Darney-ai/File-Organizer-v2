@@ -32,7 +32,7 @@ When [Visual compare](#visual-compare) reads a damaged JPEG, Windows' own pictur
 
 The organizer opens its page in your default browser by itself. The page's address is shown in the terminal window after `Organizer page:`. It has the form `http://127.0.0.1:<port>/<key>/`, with a new key at every start. A request without the key gets "Not found", so an address from an earlier start no longer works: use the one the window shows now. More about how it runs is in the README, under [Where it runs](README.md#where-it-runs).
 
-Started again while it runs, the organizer doesn't start a second time from the same folder, because two would share its data. It opens the page of the one that runs instead, and its new window closes. That is also the way back to a page you closed while files were moving. If the one that runs is still starting, the new window says its page opens by itself; if it is stopping, the new window waits for it, up to a minute, and then starts (or, if it is still stopping then, says so: start it again in a moment). When the new window can't open that page, it says why and waits for a key.
+Started again while it runs, the organizer doesn't start a second time from the same folder, because two would share its data. It opens the page of the one that runs instead, and its new window closes. That is also the way back to a page you closed while files were moving. If the one that runs is still starting, the new window says its page opens by itself, and waits for a key, so the message stays readable if that page never comes up; if it is stopping, the new window waits for it, up to a minute, and then starts (or, if it is still stopping then, says so: start it again in a moment). When the new window can't open that page, it says why and waits for a key.
 
 ## How to read the page
 
@@ -193,15 +193,15 @@ Each filter has a small heading that says what it does. They work together: a ro
 - **Category** · what kind of files: **All categories**, or one category. A row's category is the row's own; a row under a pair goes with the pair's.
   - With **🖼️ Pictures** chosen, **🖼 Visual compare** shows next to it ([Visual compare](#visual-compare)).
 - **Match** · how the copies match: **All relations**, or one of the badges (all of them but ZIPPED). Only the badges that some row has are offered (their meanings are under [The table](#the-table)).
-- **Drive** · rows with a copy on it: **All drives**, a drive letter such as **D:**, or **network** for a network path. As its tooltip says, the copy ticked for removal in such a row can be on another drive.
-  - **A trap:** this filter shows the rows that have *a* copy on that drive. The copy ticked in such a row can be on another drive. Choosing **D:** does not mean "remove only from D:". Check the **Location** column, and the list in the Final summary.
+- **Drive** · rows with a copy on it: **All drives**, a drive letter such as **D:**, or **network** for a network path.
+  - As its tooltip says, the copy ticked for removal in such a row can be on another drive: choosing **D:** shows the rows with *a* copy on D:, and doesn't mean "remove only from D:". The **Location** column, and the list in the Final summary, show where each ticked copy is.
 - **Tier** · how sure the removal is: **All**, **Sure**, **Tie** or **Review**. The text under the filters says what the chosen one means:
   - **All**: "Choose Sure, Tie or Review to see only those rows and what they mean."
   - **Sure** (tier A): an exact duplicate, and the copy to keep is clearly the better one by its name, place or drive. **Tick all** ticks these.
   - **Tie** (tier B): an exact duplicate, but the copies are equally good by name, place and drive, so either one can stay. **Tick all** ticks all but one copy; check which one you'd rather keep.
   - **Review** (tier R): never ticked for you. Look yourself first: the same files under other names, a folder that only partly matches, something inside project, game or program internals (`bin`, `saves`, `src`…), or what looks like personal papers (passport, taxes…). It also covers a copy in a folder you keep in place, and a copy whose kept copy is in OneDrive or another synced folder.
   - A row shows when at least one of its copies has the chosen tier.
-  - **A trap:** with a tier chosen, **Tick all** ticks only that tier's copies, but the total, the per-tier sums, the CSV and the red button still count *every* ticked copy in the rows shown, of any tier, such as a copy you ticked earlier.
+  - Under a chosen tier, the text also says what the totals count: **Tick all** ticks only that tier's copies, but the total, the per-tier sums, the CSV and the red button count *every* ticked copy in the rows shown, of any tier, such as a copy you ticked earlier.
 - **Games and programs** · rows that have them or not: **All rows**, **🎮 Only rows with a game or program** (at least one copy is a game or program, or inside one), **Only rows without games or programs**.
 
 ### Buttons and totals
@@ -214,7 +214,7 @@ The buttons and numbers here cover the ticked copies in **the rows the filters s
   - N: the ticked copies in the rows shown, on every page. A copy is one file or one folder.
   - X: what removing them frees: the size of each ticked copy; for a folder inside another, only the part also found in the other folder.
   - Example: **525 selected · frees 3.2 GB** means 525 ticked copies, in all the rows the filters let through, whose removal frees 3.2 GB.
-- **⬇ Export selected to CSV**: writes the ticked copies of the rows shown to a CSV in the organizer's Reports folder (nothing is downloaded). The notice gives the file's path and a **📂 Open folder** button. With nothing ticked: "Tick the copies to export first."
+- **⬇ Export selected to CSV**: writes the ticked copies of the rows shown to a CSV in the organizer's Reports folder (nothing is downloaded). The organizer's CSV files use commas: if Excel shows each line in one column (it does when Windows' list separator is a semicolon, as in many regional settings), open the file with **Data → From Text/CSV** instead. The notice gives the file's path and a **📂 Open folder** button. With nothing ticked: "Tick the copies to export first."
 - **🗑 Move selected to Recycle Bin…**: opens [the Final summary](#removing-the-final-summary-and-after); nothing is removed before you confirm there. Greyed out while nothing is ticked.
 - **Selected per tier: A (sure) X · B (tie) Y · R (review) Z**: the same ticked copies, split by their tier. The three add up to the "frees" number, apart from rounding. R is usually 0 B, since Review copies are ticked only by hand.
 - **N more ticked copies are in rows the filters hide. They are not counted and won't be removed while hidden.** It shows when a filter is on and some ticked copies are in rows it hides.
