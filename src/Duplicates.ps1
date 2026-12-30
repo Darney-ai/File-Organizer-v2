@@ -867,7 +867,7 @@ function New-Snapshot($DirRecord, $Files) {
 function New-FolderMember($DirRecord, [bool]$WithSnapshot, [bool]$CheckInside) {
     $files = Get-SubtreeFiles $DirRecord
     $modified = ''; [long]$ticks = 0
-    try { $time = [IO.Directory]::GetLastWriteTimeUtc($DirRecord.Path); $ticks = $time.Ticks; $modified = $time.ToLocalTime().ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) } catch {}
+    try { $time = [IO.Directory]::GetLastWriteTimeUtc($DirRecord.Path); $ticks = $time.Ticks; $modified = Format-FileTime $ticks } catch {}
     $lock = $null; $note = $null; $protected = $false
     if ($CheckInside) {
         $lock = Get-LockReason $DirRecord.Path $true
@@ -1099,7 +1099,7 @@ function New-FileMember($File, [string]$Lock) {
     return [pscustomobject]@{
         Unit = $(if ($unit) { $unit.Kind } else { '' }); UnitPath = $(if ($unit) { $unit.Path } else { '' })
         Path = $File.Path; Name = $File.Name; Location = $File.Dir; Category = $File.Category; Size = $File.Size; FileCount = 1
-        Modified = ([DateTime]::new($File.Ticks, [DateTimeKind]::Utc)).ToLocalTime().ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture); Ticks = $File.Ticks; Depth = $File.Path.Split('\').Length
+        Modified = (Format-FileTime $File.Ticks); Ticks = $File.Ticks; Depth = $File.Path.Split('\').Length
         Delete = $false; Keep = $false; Tie = $false; Locked = [bool]$Lock; LockReason = $(if ($Lock) { $Lock } else { $null })
         Note = (Get-ReviewReason $File.Path $false $null); Protected = [bool](Get-SegmentReview $File.Path $false); NamesDiffer = $false
         FolderPct = $(if ($dirRecord -and $dirRecord.Size -gt 0) { [int][Math]::Floor(100 * [double]$dirRecord.SharedBytes / [double]$dirRecord.Size) } else { $null })
@@ -1169,7 +1169,7 @@ function New-PairGroup([string]$DirA, [string]$DirB, $Fold) {
         param([string]$Path, $Files, $Measured, [string]$Role)
         $record = $script:Dirs[$Path]
         $modified = ''; [long]$ticks = 0
-        try { $time = [IO.Directory]::GetLastWriteTimeUtc($Path); $ticks = $time.Ticks; $modified = $time.ToLocalTime().ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) } catch {}
+        try { $time = [IO.Directory]::GetLastWriteTimeUtc($Path); $ticks = $time.Ticks; $modified = Format-FileTime $ticks } catch {}
         $name = [IO.Path]::GetFileName($Path.TrimEnd('\')); if (-not $name) { $name = $Path }
         $unit = Get-OutermostUnit $Path
         [pscustomobject]@{

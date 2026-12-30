@@ -229,7 +229,7 @@ function Get-PhotoFolderReply([int]$Rv, [string]$GroupId, [int]$From) {
         $entry = $table.Entries[$range.First + $i]
         [pscustomobject]@{
             Pid = $entry.Pid; Name = [IO.Path]::GetFileName($entry.Path); Path = $entry.Path; Location = [IO.Path]::GetDirectoryName($entry.Path); Size = $entry.Size
-            Modified = $(if ($entry.Ticks -gt 0) { ([DateTime]::new($entry.Ticks, [DateTimeKind]::Utc)).ToLocalTime().ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) } else { '' })
+            Modified = $(if ($entry.Ticks -gt 0) { Format-FileTime $entry.Ticks } else { '' })
         }
     }
     return New-JsonResponse ([pscustomobject]@{ Rv = $table.Rv; Id = $GroupId; From = $From; Count = $range.Count; More = $range.Count - $last; Photos = @($photos) })
@@ -470,7 +470,7 @@ function Get-PhotoInfo([int]$Rv, [int]$Number) {
         $info = New-Object IO.FileInfo $entry.Path
         if (-not $info.Exists) { throw 'it is no longer there' }
         $answer.Size = $info.Length
-        $answer.Modified = $info.LastWriteTime.ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+        $answer.Modified = Format-FileTime $info.LastWriteTimeUtc.Ticks
         $answer.Changed = $info.Length -ne $entry.Size -or ($entry.Ticks -and $info.LastWriteTimeUtc.Ticks -ne $entry.Ticks)
         # Its pixel size, from the header only (as the photo is seen: turned photos swap the two), by the same decoders.
         try {

@@ -1279,6 +1279,11 @@ function Get-PlanSignature($Entries) {
 # the scan report's "Created", a saved copy's "this copy saved", and when an unfinished scan's progress was saved (the
 # page's "Progress saved at" has the hour and minute alone, with ":"). None of them is ever read back.
 function Get-OrganizerStamp { return (Get-Date).ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) }
+# When a file or a folder last changed, as the page, the reports and the saved results show it: from its time in UTC
+# ticks, in this PC's local time, in the same form as Get-OrganizerStamp.
+function Format-FileTime([long]$Ticks) {
+    return ([DateTime]::new($Ticks, [DateTimeKind]::Utc)).ToLocalTime().ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+}
 function ConvertFrom-OrganizerStamp([string]$Text) {
     $best = $null
     $now = Get-Date
@@ -1340,7 +1345,7 @@ function Save-ScanCopy {
         'Saved scan, for later testing and comparing'
         '============================================'
         "Scan finished: $($script:ScanFinished); this copy saved $(Get-OrganizerStamp)"
-        $(if ($script:OrganizerFiles.Count -and (Test-Path -LiteralPath $script:OrganizerFiles[0])) { "Organizer script: last changed $((Get-Item -LiteralPath $script:OrganizerFiles[0]).LastWriteTime.ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture))" })
+        $(if ($script:OrganizerFiles.Count -and (Test-Path -LiteralPath $script:OrganizerFiles[0])) { "Organizer script: last changed $(Format-FileTime ((Get-Item -LiteralPath $script:OrganizerFiles[0]).LastWriteTimeUtc.Ticks))" })
         ''
         "Folders scanned ($(@($script:ScanRoots).Count)):"
     ) + @($script:ScanRoots | ForEach-Object { "  $_" }) + @(

@@ -401,7 +401,7 @@ function Add-TopLevelEntries([string]$Root) {
             Id = 't' + $job.NextTop; Path = $path; Name = $entry.Name; IsDirectory = $isDirectory
             Size = [long]0; MoveSize = [long]0; FileCount = 0; Root = $Root; RootLength = $rootLength
             UnsafeReason = $blocked; Stats = (New-TopStats); Class = $null
-            Modified = $entry.LastWriteTime.ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+            Modified = (Format-FileTime $entry.LastWriteTimeUtc.Ticks)
         }
         [void]$script:Tops.Add($top)
         $script:TopById[$top.Id] = $top
