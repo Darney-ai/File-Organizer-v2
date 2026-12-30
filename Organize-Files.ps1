@@ -7,11 +7,15 @@ if ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'THIS CO
     exit 1
 }
 
-# Local File Organizer and Duplicate Finder (Windows PowerShell 5.1, localhost only)
+# File Organizer: finds duplicates and sorts files into folders (Windows PowerShell 5.1, localhost only)
 #
 # Dry run first: scanning only reads. Nothing is moved or removed until you confirm on the page.
 # Removed items always go to the Recycle Bin, one copy of every duplicate group always stays,
 # and everything is logged to the Reports folder next to this script (log file + decision CSVs).
+
+# The version: on the console, on the page, in the log and in the testing data. A test release changes it here, together
+# with the version README.md and CONTRIBUTING.md name at their top (a test checks that the three are the same).
+$script:OrganizerVersion = '2.0-beta.17'
 
 # ================================ SETTINGS ================================
 $Settings = @{
@@ -245,7 +249,7 @@ try {
     $script:Listener.Start()
     $port = ([Net.IPEndPoint]$script:Listener.LocalEndpoint).Port
     $url = "http://127.0.0.1:$port/$($script:Token)/"
-    Write-Host "Local File Organizer listening on 127.0.0.1:$port"
+    Write-Host "File Organizer $($script:OrganizerVersion) listening on 127.0.0.1:$port"
     Write-Host "Organizer page: $url"
     Write-Host "Log file: $($script:LogPath)"
     Write-Host 'Close the page or click Quit to stop the server. No network interface is opened.'
@@ -259,7 +263,7 @@ try {
     }
     if ($script:Instance.Error) { Write-Log "WARNING: The organizer could not make sure that it is the only one running from this folder ($($script:Instance.Error)). It runs anyway; do not start it a second time from this folder." }
     elseif ($script:Instance.Abandoned) { Write-Log 'The organizer that ran before from this folder ended without stopping (its window was closed, or it ended on an error).' }
-    Write-Log "Organizer started (localhost port $port)."
+    Write-Log "File Organizer $($script:OrganizerVersion) started (localhost port $port)."
     Publish-OrganizerPage 'running' $url
     if (-not $NoBrowser) { Start-Process $url }
 
@@ -320,7 +324,7 @@ try {
     if ($client) { $client.Close() }
     if ($script:Listener) { $script:Listener.Stop(); $script:Listener = $null }
     Stop-OrganizerWork
-    Write-Host 'Local File Organizer server stopped.'
+    Write-Host 'File Organizer server stopped.'
     # Last: from here on, another start from this folder runs (src\Server.ps1).
     Exit-OrganizerInstance
 }

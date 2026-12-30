@@ -60,8 +60,8 @@ Started again while it runs, the organizer doesn't start a second time from the 
 
 ## The top bar and the boxes under it
 
-- **📂 Local File Organizer**: the page's title.
-- **Scan finished on** a date **at** a time: when the results shown were made. The browser tab shows the short form, such as "Local File Organizer · Dec 20, 23:32", so several open pages can be told apart; during a scan, it shows "· scanning…".
+- **📂 File Organizer** and its version, such as 2.0-beta.17: the page's title, and the version you run (the console window says it too).
+- **Scan finished on** a date **at** a time: when the results shown were made. The browser tab shows the short form, such as "File Organizer · Dec 20, 23:32", so several open pages can be told apart; during a scan, it shows "· scanning…".
 - **Prevent sleep**: a switch that keeps Windows from going to sleep by itself while the organizer works. You can still put the PC to sleep from Start.
   - It turns on by itself when a scan, a move or a removal starts, and off when it pauses or ends. With `KeepAwakeWhileScanning` set to false in the settings file, it starts off, and you can turn it on while one runs.
   - It is greyed out while nothing runs, while the work is paused, and when Windows doesn't let the organizer ask for it ("Not available: …" in its tooltip).

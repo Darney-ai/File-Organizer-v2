@@ -364,7 +364,7 @@ function Test-AppFolderWritable([string]$Folder) {
 }
 
 function Get-AppFolderErrorText([string]$Folder, [string]$Reason) {
-    return "Organize-Files did not start: the organizer's own folder '$Folder' cannot be written to ($Reason)`n" +
+    return "File Organizer did not start: the organizer's own folder '$Folder' cannot be written to ($Reason)`n" +
         "The organizer keeps its settings, logs and results in its own folder, so it cannot run from a folder that your account cannot write to, such as Program Files.`n" +
         'Extract the ZIP archive to a folder you can write to, such as Downloads, and start it from there.'
 }
@@ -516,7 +516,7 @@ if ($folderProblem) {
 }
 $loadedSettings = Read-OrganizerSettings $script:SettingsPath
 if ($loadedSettings.Errors.Count) {
-    $settingsError = Get-SettingsErrorText $loadedSettings.Errors 'Organize-Files did not start: '
+    $settingsError = Get-SettingsErrorText $loadedSettings.Errors 'File Organizer did not start: '
     Write-Host $settingsError -ForegroundColor Red
     $settingsLog = Write-SettingsErrorLog $settingsError
     if ($settingsLog) { Write-Host "This is also written to $settingsLog" }

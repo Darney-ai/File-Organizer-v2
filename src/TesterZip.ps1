@@ -468,12 +468,12 @@ function Get-TestingEnvironment {
 
 function Get-OrganizerVersion {
     $path = if ($script:OrganizerFiles.Count) { $script:OrganizerFiles[0] } else { $script:AppScript }
-    if (-not $path -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return [ordered]@{ Script = 'not found' } }
+    if (-not $path -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return [ordered]@{ Version = $script:OrganizerVersion; Script = 'not found' } }
     $item = Get-Item -LiteralPath $path
     # Last changed: the newest of all its files (since step 19 the entry script alone says little), and which one.
     $newest = @(@($item) + @($script:PartFiles | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | ForEach-Object { Get-Item -LiteralPath $_ }) | Sort-Object LastWriteTimeUtc -Descending)[0]
     $newestName = if ($newest.FullName -eq $item.FullName) { $item.Name } else { (Split-Path -Leaf $newest.DirectoryName) + '\' + $newest.Name }
-    return [ordered]@{ Script = $item.Name; Changed = $newest.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture); ChangedFile = $newestName; Bytes = $item.Length; Sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash; PartsSha256 = (Get-OrganizerPartsHash) }
+    return [ordered]@{ Version = $script:OrganizerVersion; Script = $item.Name; Changed = $newest.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture); ChangedFile = $newestName; Bytes = $item.Length; Sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash; PartsSha256 = (Get-OrganizerPartsHash) }
 }
 
 # Seconds spent in each step of the last scan: from the scan in memory, else the scan report, else the saved state of
@@ -749,8 +749,8 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
                     "  $($coder.Code([string]$drive.Drive))  $($parts -join ', ')$size$(if ($drive.HoldsOrganizer) { ' (holds the organizer)' })"
                 })
             $lines = @(
-                'Testing data from the Local File Organizer'
-                '=========================================='
+                "Testing data from File Organizer $($info.Organizer.Version)"
+                ('=' * "Testing data from File Organizer $($info.Organizer.Version)".Length)
                 "Collected $($Now.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)). Send this zip to us as it is."
                 ''
                 'WHAT IS HIDDEN'
@@ -777,7 +777,7 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
             ) + $(if ($leftOut.Count) { @($leftOut | ForEach-Object { "  $_" }) } else { @('  (nothing else)') }) + @(
                 ''
                 'THIS RUN'
-                "  Organizer: $($coder.Code([string]$info.Organizer.Script)), last changed $($info.Organizer.Changed) ($($coder.Code([string]$info.Organizer.ChangedFile))), SHA-256 $($info.Organizer.Sha256), all parts SHA-256 $($info.Organizer.PartsSha256)"
+                "  Organizer: version $($info.Organizer.Version), $($coder.Code([string]$info.Organizer.Script)), last changed $($info.Organizer.Changed) ($($coder.Code([string]$info.Organizer.ChangedFile))), SHA-256 $($info.Organizer.Sha256), all parts SHA-256 $($info.Organizer.PartsSha256)"
                 "  Windows: $($system.Windows.Name) $($system.Windows.Version), build $($system.Windows.Build), $($system.Windows.Architecture)"
                 "  PowerShell $($system.PowerShell.Version) ($($system.PowerShell.Edition)); $($system.DotNet.Framework) (release $($system.DotNet.Release)), CLR $($system.DotNet.Clr)"
                 "  Language: Windows display $($system.Language.UI), formats $($system.Language.Culture), code pages $($system.Language.AnsiCodePage) / console $($system.Language.ConsoleCodePage), time zone $($system.Language.TimeZone)"
@@ -1046,6 +1046,8 @@ function Get-ApplyStatus {
 function Get-OrganizerState($ResultsPart = $null) {
     Sync-KeepInPlace
     $result = [ordered]@{
+        # The version, in the page's header.
+        Version = $script:OrganizerVersion
         ScanId = $script:ScanId; Scanned = [bool]$script:Scanned; Finished = [bool]$script:Finished; ScanFinished = $script:ScanFinished
         ScanRoots = @($script:ScanRoots); Desktop = $script:Desktop; ResultsNote = $script:ResultsNote; MoveNote = $script:MoveNote; MoveNoteScanId = $script:MoveNoteScanId
         MoveKeptDrives = @($script:MoveKeptDrives | Where-Object { $_ })

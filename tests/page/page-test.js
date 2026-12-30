@@ -187,12 +187,13 @@ setTimeout(async () => {
     ok('stays open when the list is drawn again', sec.attrs.open === '' && sec.querySelectorAll('tr').some(r => r.className.includes('group-row')), '');
     // Header time stamp, settings banner and the stop box (added with the review fixes).
     const s = t.getState();
-    Object.assign(s, { Scanned: true, ScanFinished: '2026-12-20 23:32', Progress: null });
+    Object.assign(s, { Scanned: true, ScanFinished: '2026-12-20 23:32', Progress: null, Version: '2.0-beta.99' });
     t.renderHeader();
     ok('header shows when the scan finished', !byId.scanStamp.hidden && byId.scanStamp.textContent === 'Scan finished on December 20, 2026 at 23:32', byId.scanStamp.textContent);
-    ok('tab title carries the short time', document.title === 'Local File Organizer · Dec 20, 23:32', document.title);
+    ok('tab title carries the short time', document.title === 'File Organizer · Dec 20, 23:32', document.title);
+    ok('header: the name File Organizer, then the version from the organizer', /<h1>📂 File Organizer<\/h1><span id="appVersion"/.test(pageFileText) && byId.appVersion.textContent === '2.0-beta.99' && !/Local File Organizer/.test(pageFileText), byId.appVersion.textContent);
     Object.assign(s, { Scanned: false, ScanFinished: null }); t.renderHeader();
-    ok('no time stamp before a scan', byId.scanStamp.hidden && document.title === 'Local File Organizer', document.title);
+    ok('no time stamp before a scan', byId.scanStamp.hidden && document.title === 'File Organizer', document.title);
     Object.assign(s, { Scanned: true, ScanFinished: '2026-12-20 23:32' });
     Object.assign(s, { SettingsWarning: [{ Name: 'MaxDifferingFileShown', Closest: 'MaxDifferingFilesShown' }], SettingsAcknowledged: false });
     t.renderSettingsBanner();

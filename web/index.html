@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Local File Organizer</title>
+<title>File Organizer</title>
 <style>
 :root{--ink:#18222d;--muted:#5d6b79;--line:#dfe5eb;--soft:#f5f7f9;--bg:#eef2f5;--panel:#fff;--blue:#1662b8;--blue-soft:#e7f0fb;--red:#b42318;--red-soft:#fdecea;--green:#1b7a45;--green-soft:#e7f6ed;--amber:#8a5a00;--amber-soft:#fff5d6}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -107,7 +107,7 @@ details.empty-folders{margin-top:14px;border:1px solid var(--line);border-radius
 </style>
 </head>
 <body>
-<header><h1>📂 Local File Organizer</h1><span id="scanStamp" class="tag" hidden></span><span class="spacer"></span><span id="sleepNote" hidden>keeping the PC awake</span><button id="sleepBtn" type="button" class="switch" role="switch" aria-checked="false" disabled><span class="knob" aria-hidden="true"></span>Prevent sleep</button><button id="newScanBtn" type="button" hidden>New scan</button><button id="quitBtn" type="button">Quit</button></header>
+<header><h1>📂 File Organizer</h1><span id="appVersion" class="tag"></span><span id="scanStamp" class="tag" hidden></span><span class="spacer"></span><span id="sleepNote" hidden>keeping the PC awake</span><button id="sleepBtn" type="button" class="switch" role="switch" aria-checked="false" disabled><span class="knob" aria-hidden="true"></span>Prevent sleep</button><button id="newScanBtn" type="button" hidden>New scan</button><button id="quitBtn" type="button">Quit</button></header>
 <div id="notice" class="notice" hidden></div>
 <div id="fatalBox" class="notice error fatal" hidden></div>
 <div id="settingsBanner" class="notice warn" hidden></div>
@@ -314,14 +314,16 @@ function stampText(t, short) {
   return short ? month.slice(0, 3) + ' ' + Number(m[3]) + ', ' + m[4] + ':' + m[5]
                : month + ' ' + Number(m[3]) + ', ' + m[1] + ' at ' + m[4] + ':' + m[5];
 }
-// When the results shown were made, in the header and the tab title, so several open pages can be told apart.
+// The version in the header; when the results shown were made in the header and the tab title, so several open pages
+// can be told apart.
 function renderHeader() {
   const p = state.Progress, running = !!(p && RUNNING.includes(p.Phase));
   const t = !running && state.Scanned && state.ScanFinished ? state.ScanFinished : '';
   const el = $('scanStamp');
   el.hidden = !t;
   el.textContent = t ? 'Scan finished on ' + stampText(t, false) : '';
-  document.title = 'Local File Organizer' + (t ? ' · ' + stampText(t, true) : (running ? ' · scanning…' : ''));
+  $('appVersion').textContent = state.Version || '';
+  document.title = 'File Organizer' + (t ? ' · ' + stampText(t, true) : (running ? ' · scanning…' : ''));
   renderSleep(state.PreventSleep);
 }
 // "Prevent sleep": on by itself when a scan, a move or a removal starts (KeepAwakeWhileScanning gives where it starts),

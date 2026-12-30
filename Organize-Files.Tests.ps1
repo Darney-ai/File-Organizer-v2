@@ -450,7 +450,7 @@ try {
                 $with = Invoke-SettingsCase $null $null { param($root) [IO.File]::WriteAllText((Join-Path $root 'Organize-Files.settings.json'), '{}', (New-Object System.Text.UTF8Encoding($false))); & $close $root }
                 foreach ($case in $without, $with) {
                     $case.ExitCode | Should Be 1
-                    $case.Output | Should Match "Organize-Files did not start: the organizer's own folder '.*' cannot be written to \(Windows denies access to it\)"
+                    $case.Output | Should Match "File Organizer did not start: the organizer's own folder '.*' cannot be written to \(Windows denies access to it\)"
                     $case.Output | Should Match 'Extract the ZIP archive to a folder you can write to, such as Downloads, and start it from there'
                     $case.Output | Should Not Match 'must be fixed first'
                     $case.Output | Should Not Match 'settings\.json'
@@ -1354,6 +1354,9 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             $tdReadme | Should Match 'hash-cache\.tsv \(.+\): every file the organizer has read'
             $tdReadme | Should Match 'Time per step: 1 Find files \d\d:\d\d:\d\d'
             $tdReadme | Should Match 'PowerShell 5\.1'
+            # The version: in the title and in the line about the organizer.
+            $tdReadme | Should Match ('^\uFEFF?Testing data from File Organizer ' + [regex]::Escape($script:OrganizerVersion) + '\r?\n=+\r?\n')
+            $tdReadme | Should Match ('(?m)^  Organizer: version ' + [regex]::Escape($script:OrganizerVersion) + ', ')
             $tdInfo = $script:tdTexts['run-info.json'] | ConvertFrom-Json
             $tdInfo.System.Windows.Name | Should Match 'Windows'
             $tdInfo.System.Language.UI | Should Be (Get-UICulture).Name
@@ -5094,6 +5097,26 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             $result.Output | Should Match 'Smart App Control, an antivirus or a policy of this PC may block it\. Nothing was changed\. If your antivirus says it blocked something, allow File Organizer there and start it again; otherwise use another PC\.'
             $result.Log | Should BeNullOrEmpty
             @(Get-ChildItem -LiteralPath $result.Folder -Directory | Where-Object { $_.Name -in 'Data', 'Reports' }).Count | Should Be 0
+        }
+    }
+
+    Describe 'One name, File Organizer, and one version' {
+        It 'has one version: the one README and CONTRIBUTING name, on the page, in the log and in the testing data' {
+            $script:OrganizerVersion | Should Match '^\d+\.\d+(-beta\.\d+)?$'
+            # A release changes the three together.
+            $readme = [IO.File]::ReadAllText((Join-Path $projectRoot 'README.md'))
+            $contributing = [IO.File]::ReadAllText((Join-Path $projectRoot 'CONTRIBUTING.md'))
+            ([regex]::Match($readme, '\*\*Current version: ([^,*]+),\*\*')).Groups[1].Value | Should Be $script:OrganizerVersion
+            ([regex]::Match($contributing, '\*\*This is test version ([^*]+?)\.\*\*')).Groups[1].Value | Should Be $script:OrganizerVersion
+            (Get-OrganizerState).Version | Should Be $script:OrganizerVersion
+            (Get-OrganizerVersion).Version | Should Be $script:OrganizerVersion
+            # The log's start line (read from the script: the tests run no server).
+            [IO.File]::ReadAllText($sourceScript).Contains('Write-Log "File Organizer $($script:OrganizerVersion) started (localhost port $port)."') | Should Be $true
+        }
+        It 'is called File Organizer everywhere in its code and pages' {
+            $text = Get-OrganizerSourceText $projectRoot
+            $text | Should Not Match 'Local File Organizer'
+            $text | Should Not Match 'Organize-Files did not start'
         }
     }
 
