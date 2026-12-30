@@ -13227,7 +13227,7 @@ Read-InterruptedMove
                 Get-ErrorText { Get-ProtectedRoots } | Should Be 'Cannot inspect running processes safely: Access is denied.'
                 # No answer within the limit (a short one here): given up, and a new question fails at once while it runs.
                 $script:WindowsQueryLimitMs = 1000
-                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) [Threading.Thread]::Sleep(3000); @('late') }
+                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) [Threading.Thread]::Sleep(5000); @('late') }
                 $watch = [Diagnostics.Stopwatch]::StartNew()
                 Get-ErrorText { Invoke-WindowsQuery 'list the running programs' 'Win32_Process' } | Should Be 'Windows did not list the running programs within 1 second: its management service (WMI) is busy or stuck. Nothing was changed; try again later, or restart Windows if it keeps happening.'
                 ($watch.ElapsedMilliseconds -lt 2000) | Should Be $true
@@ -13240,19 +13240,22 @@ Read-InterruptedMove
                 Start-Sleep -Milliseconds 1300
                 Get-ErrorText { Invoke-WindowsQuery 'describe the drives' 'Win32_Volume' } | Should Match '^Windows did not answer the organizer''s last question within 1 second:'
                 # Once it has ended, it is let go of with its runspace, and questions work again.
-                Start-Sleep -Milliseconds 2000
+                $ended = [Diagnostics.Stopwatch]::StartNew()
+                while ($script:WindowsQueryStopped.Count -and -not $script:WindowsQueryStopped[0].Async.IsCompleted -and $ended.ElapsedMilliseconds -lt 10000) { Start-Sleep -Milliseconds 50 }
                 @(Invoke-WindowsQuery 'describe the drives' 'Win32_Volume') -join ',' | Should Be 'quick'
                 $script:WindowsQueryStopped.Count | Should Be 0
                 # A question that ends when it is stopped, as a CIM question does: the next ones fail at once all the same,
-                # for as long as the limit, then are asked again.
-                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) Start-Sleep -Seconds 5; @('late') }
-                Get-ErrorText { Invoke-WindowsQuery 'list the running programs' 'Win32_Process' } | Should Match '^Windows did not list the running programs within 1 second:'
-                Start-Sleep -Milliseconds 300
+                # for as long as the limit (2 seconds here), then are asked again.
+                $script:WindowsQueryLimitMs = 2000
+                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) Start-Sleep -Seconds 10; @('late') }
+                Get-ErrorText { Invoke-WindowsQuery 'list the running programs' 'Win32_Process' } | Should Match '^Windows did not list the running programs within 2 seconds:'
+                $ended.Restart()
+                while ($script:WindowsQueryStopped.Count -and -not $script:WindowsQueryStopped[0].Async.IsCompleted -and $ended.ElapsedMilliseconds -lt 1500) { Start-Sleep -Milliseconds 20 }
                 $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) @('quick') }
                 $watch.Restart()
-                Get-ErrorText { Get-ProtectedRoots } | Should Match '^Cannot inspect running processes safely: Windows did not answer the organizer''s last question within 1 second:'
+                Get-ErrorText { Get-ProtectedRoots } | Should Match '^Cannot inspect running processes safely: Windows did not answer the organizer''s last question within 2 seconds:'
                 "$($watch.ElapsedMilliseconds -lt 500) $($script:WindowsQueryStopped.Count)" | Should Be 'True 0'
-                Start-Sleep -Milliseconds 900
+                Start-Sleep -Milliseconds 2100
                 @(Invoke-WindowsQuery 'describe the drives' 'Win32_Volume') -join ',' | Should Be 'quick'
             } finally {
                 $script:WindowsQueryRunner = $saved.Runner; $script:WindowsQueryLimitMs = $saved.Limit; $script:WindowsQueryGaveUp = $null
@@ -13313,11 +13316,25 @@ Read-InterruptedMove
                 $queue.Enqueue($trickle)
                 $watch.Restart(); Receive-RequestsWhileWaiting
                 "$($watch.ElapsedMilliseconds -lt 1700) $($trickle.Closed) $([Text.Encoding]::ASCII.GetString($slow.Out.ToArray()) -match '^HTTP/1.1 400')" | Should Be 'True True True'
+                # A request with one pause, whole within the second: read and held (each read waits for the time left; a
+                # stand-in for the socket's own limit fails a read that is given less than the pause).
+                $paused = New-Object PSObject -Property @{ Data = [Text.Encoding]::ASCII.GetBytes("GET /tok123/api/progress HTTP/1.1$([char]13)$([char]10)Host: x$([char]13)$([char]10)$([char]13)$([char]10)"); Pos = 0; Owner = $null }
+                $paused | Add-Member ScriptMethod ReadByte {
+                    if ($this.Pos -eq 35) { if ($this.Owner.ReceiveTimeout -gt 0 -and $this.Owner.ReceiveTimeout -lt 400) { throw (New-Object IO.IOException 'timed out') }; Start-Sleep -Milliseconds 400 }
+                    if ($this.Pos -ge $this.Data.Length) { return -1 }; $this.Pos++; return [int]$this.Data[$this.Pos - 1]
+                }
+                $pauser = New-Object PSObject -Property @{ Stream = $paused; Closed = $false; ReceiveTimeout = 0; Available = 1; Name = 'paused' }
+                $pauser | Add-Member ScriptMethod GetStream { $this.Stream }
+                $pauser | Add-Member ScriptMethod Close { $this.Closed = $true }
+                $paused.Owner = $pauser
+                $queue.Enqueue($pauser)
+                Receive-RequestsWhileWaiting
+                (@($script:HeldRequests.ToArray() | ForEach-Object { "$($_.Client.Name):$($_.Request.Target)" }) -join ' ') | Should Be 'paused:/tok123/api/progress'
                 # When the server stops, what is still held or watched is closed.
                 $left = & $fake "GET /tok123/api/progress HTTP/1.1$([char]13)$([char]10)$([char]13)$([char]10)" 'left'; $quiet = & $fake '' 'quiet'
                 $script:HeldRequests.Enqueue(@{ Client = $left; Request = $null }); [void]$script:WaitConnections.Add($quiet)
                 Close-HeldConnections
-                "$($left.Closed) $($quiet.Closed) $($script:HeldRequests.Count) $($script:WaitConnections.Count)" | Should Be 'True True 0 0'
+                "$($pauser.Closed) $($left.Closed) $($quiet.Closed) $($script:HeldRequests.Count) $($script:WaitConnections.Count)" | Should Be 'True True True 0 0'
                 # Outside a wait, the waiting line is empty.
                 (Get-ApiResponse '/api/waiting' 'GET' '').Body | Should Be '{"Waiting":null}'
             } finally {

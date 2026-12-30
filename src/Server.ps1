@@ -62,15 +62,14 @@ function Test-AnsweredWhileWaiting($Request) {
 
 # While Windows is waited for: new connections are taken, and a request is read only once it has arrived (a browser's
 # spare connection that sends nothing never holds the wait), and within a second in all (one that stops halfway, or
-# comes a byte at a time, is answered "Bad request"). What Test-AnsweredWhileWaiting names is answered at once; any
+# comes a byte at a time, is answered "Bad request"; a short pause is no error). What Test-AnsweredWhileWaiting names is
+# answered at once; any
 # other request is held (Complete-HttpRequest after the wait).
 function Receive-RequestsWhileWaiting {
     $listener = $script:Listener
     if ($null -eq $listener) { return }
     while ($listener.Pending()) {
-        $client = $listener.AcceptTcpClient()
-        $client.ReceiveTimeout = 250
-        [void]$script:WaitConnections.Add($client)
+        [void]$script:WaitConnections.Add($listener.AcceptTcpClient())
     }
     $i = 0
     while ($i -lt $script:WaitConnections.Count) {
@@ -546,12 +545,20 @@ function Get-InstanceHeldText($Instance, [string]$PageProblem) {
 }
 
 # $Since and $LimitMs: a request read while Windows is waited for must arrive whole within the limit (the main loop
-# gives none).
+# gives none: its own read limit stays). Each read then waits for about the time left, renewed at most every 0.1 s (in
+# line, as a call per byte is slow), and never for less than 0.25 s: a request still coming in is refused by the check
+# here, on a sound connection, not by the socket's own limit (after which Windows says a connection can't be trusted).
 function Read-HttpRequest($Client, [Diagnostics.Stopwatch]$Since = $null, [int]$LimitMs = 0) {
     $stream = $Client.GetStream()
+    $readLimit = 0
     $headerBuffer = New-Object 'System.Collections.Generic.List[byte]'
     while ($headerBuffer.Count -lt 32768) {
-        if ($Since -and $Since.ElapsedMilliseconds -gt $LimitMs) { throw 'The request did not arrive in time.' }
+        if ($Since) {
+            $left = $LimitMs - [int]$Since.ElapsedMilliseconds
+            if ($left -le 0) { throw 'The request did not arrive in time.' }
+            $want = [Math]::Max($left, 250)
+            if ($readLimit -eq 0 -or $want -le $readLimit - 100) { $Client.ReceiveTimeout = $want; $readLimit = $want }
+        }
         $next = $stream.ReadByte()
         if ($next -lt 0) { return $null }
         $headerBuffer.Add([byte]$next)
@@ -579,7 +586,12 @@ function Read-HttpRequest($Client, [Diagnostics.Stopwatch]$Since = $null, [int]$
     $bodyBytes = New-Object byte[] $length
     $offset = 0
     while ($offset -lt $length) {
-        if ($Since -and $Since.ElapsedMilliseconds -gt $LimitMs) { throw 'The request did not arrive in time.' }
+        if ($Since) {
+            $left = $LimitMs - [int]$Since.ElapsedMilliseconds
+            if ($left -le 0) { throw 'The request did not arrive in time.' }
+            $want = [Math]::Max($left, 250)
+            if ($readLimit -eq 0 -or $want -le $readLimit - 100) { $Client.ReceiveTimeout = $want; $readLimit = $want }
+        }
         $read = $stream.Read($bodyBytes, $offset, $length - $offset)
         if ($read -le 0) { throw 'Incomplete HTTP request body.' }
         $offset += $read
