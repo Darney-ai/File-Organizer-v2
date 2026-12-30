@@ -1109,9 +1109,10 @@ function dupTools(host, mainDups) {
 function renderDups() {
   const host = $('content'); host.replaceChildren();
   host.append(h('div', { class: 'view-head' }, h('h2', null, '🗂️ Duplicates ', h('span', { class: 'dry', text: 'DRY RUN · nothing changed yet' })),
-    h('p', { class: 'muted', text: 'Found across all chosen folders, at any depth. Folders are judged as a whole and matched by their contents, never by their own names' + (state.Settings.MatchRenamedContent ? '; folders with the same files under other names are shown too, but not ticked' : '') + '. Only the highest matching folder is listed, not what is inside it. Projects, games, programs, labs, versions and photo sets are only ever removed whole (🔒 shows why something cannot be ticked). The suggested keeper is marked; one copy in every group always stays. Nothing is removed until you press the red button and confirm.' }),
+    h('p', { class: 'muted', text: 'Found across all chosen folders, at any depth. Folders are judged as a whole and matched by their contents, never by their own names' + (state.Settings.MatchRenamedContent ? '; folders with the same files under other names are shown too, but not ticked' : '') + '. Only the highest matching folder is listed, not what is inside it. Projects, games, programs, labs, versions, photo sets and music albums are only ever removed whole (🔒 shows why something cannot be ticked). The suggested keeper is marked; one copy in every group always stays. Nothing is removed until you press the red button and confirm.' }),
     h('p', { id: 'jobsNoteDups', class: 'muted small jobs-note', text: jobsNote('dups') })));
-  // Rows where every copy is inside a different game, program or project have their own section below.
+  // Rows where every copy is inside a different unit (game, program, project, photo set or music album) have their own
+  // section below.
   const mainDups = state.Duplicates.filter(g => !g.Between);
   dupPage = null; dupPageIds = null;
   if (!mainDups.length) host.append(h('div', { class: 'empty', text: 'No duplicates found. 🎉' }));
@@ -1119,14 +1120,14 @@ function renderDups() {
     dupTools(host, mainDups);
     updateDupSummary();
   }
-  // Matches between different games, programs, projects and photo sets: every copy is inside one of them, so nothing here
+  // Matches between different games, programs, projects, photo sets and music albums: every copy is inside one of them, so nothing here
   // can be removed on its own. Listed apart, for checking; the rows are built when the section is opened.
   const between = state.Duplicates.filter(g => g.Between && !g.ParentId);
   if (between.length) {
     const ds = state.DupSummary || {};
     const total = ds.Between || between.length;
     const box = h('details', { class: 'empty-folders', id: 'betweenList', open: betweenOpen },
-      h('summary', { text: '🔗 Matches between different games, programs, projects and photo sets (' + num(total) + ') — every copy sits inside one of them, so nothing here can be removed on its own; listed for checking' + (total > between.length ? ' · the ' + num(between.length) + ' biggest are listed' : '') }));
+      h('summary', { text: '🔗 Matches between different games, programs, projects, photo sets and music albums (' + num(total) + ') — every copy sits inside one of them, so nothing here can be removed on its own; listed for checking' + (total > between.length ? ' · the ' + num(between.length) + ' biggest are listed' : '') }));
     let filled = false;
     const fill = () => {
       if (filled) return; filled = true;
@@ -1142,7 +1143,7 @@ function renderDups() {
           pager('between', sortedBetween.length, pageSize, draw, { label, bottom: true })].filter(Boolean));
       };
       draw();
-      box.append(h('p', { class: 'muted small', style: 'margin:8px 0 0', text: 'Copies inside one and the same game, program or project are never compared. These copies sit inside different ones (each copy says which), and those are only ever removed as a whole. Not counted as space to free.' }), holder);
+      box.append(h('p', { class: 'muted small', style: 'margin:8px 0 0', text: 'Copies inside one and the same game, program, project, photo set or music album are never compared. These copies sit inside different ones (each copy says which), and those are only ever removed as a whole. Not counted as space to free.' }), holder);
     };
     box.addEventListener('toggle', () => { betweenOpen = box.open; if (box.open) fill(); });
     if (betweenOpen) fill();
