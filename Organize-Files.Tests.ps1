@@ -2807,6 +2807,17 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             @($state.Items).Count | Should BeGreaterThan 0
             @($state.Items | Where-Object { $_.Status -ne 'stay' }).Count | Should Be 0
             ([IO.File]::ReadAllText((Join-Path $script:ResultsPath 'meta.json')) | ConvertFrom-Json).DuplicatesOnly | Should Be $true
+            # Its saved list of files can't be read: it starts again from the beginning, as a normal scan.
+            Start-ScanJob @("$keepDrive\") $false
+            while ($script:Job.Phase -eq 'enumerate') { Invoke-EnumerateStep }
+            Stop-ScanJob
+            $metaText = [IO.File]::ReadAllText($stateMeta)
+            [IO.File]::WriteAllText($stateMeta, $metaText.Replace('"DuplicatesOnly":false', '"DuplicatesOnly":true'), (New-Object System.Text.UTF8Encoding($false)))
+            Remove-Item -LiteralPath (Join-Path $script:ScanStatePath 'files.tsv')
+            Start-ScanJob @("$keepDrive\") $true
+            $script:Job.Phase | Should Be 'enumerate'
+            $script:ScanDuplicatesOnly | Should Be $false
+            Stop-ScanJob
             # The next scan is a normal one.
             & $runScan @("$keepDrive\Loose")
             $script:ScanDuplicatesOnly | Should Be $false
@@ -3143,11 +3154,11 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             foreach ($clause in $switches[0].Clauses) { [void]$routes.Add([string]$clause.Item1.Value) }
             # Every POST route, so that a new one is noticed here and classified.
             (@($routes) -join ', ') | Should Be ('/api/apply, /api/apply-pause, /api/apply-resume, /api/apply-stop, /api/browse, /api/dedupe, /api/export-selection, /api/forget-move, /api/keep-in-place, ' +
-                '/api/list, /api/live-dups, /api/open-folder, /api/photo-open, /api/photo-ticks, /api/prevent-sleep, /api/quit, /api/removal-check, /api/remove-empty, /api/review, /api/save-scan, /api/scan, /api/scan-cancel, ' +
+                '/api/list, /api/live-dups, /api/onedrive-ack, /api/open-folder, /api/photo-open, /api/photo-ticks, /api/prevent-sleep, /api/quit, /api/removal-check, /api/remove-empty, /api/review, /api/save-scan, /api/scan, /api/scan-cancel, ' +
                 '/api/scan-pause, /api/settings-ack, /api/testing-data, /api/ticks, /api/update, /api/validate')
             $readOnly = New-Object 'System.Collections.Generic.SortedSet[string]' ([StringComparer]::Ordinal)
             foreach ($route in $script:ReadOnlyRoutes) { [void]$readOnly.Add($route) }
-            (@($readOnly) -join ', ') | Should Be ('/api/browse, /api/export-selection, /api/keep-in-place, /api/list, /api/live-dups, /api/open-folder, /api/photo-open, /api/photo-ticks, /api/quit, /api/removal-check, /api/review, ' +
+            (@($readOnly) -join ', ') | Should Be ('/api/browse, /api/export-selection, /api/keep-in-place, /api/list, /api/live-dups, /api/onedrive-ack, /api/open-folder, /api/photo-open, /api/photo-ticks, /api/quit, /api/removal-check, /api/review, ' +
                 '/api/save-scan, /api/settings-ack, /api/testing-data, /api/ticks, /api/update, /api/validate')
             $readOnly.IsSubsetOf($routes) | Should Be $true
             (@($routes | Where-Object { -not $readOnly.Contains($_) }) -join ', ') | Should Be '/api/apply, /api/apply-pause, /api/apply-resume, /api/apply-stop, /api/dedupe, /api/forget-move, /api/prevent-sleep, /api/remove-empty, /api/scan, /api/scan-cancel, /api/scan-pause'
@@ -5247,6 +5258,10 @@ Restore-OrganizerConsole $quiet
             # A mode without QuickEdit is left as it is.
             Get-QuickEditOffMode 0x1B7 | Should Be 0x1B7
             Get-QuickEditOffMode 0x47 | Should Be 0x87
+            # Set back: QuickEdit with the flag that makes Windows take it, even when the mode read had no such flag.
+            Get-QuickEditBackMode 0x1F7 | Should Be 0x1F7
+            Get-QuickEditBackMode 0x47 | Should Be 0xC7
+            Get-QuickEditBackMode 0x7 | Should Be 0x7
         }
     }
 
@@ -5269,9 +5284,16 @@ Restore-OrganizerConsole $quiet
                 $state = Get-OrganizerState
                 $state.AppFolder | Should Be $script:AppRoot
                 $state.AppOneDrive | Should Be ([IO.Path]::GetDirectoryName($script:AppRoot))
+                $state.AppOneDriveSeen | Should Be $false
+                # "Got it": remembered in memory for this run, with no change to the results (a read-only route).
+                $version = $script:ResultsVersion
+                $reply = Get-ApiResponse '/api/onedrive-ack' 'POST' '{}'
+                (ConvertFrom-Json $reply.Body).AppOneDriveSeen | Should Be $true
+                (Get-OrganizerState).AppOneDriveSeen | Should Be $true
+                $script:ResultsVersion | Should Be $version
                 $env:OneDrive = 'Q:\Not\Here'
                 (Get-OrganizerState).AppOneDrive | Should BeNullOrEmpty
-            } finally { $env:OneDrive = $odSaved }
+            } finally { $env:OneDrive = $odSaved; $script:OneDriveAcknowledged = $false }
         }
     }
 

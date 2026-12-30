@@ -133,8 +133,10 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false) {
             $script:Job.Stack.Clear(); $script:Job.RootIndex = 0; $script:Job.NextTop = 0; $script:Job.DirsScanned = 0; $script:Job.ElapsedOffset = 0.0
             $script:Job.OnlineOnly = 0; $script:Job.OnlineFolders = 0; $script:ScanSyncRoots.Clear()
             $script:Job.Phase = 'enumerate'
-            # Started again: the folders not to move as they are now.
+            # Started again: the folders not to move as they are now, and a scan like any new one, never for duplicates
+            # only (the saved progress may have set that before it failed).
             $script:ScanKeepFolders = @($script:KeepInPlace)
+            $script:ScanDuplicatesOnly = $false
         }
     } else {
         Remove-ScanState

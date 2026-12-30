@@ -389,20 +389,19 @@ function renderPhysicalBox() {
   box.hidden = !err;
   if (err) box.textContent = '⚠ Real-path lookup is not available (' + err + '): nothing is removed or moved, and links are not recognised. Details are in the log file.';
 }
-// The organizer's own folder in OneDrive: what it keeps there is uploaded. "Got it" hides the box until the next start
-// (each start has a page address of its own), also after a reload. Nothing else changes.
-function oneDriveSeen() { try { return localStorage.getItem('fileOrganizerOneDriveSeen') === location.pathname; } catch (_) { return false; } }
+// The organizer's own folder in OneDrive: what it keeps there is uploaded. "Got it" hides the box until the next start,
+// also after a reload: the organizer remembers it for this run (AppOneDriveSeen), and the browser stores nothing.
 function renderOneDriveBox() {
-  const box = $('oneDriveBox'), show = !!state.AppOneDrive && !oneDriveSeen() && !oneDriveHidden;
+  const box = $('oneDriveBox'), show = !!state.AppOneDrive && !state.AppOneDriveSeen && !oneDriveHidden;
   box.hidden = !show;
   if (!show) return;
   box.replaceChildren(
     h('strong', { text: '☁ This organizer\'s folder is in OneDrive: ' + state.AppFolder + '.' }),
     h('div', { style: 'margin-top:4px', text: 'OneDrive uploads to your account what the organizer keeps here: the list of every scanned file with its hash (Data\\hash-cache.tsv), the logs, and the testing data with its key. “Quit and remove” isn\'t offered here. To keep these on this PC only: Quit, move the folder out of OneDrive (for example to C:\\File Organizer), and start it from there.' }),
-    h('button', { type: 'button', style: 'margin-top:8px', text: 'Got it', onclick: () => {
+    h('button', { type: 'button', style: 'margin-top:8px', text: 'Got it', onclick: async () => {
       oneDriveHidden = true;
-      try { localStorage.setItem('fileOrganizerOneDriveSeen', location.pathname); } catch (_) {}
       renderOneDriveBox();
+      try { state = await api('/api/onedrive-ack', 'POST', {}); render(); } catch (_) { /* hidden on this page all the same */ }
     } }));
 }
 function keepLabel(p) { return (/^[A-Za-z]:\\$/.test(p) ? '💽 ' : '📁 ') + p; }

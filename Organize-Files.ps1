@@ -213,7 +213,7 @@ foreach ($sourcePart in $script:SourceParts) { . ($sourcePart -replace '[`\[\]]'
 
 if ($TestMode) { return }
 
-# The console window: UTF-8 output and no QuickEdit while the organizer runs, set back when it ends (src\Server.ps1).
+# The console window: no QuickEdit while the organizer runs, set back when it ends (src\Server.ps1).
 $script:ConsoleWas = Set-OrganizerConsole
 $script:Listener = $null
 $client = $null

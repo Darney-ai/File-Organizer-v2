@@ -15,14 +15,16 @@ function Read-JsonBody([string]$Body) {
 # (Get-ResultsPart). Every other POST route calls Update-ResultsVersion before it runs, so a new route is safe until it is
 # put here; a test pins the routes and this list. Why each one is here:
 #   quit, browse, list, validate, open-folder: nothing of the results is touched (folders are only read or shown);
-#   settings-ack: only the settings warning is marked as read;
+#   settings-ack, onedrive-ack: only the settings warning, or the OneDrive one, is marked as read;
 #   update: the plan only (destinations, categories, skips, chosen folder roles), never a row;
 #   keep-in-place: the list of folders not to move; the plan follows at once, the rows only at the next scan (step 11);
 #   review, export-selection, save-scan, testing-data: they read the results and write files of their own;
 #   live-dups: reads the files of a scan under way (its own list, not the results);
 #   ticks, photo-ticks: the ticks of the duplicates list, which the page held alone before the photo review (no row changes);
 #   photo-open: shows a photo in File Explorer or opens it in the photo app.
-$script:ReadOnlyRoutes = @('/api/browse', '/api/export-selection', '/api/keep-in-place', '/api/list', '/api/live-dups', '/api/open-folder', '/api/photo-open', '/api/photo-ticks', '/api/quit', '/api/removal-check', '/api/review', '/api/save-scan', '/api/settings-ack', '/api/testing-data', '/api/ticks', '/api/update', '/api/validate')
+$script:ReadOnlyRoutes = @('/api/browse', '/api/export-selection', '/api/keep-in-place', '/api/list', '/api/live-dups', '/api/onedrive-ack', '/api/open-folder', '/api/photo-open', '/api/photo-ticks', '/api/quit', '/api/removal-check', '/api/review', '/api/save-scan', '/api/settings-ack', '/api/testing-data', '/api/ticks', '/api/update', '/api/validate')
+# Whether "Got it" was pressed under the OneDrive warning in this run (/api/onedrive-ack); never saved.
+$script:OneDriveAcknowledged = $false
 
 function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
     # The page closed (/close): the server stops 15 seconds later unless a request follows (Test-SelfStop). A request from
@@ -114,6 +116,11 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
         '/api/settings-ack' {
             $script:SettingsAcknowledged = $true
             Write-Log 'Unknown settings warning acknowledged.'
+            return New-StateResponse
+        }
+        # "Got it" under the OneDrive warning: remembered for this run only (in memory), so a reload doesn't show it again.
+        '/api/onedrive-ack' {
+            $script:OneDriveAcknowledged = $true
             return New-StateResponse
         }
         '/api/scan' { Start-ScanJob @($payload.paths | ForEach-Object { [string]$_ }) ([bool]$payload.resume); return New-StateResponse }
@@ -275,9 +282,11 @@ function Set-OrganizerConsole {
     } catch {}
     return $was
 }
+# The mode as it was; one with QuickEdit goes back with ENABLE_EXTENDED_FLAGS too, or Windows would leave QuickEdit off.
+function Get-QuickEditBackMode([uint32]$Mode) { if ($Mode -band 0x40) { return [uint32]([int64]$Mode -bor 0x80) } return $Mode }
 function Restore-OrganizerConsole($Was) {
     if (-not $Was) { return }
-    if ($null -ne $Was.Mode) { try { [void](& $script:ConsoleModeSet $Was.Mode) } catch {} }
+    if ($null -ne $Was.Mode) { try { [void](& $script:ConsoleModeSet (Get-QuickEditBackMode $Was.Mode)) } catch {} }
 }
 
 # ---------------------------------------------------------------- one organizer per folder

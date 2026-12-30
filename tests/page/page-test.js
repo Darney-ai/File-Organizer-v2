@@ -59,6 +59,8 @@ const sandbox = {
     else if (route === '/api/keep-in-place') { const p = JSON.parse(opts.body); sandbox.__keepBase = p.base; if (sandbox.__keepStale || (sandbox.__serverKeep && JSON.stringify(p.base) !== JSON.stringify(sandbox.__serverKeep))) return { ok: false, status: 400, json: async () => ({ Error: 'The list changed since this page loaded. Reload the page.' }) }; sandbox.__keepPosted = p.folders; body = Object.assign({}, sandbox.__t.getState(), { KeepInPlace: p.folders }); }
     else if (route === '/api/live-dups') body = sandbox.__live;
     else if (route === '/api/scan') { sandbox.__scanPayload = JSON.parse(opts.body); body = sandbox.__t.getState(); }
+    // "Got it" under the OneDrive warning: the organizer remembers it for this run and answers with the state.
+    else if (route === '/api/onedrive-ack') { if (sandbox.__oneDriveAckFail) throw new TypeError('Failed to fetch'); sandbox.__oneDriveAcks = (sandbox.__oneDriveAcks || 0) + 1; body = sandbox.__t.getState(); body.AppOneDriveSeen = true; }
     else if (route === '/api/list') body = { Dirs: [], Files: Array.from({ length: 1234 }, (_, i) => ({ Name: 'f' + i, Path: 'Z:\\f' + i, Size: 1, Category: 'Other' })) };
     else if (route === '/api/ping') { if (sandbox.__pingFail) throw new TypeError('Failed to fetch'); sandbox.__pings = (sandbox.__pings || 0) + 1; body = { ok: true, PreventSleep: sandbox.__pingSleep || null, TestingWorth: sandbox.__pingWorth, TicksSeq: sandbox.__pingTicks }; }
     else if (route === '/api/prevent-sleep') { const p = JSON.parse(opts.body); sandbox.__sleepPosted = p; body = { On: !!p.on, Active: !!p.on, Work: 'scan', Paused: false, OnContinue: false, Auto: true, Available: true }; }
@@ -939,13 +941,10 @@ async function syncedRows() {
 async function oneDriveAndIcon() {
   const st = t.getState(), box = byId.oneDriveBox;
   const pageText = fs.readFileSync(process.env.PAGE_FILE, 'utf8'), reviewText = fs.readFileSync(process.env.REVIEW_FILE, 'utf8');
-  const keep = { one: st.AppOneDrive, folder: st.AppFolder };
-  // Each start has a page address of its own; the browser's storage stands in for a real one.
-  const stored = new Map();
-  sandbox.localStorage = { getItem: k => (stored.has(k) ? stored.get(k) : null), setItem: (k, v) => stored.set(k, String(v)) };
-  sandbox.location.pathname = '/0123456789abcdef0123456789abcdef/';
+  const settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
+  const keep = { one: st.AppOneDrive, folder: st.AppFolder, seen: st.AppOneDriveSeen };
   try {
-    st.AppOneDrive = null; st.AppFolder = 'D:\\File Organizer'; t.ev('oneDriveHidden = false; renderOneDriveBox()');
+    st.AppOneDrive = null; st.AppFolder = 'D:\\File Organizer'; st.AppOneDriveSeen = false; t.ev('oneDriveHidden = false; renderOneDriveBox()');
     ok('OneDrive: no box when the organizer\'s folder is not in OneDrive', box.hidden === true && /<div id="physicalBox" class="notice warn" hidden><\/div>\n<div id="oneDriveBox" class="notice warn" hidden><\/div>/.test(pageText), '');
     st.AppOneDrive = 'D:\\OneDrive'; st.AppFolder = 'D:\\OneDrive\\Desktop\\File-Organizer-v2-main';
     t.ev('renderOneDriveBox()');
@@ -954,22 +953,28 @@ async function oneDriveAndIcon() {
       && text.includes('the list of every scanned file with its hash (Data\\hash-cache.tsv), the logs, and the testing data with its key') && text.includes('“Quit and remove” isn\'t offered here')
       && text.includes('Quit, move the folder out of OneDrive (for example to C:\\File Organizer), and start it from there.'), text.slice(0, 120));
     const gotIt = box.querySelectorAll('button').find(b => b.textContent === 'Got it');
+    const acksBefore = sandbox.__oneDriveAcks || 0;
     gotIt.click();
     const afterClick = box.hidden;
-    // A reload of the same page (same address): still hidden. The next start (a new address): shown again.
+    await settle();
+    const told = (sandbox.__oneDriveAcks || 0) === acksBefore + 1 && t.getState().AppOneDriveSeen === true;
+    // A reload: the page starts with nothing of its own, and the organizer's state says "Got it" was pressed.
     t.ev('oneDriveHidden = false; renderOneDriveBox()');
     const afterReload = box.hidden;
-    sandbox.location.pathname = '/fedcba9876543210fedcba9876543210/';
-    t.ev('oneDriveHidden = false; renderOneDriveBox()');
-    ok('OneDrive: "Got it" hides it until the next start, also after a reload', !!gotIt && afterClick === true && afterReload === true && box.hidden === false, `${afterClick} ${afterReload} ${box.hidden}`);
-    // Without the browser's storage (blocked), "Got it" still hides it for this page.
-    delete sandbox.localStorage;
-    t.ev('oneDriveHidden = false; renderOneDriveBox()');
-    box.querySelectorAll('button').find(b => b.textContent === 'Got it').click();
-    ok('OneDrive: "Got it" works without the browser\'s storage too', box.hidden === true, '');
+    // The next start: a new organizer, which was never told.
+    t.getState().AppOneDriveSeen = false; t.ev('oneDriveHidden = false; renderOneDriveBox()');
+    ok('OneDrive: "Got it" hides it at once and tells the organizer, so a reload keeps it hidden; the next start shows it again', !!gotIt && afterClick === true && told && afterReload === true && box.hidden === false, `${afterClick} ${told} ${afterReload} ${box.hidden}`);
+    // The organizer cannot be reached: hidden on this page all the same.
+    sandbox.__oneDriveAckFail = true;
+    box.querySelectorAll('button').find(b => b.textContent === 'Got it').click(); await settle();
+    ok('OneDrive: "Got it" hides it on the page also when the organizer cannot be reached', box.hidden === true && t.getState().AppOneDriveSeen === false, '');
+    // Nothing of it is kept in the browser: neither page uses the browser's storage.
+    const storage = /localStorage|sessionStorage|document\.cookie|indexedDB/;
+    ok('the pages keep nothing in the browser: no localStorage, sessionStorage, cookie or IndexedDB', !storage.test(pageText) && !storage.test(reviewText), '');
   } finally {
-    delete sandbox.localStorage; delete sandbox.location.pathname;
-    st.AppOneDrive = keep.one; st.AppFolder = keep.folder; t.ev('oneDriveHidden = false; renderOneDriveBox()');
+    delete sandbox.__oneDriveAckFail;
+    const now = t.getState();
+    now.AppOneDrive = keep.one; now.AppFolder = keep.folder; now.AppOneDriveSeen = keep.seen; t.ev('oneDriveHidden = false; renderOneDriveBox()');
   }
   // The browser asks for no favicon, so the organizer's log has no failed request for one.
   const icon = /<head>[\s\S]*<link rel="icon" href="data:,">[\s\S]*<\/head>/;
