@@ -147,7 +147,7 @@ function Get-OrganizerWordsText([string]$Path) {
     return $script:OrganizerWordsCache[$cacheKey]
 }
 
-# The organizer is in several files (step 19): the words of its own text come from every part that holds texts: the
+# The organizer is in several files: the words of its own text come from every part that holds texts: the
 # script parts and the pages (the Duplicates page and the photo review). The C# is left out, as it always was.
 function Get-OrganizerAllWordsText([string]$Path) {
     $texts = New-Object 'System.Collections.Generic.List[string]'
@@ -247,7 +247,7 @@ function New-NameCoder {
     # The organizer's own words, from its script: one spelled its way is not a known name spelled otherwise.
     $ownScript = if ($script:OrganizerFiles.Count -and (Test-Path -LiteralPath $script:OrganizerFiles[0] -PathType Leaf)) { $script:OrganizerFiles[0] } else { $script:AppScript }
     if ($ownScript -and (Test-Path -LiteralPath $ownScript -PathType Leaf)) { $coder.AddOwnWords((Get-OrganizerAllWordsText $ownScript)) }
-    # The names of the organizer's own files (step 19) are as readable as Organize-Files.ps1 is: each whole file name
+    # The names of the organizer's own files are as readable as Organize-Files.ps1 is: each whole file name
     # (Scan.ps1, index.html) and each file's place in the organizer's folder (src\Scan.ps1) where it stands whole (see
     # AddOwnPlace). Not the bare words (Scan, Settings, web): a tester's own folder with one of those names is hidden
     # like any other.
@@ -301,7 +301,7 @@ function New-NameCoder {
             }
         }
     }
-    # The list of folders not to move, its copy from before the last change and a write that did not finish (step 11):
+    # The list of folders not to move, its copy from before the last change and a write that did not finish:
     # their paths are learned, and every other word in them that is not the organizer's (a note, a name it does not
     # know) is hidden. A broken file is read for its strings all the same. The organizer's own note in it ("…with each \
     # written \\") stays as it is: its backslashes are not paths.
@@ -329,7 +329,7 @@ function Add-KnownNames($Coder) {
         if ($path) { $Coder.LearnPath([string]$path) }
     }
     # The folders not to move (now and when the scan started), the Windows installations met, the chosen folders' roles and
-    # group items (step 8), and a move under way (step 9): its items, and the original, the copy and the folder it copies into.
+    # group items, and a move under way: its items, and the original, the copy and the folder it copies into.
     foreach ($list in @($script:KeepInPlace, $script:ScanKeepFolders, $script:InstallRoots, $script:RoleOverrides.Keys)) {
         if ($null -eq $list) { continue }
         foreach ($path in $list) { if ($path) { $Coder.LearnPath([string]$path) } }
@@ -470,7 +470,7 @@ function Get-OrganizerVersion {
     $path = if ($script:OrganizerFiles.Count) { $script:OrganizerFiles[0] } else { $script:AppScript }
     if (-not $path -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return [ordered]@{ Version = $script:OrganizerVersion; Script = 'not found' } }
     $item = Get-Item -LiteralPath $path
-    # Last changed: the newest of all its files (since step 19 the entry script alone says little), and which one.
+    # Last changed: the newest of all its files (the organizer is in several files: the entry script alone says little), and which one.
     $newest = @(@($item) + @($script:PartFiles | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | ForEach-Object { Get-Item -LiteralPath $_ }) | Sort-Object LastWriteTimeUtc -Descending)[0]
     $newestName = if ($newest.FullName -eq $item.FullName) { $item.Name } else { (Split-Path -Leaf $newest.DirectoryName) + '\' + $newest.Name }
     return [ordered]@{ Version = $script:OrganizerVersion; Script = $item.Name; Changed = $newest.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture); ChangedFile = $newestName; Bytes = $item.Length; Sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash; PartsSha256 = (Get-OrganizerPartsHash) }
@@ -631,7 +631,7 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
             }
         }
     }
-    # The folders not to move (step 11), and the record of a move to another drive under way or cut off (step 9).
+    # The folders not to move, and the record of a move to another drive under way or cut off.
     & $add $script:KeepInPlacePath 'data/keep-in-place.json' 'json' 'the folders not to move'
     & $add ($script:KeepInPlacePath + '.bak') 'data/keep-in-place.json.bak' 'json' 'the folders not to move, before the list last changed'
     & $add ($script:KeepInPlacePath + '.tmp') 'data/keep-in-place.json.tmp' 'json' 'a change of that list whose saving did not finish'
@@ -832,7 +832,7 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
 # finds them where a browser would have put a download. Only the Windows Downloads known folder is used: no browser's
 # own setting is read (Get-DownloadsFolder is the one place a lookup could be added in front). The copy is all or
 # nothing for the pair, never over a file that is there, and only a copy that read back with the same SHA-256 counts:
-# step C (removing the organizer after Quit) asks Test-TestingCopy before it offers anything.
+# removing the organizer after Quit asks Test-TestingCopy before it offers anything.
 $script:TestingCopy = $null
 $script:TestingCopyFolderName = 'File Organizer testing data'
 # Tests only: a script block called with a stage name and a path while a copy is made, which may throw.
@@ -1002,7 +1002,7 @@ function Copy-TestingDataToDownloads($Zip) {
     return $script:TestingCopy
 }
 
-# For the removal after Quit (step C): $null when the copy is good to rely on, else why not. It must be of the newest
+# For the removal after Quit: $null when the copy is good to rely on, else why not. It must be of the newest
 # zip, both files must be there now with the SHA-256 they were saved with (the tester may have moved or changed them),
 # and the copy must not sit inside $FolderToRemove (what is about to be removed). No folder given is an answer of its
 # own, so a call without one can never approve.
@@ -1059,11 +1059,11 @@ function Get-OrganizerState($ResultsPart = $null) {
         SettingsNote = $script:SettingsNote; SettingsSummary = @($script:SettingsSummary.ToArray())
         SettingsWarning = @($script:UnknownSettings); SettingsAcknowledged = [bool]$script:SettingsAcknowledged
         Settings = [pscustomobject]@{ FolderNameMode = $Settings.FolderNameMode; MatchRenamedContent = $Settings.MatchRenamedContent; MostlyDuplicatePercent = $Settings.MostlyDuplicatePercent; UseToDeleteFolder = [bool]$Settings.UseToDeleteFolder }
-        # Step 11: the folders not to move, why the list file could not be read (then no scan or move starts), and
+        # The folders not to move, why the list file could not be read (then no scan or move starts), and
         # whether the results shown come from a scan for duplicates only.
         KeepInPlace = @($script:KeepInPlace); KeepInPlaceError = $script:KeepInPlaceError; KeepInPlacePath = $script:KeepInPlacePath
         DuplicatesOnly = [bool]$script:ScanDuplicatesOnly
-        # Step 17: why the real-path lookup is missing (then nothing is removed or moved), or $null.
+        # Why the real-path lookup is missing (then nothing is removed or moved), or $null.
         PhysicalLookupError = $script:PhysicalLookupError
         # The organizer's own folder, and the OneDrive folder that holds it ($null when none does): the page warns then,
         # until "Got it" (AppOneDriveSeen, this run only).
@@ -1140,7 +1140,7 @@ function Get-OrganizerState($ResultsPart = $null) {
     }
 
     # The part that comes from the results alone (duplicates, empty folders, games and programs, skipped items, names
-    # starting with a dot, and the duplicates per category), built once per set of results (step 12).
+    # starting with a dot, and the duplicates per category), built once per set of results.
     if ($null -eq $ResultsPart) { $ResultsPart = Get-ResultsPart }
     $dupByCategory = $ResultsPart.DupTotals
     $categories = foreach ($category in $script:Categories) {

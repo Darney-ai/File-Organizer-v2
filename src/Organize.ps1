@@ -15,7 +15,7 @@ function Get-Classification($Top) {
         $reason = "file type $extension"
         if ($extension -eq '.zip') {
             if ($category -ne 'Other') { $reason = "zip named like a $($category.ToLowerInvariant().TrimEnd('s')) (before .zip)" }
-            # Rule 2 (step 22) was done for every plain-named zip before this (Invoke-ZipLookPass).
+            # Rule 2 of zipped books (a look inside, Storage.ps1) was done for every plain-named zip before this (Invoke-ZipLookPass).
             elseif ($script:ZipLooked.ContainsKey([string]$Top.Path)) {
                 $look = $script:ZipLooked[[string]$Top.Path]
                 $category = $look.Category
@@ -109,7 +109,7 @@ function Update-TopUnits {
             }
         }
         # A chosen folder inside a game, program or project (D:\Games\Foo\Mods): still searched for duplicates, but
-        # nothing in it is moved or removed (step 21).
+        # nothing in it is moved or removed.
         foreach ($rootRecord in $script:RootRecs.Values) {
             $above = Get-AncestorUnit $rootRecord.Path $false $false
             if (-not $above) { continue }
@@ -119,7 +119,7 @@ function Update-TopUnits {
                 if (-not $top.UnsafeReason) { $top.UnsafeReason = Get-UnitPartReason $above $above.Path }
             }
         }
-        # A chosen folder inside a running program or an installed app (D:\Apps\Foo\data, Foo installed): the same (step 21b).
+        # A chosen folder inside a running program or an installed app (D:\Apps\Foo\data, Foo installed): the same.
         $guardRoots = if ($script:Job -and $script:Job.GuardRoots) { @($script:Job.GuardRoots) } else { @() }
         foreach ($rootRecord in $script:RootRecs.Values) {
             $holder = $null
@@ -160,7 +160,7 @@ function Update-TopUnits {
     if ($script:AppUnits.Count) { Write-Log "Found $games games and $($script:AppUnits.Count - $games) programs. Each is compared and moved only as a whole; what is inside one is never compared with itself." }
 }
 
-# ---- step 8: a chosen folder is a container or a group
+# ---- a chosen folder is a container or a group
 # A container has its items sorted one by one: a drive, one of your Windows user folders or a folder that holds
 # one, a library folder (Pictures, Music...), a folder of games or programs, or a catch-all name (ContainerNames:
 # Downloads, New folder, Unsorted...). Any other chosen folder is a group: what is in it already belongs together
@@ -197,11 +197,11 @@ function Get-ChosenFolderRole([string]$Path) {
     $record = $null
     if ($script:RootRecs) { [void]$script:RootRecs.TryGetValue($Path, [ref]$record) }
     $unit = if ($record) { Get-UnitInfo $record } else { $null }
-    # Inside a game, program or project (step 21): a blocked group with no switch; it is still searched for duplicates.
+    # Inside a game, program or project: a blocked group with no switch; it is still searched for duplicates.
     # Also a unit of its own (a project inside a game): it does not move out of the game.
     $above = Get-AncestorUnit $trimmed $false $false
     if ($unit -and $above) { return & $role 'group' "inside the $($above.Reason) at $($above.Path): it stays where it is; it is still searched for duplicates" "inside a $(Get-UnitWord $above.Kind)" $false $unit $above }
-    # Inside a running program or an installed app (step 21b): the same, a blocked group with no switch.
+    # Inside a running program or an installed app: the same, a blocked group with no switch.
     $holder = Get-GuardHolder $trimmed
     if ($holder) { return & $role 'group' "inside a running program or installed app ($holder): it stays where it is; it is still searched for duplicates" 'inside a running program or installed app' $false $unit $null $holder }
     if ($unit) { return & $role 'group' "one $($unit.Reason): it moves only as a whole" "one $(Get-UnitWord $unit.Kind)" $false $unit }
@@ -311,7 +311,7 @@ function Set-RootRoles {
         } elseif ($role.CanSwitch -or $role.Unit -or $role.Above -or $role.Holder) {
             $index++
             $group = New-GroupTop ('g' + $index) 'group' $rootPath ([IO.Path]::GetFileName($rootPath.TrimEnd('\'))) $children $role.Unit
-            # Inside a game, program or project: it stays where it is, whatever else is true of it (step 21).
+            # Inside a game, program or project: it stays where it is, whatever else is true of it.
             if ($role.Above) { $group.UnsafeReason = Get-UnitPartReason $role.Above $role.Above.Path }
             if ($role.Holder) { $group.UnsafeReason = "Belongs to a running program or installed app ($($role.Holder))" }
             # On a boot or recovery partition it stays as a whole too, for the same reason as its items.
@@ -403,7 +403,7 @@ function Read-RootRoles {
     } catch { Write-Log "The roles of the chosen folders could not be read, so each has its own again: $($_.Exception.Message)" }
 }
 
-# Rule 2 of step 22, and the copies of one book of step 22b, for every zip the scan found (in any folder, however
+# Rule 2 of zipped books (a look inside), and the copies of one book, for every zip the scan found (in any folder, however
 # deep). It is a stage of step 4, right after the folders are fingerprinted (what is a game, program or project is
 # known then) and before any group is made, so categories and groups are right from the start.
 # 1. Looking: a .zip is looked into (Get-ZipContentCategory), unless it lies in a game, program, project, running or
@@ -994,7 +994,7 @@ function Get-ScanProgress {
     }
 }
 
-# ---------------------------------------------------------------- folders not to move (step 11)
+# ---------------------------------------------------------------- folders not to move
 # Removing duplicates and moving are separate jobs. The folders on this list stay where they are: nothing in them, and
 # no item that holds one, is moved (status 'stay', see Get-StayReason), while they are still scanned and their copies
 # are still listed as duplicates. A copy in one of them is preferred as the copy to keep, from the next scan on: the
@@ -1184,7 +1184,7 @@ function Get-TopCategory($Top) {
 }
 
 # Items that are never moved, whatever their category: Status 'stay' when you chose so (a folder not to move, a scan
-# for duplicates only, offered by earlier versions) or 'blocked' (shortcuts and empty folders, step 8), with the
+# for duplicates only, offered by earlier versions) or 'blocked' (shortcuts and empty folders), with the
 # Reason; or $null. Every rule of this kind sits here, and Get-Plan asks in one place. Inside a group they move (or
 # stay) with it.
 function Get-StayReason($Top) {
@@ -1224,7 +1224,7 @@ function Get-Plan {
         # Protection reasons first (a protected item, one that could not be read whole, a link): they show as they are.
         # Then your choice: a folder not to move (or what is in it, or holds it) and a scan for duplicates only stay,
         # whatever else is true of them; a C:\ on the list keeps everything on it, the folders chosen on it too. Then
-        # shortcuts and empty folders (step 8), then a folder that is or holds a destination.
+        # shortcuts and empty folders, then a folder that is or holds a destination.
         if ($top.UnsafeReason) { $status = 'blocked'; $reason = $top.UnsafeReason }
         elseif ($stayReason -and $stayReason.Status -eq 'stay') { $status = 'stay'; $reason = $stayReason.Reason }
         elseif ($stayReason) { $status = 'blocked'; $reason = $stayReason.Reason }
@@ -1249,7 +1249,7 @@ function Get-Plan {
         $ownStay = Get-StayReason $top
         if ($top.UnsafeReason) { $status = 'blocked'; $reason = $top.UnsafeReason }
         elseif ($ownStay -and $ownStay.Status -eq 'stay') { $status = 'stay'; $reason = $ownStay.Reason }
-        # Next to a folder that stays because you chose so, it stays too, ticked or not, like the folder (step 11).
+        # Next to a folder that stays because you chose so, it stays too, ticked or not, like the folder.
         elseif ($status -eq 'stay') { $reason = "Stays with the folder '$($folder.Name)' next to it" }
         elseif ($script:ItemSkipped[$top.Id]) { $status = 'skip'; $reason = 'Unticked by you' }
         elseif ($status -eq 'ask') { $status = 'follow'; $reason = "Goes with the folder '$($folder.Name)' next to it, once you choose for that folder" }

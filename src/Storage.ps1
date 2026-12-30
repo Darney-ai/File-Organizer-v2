@@ -7,7 +7,7 @@ function Get-Category([string]$Name) {
     return 'Other'
 }
 
-# ---------------------------------------------------------------- zipped books (step 22)
+# ---------------------------------------------------------------- zipped books
 # A zipped book is sorted like the book it holds. Rule 1, by name: Name.fb2.zip (a Books or Documents extension
 # before .zip) is a book or a document. Rule 2, by a look inside (Get-ZipContentCategory): a loose .zip whose name
 # says nothing is opened for its file list only (nothing is unpacked, no name from inside is kept), and it is a book
@@ -49,7 +49,7 @@ function Get-ZipRealEntries($Archive) {
 # Books or Documents for a zip that holds only book files (any number) or one document, else $null: a corrupt,
 # encrypted-list, empty or oversized zip, one with more than ZipLookMaxEntries entries, or one with anything else in
 # it stays a plain file. Returns Category and Extensions (like '.fb2'), and, when the zip holds exactly one file,
-# Single, InnerSize and InnerExt (step 22b: the copy of a book it can be). Never a name from inside the zip.
+# Single, InnerSize and InnerExt (the copy of a book it can be). Never a name from inside the zip.
 function Get-ZipContentCategory([string]$Path, [long]$Size) {
     if ($Size -gt $script:ZipLookMaxBytes -or $Size -lt 22) { return $null }
     # A file that is only online (a cloud placeholder) is not opened: that would download it.
@@ -89,8 +89,8 @@ function Get-ZipContentCategory([string]$Path, [long]$Size) {
     }
 }
 
-# SHA-256 of the one file a zip holds, read as a stream (nothing is unpacked to disk): the identity of a zipped book
-# (step 22b), the same value as the whole-file hash of an unzipped copy. Throws when the zip no longer holds exactly
+# SHA-256 of the one file a zip holds, read as a stream (nothing is unpacked to disk): the identity of a zipped book,
+# the same value as the whole-file hash of an unzipped copy. Throws when the zip no longer holds exactly
 # one file, or the file is bigger than ZipInnerMaxBytes: the callers leave such a copy alone.
 function Get-ZipInnerHash([string]$Path) {
     $script:ZipHashReads += 1
@@ -306,7 +306,7 @@ try {
 } catch { $script:PhysicalLoadError = $_.Exception.Message }
 
 function Get-PhysicalId([string]$Path) {
-    # Step 17b: while the lookup is marked missing (Test-PhysicalLookup), it answers for no path, also when the type loaded
+    # While the lookup is marked missing (Test-PhysicalLookup), it answers for no path, also when the type loaded
     # but could not look up the Windows folder: nothing is removed, parked in _to_delete or moved, and links are not
     # recognised, as the start-up warning says.
     if ($script:PhysicalLookupError) { return $null }
@@ -317,7 +317,7 @@ function Get-PhysicalId([string]$Path) {
     return [pscustomobject]@{ Id = $raw.Substring(0, $bar); Real = $raw.Substring($bar + 1).TrimEnd('\') }
 }
 
-# Step 17: checked once when the organizer starts, with one real lookup of the Windows folder, because a type of that
+# Checked once when the organizer starts, with one real lookup of the Windows folder, because a type of that
 # name can be there and still not work. Without the lookup nothing can be removed (where an item really is cannot be
 # found), moves are refused (Assert-PhysicalLookup) and links are not recognised. $null when it works. Of a message from
 # the C# compiler only its first line is kept (the file, the line and the error); the lines after it are the code.
@@ -1057,7 +1057,7 @@ function Save-ScanState([bool]$Complete) {
             }
         }
         # Version 4 (Test-SavedFormat): names Windows reserves for a device left out too; 3: names ending in a dot or a
-        # space left out; 2: sizes and protection worked out by step 10 and step 13. Progress saved with a lower version
+        # space left out; 2: dot folders counted in a folder's size, and what belongs to Windows left out wherever it is. Progress saved with a lower version
         # is not continued.
         $meta = [pscustomobject]@{
             Version = $script:ProgressFormatVersion; Roots = @($job.Roots); Complete = $Complete; Started = $script:ScanStarted; StepStart = $job.StepStart
@@ -1159,7 +1159,7 @@ function Save-ScanResults {
                 FileCount = $top.FileCount; Root = $top.Root; RootLength = $top.RootLength; UnsafeReason = $top.UnsafeReason; Modified = $top.Modified; Class = $top.Class
             }
         }
-        # Step 8: the role of each chosen folder and the group items (results saved before have neither).
+        # The role of each chosen folder and the group items (results saved before have neither).
         $groups = New-Object 'System.Collections.Generic.List[object]'
         foreach ($group in $script:GroupTops) {
             [void]$groups.Add([pscustomobject]@{
@@ -1168,14 +1168,14 @@ function Save-ScanResults {
                 Members = @($group.Members)
             })
         }
-        # Version 2 (steps 10 and 13): MoveSize counts dot folders, and what belongs to Windows is left out wherever it is.
+        # Version 2: MoveSize counts dot folders, and what belongs to Windows is left out wherever it is.
         # InstallRoots: the Windows installations this scan met.
         $meta = [pscustomobject]@{
             Version = $script:SavedFormatVersion; Saved = (Get-OrganizerStamp); Finished = $script:ScanFinished; ScanRoots = @($script:ScanRoots); ScanStarted = $script:ScanStarted; ScanReportPath = $script:ScanReportPath
             InstallRoots = @($script:InstallRoots.ToArray())
             Tops = @($tops); EmptyFolders = @($script:EmptyFolders); Skipped = @($script:Skipped.ToArray()); Units = @($script:AppUnits)
             Groups = $groups.ToArray(); Roots = $script:RootRoles.ToArray()
-            # Step 11: the folders not to move when the scan started (its keeper choice used them), and a scan for duplicates
+            # The folders not to move when the scan started (its keeper choice used them), and a scan for duplicates
             # only (offered by earlier versions).
             KeepInPlace = @($script:ScanKeepFolders); DuplicatesOnly = [bool]$script:ScanDuplicatesOnly
             # The sync roots this scan used: their paths and providers only (never the registry key, the SID or the account ID).
@@ -1300,7 +1300,7 @@ function Import-ScanResults {
                 Protected = $p.Length -ge 23 -and $p[22] -eq '1'
                 # The game, program or project it is or sits in (results saved before have none).
                 Unit = $(if ($p.Length -ge 25) { $p[23] } else { '' }); UnitPath = $(if ($p.Length -ge 25) { $p[24] } else { '' })
-                # The folder not to move it is in (step 11; results saved before have none).
+                # The folder not to move it is in (results saved before have none).
                 KeptIn = $(if ($p.Length -ge 26) { $p[25] } else { '' })
                 # The cloud provider whose sync root it is in or holds (results saved before have none).
                 Synced = $(if ($p.Length -ge 27) { $p[26] } else { '' })
@@ -1374,11 +1374,11 @@ function Import-ScanResults {
         # Results saved before the finish time was kept: they were saved right after the scan finished.
         $script:ScanFinished = if ($meta.PSObject.Properties['Finished'] -and $meta.Finished) { [string]$meta.Finished } else { [string]$meta.Saved }
         $script:ScanReportPath = if ($meta.ScanReportPath -and (Test-Path -LiteralPath ([string]$meta.ScanReportPath))) { [string]$meta.ScanReportPath } else { $null }
-        # Step 11: the folders not to move when that scan started, and whether it was for duplicates only (offered by
+        # The folders not to move when that scan started, and whether it was for duplicates only (offered by
         # earlier versions; results saved before have neither).
         $script:ScanKeepFolders = @(if ($meta.PSObject.Properties['KeepInPlace']) { @($meta.KeepInPlace) | Where-Object { $_ } | ForEach-Object { [string]$_ } })
         $script:ScanDuplicatesOnly = [bool]($meta.PSObject.Properties['DuplicatesOnly'] -and $meta.DuplicatesOnly)
-        # Step 8: the group items and the role of each chosen folder (results saved before have neither, so
+        # The group items and the role of each chosen folder (results saved before have neither, so
         # every chosen folder is sorted item by item, as it was), then the roles you switched.
         $script:GroupTops = New-Object 'System.Collections.Generic.List[object]'
         $script:RootRoles = New-Object 'System.Collections.Generic.List[object]'
@@ -1532,7 +1532,7 @@ function Start-ScanStateRestore {
     $job.RestoreTotal = [long]$meta.FilesFound
     $job.RestoreComplete = [bool]$meta.Complete
     if ($meta.Started) { $script:ScanStarted = [string]$meta.Started }
-    # A scan for duplicates only (offered by earlier versions) stays one when it is continued (step 11).
+    # A scan for duplicates only (offered by earlier versions) stays one when it is continued.
     if ($meta.PSObject.Properties['DuplicatesOnly'] -and [bool]$meta.DuplicatesOnly) { $script:ScanDuplicatesOnly = $true }
     # And keeps the folders not to move it started with, for its keeper choice.
     if ($meta.PSObject.Properties['KeepInPlace']) { $script:ScanKeepFolders = @(@($meta.KeepInPlace) | Where-Object { $_ } | ForEach-Object { [string]$_ }) }

@@ -424,7 +424,7 @@ function Get-ParentRecord($Record) {
     return $null
 }
 
-# ---- step 21: a game, program or project ABOVE a chosen folder
+# ---- a game, program or project ABOVE a chosen folder
 # A chosen folder can sit inside a unit (D:\Games\Foo\Mods, with Foo the game). The scan holds no record of Foo, so
 # Foo is looked up on the disk: a folder right inside a folder of games or programs that holds a program, and the
 # markers in one level of its own listing (the same marker lists as the scan's). A sign that exists only deeper than
@@ -733,7 +733,7 @@ function Get-LockReason([string]$Path, [bool]$IsFolder, [bool]$WithSync = $true)
     # A whole Windows user folder (Documents, Desktop, Pictures...), or a folder that holds one, is never offered.
     if ($IsFolder) { $userFolder = Get-UserFolderReason $Path; if ($userFolder) { return $userFolder } }
     # A running program or an installed app inside the scanned folders (the scan's snapshot): removal refuses it
-    # anyway, so it is never offered (step 21). The file itself, then every folder above it.
+    # anyway, so it is never offered. The file itself, then every folder above it.
     if ($script:LockRootSet.Count) {
         $probe = $Path.TrimEnd('\')
         while ($probe) {
@@ -885,7 +885,7 @@ function New-FolderMember($DirRecord, [bool]$WithSnapshot, [bool]$CheckInside) {
         Delete = $false; Keep = $false; Tie = $false; Locked = [bool]$lock; LockReason = $lock; Note = $note; Protected = $protected; NamesDiffer = $false; FolderPct = $null
         FolderFiles = $DirRecord.Count; Tier = ''
         Volume = $DirRecord.Volume; Role = 'copy'; Score = (Get-PathScore $DirRecord.Path $true); Fp = $DirRecord.Fp
-        # Step 11: the folder not to move it is in or holds (keeper choice), from the list this scan started with.
+        # The folder not to move it is in or holds (keeper choice), from the list this scan started with.
         KeptIn = $(if ($script:ScanKeepFolders.Count) { Get-KeptInFolder $DirRecord.Path $true } else { '' })
         # The cloud provider whose sync root it is in or holds, or ''.
         Synced = (Get-SyncProvider $DirRecord.Path $true)
@@ -925,7 +925,7 @@ function Get-KeepReason($Keeper, $Next, [bool]$Tie, [bool]$Book = $false) {
     $k = & $guard $Keeper; $n = & $guard $Next
     if ($k -gt $n) { return $(if ($k -eq 3) { "cannot be removed anyway: $($Keeper.LockReason)" } elseif ($k -eq 2) { "in a folder you keep in place ($($Keeper.KeptIn)); the other copy is not" } else { 'part of a project, game or program; the other copy is loose' }) }
     if ([double]$Keeper.Score -gt [double]$Next.Score) { return "better described by its name or drive (score $($Keeper.Score) against $($Next.Score))" }
-    # Copies of one book (step 22b): a zip stays over a plain copy when the copies are otherwise equal.
+    # Copies of one book: a zip stays over a plain copy when the copies are otherwise equal.
     if ($Book -and $Keeper.Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase) -and -not $Next.Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) { return 'the zipped copy: the same book, smaller, and the copies are otherwise equal' }
     $prefix = if ($Tie) { 'TIE: names score the same; ' } else { '' }
     # The same order as Set-GroupKeeper: closer to the top first, then newer.
@@ -935,7 +935,7 @@ function Get-KeepReason($Keeper, $Next, [bool]$Tie, [bool]$Book = $false) {
 }
 
 # Picks the copy to keep and which copies to suggest for removal. Order: a copy that cannot be removed
-# anyway (locked) first, then a copy in a folder you keep in place (step 11, from the list the scan started with),
+# anyway (locked) first, then a copy in a folder you keep in place (from the list the scan started with),
 # then project, game or program internals (protected), then the best-described path and the preferred drive, then
 # the shallowest (closest to the top of its drive: the fewest parts in its path as the scan saw it), then the newest.
 # $Deleted (folders whose copies are never the keeper) is passed by no caller today, so the suggestion looks at one row
@@ -945,7 +945,7 @@ function Get-KeepReason($Keeper, $Next, [bool]$Tie, [bool]$Book = $false) {
 # in a folder you keep in place that is not the keeper is never ticked for you (tier R, see Complete-Group).
 function Set-GroupKeeper($Group, $Deleted, [bool]$Suggest) {
     $isFiles = $Group.Kind -eq 'files'
-    # Copies of one book, zipped or not (step 22b): after the guards and the path score, a zip is kept over a plain file.
+    # Copies of one book, zipped or not: after the guards and the path score, a zip is kept over a plain file.
     $isBook = $Group.Relation -eq 'SAME_BOOK'
     $isZip = { param($m) $isBook -and $m.Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase) }
     $candidates = New-Object 'System.Collections.Generic.List[object]'
@@ -1247,7 +1247,7 @@ function Complete-Group($Group) {
     foreach ($member in $Group.Members) {
         if ($member.Locked -or $member.Role -in @('container', 'pairA', 'pairB') -or $Group.Alias) { $member.Tier = ''; continue }
         $selectable++
-        # A copy in a folder you keep in place (step 11) is listed and can be ticked by hand, never for you.
+        # A copy in a folder you keep in place is listed and can be ticked by hand, never for you.
         $member.Tier = if ($review -or $member.Note -or $member.KeptIn) { 'R' } elseif ($Group.Tie) { 'B' } else { 'A' }
     }
     $badges = New-Object 'System.Collections.Generic.List[string]'
@@ -1262,7 +1262,7 @@ function Complete-Group($Group) {
     $Group.Freed = $freed
 }
 
-# The files of one group key in step 4: the copies of the same bytes, and the copies of the same book (step 22b).
+# The files of one group key in step 4: the copies of the same bytes, and the copies of the same book.
 function Get-FileGroupSource($Fold, $Job, [string]$Key) {
     $own = $Fold.Index[$Key]
     $extra = if ($Job.ZipIdent) { $Job.ZipIdent[$Key] } else { $null }
@@ -1340,14 +1340,14 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             # The chosen folders themselves, now that everything below them is counted.
             foreach ($rootRecord in $script:RootRecs.Values) { Update-ProgramFacts $rootRecord }
             # What a lock or a unit answer was worked out while the program facts were still being counted is wrong:
-            # start the answers again now that every folder has its facts (step 21).
+            # start the answers again now that every folder has its facts.
             $script:UnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ($ignoreCase)
             $script:OuterUnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ($ignoreCase)
             $script:AncestorCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ($ignoreCase)
 
             # Empty folders: nothing inside at all (not even names starting with a dot). Reported separately,
             # never as duplicates. Only the outermost one of a chain. Not on a boot or recovery partition, where
-            # nothing is removed, and not inside a game, program, project or other unit (step 21).
+            # nothing is removed, and not inside a game, program, project or other unit.
             $emptyInUnits = 0
             $empty = foreach ($record in $script:Dirs.Values) {
                 if ($record.Count -ne 0 -or $record.HasDots) { continue }
@@ -1385,7 +1385,7 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             $job.FoldStage = 'Looking inside zips'; $job.FoldDone = 0; $job.FoldTotal = 0
         }
 
-        # Step 22 and 22b: what is inside the zips, and which zips hold a book that is also somewhere else.
+        # What is inside the zips, and which zips hold a book that is also somewhere else.
         'zips' {
             if (-not $job.ZipPass) { Start-ZipLookPass }
             if (-not (Invoke-ZipLookStep $Watch $Milliseconds)) { return }
@@ -1500,7 +1500,7 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                     if ($pct -gt $bestPct -or ($pct -eq $bestPct -and $best -and $outer.Size -lt $best.Size)) { $best = $outer; $bestPct = $pct }
                 }
                 if (-not $best -or $bestPct -lt $threshold) { if ($sameUnitSkipped) { $f.SameUnit++ }; continue }
-                # A folder inside a game, program or project that sits inside a loose folder says nothing to do (step 21):
+                # A folder inside a game, program or project that sits inside a loose folder says nothing to do:
                 # nothing in a unit is removed on its own, and the loose folder stays. A match between two different
                 # units stays listed, in its own section.
                 if ((Get-EnclosingUnit $inner.Path $false) -and -not (Get-OutermostUnit $best.Path)) { $f.LockedOnly++; continue }
@@ -1641,7 +1641,7 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             foreach ($group in $f.ClusterGroups) { foreach ($member in @($group.Members)) { [void]$f.FileExclude.Add($member.Path) } }
             $f.DirState = New-Object 'System.Collections.Generic.Dictionary[string,string]' ($ignoreCase)
             $f.Keys = New-Object 'System.Collections.Generic.List[string]' (, [string[]]@($f.Index.Keys))
-            # Copies of one book, zipped or not (step 22b), are grouped by the hash of the book.
+            # Copies of one book, zipped or not, are grouped by the hash of the book.
             if ($job.ZipIdent) { foreach ($identKey in $job.ZipIdent.Keys) { if (-not $f.Index.ContainsKey($identKey)) { $f.Keys.Add($identKey) } } }
             $f.Stage = 'files'; $f.I = 0
             $job.FoldStage = 'Grouping duplicate files'; $job.FoldDone = 0; $job.FoldTotal = $f.Keys.Count

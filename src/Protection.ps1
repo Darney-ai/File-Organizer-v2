@@ -48,7 +48,7 @@ function Test-RealWindowsFolder([string]$Path) {
 # A boot or recovery partition (the "System Reserved" drive, the EFI partition or a recovery partition given a letter,
 # or a copy of one) holds bootmgr, Boot\BCD, EFI\Microsoft\Boot\BCD, Recovery\WindowsRE\Winre.wim or a $WINRE...
 # marker right in it. A folder that only has one of those names is not one. Looked up once per folder per scan. A
-# partition of a recovery, EFI or OEM type is one whatever it holds (step 20, Get-PartitionTypeKind).
+# partition of a recovery, EFI or OEM type is one whatever it holds (Get-PartitionTypeKind).
 $script:BootSignFiles = @('bootmgr', 'Boot\BCD', 'EFI\Microsoft\Boot\BCD', 'Recovery\WindowsRE\Winre.wim')
 function Test-BootRoot([string]$Folder) {
     $known = $false
@@ -95,7 +95,7 @@ function Get-VolumeBytes([string]$Root) {
     try { return [long](New-Object IO.DriveInfo($Root)).TotalSize } catch { return [long]-1 }
 }
 
-# Step 20: a recovery, EFI or OEM partition is known by its partition type too, whatever it holds and however big it
+# A recovery, EFI or OEM partition is known by its partition type too, whatever it holds and however big it
 # is. Windows' storage classes give the type without admin rights but can take seconds, so the types are read in a
 # runspace of their own and kept until the drive letters change. While they are not read, or when reading them fails,
 # the boot files decide alone: the type only adds, and a read that fails never protects more.
@@ -587,7 +587,7 @@ function Get-LocalRoots($Roots) {
 
 # The protected roots that hold a chosen folder (D:\Apps\Foo is installed or running, D:\Apps\Foo\data is chosen). They are
 # kept apart from Get-LocalRoots: the scan skips what is inside a local root, but a chosen folder is still read and
-# compared. Nothing in it is moved or removed (step 21b).
+# compared. Nothing in it is moved or removed.
 function Get-AncestorRoots($Roots) {
     $above = New-Object 'System.Collections.Generic.List[string]'
     foreach ($root in $Roots) {
@@ -607,7 +607,7 @@ function Get-GuardRoots($Roots) {
     return ,$guard
 }
 
-# Worked out again when step 4 begins: a program started or an app installed after the scan began is guarded too (21b).
+# Worked out again when step 4 begins: a program started or an app installed after the scan began is guarded too.
 # When that fails, the log says why and the list made when the scan started stays (a scan does not start without one),
 # so nothing is guarded less than then; removing and moving read the list again before they act, and refuse when they
 # cannot. A path that cannot be read is logged where it is read (Add-ProtectedRoot). A folder that cannot be added here

@@ -46,7 +46,7 @@ function Invoke-Dedupe($Payload) {
         # were left out): nothing of it is read now, as Get-SyncReason would read the item or device Windows opens in its
         # place. The removal leaves it alone and says why (Invoke-DedupeStep).
         $trimmedRows[$group.Id] = [string](Get-TrimmedGroupReason $group)
-        # Results saved before a lock rule existed carry no lock for it: asked again (step 21).
+        # Results saved before a lock rule existed carry no lock for it: asked again.
         foreach ($pick in $selected) {
             if ($trimmedRows[$group.Id]) { break }
             $freshLock = Get-LockReason ([string]$pick.Path) ($group.Kind -ne 'files')
@@ -140,7 +140,7 @@ function Get-SnapshotTasks([string]$Folder, $Snapshot, [bool]$Kept) {
 
 # The copy that stays for a group: found and checked by size and time now, with the files to hash again
 # before anything in the group goes, and what to check again after each removal.
-# A zip in a row of copies of one book (step 22b): checked by the hash of the one file inside it, not of the zip.
+# A zip in a row of copies of one book: checked by the hash of the one file inside it, not of the zip.
 function Test-ZippedMember($Group, [string]$Path) {
     return [bool]($Group.Relation -eq 'SAME_BOOK' -and $Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase))
 }
@@ -611,7 +611,7 @@ function Get-EmptyFolderBlock([string]$Path) {
     if (-not (Test-UnderAny $normalized $script:ScanRoots)) { return 'outside the scanned folders' }
     foreach ($userFolder in $script:UserFolders) { if (Test-Under $userFolder $normalized) { return 'a Windows user folder (or holds one)' } }
     if ($normalized.Equals((Normalize-Path (Split-Path $HOME)), [StringComparison]::OrdinalIgnoreCase)) { return 'the Windows Users folder' }
-    # Inside a game, program, project or other unit: only the whole unit is removed (step 21). By the scan's records
+    # Inside a game, program, project or other unit: only the whole unit is removed. By the scan's records
     # when it holds them, by the disk when it does not (after a restart).
     $unit = Get-EnclosingUnit $normalized $false
     if ($unit) { return "inside the $($unit.Reason) at $($unit.Path): only the whole $(Get-UnitWord $unit.Kind) can be removed" }
@@ -916,8 +916,8 @@ function Invoke-ResultsUpdate($Gone, $Tried = @(), $Changed = @(), $Empty = @())
 # scan has finished and its folders are compared too.
 
 # True when the duplicates of a running scan can be reviewed: step 4 has begun and its folders have their program facts
-# (the fingerprint stage). Before that, what is a game or a program is not worked out, so no lock can be trusted
-# (step 21). A job without a Fold entry (the tests build their own) is ready.
+# (the fingerprint stage). Before that, what is a game or a program is not worked out, so no lock can be trusted.
+# A job without a Fold entry (the tests build their own) is ready.
 function Test-LiveReady($Job) {
     if (-not $Job -or $Job.Phase -ne 'folders') { return $false }
     if (-not $Job.ContainsKey('Fold')) { return $true }
@@ -1001,7 +1001,7 @@ function Get-LiveOrder([string]$Sort) {
 
 # True when one of $Files can be removed on its own: a group whose every copy is locked (inside a game, a program, a
 # folder that is never removed...) is not listed, as in the final results. A lock depends on the folder only, so each
-# folder is worked out once (step 21).
+# folder is worked out once.
 function Test-LiveFree($Job, $Files) {
     if ($null -eq $Job.LiveDirLock) { $Job.LiveDirLock = @{} }
     foreach ($file in $Files) {

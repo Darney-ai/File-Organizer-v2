@@ -1,4 +1,4 @@
-﻿# ---------------------------------------------------------------- the state as the page gets it (step 12)
+﻿# ---------------------------------------------------------------- the state as the page gets it
 # The page asks for the whole state often (GET /api/state, and the replies of /api/update, /api/scan,
 # /api/scan-cancel, /api/settings-ack, /api/keep-in-place): on a big scan about 5 MB of JSON, and about a second to
 # build. Most of it comes from the results alone and changes only when the results do: the duplicate rows with their
@@ -455,7 +455,7 @@ function Complete-ApplyJob {
     [void](Save-OrganizerReport 'Moves')
     [void](Save-DecisionsCsv 'Moves' $job.Csv)
     Write-Log "Moving finished: $($job.Moved) moved, $($job.Copied) copied with the original kept, $($job.LeftAlone) left alone."
-    # A hand edit of the list of folders not to move made while moving counts from now on (step 11).
+    # A hand edit of the list of folders not to move made while moving counts from now on.
     Sync-KeepInPlace
 }
 
@@ -554,7 +554,7 @@ function Update-MovedScanRoot([string]$Old, [string]$New) {
     Write-Log "The list of folders to scan follows the folder that moved: $from -> $to"
 }
 
-# ---------------------------------------------------------------- moving to another drive (step 9)
+# ---------------------------------------------------------------- moving to another drive
 # Windows' own move to another drive (Move-Item) copies file by file and deletes each original for good as it goes:
 # a failure midway leaves the folder split between the drives, a crash can leave a full-size file that is only
 # partly written, and nothing goes to the Recycle Bin. So a move to another volume is done here, in stages:

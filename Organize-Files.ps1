@@ -116,6 +116,7 @@ $Settings = @{
         ua = @('весна', 'літо', 'осінь', 'зима', 'день народження', 'весілля', 'відпустка', 'канікули', 'свято', 'поїздка', 'подорож', 'вечірка', 'різдво', 'новий рік', 'випускний', 'практика')
         ru = @('весна', 'лето', 'осень', 'зима', 'день рождения', 'свадьба', 'отпуск', 'каникулы', 'праздник', 'поездка', 'путешествие', 'вечеринка', 'рождество', 'новый год', 'выпускной', 'практика')
     }
+    # A year in a name (1950 to 2049, not part of a longer number) makes the name descriptive, as those words do.
     YearPattern            = '(?<!\d)(19[5-9]\d|20[0-4]\d)(?!\d)'
     # Names a camera, a phone or a website made up (IMG_1234, IMG_20190101_123456, IMG-20190101-WA0001,
     # 20161219_182622...).
@@ -180,7 +181,7 @@ $Settings = @{
 
 $ErrorActionPreference = 'Stop'
 
-# ---------------------------------------------------------------- the parts of the organizer (step 19)
+# ---------------------------------------------------------------- the parts of the organizer
 # This file starts the organizer. Its code is in src\*.ps1, read here one after the other at the top level of this
 # script, so every function and $script: variable is where it was when the organizer was one file. Three pieces of C#
 # are in csharp\*.cs (each is loaded by the part that uses it) and the pages are web\index.html and web\review.html (the
@@ -239,7 +240,7 @@ try {
 }
 
 try {
-    # Partition types are read in the background from the start (step 20), so the first browse finds them read.
+    # Partition types are read in the background from the start, so the first browse finds them read.
     Sync-PartitionTypes 0
     $script:Token = [Guid]::NewGuid().ToString('N')
     $script:Html = $script:Html.Replace('__SESSION__', $script:Token)

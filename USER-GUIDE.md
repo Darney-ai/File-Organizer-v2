@@ -81,7 +81,7 @@ Under the top bar, a box can show on every screen:
 ## The first screen: what to scan
 
 - **Choose folders or drives to scan**, with a line on what a scan does: it reads every subfolder at any depth, and changes nothing.
-- **Effective settings** (click to open): every setting the organizer uses now, one per line. A `*` marks one that differs from the built-in default.
+- **Effective settings** (click to open): every setting the organizer uses now, one per line. A `*` marks one that differs from the built-in default. What each setting does is said next to its default, at the top of `Organize-Files.ps1` ([the settings file](README.md#the-settings-file)).
 - **⏯ A scan did not finish** shows when an earlier scan stopped before its end. It says when it started and what it scanned, then one of these:
   - "Finding files was finished (N files); continuing goes straight to comparing them, and files already checked are not read again."
   - "N files were found before it stopped (saved …); continuing picks up from there."

@@ -191,7 +191,7 @@ let browserTarget = null, browserState = null;
 // The category page a removal was started from: the "Scan again" after it opens that page again (set by startScan).
 let reopenView = null;
 const browserSel = new Map();
-// The list of folders not to move as it was when the dialog opened: what its ticks started from (step 11).
+// The list of folders not to move as it was when the dialog opened: what its ticks started from.
 let browserBase = [];
 // The ticks of the duplicates list are held by the organizer too (src\Photos.ps1), so this page and the photo review
 // tab (Visual compare) tick the same copies. A change here is sent to it a moment later; its ticks are read again when
@@ -382,14 +382,14 @@ function renderSettingsBanner() {
 }
 function showScreen(name) { for (const id of ['setup','scanning','results']) $(id).hidden = id !== name; $('newScanBtn').hidden = name !== 'results'; renderTestingBar(name); }
 
-/* ---------- folders not to move (step 11) ---------- */
+/* ---------- folders not to move ---------- */
 // A broken list file stops scans and moves: shown in red on every screen, with its line and position.
 function renderKeepBox() {
   const box = $('keepBox'), err = state.KeepInPlaceError;
   box.hidden = !err;
   if (err) box.textContent = '⛔ ' + err + '. No scan starts and nothing is moved until the file is fixed. Correct it by hand (the copy kept before its last change is ' + (state.KeepInPlacePath || 'keep-in-place.json') + '.bak, if there is one), then reload this page.';
 }
-// Step 17: the real-path lookup could not be loaded when the organizer started.
+// The real-path lookup could not be loaded when the organizer started.
 function renderPhysicalBox() {
   const box = $('physicalBox'), err = state.PhysicalLookupError;
   box.hidden = !err;
@@ -501,7 +501,7 @@ function renderSetup() {
     (u.OlderVersion ? 'Its progress was saved by an older version of the organizer, so continuing starts again from the beginning (files already checked are not read again).' :
     (u.SavedFiles ? (u.StepOneDone ? 'Finding files was finished (' + num(u.SavedFiles) + ' files); continuing goes straight to comparing them, and files already checked are not read again.' : num(u.SavedFiles) + ' files were found before it stopped (saved ' + u.SavedAt + '); continuing picks up from there.') : 'Nothing was saved yet, so it starts again from the beginning.'))),
     h('div', { class: 'big-actions', style: 'margin-top:8px' }, h('button', { type: 'button', class: 'primary', disabled: needsSettingsAck() || !!state.KeepInPlaceError, text: '▶ Continue unfinished scan', onclick: () => startScan(u.Roots, true) })));
-  // Step 11, under the list: the folders not to move.
+  // Under the list: the folders not to move.
   renderKeepBlock($('keepSetup'), 'setup');
   if (state.KeepInPlaceError) $('startScan').disabled = true;
 }
@@ -1000,7 +1000,7 @@ function groupInfo(g, row) {
   if (g.Freed) box.append(h('span', { class: 'cov', text: ' · frees ' + bytes(g.Freed) }));
   if (g.KeepReason) box.append(h('span', { class: 'muted', text: ' · keep ' + (keeper && g.Kind !== 'pair' ? '“' + keeper.Name + '”' + (g.Kind === 'files' ? ' in ' + keeper.Location : '') + ': ' : '') + g.KeepReason }));
   if (g.Relation === 'OVERLAP' || g.Tie) box.append(' ', expander(row, () => onlyBothList(g, a, b), DUP_COLS, 'only in A / only in B'));
-  // Copies of one book, zipped or not (step 22b): said under the row, where a Sure tick on the plain copy is seen.
+  // Copies of one book, zipped or not: said under the row, where a Sure tick on the plain copy is seen.
   if (hasPlainCopy(g)) box.append(h('div', { class: 'muted small', id: 'sameBookNote', text: SAME_BOOK_NOTE }));
   if (g.Alias) box.append(h('div', { class: 'small', style: 'color:var(--red)', text: '⛔ ' + g.Alias }));
   if (g.Kind === 'pair' && g.Note) box.append(h('div', { class: 'muted small', text: g.Note + ' The duplicate files are listed under this row; the folders themselves are never removed from here.' }));

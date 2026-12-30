@@ -525,7 +525,7 @@ if ($loadedSettings.Errors.Count) {
     Write-Host $settingsError -ForegroundColor Red
     $settingsLog = Write-SettingsErrorLog $settingsError
     if ($settingsLog) { Write-Host "This is also written to $settingsLog" }
-    # `exit` in a part would end only that part: the entry script stops after it (step 19).
+    # `exit` in a part would end only that part: the entry script stops after it.
     $script:ExitNow = 1
     return
 }
@@ -581,7 +581,7 @@ class FileRec {
     [string]$Category
     [string]$Partial
     [string]$Hash
-    # The hash of the book a zip holds, or of a plain copy of it (step 22b): copies of one book share it.
+    # The hash of the book a zip holds, or of a plain copy of it: copies of one book share it.
     [string]$Ident
     [int]$RootLength
 }
@@ -655,7 +655,7 @@ $script:Skipped = New-Object 'System.Collections.Generic.List[object]'
 $script:DotItems = New-Object 'System.Collections.Generic.List[object]'
 $script:UnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
 $script:OuterUnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
-# Step 21: the game, program or project ABOVE a chosen folder (not part of the scan), by folder; and the folders of
+# The game, program or project ABOVE a chosen folder (not part of the scan), by folder; and the folders of
 # running programs and installed apps inside the scanned folders, as a set (from the scan's start).
 $script:AncestorCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
 $script:LockRootSet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
@@ -668,7 +668,7 @@ $script:CategoryDestinations = @{}
 $script:CategorySkipped = @{}
 $script:ItemCategory = @{}
 $script:ItemSkipped = @{}
-# Step 8: each chosen folder's role (container or group, see Set-RootRoles), the group items made for chosen
+# Each chosen folder's role (container or group, see Set-RootRoles), the group items made for chosen
 # folders and for profile folders side by side on a drive (kept apart from $script:Tops), and the roles you switched.
 $script:RootRoles = New-Object 'System.Collections.Generic.List[object]'
 $script:GroupTops = New-Object 'System.Collections.Generic.List[object]'

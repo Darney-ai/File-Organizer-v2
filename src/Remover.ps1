@@ -1,4 +1,4 @@
-﻿# ---------------------------------------------------------------- removing the organizer's own folder (step C)
+﻿# ---------------------------------------------------------------- removing the organizer's own folder
 # These functions use nothing of the organizer's state, so the same text runs in two places: in the organizer (to say
 # whether its folder may be removed: Get-RemovalPlan) and, as a script of its own in a new folder under %TEMP%, after the
 # organizer has quit (Invoke-OrganizerRemoval). The script is this file plus one line that calls it, so the file holds

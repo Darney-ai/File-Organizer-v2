@@ -11,13 +11,13 @@ function Read-JsonBody([string]$Body) {
     return ConvertFrom-Json -InputObject $Body -ErrorAction Stop
 }
 
-# Step 12: the POST routes that change neither the rows of the results nor any list the stored part of the state reads
+# The POST routes that change neither the rows of the results nor any list the stored part of the state reads
 # (Get-ResultsPart). Every other POST route calls Update-ResultsVersion before it runs, so a new route is safe until it is
 # put here; a test pins the routes and this list. Why each one is here:
 #   quit, browse, list, validate, open-folder: nothing of the results is touched (folders are only read or shown);
 #   settings-ack, onedrive-ack: only the settings warning, or the OneDrive one, is marked as read;
 #   update: the plan only (destinations, categories, skips, chosen folder roles), never a row;
-#   keep-in-place: the list of folders not to move; the plan follows at once, the rows only at the next scan (step 11);
+#   keep-in-place: the list of folders not to move; the plan follows at once, the rows only at the next scan;
 #   review, export-selection, save-scan, testing-data: they read the results and write files of their own;
 #   live-dups: reads the files of a scan under way (its own list, not the results);
 #   ticks, photo-ticks: the ticks of the duplicates list, which the page held alone before the photo review (no row changes);
@@ -69,7 +69,7 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
     }
     if ($Route -eq '/close') { $script:ClosingAt = Get-Date; return New-JsonResponse ([pscustomobject]@{ ok = $true }) }
     if ($Method -ne 'POST') { return New-JsonResponse ([pscustomobject]@{ Error = 'Not found' }) 404 }
-    # Step 12: a route not on the read-only list may change the results, so the stored part of the state is built again.
+    # A route not on the read-only list may change the results, so the stored part of the state is built again.
     if ($script:ReadOnlyRoutes -notcontains $Route) { Update-ResultsVersion }
     $payload = Read-JsonBody $Body
     switch ($Route) {

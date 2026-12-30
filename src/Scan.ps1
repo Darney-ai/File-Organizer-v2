@@ -8,7 +8,7 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false) {
     if (Test-ScanRunning) { throw 'A scan is already running.' }
     if (Test-ApplyRunning) { throw 'Wait until moving or removing has finished.' }
     Sync-SettingsFile
-    # A broken list of folders not to move is never taken for an empty one (step 11).
+    # A broken list of folders not to move is never taken for an empty one.
     Sync-KeepInPlace
     if ($script:KeepInPlaceError) { throw "$($script:KeepInPlaceError). No scan starts until it is fixed." }
     $protected = Get-ProtectedRoots
@@ -37,7 +37,7 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false) {
         }
     }
     $script:ResultsNote = $null
-    # Step 11: the folders not to move as this scan starts (its keeper choice uses them), and whether nothing from
+    # The folders not to move as this scan starts (its keeper choice uses them), and whether nothing from
     # this scan is moved at all. Both are saved with its results; a changed list counts from the next scan. A new
     # scan is never for duplicates only: only earlier versions offered that ("Only look for duplicates in this scan"),
     # and one of their scans stays one when it is continued (Start-ScanStateRestore) or its results are read back.
@@ -583,8 +583,8 @@ function Invoke-EnumerateStep {
             if ($script:NestedRoots.Contains($child.FullName)) { continue }
             if (Test-DotName $child.Name) {
                 # Not looked into. A folder that holds one is never removed as a duplicate (it was not fully
-                # compared), and on the Windows drive the item that holds one is never moved either. Its size counts
-                # (step 10): the move check compares the whole folder's size, dot folders included.
+                # compared), and on the Windows drive the item that holds one is never moved either. Its size counts:
+                # the move check compares the whole folder's size, dot folders included.
                 Add-DotItem $child $frame.Dir
                 $measured = Measure-SkippedFolder $child.FullName
                 $top.MoveSize += $measured.Bytes
