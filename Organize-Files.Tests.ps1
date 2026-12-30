@@ -7492,7 +7492,10 @@ public static class OrganizerTestPageLabel {
                 Read-InterruptedMove
                 [IO.File]::Exists($script:MoveJournalPath) | Should Be $false
                 $script:MoveNote | Should Be $mvCutOff
-                & $mvRecord $staying.Id $stayingSince
+                # From here, the records of an organizer whose start this run never read (another account's, standing in):
+                # that of $staying was read above, and once it cannot be read, its ID has gone to another process.
+                $elsewhere = 'another account'
+                & $mvRecord $staying.Id $elsewhere
                 # A start that cannot be read (a process of another account, standing in): ended while the mutex is held,
                 # running without it.
                 function Get-ProcessStartText { param([int]$Id) 'unreadable' }
@@ -7501,19 +7504,30 @@ public static class OrganizerTestPageLabel {
                 $script:MoveNote | Should Be $mvCutOff
                 # Judged so at the start and kept for a drive that is not connected: read again while moving once that
                 # drive is back, the verdict stays (that process ID may since be another account's process).
-                & $mvRecord $staying.Id $stayingSince
+                & $mvRecord $staying.Id $elsewhere
                 & { function Get-MoveDrivesNotConnected { param([string]$Source, [string]$Target) $list = New-Object 'System.Collections.Generic.List[string]'; $list.Add('L:\'); return , $list }; Read-InterruptedMove }
                 "$($script:MoveUnderWay) $([IO.File]::Exists($script:MoveJournalPath)) $($script:MoveKeptDrives -join ',')" | Should Be 'False True L:\'
                 Read-InterruptedMove -NoWait
                 "$($script:MoveUnderWay) $([IO.File]::Exists($script:MoveJournalPath))" | Should Be 'False False'
                 $script:MoveNote | Should Be $mvCutOff
+                # So for a damaged record that its whole .tmp mended at the start: the verdict is the mended record's.
+                & $mvRecord $staying.Id $elsewhere
+                [IO.File]::Move($script:MoveJournalPath, ($script:MoveJournalPath + '.tmp'))
+                [IO.File]::WriteAllText($script:MoveJournalPath, '{"Stage":"copying","Sou')
+                & { function Get-MoveDrivesNotConnected { param([string]$Source, [string]$Target) $list = New-Object 'System.Collections.Generic.List[string]'; $list.Add('L:\'); return , $list }; Read-InterruptedMove }
+                "$($script:MoveUnderWay) $([IO.File]::Exists($script:MoveJournalPath)) $($script:MoveKeptDrives -join ',')" | Should Be 'False True L:\'
+                [IO.File]::ReadAllText($script:MoveJournalPath) | Should Match '"ProcessStarted":"another account"'
+                Read-InterruptedMove -NoWait
+                "$($script:MoveUnderWay) $([IO.File]::Exists($script:MoveJournalPath))" | Should Be 'False False'
+                $script:MoveNote | Should Be $mvCutOff
+                foreach ($file in @($script:MoveJournalPath, ($script:MoveJournalPath + '.tmp'))) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
                 # Not another record file, written there once that one was gone, also of that process (its next move, by an
                 # organizer without the mutex): read as first seen, so running.
-                & $mvRecord $staying.Id $stayingSince
+                & $mvRecord $staying.Id $elsewhere
                 & { function Get-MoveDrivesNotConnected { param([string]$Source, [string]$Target) $list = New-Object 'System.Collections.Generic.List[string]'; $list.Add('L:\'); return , $list }; Read-InterruptedMove }
                 $script:MoveKeptDrives -join ',' | Should Be 'L:\'
                 [IO.File]::Delete($script:MoveJournalPath)
-                & $mvRecord $staying.Id $stayingSince
+                & $mvRecord $staying.Id $elsewhere
                 [IO.File]::WriteAllText($script:MoveJournalPath, ([IO.File]::ReadAllText($script:MoveJournalPath) -replace '"Started":"then"', '"Started":"a moment later"'))
                 Read-InterruptedMove -NoWait
                 "$($script:MoveUnderWay) $([IO.File]::Exists($script:MoveJournalPath))" | Should Be 'True True'
@@ -7521,15 +7535,29 @@ public static class OrganizerTestPageLabel {
                 [IO.File]::Delete($script:MoveJournalPath); $script:MoveUnderWay = $false
                 # So for one that could not be read at the start (a program held it): the first read of it is judged as at
                 # a start.
-                & $mvRecord $staying.Id $stayingSince
+                & $mvRecord $staying.Id $elsewhere
                 $holder = New-Object IO.FileStream($script:MoveJournalPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
                 try { & { function Start-Sleep { param([int]$Milliseconds) }; Read-InterruptedMove } } finally { $holder.Dispose(); $holder = $null }
                 $script:MoveRecordUnread | Should Be $true
                 Read-InterruptedMove -NoWait
                 "$($script:MoveUnderWay) $($script:MoveRecordUnread) $([IO.File]::Exists($script:MoveJournalPath))" | Should Be 'False False False'
                 $script:MoveNote | Should Be $mvCutOff
+                # Not one that another record took the place of while it was being read (another organizer wrote it then):
+                # that one is read as first seen.
+                & $mvRecord $staying.Id $elsewhere
+                $newer = [IO.File]::ReadAllText($script:MoveJournalPath) -replace '"Started":"then"', '"Started":"a moment later"'
+                $holder = New-Object IO.FileStream($script:MoveJournalPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+                $script:mvSwap = $true
+                try {
+                    & { function Start-Sleep { param([int]$Milliseconds) if ($script:mvSwap) { $script:mvSwap = $false; $holder.Dispose(); [IO.File]::WriteAllText($script:MoveJournalPath, $newer); $script:mvHeld = New-Object IO.FileStream($script:MoveJournalPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None) } }; Read-InterruptedMove }
+                } finally { $holder.Dispose(); $holder = $null; if ($script:mvHeld) { $script:mvHeld.Dispose(); $script:mvHeld = $null } }
+                "$($script:mvSwap) $($script:MoveRecordUnread)" | Should Be 'False True'
+                Read-InterruptedMove -NoWait
+                "$($script:MoveUnderWay) $([IO.File]::Exists($script:MoveJournalPath))" | Should Be 'True True'
+                $script:MoveNote | Should Be (& $mvUnderWay $staying.Id)
+                [IO.File]::Delete($script:MoveJournalPath); $script:MoveUnderWay = $false
                 # And for one there only as its .tmp, which could not be read at the start.
-                & $mvRecord $staying.Id $stayingSince
+                & $mvRecord $staying.Id $elsewhere
                 $temporary = $script:MoveJournalPath + '.tmp'
                 [IO.File]::Move($script:MoveJournalPath, $temporary)
                 $holder = New-Object IO.FileStream($temporary, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
@@ -7538,8 +7566,21 @@ public static class OrganizerTestPageLabel {
                 Read-InterruptedMove -NoWait
                 "$($script:MoveUnderWay) $($script:MoveRecordUnread) $([IO.File]::Exists($script:MoveJournalPath)) $([IO.File]::Exists($temporary))" | Should Be 'False False False False'
                 $script:MoveNote | Should Be $mvCutOff
+                # Nor another .tmp, written in its place just before it was read: read as first seen.
+                & $mvRecord $staying.Id $elsewhere
+                $newer = [IO.File]::ReadAllText($script:MoveJournalPath) -replace '"Started":"then"', '"Started":"a moment later"'
+                [IO.File]::Move($script:MoveJournalPath, $temporary)
+                $holder = New-Object IO.FileStream($temporary, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+                try { & { function Start-Sleep { param([int]$Milliseconds) }; Read-InterruptedMove } } finally { $holder.Dispose(); $holder = $null }
+                $script:MoveRecordUnread | Should Be $true
+                $realWhole = ${function:Get-WholeMoveJournalTemporary}
+                & { function Get-WholeMoveJournalTemporary { [IO.File]::WriteAllText($temporary, $newer); & $realWhole }; Read-InterruptedMove -NoWait }
+                "$($script:MoveUnderWay) $([IO.File]::Exists($script:MoveJournalPath))" | Should Be 'True True'
+                $script:MoveNote | Should Be (& $mvUnderWay $staying.Id)
+                foreach ($file in @($script:MoveJournalPath, $temporary)) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
+                $script:MoveUnderWay = $false
                 # But not a record that another organizer wrote just as that .tmp was to take its place: read as first seen.
-                & $mvRecord $staying.Id $stayingSince
+                & $mvRecord $staying.Id $elsewhere
                 $newer = [IO.File]::ReadAllText($script:MoveJournalPath) -replace '"Started":"then"', '"Started":"a moment later"'
                 [IO.File]::Move($script:MoveJournalPath, $temporary)
                 $holder = New-Object IO.FileStream($temporary, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
@@ -7553,20 +7594,38 @@ public static class OrganizerTestPageLabel {
                 $script:MoveUnderWay = $false
                 # Read again while moving, running even while the mutex is held: an organizer without the mutex (one run
                 # as administrator, say) may have started that move since this one started.
-                & $mvRecord $staying.Id $stayingSince
+                & $mvRecord $staying.Id $elsewhere
                 Read-InterruptedMove -NoWait
                 [IO.File]::Exists($script:MoveJournalPath) | Should Be $true
                 "$($script:MoveUnderWay)" | Should Be 'True'
                 $script:MoveNote | Should Be (& $mvUnderWay $staying.Id)
                 [IO.File]::Delete($script:MoveJournalPath); $script:MoveUnderWay = $false
+                # A process whose start this run read, running, and then one that cannot be read: its ID went to another
+                # process, so it has ended, whatever record names it, also one it wrote at its next stage meanwhile.
+                & $mvRecord $staying.Id $stayingSince
+                function Get-ProcessStartText { param([int]$Id) $stayingSince }
+                Read-InterruptedMove -NoWait
+                "$($script:MoveUnderWay) $([IO.File]::Exists($script:MoveJournalPath))" | Should Be 'True True'
+                [IO.File]::WriteAllText($script:MoveJournalPath, ([IO.File]::ReadAllText($script:MoveJournalPath) -replace '"Started":"then"', '"Started":"a moment later"'))
+                function Get-ProcessStartText { param([int]$Id) 'unreadable' }
+                Read-InterruptedMove -NoWait
+                "$($script:MoveUnderWay) $([IO.File]::Exists($script:MoveJournalPath))" | Should Be 'False False'
+                $script:MoveNote | Should Be $mvCutOff
+                # A verdict this run made while it held the mutex stays once it no longer does (as it quits, say).
+                & $mvRecord $staying.Id $elsewhere
+                & { function Get-MoveDrivesNotConnected { param([string]$Source, [string]$Target) $list = New-Object 'System.Collections.Generic.List[string]'; $list.Add('L:\'); return , $list }; Read-InterruptedMove }
+                "$($script:MoveUnderWay) $([IO.File]::Exists($script:MoveJournalPath)) $($script:MoveKeptDrives -join ',')" | Should Be 'False True L:\'
                 Exit-OrganizerInstance
+                Read-InterruptedMove -NoWait
+                "$($script:MoveUnderWay) $([IO.File]::Exists($script:MoveJournalPath))" | Should Be 'False False'
+                $script:MoveNote | Should Be $mvCutOff
                 & $mvRecord $staying.Id 'unread'
                 Read-InterruptedMove
                 [IO.File]::Exists($script:MoveJournalPath) | Should Be $true
                 $script:MoveNote | Should Be (& $mvUnderWay $staying.Id)
-                # Without the mutex too, the record file this run judged keeps its verdict: one whose process had ended
-                # (kept here for a drive), read again once that process ID shows a start that cannot be read; and one whose
-                # process ran with a start that could be read, once it cannot (its ID went to another process).
+                # Without the mutex too, a process whose start this run read, or found ended, has ended once its start
+                # cannot be read: one that had ended (its record kept here for a drive), read again once that process ID
+                # shows a start that cannot be read; and one that ran with a start that could be read, once it cannot.
                 [IO.File]::Delete($script:MoveJournalPath); $script:MoveUnderWay = $false
                 & $mvRecord $staying.Id $stayingSince
                 function Get-ProcessStartText { param([int]$Id) $null }
@@ -7586,7 +7645,7 @@ public static class OrganizerTestPageLabel {
                 $script:MoveNote | Should Be $mvCutOff
                 # But one that could not be read at a start without the mutex is not judged as at a start later: a process
                 # whose start cannot be read counts as running there.
-                & $mvRecord $staying.Id $stayingSince
+                & $mvRecord $staying.Id $elsewhere
                 $holder = New-Object IO.FileStream($script:MoveJournalPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
                 try { & { function Start-Sleep { param([int]$Milliseconds) }; Read-InterruptedMove } } finally { $holder.Dispose(); $holder = $null }
                 $script:MoveRecordUnread | Should Be $true
@@ -7595,11 +7654,12 @@ public static class OrganizerTestPageLabel {
                 $script:MoveNote | Should Be (& $mvUnderWay $staying.Id)
             } finally {
                 if ($holder) { $holder.Dispose() }
+                if ($script:mvHeld) { $script:mvHeld.Dispose(); $script:mvHeld = $null }
                 Exit-OrganizerInstance
                 if ($staying -and -not $staying.HasExited) { $staying.Kill() }
                 foreach ($file in @($script:MoveJournalPath, ($script:MoveJournalPath + '.tmp'))) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
                 $script:MoveJournalPath = $mvSaved.Path; $script:MoveNote = $mvSaved.Note; $script:MoveNoteScanId = $mvSaved.Scan; $script:MoveOwnerWaitMs = $mvSaved.Wait; $script:MoveUnderWay = $mvSaved.UnderWay
-                $script:MoveRecordUnread = $false; $script:MoveKeptDrives = $null; $script:MoveOwnerSeen = $null
+                $script:MoveRecordUnread = $false; $script:MoveKeptDrives = $null; $script:MoveOwnerSeen = $null; $script:MoveOwnersRead.Clear()
             }
         }
         It 'a stop marks its own record as cut off, so the next start reports it at once while that process lives on; the record of another organizer (another mutex name) stays' {
@@ -8226,6 +8286,23 @@ Read-InterruptedMove
                 "$($script:mvThrown)|$([IO.File]::Exists($script:MoveJournalPath))" | Should Be 'the record of the move could not be written, so nothing was copied|True'
                 ConvertFrom-Json ([IO.File]::ReadAllText($script:MoveJournalPath)) | ForEach-Object { "$($_.Pid) $($_.Stage)" } | Should Be '4 copying'
                 [IO.File]::Delete($script:MoveJournalPath)
+                # One that names this organizer goes; so does a .tmp that write left with no record beside it; one that
+                # cannot be read just then (a program holds it) stays, and moves wait for it as for any such record: it is
+                # not taken for this organizer's own leftover (MoveJournalLeft).
+                foreach ($case in @(
+                        @{ Write = { & $mvRecord $PID 'then' }; Left = 'False False True' },
+                        @{ Write = { [IO.File]::WriteAllText($temporary, '{"Stage":"copying"}') }; Left = 'False False True' },
+                        @{ Write = { [IO.File]::WriteAllText($script:MoveJournalPath, '{"Stage":"cop'); $script:mvHeld = New-Object IO.FileStream($script:MoveJournalPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None) }; Left = 'True False True' })) {
+                    $cut = @{ Made = $false; Placed = $false; Stage = 'copy'; Temp = (Join-Path $mvFolder 'never-made'); IsDirectory = $false }
+                    $script:mvThrown = $null; $script:MoveJournalLeft = $null
+                    & { function Write-MoveJournal($Copy, [string]$Stage) { if ($Copy) { & $case.Write; return $false }; & $realWrite $Copy $Stage }
+                        try { Step-CopyFiles $cut $null 0 } catch { $script:mvThrown = $_.Exception.Message }
+                        Stop-CopyMove $cut $script:mvThrown }
+                    if ($script:mvHeld) { $script:mvHeld.Dispose(); $script:mvHeld = $null }
+                    "$($script:mvThrown)|$([IO.File]::Exists($script:MoveJournalPath)) $([IO.File]::Exists($temporary)) $($null -eq $script:MoveJournalLeft)" | Should Be "the record of the move could not be written, so nothing was copied|$($case.Left)"
+                    foreach ($file in @($script:MoveJournalPath, $temporary)) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
+                    $script:MoveJournalLeft = $null
+                }
                 # So for the record of a move cut off that a start read and reported but could not remove: a move in this
                 # run does not report it again.
                 [IO.File]::Delete($script:MoveJournalPath)
@@ -8260,11 +8337,12 @@ Read-InterruptedMove
                 & $holdsUnread | Should Match $heldThenGone
             } finally {
                 if ($holder) { $holder.Dispose() }
+                if ($script:mvHeld) { $script:mvHeld.Dispose(); $script:mvHeld = $null }
                 Exit-OrganizerInstance
                 if ($other -and -not $other.HasExited) { $other.Kill() }
                 foreach ($file in @($script:MoveJournalPath, $temporary)) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
                 $script:MoveJournalPath = $mvSaved.Path; $script:MoveNote = $mvSaved.Note; $script:MoveNoteScanId = $mvSaved.Scan; $script:MoveOwnerWaitMs = $mvSaved.Wait; $script:MoveUnderWay = $mvSaved.UnderWay
-                $script:MoveReadAt = [DateTime]::MinValue; $script:MoveJournalLeft = $null; $script:MoveRecordUnread = $false; $script:MoveOwnerSeen = $null
+                $script:MoveReadAt = [DateTime]::MinValue; $script:MoveJournalLeft = $null; $script:MoveRecordUnread = $false; $script:MoveOwnerSeen = $null; $script:MoveOwnersRead.Clear()
             }
         }
     }
