@@ -17,7 +17,7 @@ if ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'THIS CO
 
 # The version: on the console, on the page, in the log and in the testing data. A test release changes it here, together
 # with the version README.md and CONTRIBUTING.md name at their top (a test checks that the three are the same).
-$script:OrganizerVersion = '2.0-beta.18'
+$script:OrganizerVersion = '2.0-beta.19'
 
 # ================================ SETTINGS ================================
 $Settings = @{

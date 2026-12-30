@@ -4,7 +4,7 @@ This guide is for friends who test the File Organizer: how to download and start
 
 You got this link from a friend who is building it. Thank you for testing it. No programming, installation or setting changes are needed.
 
-**This is test version 2.0-beta.18.** What is new in it is [at the end of this page](#8-new-in-this-version).
+**This is test version 2.0-beta.19.** What is new in it is [at the end of this page](#8-new-in-this-version).
 
 **The short version**
 
@@ -157,6 +157,14 @@ When you send the archive, a few words help:
 - **If you moved or removed anything,** those items are in the Windows Recycle Bin. A folder named `_to_delete` may also be on a drive. Delete these yourself when you no longer need them.
 
 ## 8. New in this version
+
+**2.0-beta.19:**
+
+- **A name Windows reserves for a device is never opened, moved or removed.** `CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`, and `COM¹`, `COM²`, `COM³`, `LPT¹`, `LPT²`, `LPT³`, in any case, alone or with an extension (`con.txt`, `nul.tar.gz`, `COM1.jpg`), are names Windows keeps for devices. Such names can come from a Mac, from Linux or from an archive tool. Windows and PowerShell can take such a name for the device and not the file, so a file named so could seem missing, be read as something it isn't, or stop a move half way. Now such a file or folder is left out of the scan with everything inside it, as a name that ends in a dot or a space is since 2.0-beta.15, and is never compared, moved or removed. **⏭️ Not touched** lists it with a reason that starts "Its name is one Windows reserves for a device".
+  - The item that holds one is never moved, and a folder that holds one is never removed as a whole nor listed as an empty folder.
+  - The folder chooser and the folder lists leave such names out. A folder typed with one is refused as a folder to scan, a destination or a folder not to move, and so is a short name (such as `AUX~1.FOL`) that leads to such a folder.
+  - `COM0`, `LPT0` and names that only start with one of these (`CON1`, `Console.txt`) are ordinary names.
+- **Scans and results from an earlier version:** a scan paused in an earlier version starts again from the beginning when you continue it; files already checked are not read again. Results saved by an earlier version can still hold such a name. A row of duplicates that holds one is then locked: every copy shows 🔒 with the reason, and nothing in it is ticked or removed; such an item is not moved, such an empty folder is not removed, and such a photo is not shown. Scan again to get results without them.
 
 **2.0-beta.18:**
 

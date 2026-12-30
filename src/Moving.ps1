@@ -291,9 +291,9 @@ function Invoke-ApplyStep([Diagnostics.Stopwatch]$Watch = $null, [int]$Milliseco
     $entry = $job.Entries[$job.Index]
     $top = $entry.Top
     try {
-        # An item Windows would reach under another name (Test-TrimmedPath): listed by a scan saved before such names were
-        # left out. Nothing is opened.
-        if (Test-TrimmedPath $top.Path) { throw 'a name in its path ends in a dot or a space, which Windows drops, so the move could reach another item: scan again' }
+        # An item Windows would reach under another name, or as a device (Test-LeftOutPath): listed by a scan saved before
+        # such names were left out. Nothing is opened.
+        if (Test-LeftOutPath $top.Path) { throw "$(Get-LeftOutWhy $top.Path 'a name in its path' 'the move could reach another item'): scan again" }
         if (-not (Test-Path -LiteralPath $top.Path)) { throw 'no longer exists' }
         $reason = Get-ProtectionReason $top.Path $top.IsDirectory $job.Roots
         if ($reason) { throw $reason }
@@ -608,8 +608,9 @@ function Write-CopyChunk([IO.Stream]$Stream, [byte[]]$Buffer, [int]$Count) { $St
 
 # The list of an item's files and folders, to be filled in by Step-CopyListing.
 function New-CopyListing([string]$Source, [bool]$IsDirectory) {
-    # Not one Windows would reach under another name (Test-TrimmedPath): checked first, before anything is read.
-    if (Test-TrimmedPath $Source) { throw 'a name in its path ends in a dot or a space, which Windows drops, so the move could reach another item: scan again' }
+    # Not one Windows would reach under another name, or as a device (Test-LeftOutPath): checked first, before anything
+    # is read.
+    if (Test-LeftOutPath $Source) { throw "$(Get-LeftOutWhy $Source 'a name in its path' 'the move could reach another item'): scan again" }
     # A second guard behind the check before each move: nothing on a boot or recovery partition is copied away.
     if (Get-BootPartitionOf (Normalize-Path $Source)) { throw $script:BootPartitionReason }
     # Nor what a cloud provider keeps in sync, or what is online-only (read on the disk now, with every folder above it).
@@ -648,9 +649,10 @@ function Step-CopyListing($Listing, [string]$Source, [Diagnostics.Stopwatch]$Wat
         $kinds = Get-ListingKinds $folder $children
         foreach ($child in $children) {
             if ($kinds.Count -and $kinds.ContainsKey($child.Name)) { throw (Get-KindStop $kinds[$child.Name] $child.FullName) }
-            # A name Windows would trim: copying it could copy another item (Test-TrimmedName), so the move stops. Not
-            # "scan again": in a folder the scan does not look into (a dot folder), scanning again changes nothing.
-            if (Test-TrimmedName $child.Name) { throw "Holds a name ending in a dot or a space ($($child.FullName)), which Windows drops, so a copy could copy another item in its place" }
+            # A name Windows would trim, or one it reserves for a device: copying it could copy another item or the device
+            # (Test-LeftOutName), so the move stops. Not "scan again": in a folder the scan does not look into (a dot
+            # folder), scanning again changes nothing.
+            if (Test-LeftOutName $child.Name) { throw "Holds $(Get-LeftOutWhat $child.Name) ($($child.FullName)), $(if ((Get-LeftOutKind $child.Name) -eq 'device') { "so the organizer can't check it" } else { 'which Windows drops, so a copy could copy another item in its place' })" }
             $rel = if ($frame.Rel) { $frame.Rel + '\' + $child.Name } else { $child.Name }
             if ($child -is [IO.DirectoryInfo]) {
                 $raw = $frame.Raw
@@ -675,8 +677,9 @@ function Step-CopyListing($Listing, [string]$Source, [Diagnostics.Stopwatch]$Wat
 
 # A move to another drive: everything it needs to go on in slices. Target is the name reserved for it.
 function New-CopyMove([string]$Source, [bool]$IsDirectory, [string]$Target, [long]$Expected, [string]$Stamp, $Reserved = $null) {
-    # Not one Windows would reach under another name (Test-TrimmedPath): checked first, before its times are read.
-    if (Test-TrimmedPath $Source) { throw 'a name in its path ends in a dot or a space, which Windows drops, so the move could reach another item: scan again' }
+    # Not one Windows would reach under another name, or as a device (Test-LeftOutPath): checked first, before its times
+    # are read.
+    if (Test-LeftOutPath $Source) { throw "$(Get-LeftOutWhy $Source 'a name in its path' 'the move could reach another item'): scan again" }
     $folder = [IO.Path]::GetDirectoryName($Target)
     $temp = Join-Path $folder ('.organizer-moving-{0}-{1}' -f $Stamp, [IO.Path]::GetFileName($Target))
     $index = 1
