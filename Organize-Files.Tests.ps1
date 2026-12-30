@@ -619,6 +619,83 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
         }
     }
 
+    # S39: when the guards, the name score and the zip rule are equal (a TIE), the copy closer to the top of its drive
+    # stays, and only at the same depth does the newer one; then the shorter path. Depth counts the parts of the path
+    # as the scan saw it.
+    Describe 'Which copy stays: closer to the top of its drive before newer' {
+        $copy = {
+            param([string]$Path, [long]$Ticks, [hashtable]$More)
+            $m = [pscustomobject]@{ Path = $Path; Name = [IO.Path]::GetFileName($Path); Location = [IO.Path]::GetDirectoryName($Path); Score = 0; Ticks = $Ticks; Depth = $Path.Split('\').Length
+                Locked = $false; LockReason = $null; KeptIn = $null; Protected = $false; Synced = $false; Note = $null; Keep = $false; Tie = $false; Delete = $false }
+            if ($More) { foreach ($k in $More.Keys) { $m.$k = $More[$k] } }
+            $m
+        }
+        $rank = {
+            param($Members, [string]$Relation = 'IDENTICAL', [string]$Kind = 'files')
+            $g = [pscustomobject]@{ Kind = $Kind; Relation = $Relation; Members = @($Members); Tie = $false; KeepReason = $null; Note = $null }
+            Set-GroupKeeper $g $null $true
+            $g
+        }
+        # The kept copy, the reason, the order of the copies after it, the ticked ones and the TIE mark.
+        $view = { param($g) "$(@($g.Members | Where-Object { $_.Keep })[0].Path) | $($g.KeepReason) | $(@($g.Members | ForEach-Object { $_.Path }) -join ', ') | ticked: $(@($g.Members | Where-Object { $_.Delete } | ForEach-Object { $_.Path }) -join ', ') | tie: $($g.Tie)" }
+        It 'keeps the copy closer to the top over a newer one deeper down, and names it as the reason' {
+            & $view (& $rank @((& $copy 'Q:\Photos\Old\Backup\p.jpg' 200), (& $copy 'Q:\Photos\p.jpg' 100))) |
+                Should Be 'Q:\Photos\p.jpg | TIE: names score the same; closer to the top of its drive | Q:\Photos\p.jpg, Q:\Photos\Old\Backup\p.jpg | ticked: Q:\Photos\Old\Backup\p.jpg | tie: True'
+            # Three copies: the depth orders them all, whatever their times.
+            & $view (& $rank @((& $copy 'Q:\A\B\p.jpg' 300), (& $copy 'Q:\A\B\C\p.jpg' 200), (& $copy 'Q:\A\p.jpg' 100))) |
+                Should Be 'Q:\A\p.jpg | TIE: names score the same; closer to the top of its drive | Q:\A\p.jpg, Q:\A\B\p.jpg, Q:\A\B\C\p.jpg | ticked: Q:\A\B\p.jpg, Q:\A\B\C\p.jpg | tie: True'
+            # A copy on a network share counts the two empty parts before the server's name.
+            & $view (& $rank @((& $copy '\\nas\share\p.jpg' 200), (& $copy 'Q:\Pics\p.jpg' 100))) |
+                Should Be 'Q:\Pics\p.jpg | TIE: names score the same; closer to the top of its drive | Q:\Pics\p.jpg, \\nas\share\p.jpg | ticked: \\nas\share\p.jpg | tie: True'
+        }
+        It 'at the same depth keeps the newer copy, and with the same time the shorter path' {
+            & $view (& $rank @((& $copy 'Q:\One\p.jpg' 100), (& $copy 'Q:\Two\p.jpg' 200))) |
+                Should Be 'Q:\Two\p.jpg | TIE: names score the same; newer copy | Q:\Two\p.jpg, Q:\One\p.jpg | ticked: Q:\One\p.jpg | tie: True'
+            & $view (& $rank @((& $copy 'Q:\Longer\p.jpg' 100), (& $copy 'Q:\Abc\p.jpg' 100))) |
+                Should Be 'Q:\Abc\p.jpg | TIE: names score the same; shorter path | Q:\Abc\p.jpg, Q:\Longer\p.jpg | ticked: Q:\Longer\p.jpg | tie: True'
+        }
+        It 'still puts a lock, a folder kept in place, a better name and a book''s zip before the depth' {
+            $deep = 'Q:\Photos\Old\Backup\p.jpg'; $top = 'Q:\Photos\p.jpg'
+            & $view (& $rank @((& $copy $top 200), (& $copy $deep 100 @{ Locked = $true; LockReason = 'inside the photo set Q:\Photos\Old' }))) |
+                Should Be "$deep | cannot be removed anyway: inside the photo set Q:\Photos\Old | $deep, $top | ticked: $top | tie: False"
+            & $view (& $rank @((& $copy $top 200), (& $copy $deep 100 @{ KeptIn = 'Q:\Photos\Old' }))) |
+                Should Be "$deep | in a folder you keep in place (Q:\Photos\Old); the other copy is not | $deep, $top | ticked: $top | tie: False"
+            & $view (& $rank @((& $copy $top 200), (& $copy $deep 100 @{ Score = 2 }))) |
+                Should Be "$deep | better described by its name or drive (score 2 against 0) | $deep, $top | ticked: $top | tie: False"
+            & $view (& $rank @((& $copy 'Q:\Books\novel.epub' 200), (& $copy 'Q:\Books\Old\Backup\novel.zip' 100)) 'SAME_BOOK') |
+                Should Be 'Q:\Books\Old\Backup\novel.zip | the zipped copy: the same book, smaller, and the copies are otherwise equal | Q:\Books\Old\Backup\novel.zip, Q:\Books\novel.epub | ticked: Q:\Books\novel.epub | tie: False'
+        }
+        It 'ranks two identical folders the same way: the one closer to the top stays over a newer one deeper down' {
+            & $view (& $rank @((& $copy 'Q:\Pictures\Old\Backup\Trip' 200), (& $copy 'Q:\Pictures\Trip' 100)) 'IDENTICAL' 'folders') |
+                Should Be 'Q:\Pictures\Trip | TIE: names score the same; closer to the top of its drive | Q:\Pictures\Trip, Q:\Pictures\Old\Backup\Trip | ticked: Q:\Pictures\Old\Backup\Trip | tie: True'
+        }
+        It 'in a scan: the older copy closer to the top stays, and the newer one deeper down is ticked' {
+            $letter = Get-FreeDriveLetter
+            $place = Join-Path $runRoot 'keeper-depth'
+            # Each folder also holds a file of its own, so no folder is a duplicate and the two copies are a row of files.
+            # The folder and file names have no word of three letters, so every path scores 0 and the group is a TIE.
+            [void][IO.Directory]::CreateDirectory("$place\11"); [void][IO.Directory]::CreateDirectory("$place\22\33\44")
+            $bytes = New-Object byte[] 4096
+            (New-Object Random 3939).NextBytes($bytes)
+            [IO.File]::WriteAllBytes("$place\11\p.dat", $bytes); [IO.File]::WriteAllBytes("$place\22\33\44\p.dat", $bytes)
+            (New-Object Random 3940).NextBytes($bytes); [IO.File]::WriteAllBytes("$place\11\a.dat", $bytes)
+            (New-Object Random 3941).NextBytes($bytes); [IO.File]::WriteAllBytes("$place\22\33\44\b.dat", $bytes)
+            [IO.File]::SetLastWriteTimeUtc("$place\11\p.dat", [DateTime]::UtcNow.AddDays(-2))
+            [void](& subst.exe "$($letter):" $place)
+            try {
+                (Get-PathScore "$($letter):\11\p.dat" $false) | Should Be (Get-PathScore "$($letter):\22\33\44\p.dat" $false)
+                Invoke-TestScan @("$($letter):\")
+                $group = @($script:DupGroups | Where-Object { $_.Kind -eq 'files' -and @($_.Members | Where-Object { $_.Name -eq 'p.dat' }).Count })
+                $group.Count | Should Be 1
+                "$(@($group[0].Members | Where-Object { $_.Keep })[0].Path) > $(@($group[0].Members | Where-Object { $_.Delete })[0].Path) | $($group[0].KeepReason)" |
+                    Should Be "$($letter):\11\p.dat > $($letter):\22\33\44\p.dat | TIE: names score the same; closer to the top of its drive"
+            } finally {
+                if (Test-ScanRunning) { Stop-ScanJob }
+                [void](& subst.exe "$($letter):" /D)
+            }
+        }
+    }
+
     Describe 'A folder is a duplicate only when 100% of it is in the other folder' {
         It 'with the default (100): the inside folder can go, the 90% folders are a pair row that is never removed' {
             $Settings.MostlyDuplicatePercent | Should Be 100
