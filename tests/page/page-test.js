@@ -157,6 +157,13 @@ setTimeout(async () => {
       const words = { A: /^Sure: an exact duplicate.*Tier A in the CSV/, B: /^Tie: .*either one can stay.*Tier B in the CSV/, R: /^Review: never ticked for you.*Tier R in the CSV/ }[tier];
       ok(`tier ${tier}: only its rows, and its meaning under the filter`, titlesNow() === want && words.test(help()) && helpKept(), `${titlesNow()} of ${want} rows; ${help().slice(0, 70)}`);
     }
+    // What the totals count: under a chosen tier's text only, not under All, and not in a row's tooltip.
+    const totals = t.ev('TIER_TOTALS'), helpEl = helpBox();
+    const tierText = v => { const c = helpEl ? helpEl.children.find(x => x.attrs['data-tier'] === v) : null; return c ? c.textContent : ''; };
+    ok('tier help: a chosen tier says that the totals count every ticked copy in the rows shown; All does not', /count every ticked copy in the rows shown, of any tier\.$/.test(totals) && ['A', 'B', 'R'].every(v => tierText(v).endsWith(' ' + totals)) && !tierText('All').includes(totals) && !t.ev('TIER_HELP.A').includes(totals), tierText('A').slice(-90));
+    ok('tier Review names its two other cases', /personal papers \(passport, taxes…\); also a copy in a folder you keep in place, and a copy whose kept copy is in OneDrive or another synced folder\. Tier R in the CSV/.test(t.ev('TIER_HELP.R')), t.ev('TIER_HELP.R').slice(150, 330));
+    const driveFilter = content.querySelectorAll('select').find(x => x.attrs['aria-label'] === 'Filter by drive');
+    ok('drive filter: its tooltip says the ticked copy can be on another drive', !!driveFilter && driveFilter.attrs.title === 'Rows with a copy on this drive. The copy ticked for removal in such a row can be on another drive.', driveFilter ? String(driveFilter.attrs.title) : 'no select');
     // Games and programs: badge on the row, filter, and the list of what was found.
     t.setTierUnit('All', 'All');
     const gameGroup = st.Duplicates.find(g => !g.ParentId && g.Kind === 'folders');
@@ -662,7 +669,7 @@ setTimeout(async () => {
       const second = count(); more().dispatch('click', { target: more() });
       const third = count();
       ok('folder listing: every entry, 500 at a time', first === 500 && second === 1000 && third === 1234 && !more(), `${first} -> ${second} -> ${third}`);
-      testersBar().then(syncedRows).then(ticksShared).then(sleepAndQuit).catch(e => console.log('FAIL  exception: ' + e.stack));
+      testersBar().then(syncedRows).then(oneDriveAndIcon).then(ticksShared).then(sleepAndQuit).catch(e => console.log('FAIL  exception: ' + e.stack));
     });
   } catch (e) { console.log('FAIL  exception: ' + e.stack); }
 }, 50);
@@ -878,7 +885,7 @@ async function syncedRows() {
   const gib = 3 * 1073741824;
   st.DupSummary = Object.assign({}, keep.summary, { SyncedRows: 2, SyncedBytes: gib });
   t.ev('view = "dups"; renderNav()');
-  const want = '☁ Not counted above: ' + t.ev('bytes(' + gib + ')') + ' in 2 rows whose copies are all in cloud sync roots. Delete those extra copies in the provider.';
+  const want = '☁ Not counted above: ' + t.ev('bytes(' + gib + ')') + ' in 2 rows whose copies are all in OneDrive or another synced folder. Delete those extra copies in the provider.';
   ok('synced rows: a line right under the Duplicates total, with their space and how many rows', !!line() && nav.children.indexOf(line()) === nav.children.indexOf(dupsItem()) + 1 && line().textContent === want && line().className === 'nav-note', line() ? line().textContent : 'no line');
   ok('synced rows: "up to … to free" stays the space the organizer can free', !!dupsItem() && dupsItem().textContent.includes('up to ' + t.ev('bytes(' + Number(st.DupSummary.WastedBytes) + ')') + ' to free'), dupsItem() ? dupsItem().textContent : 'none');
   st.DupSummary = Object.assign({}, keep.summary, { SyncedRows: 1, SyncedBytes: 4096 }); t.ev('renderNav()');
@@ -907,6 +914,47 @@ async function syncedRows() {
   ok('synced row: the line under its title says where to delete the extra copies, and only that row has one', rows.length === 1 && rows[0].textContent.includes('☁ ' + sync), String(rows.length));
   delete g.SyncNote;
   st.DupSummary = keep.summary; t.ev('view = ' + JSON.stringify(keep.view) + '; listPages.clear(); renderNav(); renderView()');
+}
+
+// ---------- The organizer's folder in OneDrive: an amber box until "Got it"; and no favicon request ----------
+async function oneDriveAndIcon() {
+  const st = t.getState(), box = byId.oneDriveBox;
+  const pageText = fs.readFileSync(process.env.PAGE_FILE, 'utf8'), reviewText = fs.readFileSync(process.env.REVIEW_FILE, 'utf8');
+  const keep = { one: st.AppOneDrive, folder: st.AppFolder };
+  // Each start has a page address of its own; the browser's storage stands in for a real one.
+  const stored = new Map();
+  sandbox.localStorage = { getItem: k => (stored.has(k) ? stored.get(k) : null), setItem: (k, v) => stored.set(k, String(v)) };
+  sandbox.location.pathname = '/0123456789abcdef0123456789abcdef/';
+  try {
+    st.AppOneDrive = null; st.AppFolder = 'D:\\File Organizer'; t.ev('oneDriveHidden = false; renderOneDriveBox()');
+    ok('OneDrive: no box when the organizer\'s folder is not in OneDrive', box.hidden === true && /<div id="physicalBox" class="notice warn" hidden><\/div>\n<div id="oneDriveBox" class="notice warn" hidden><\/div>/.test(pageText), '');
+    st.AppOneDrive = 'C:\\Users\\Tester\\OneDrive'; st.AppFolder = 'C:\\Users\\Tester\\OneDrive\\Desktop\\File-Organizer-v2-main';
+    t.ev('renderOneDriveBox()');
+    const text = box.textContent;
+    ok('OneDrive: an amber box names the folder, what OneDrive uploads from it, and how to keep it on this PC', box.hidden === false && text.startsWith('☁ This organizer\'s folder is in OneDrive: C:\\Users\\Tester\\OneDrive\\Desktop\\File-Organizer-v2-main.')
+      && text.includes('the list of every scanned file with its hash (Data\\hash-cache.tsv), the logs, and the testing data with its key') && text.includes('“Quit and remove” isn\'t offered here')
+      && text.includes('Quit, move the folder out of OneDrive (for example to C:\\File Organizer), and start it from there.'), text.slice(0, 120));
+    const gotIt = box.querySelectorAll('button').find(b => b.textContent === 'Got it');
+    gotIt.click();
+    const afterClick = box.hidden;
+    // A reload of the same page (same address): still hidden. The next start (a new address): shown again.
+    t.ev('oneDriveHidden = false; renderOneDriveBox()');
+    const afterReload = box.hidden;
+    sandbox.location.pathname = '/fedcba9876543210fedcba9876543210/';
+    t.ev('oneDriveHidden = false; renderOneDriveBox()');
+    ok('OneDrive: "Got it" hides it until the next start, also after a reload', !!gotIt && afterClick === true && afterReload === true && box.hidden === false, `${afterClick} ${afterReload} ${box.hidden}`);
+    // Without the browser's storage (blocked), "Got it" still hides it for this page.
+    delete sandbox.localStorage;
+    t.ev('oneDriveHidden = false; renderOneDriveBox()');
+    box.querySelectorAll('button').find(b => b.textContent === 'Got it').click();
+    ok('OneDrive: "Got it" works without the browser\'s storage too', box.hidden === true, '');
+  } finally {
+    delete sandbox.localStorage; delete sandbox.location.pathname;
+    st.AppOneDrive = keep.one; st.AppFolder = keep.folder; t.ev('oneDriveHidden = false; renderOneDriveBox()');
+  }
+  // The browser asks for no favicon, so the organizer's log has no failed request for one.
+  const icon = /<head>[\s\S]*<link rel="icon" href="data:,">[\s\S]*<\/head>/;
+  ok('no favicon request: an empty icon in the head of both pages', icon.test(pageText) && icon.test(reviewText), '');
 }
 
 // ---------- Ticks held by the organizer, shared with the photo review tab (Visual compare) ----------

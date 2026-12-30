@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>File Organizer</title>
+<link rel="icon" href="data:,">
 <style>
 :root{--ink:#18222d;--muted:#5d6b79;--line:#dfe5eb;--soft:#f5f7f9;--bg:#eef2f5;--panel:#fff;--blue:#1662b8;--blue-soft:#e7f0fb;--red:#b42318;--red-soft:#fdecea;--green:#1b7a45;--green-soft:#e7f6ed;--amber:#8a5a00;--amber-soft:#fff5d6}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -113,6 +114,7 @@ details.empty-folders{margin-top:14px;border:1px solid var(--line);border-radius
 <div id="settingsBanner" class="notice warn" hidden></div>
 <div id="keepBox" class="notice error" hidden></div>
 <div id="physicalBox" class="notice warn" hidden></div>
+<div id="oneDriveBox" class="notice warn" hidden></div>
 
 <section id="setup" class="screen" hidden>
   <div class="card">
@@ -176,7 +178,7 @@ const ICON = {Movies:'🎬',Music:'🎵',Pictures:'🖼️',Documents:'📄',Boo
 const RUNNING = ['restore','enumerate','partial','hash','folders'];
 const PHASES = {restore:'Loading the files found earlier…', enumerate:'Looking through folders…', partial:'Quick check of files with the same size…', hash:'Byte-for-byte check of possible duplicates (SHA-256)…', folders:'Comparing folders…'};
 const STEP_NAMES = [['enumerate','1 Find files'],['partial','2 Same size → quick check'],['hash','3 Byte-for-byte check (SHA-256)'],['folders','4 Compare folders']];
-let state = null, scanPaths = null, view = null, lastScanId = null, setupMode = false;
+let state = null, scanPaths = null, view = null, lastScanId = null, setupMode = false, oneDriveHidden = false;
 // Chosen paths (lower case) that are the root of a Windows installation, or of the copy of a boot or recovery partition
 // in a folder (bootRoots), or on such a partition itself, the drive or a folder on it (bootParts), as /api/validate said;
 // resultsNoteShown: the note about saved results from an older version is shown once; moveNoteShown: so is the note
@@ -390,6 +392,22 @@ function renderPhysicalBox() {
   box.hidden = !err;
   if (err) box.textContent = '⚠ Real-path lookup is not available (' + err + '): nothing is removed or moved, and links are not recognised. Details are in the log file.';
 }
+// The organizer's own folder in OneDrive: what it keeps there is uploaded. "Got it" hides the box until the next start
+// (each start has a page address of its own), also after a reload. Nothing else changes.
+function oneDriveSeen() { try { return localStorage.getItem('fileOrganizerOneDriveSeen') === location.pathname; } catch (_) { return false; } }
+function renderOneDriveBox() {
+  const box = $('oneDriveBox'), show = !!state.AppOneDrive && !oneDriveSeen() && !oneDriveHidden;
+  box.hidden = !show;
+  if (!show) return;
+  box.replaceChildren(
+    h('strong', { text: '☁ This organizer\'s folder is in OneDrive: ' + state.AppFolder + '.' }),
+    h('div', { style: 'margin-top:4px', text: 'OneDrive uploads to your account what the organizer keeps here: the list of every scanned file with its hash (Data\\hash-cache.tsv), the logs, and the testing data with its key. “Quit and remove” isn\'t offered here. To keep these on this PC only: Quit, move the folder out of OneDrive (for example to C:\\File Organizer), and start it from there.' }),
+    h('button', { type: 'button', style: 'margin-top:8px', text: 'Got it', onclick: () => {
+      oneDriveHidden = true;
+      try { localStorage.setItem('fileOrganizerOneDriveSeen', location.pathname); } catch (_) {}
+      renderOneDriveBox();
+    } }));
+}
 function keepLabel(p) { return (/^[A-Za-z]:\\$/.test(p) ? '💽 ' : '📁 ') + p; }
 function keptText() { const list = state.KeepInPlace || []; return list.length ? 'Kept in place: ' + list.join(', ') + '.' : 'No folder is kept in place.'; }
 // One line under the intro of Duplicates and of Review & move: the two jobs are separate.
@@ -426,7 +444,7 @@ function renderKeepBlock(host, where) {
 
 function render() {
   if (!state) return;
-  renderHeader(); renderSettingsBanner(); renderKeepBox(); renderPhysicalBox();
+  renderHeader(); renderSettingsBanner(); renderKeepBox(); renderPhysicalBox(); renderOneDriveBox();
   // A move to another drive that was cut off: said once, whatever the page shows.
   if (state.MoveNote && !moveNoteShown) { moveNoteShown = true; notify('⚠ ' + state.MoveNote, 'warn'); }
   const p = state.Progress;
@@ -502,7 +520,7 @@ async function startScan(paths, resume = false) {
   catch (e) {
     notify(e.message, 'error');
     // The settings file may have been read again: show its warning (or the stop) without a reload.
-    try { state = await api('/api/state'); renderHeader(); renderSettingsBanner(); renderKeepBox(); renderPhysicalBox(); if (!$('setup').hidden) renderSetup(); } catch (_) {}
+    try { state = await api('/api/state'); renderHeader(); renderSettingsBanner(); renderKeepBox(); renderPhysicalBox(); renderOneDriveBox(); if (!$('setup').hidden) renderSetup(); } catch (_) {}
   }
 }
 
@@ -561,8 +579,8 @@ function renderNav() {
   // Duplicates and Needs your choice are their own section: what waits for you, apart from the categories.
   nav.append(h('div', { class: 'nav-heading', text: 'Needs your attention' }));
   nav.append(navItem('dups', '🗂️', 'Duplicates', num(s.Groups), s.Groups ? 'up to ' + bytes(s.WastedBytes) + ' to free' : 'none found', s.Groups > 0));
-  // Rows whose copies are all in cloud sync roots are listed, but their space is not in "up to ... to free": the organizer removes none of those copies.
-  if (s.SyncedRows) nav.append(h('div', { id: 'syncedNote', class: 'nav-note', text: '☁ Not counted above: ' + bytes(s.SyncedBytes) + ' in ' + num(s.SyncedRows) + (s.SyncedRows === 1 ? ' row' : ' rows') + ' whose copies are all in cloud sync roots. Delete those extra copies in the provider.' }));
+  // Rows whose copies are all in OneDrive or another synced folder are listed, but their space is not in "up to ... to free": the organizer removes none of those copies.
+  if (s.SyncedRows) nav.append(h('div', { id: 'syncedNote', class: 'nav-note', text: '☁ Not counted above: ' + bytes(s.SyncedBytes) + ' in ' + num(s.SyncedRows) + (s.SyncedRows === 1 ? ' row' : ' rows') + ' whose copies are all in OneDrive or another synced folder. Delete those extra copies in the provider.' }));
   if (state.AskCount) nav.append(navItem('ask', '❓', 'Needs your choice', num(state.AskCount), 'unclear folders', true));
   nav.append(h('div', { class: 'nav-heading', text: 'Categories' }));
   for (const c of state.Categories) {
@@ -857,8 +875,10 @@ const TIER_HELP = {
   All: 'Choose Sure, Tie or Review to see only those rows and what they mean.',
   A: 'Sure: an exact duplicate (the same files, or a folder that is fully inside another), and the copy to keep is clearly the better one by its name, place or drive. “Tick all” ticks these. Tier A in the CSV and in the per-tier sums.',
   B: 'Tie: an exact duplicate, but the copies are equally good by name, place and drive, so either one can stay. “Tick all” ticks all but one copy; check which one you would rather keep. Tier B in the CSV and in the per-tier sums.',
-  R: 'Review: never ticked for you. Look at it yourself first: the same files under other names, a folder that only partly matches, something inside project, game or program internals (bin, saves, src…), or what looks like personal papers (passport, taxes…). Tier R in the CSV and in the per-tier sums.'
+  R: 'Review: never ticked for you. Look at it yourself first: the same files under other names, a folder that only partly matches, something inside project, game or program internals (bin, saves, src…), or what looks like personal papers (passport, taxes…); also a copy in a folder you keep in place, and a copy whose kept copy is in OneDrive or another synced folder. Tier R in the CSV and in the per-tier sums.'
 };
+// Under a chosen tier's text only (not in each row's tooltip): what the totals count.
+const TIER_TOTALS = 'With a tier chosen, “Tick all” ticks only its copies, but the totals, the per-tier sums, the CSV and the red button count every ticked copy in the rows shown, of any tier.';
 const UNIT_WORD = { Game: 'game', App: 'program' };
 function hasApp(g) { return g.Members.some(m => m.Unit === 'Game' || m.Unit === 'App'); }
 // The filters on the Duplicates page, in one place: the table, "Tick all" and "Untick all" use the same rows.
@@ -1021,7 +1041,7 @@ function renderDups() {
     if (!drives.includes(dupDrive)) dupDrive = 'All';
     const relSel = h('select', { 'aria-label': 'Filter by relation', onchange: e => { dupRelation = e.target.value; refilter(); } },
       h('option', { value: 'All', text: 'All relations' }), ...relations.map(t => h('option', { value: t, text: t })));
-    const driveSel = h('select', { 'aria-label': 'Filter by drive', onchange: e => { dupDrive = e.target.value; refilter(); } },
+    const driveSel = h('select', { 'aria-label': 'Filter by drive', title: 'Rows with a copy on this drive. The copy ticked for removal in such a row can be on another drive.', onchange: e => { dupDrive = e.target.value; refilter(); } },
       h('option', { value: 'All', text: 'All drives' }), ...drives.map(d => h('option', { value: d, text: d })));
     relSel.value = dupRelation; driveSel.value = dupDrive;
     bubbles.append(h('div', { class: 'toolbar fields bubble' }, field('Match', 'how the copies match', relSel), field('Drive', 'rows with a copy on it', driveSel)));
@@ -1036,7 +1056,7 @@ function renderDups() {
     // tall as the longest one and nothing under it moves when the choice changes.
     bubbles.append(h('div', { class: 'toolbar fields bubble' }, field('Tier', 'how sure the removal is', tierSel), field('Games and programs', 'rows that have them or not', unitSel)));
     host.append(h('div', { id: 'tierHelp', class: 'muted small tier-help', 'aria-live': 'polite' },
-      ...TIERS.map(t => h('div', { class: t.v === dupTier ? 'on' : null, 'data-tier': t.v, text: TIER_HELP[t.v] }))));
+      ...TIERS.map(t => h('div', { class: t.v === dupTier ? 'on' : null, 'data-tier': t.v, text: TIER_HELP[t.v] + (t.v === 'All' ? '' : ' ' + TIER_TOTALS) }))));
     // Under the last filter: the two buttons act on the rows all the filters show together, on every page.
     host.append(h('div', { class: 'toolbar fields' }, h('div', { class: 'field' },
       h('span', { style: 'display:inline-flex;gap:8px' },

@@ -18,6 +18,18 @@ function Get-RemovalExtraNever {
     return @($extra)
 }
 
+# The OneDrive folder that holds the organizer's own folder, or $null: the same folders and the same match as "Quit and
+# remove" (Get-RemovalOneDriveRoots, Get-RemovalPlan). The page then warns that OneDrive uploads what the organizer keeps
+# there. $Roots: the folders to look in (tests stand in for them).
+function Get-AppOneDriveRoot([string]$Folder, [string[]]$Roots) {
+    try { $app = [IO.Path]::GetFullPath($Folder).TrimEnd('\') } catch { return $null }
+    foreach ($oneDrive in @($Roots | Where-Object { $_ })) {
+        try { $root = [IO.Path]::GetFullPath($oneDrive).TrimEnd('\') } catch { continue }
+        if ($app.Equals($root, [StringComparison]::OrdinalIgnoreCase) -or $app.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { return $root }
+    }
+    return $null
+}
+
 # Whether the removal is available now, and why not: Available, Reasons (texts), Folder, Unknown (names that would stay),
 # NeedsNoData (the one reason a tick of "I don't need the testing data" lifts), Real (the folder's real path).
 function Get-OrganizerRemovalOffer([bool]$NoData = $false) {

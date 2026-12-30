@@ -5198,6 +5198,31 @@ Restore-OrganizerConsole $quiet
         }
     }
 
+    Describe 'The organizer''s folder in OneDrive: the page warns what OneDrive uploads' {
+        It 'names the OneDrive folder that holds the organizer''s folder, and none for a folder outside it' {
+            $odRoot = 'C:\Users\Tester\OneDrive'
+            # Inside, nested, the same folder, and given with a trailing backslash: in OneDrive.
+            Get-AppOneDriveRoot 'C:\Users\Tester\OneDrive\Desktop\File-Organizer-v2-main' @($odRoot) | Should Be $odRoot
+            Get-AppOneDriveRoot 'c:\users\tester\onedrive' @("$odRoot\") | Should Be $odRoot
+            Get-AppOneDriveRoot 'C:\Users\Tester\OneDrive - Work\Tools\Organizer' @($odRoot, 'C:\Users\Tester\OneDrive - Work') | Should Be 'C:\Users\Tester\OneDrive - Work'
+            # A folder whose name only starts the same, a folder outside, no OneDrive, and an entry that is no path: none.
+            Get-AppOneDriveRoot 'C:\Users\Tester\OneDriveBackup\Organizer' @($odRoot) | Should BeNullOrEmpty
+            Get-AppOneDriveRoot 'D:\Tools\File Organizer' @($odRoot) | Should BeNullOrEmpty
+            Get-AppOneDriveRoot 'D:\Tools\File Organizer' @() | Should BeNullOrEmpty
+            Get-AppOneDriveRoot 'D:\Tools\File Organizer' @('', "bad`0path") | Should BeNullOrEmpty
+            # The page's state: the folders "Quit and remove" uses (OneDrive's variables), stood in for this run's folder.
+            $odSaved = $env:OneDrive
+            try {
+                $env:OneDrive = [IO.Path]::GetDirectoryName($script:AppRoot)
+                $state = Get-OrganizerState
+                $state.AppFolder | Should Be $script:AppRoot
+                $state.AppOneDrive | Should Be ([IO.Path]::GetDirectoryName($script:AppRoot))
+                $env:OneDrive = 'Q:\Not\Here'
+                (Get-OrganizerState).AppOneDrive | Should BeNullOrEmpty
+            } finally { $env:OneDrive = $odSaved }
+        }
+    }
+
     Describe 'Recovery, EFI and OEM partitions known by their partition type too (step 20)' {
         $partStay = 'On a boot or recovery partition: searched for duplicates, never moved or removed'
         $partLock = 'on a boot or recovery partition: never removed'

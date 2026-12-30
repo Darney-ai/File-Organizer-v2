@@ -1065,6 +1065,8 @@ function Get-OrganizerState($ResultsPart = $null) {
         DuplicatesOnly = [bool]$script:ScanDuplicatesOnly
         # Step 17: why the real-path lookup is missing (then nothing is removed or moved), or $null.
         PhysicalLookupError = $script:PhysicalLookupError
+        # The organizer's own folder, and the OneDrive folder that holds it ($null when none does): the page warns then.
+        AppFolder = $script:AppRoot; AppOneDrive = (Get-AppOneDriveRoot $script:AppRoot @(Get-RemovalOneDriveRoots))
     }
     if (-not $script:Scanned) { return [pscustomobject]$result }
 

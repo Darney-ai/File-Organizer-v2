@@ -76,6 +76,7 @@ Under the top bar, a box can show on every screen:
 - **⚠ The settings file has names the organizer does not know.** Each one is listed as "Unknown setting '…' was ignored. Did you mean '…'?". They are ignored, and no scan starts until you press **Acknowledge** or fix the file. After Acknowledge, a short line keeps them in view.
 - **⛔ … No scan starts and nothing is moved until the file is fixed.** The list of **Folders not to move** (`Data\keep-in-place.json`) can't be read. The text says what is wrong (for a JSON mistake, the line and position; otherwise the entry or the unknown name) and where the copy from before its last change is, and ends "…, then reload this page."
 - **⚠ Real-path lookup is not available (…): nothing is removed or moved, and links are not recognised.** The part of the organizer that finds where a path really leads (through links, junctions and `subst` drives) didn't load when it started. Restart the organizer; the details are in the log.
+- **☁ This organizer's folder is in OneDrive: ….** OneDrive uploads to your account what the organizer keeps in its folder: the hash cache (`Data\hash-cache.tsv`, every scanned file with its hash), the logs, and the testing data with its key. **Quit and remove** isn't offered there. To keep these on your PC only: Quit, move the folder out of OneDrive (for example to `C:\File Organizer`), and start it from there. **Got it** hides the box until the next start, also after a reload of the page.
 
 ## The first screen: what to scan
 
@@ -162,7 +163,7 @@ Each entry has a name, a number on the right and a line under it. The entries si
   - A row is one match: a group of identical files, two matching folders, a folder inside another, or a pair of folders that share files. A pair counts as one row, with the duplicate files listed under it. Rows between different games, programs, projects and photo sets are not counted; they have [a section of their own](#the-three-sections-under-the-table).
   - **up to X to free** is the space all the extra copies take: every copy but the one that stays, in every row, whether ticked or not. For a folder inside another, only the part also found in the other folder counts. Locked copies count too, so what can really be removed may free less; hence "up to".
   - It counts every row, also the ones the page doesn't list because of the limit per category (see the amber box on [Duplicates](#duplicates)).
-- **☁ Not counted above: X in N rows whose copies are all in cloud sync roots. Delete those extra copies in the provider.** Those rows are listed, but the organizer removes none of their copies, so their space isn't in "to free".
+- **☁ Not counted above: X in N rows whose copies are all in OneDrive or another synced folder. Delete those extra copies in the provider.** Those rows are listed, but the organizer removes none of their copies, so their space isn't in "to free".
 - **❓ Needs your choice** (only when there are any): the number of items it asks you about, with "unclear folders" under it; it counts the groups that move as one too.
 - **Categories**: Movies, Music, Pictures, Documents, Books, Games, Applications, Other. The number is how many items it found in that category: the items right inside the folders you chose (a folder counts as one item, judged as a whole), including those that stay or are blocked (they are under Not touched too). The line under it is the first of these that applies:
   - **N extra copies**: the extra copies in that category's rows of the duplicates list (a duplicate folder counts as one copy, however many files it holds);
@@ -192,13 +193,13 @@ Each filter has a small heading that says what it does. They work together: a ro
 - **Category** · what kind of files: **All categories**, or one category. A row's category is the row's own; a row under a pair goes with the pair's.
   - With **🖼️ Pictures** chosen, **🖼 Visual compare** shows next to it ([Visual compare](#visual-compare)).
 - **Match** · how the copies match: **All relations**, or one of the badges (all of them but ZIPPED). Only the badges that some row has are offered (their meanings are under [The table](#the-table)).
-- **Drive** · rows with a copy on it: **All drives**, a drive letter such as **D:**, or **network** for a network path.
+- **Drive** · rows with a copy on it: **All drives**, a drive letter such as **D:**, or **network** for a network path. As its tooltip says, the copy ticked for removal in such a row can be on another drive.
   - **A trap:** this filter shows the rows that have *a* copy on that drive. The copy ticked in such a row can be on another drive. Choosing **D:** does not mean "remove only from D:". Check the **Location** column, and the list in the Final summary.
 - **Tier** · how sure the removal is: **All**, **Sure**, **Tie** or **Review**. The text under the filters says what the chosen one means:
   - **All**: "Choose Sure, Tie or Review to see only those rows and what they mean."
   - **Sure** (tier A): an exact duplicate, and the copy to keep is clearly the better one by its name, place or drive. **Tick all** ticks these.
   - **Tie** (tier B): an exact duplicate, but the copies are equally good by name, place and drive, so either one can stay. **Tick all** ticks all but one copy; check which one you'd rather keep.
-  - **Review** (tier R): never ticked for you. Look yourself first: the same files under other names, a folder that only partly matches, something inside project, game or program internals (`bin`, `saves`, `src`…), or what looks like personal papers (passport, taxes…). Two more cases are Review too, though the page's text doesn't name them: a copy in a folder you keep in place, and a copy whose kept copy is in a cloud sync root.
+  - **Review** (tier R): never ticked for you. Look yourself first: the same files under other names, a folder that only partly matches, something inside project, game or program internals (`bin`, `saves`, `src`…), or what looks like personal papers (passport, taxes…). It also covers a copy in a folder you keep in place, and a copy whose kept copy is in OneDrive or another synced folder.
   - A row shows when at least one of its copies has the chosen tier.
   - **A trap:** with a tier chosen, **Tick all** ticks only that tier's copies, but the total, the per-tier sums, the CSV and the red button still count *every* ticked copy in the rows shown, of any tier, such as a copy you ticked earlier.
 - **Games and programs** · rows that have them or not: **All rows**, **🎮 Only rows with a game or program** (at least one copy is a game or program, or inside one), **Only rows without games or programs**.
@@ -256,7 +257,7 @@ Columns: **Remove**, **Tier**, **Name**, **Location**, **Category**, **Size**, *
 - **· keep “name”: reason** (for files, "keep “name” in" its folder): which copy stays and why ([the keep reasons](#keep-reasons)).
 - **▸ only in A / only in B** (overlaps and ties): the files that are in one folder and not the other, or "Nothing is only in one of them…".
 - **Removing the unzipped copy leaves the book only as a zip.**: under a SAME BOOK row with a plain copy.
-- **☁** a note when every copy is in a cloud sync root: the organizer removes none of them; delete the extra copies in the provider, which syncs the deletion to your other devices.
+- **☁** a note when every copy is in OneDrive or another synced folder: the organizer removes none of them; delete the extra copies in the provider, which syncs the deletion to your other devices.
 
 **A copy's line:**
 
