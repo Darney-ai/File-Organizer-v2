@@ -58,6 +58,8 @@ const sandbox = {
     else if (route === '/api/validate') { const p = JSON.parse(opts.body); (sandbox.__validated = sandbox.__validated || []).push(p); body = { Results: p.paths.map(x => ({ Input: x, Path: x, Error: null, HoldsWindows: /^C:\\$/.test(x) })) }; }
     else if (route === '/api/keep-in-place') { const p = JSON.parse(opts.body); sandbox.__keepBase = p.base; if (sandbox.__keepStale || (sandbox.__serverKeep && JSON.stringify(p.base) !== JSON.stringify(sandbox.__serverKeep))) return { ok: false, status: 400, json: async () => ({ Error: 'The list changed since this page loaded. Reload the page.' }) }; sandbox.__keepPosted = p.folders; body = Object.assign({}, sandbox.__t.getState(), { KeepInPlace: p.folders }); }
     else if (route === '/api/live-dups') body = sandbox.__live;
+    // A removal of duplicates: what the organizer says when it is done (set by the check).
+    else if (route === '/api/dedupe') { sandbox.__dedupePayload = JSON.parse(opts.body); body = sandbox.__dedupe || {}; }
     else if (route === '/api/scan') { sandbox.__scanPayload = JSON.parse(opts.body); body = sandbox.__t.getState(); }
     // "Got it" under the OneDrive warning: the organizer remembers it for this run and answers with the state.
     else if (route === '/api/onedrive-ack') { if (sandbox.__oneDriveAckFail) throw new TypeError('Failed to fetch'); sandbox.__oneDriveAcks = (sandbox.__oneDriveAcks || 0) + 1; body = sandbox.__t.getState(); body.AppOneDriveSeen = true; }
@@ -345,7 +347,10 @@ setTimeout(async () => {
     ok('paging: names starting with a dot, 50 rows a page (third page 20)', dots1 === 50 && bodyRows() === 20 && /101–120 of 120 names/.test(pagerText()), `${dots1} then ${bodyRows()}`);
     t.ev('view = "cat:Other"; renderNav(); renderView()');
     const otherCount = big.Items.filter(i => i.Category === 'Other').length;
-    ok('paging: a category view shows 50 items a page', bodyRows() === 50 && new RegExp('1–50 of ' + otherCount + ' items').test(pagerText()), `${bodyRows()} rows of ${otherCount}`);
+    // The items to sort are under the category's duplicates: their own table and page controls.
+    const moveRows = () => { const m = content.querySelectorAll('table').find(x => x.attrs.id === 'moveTable'); return m ? m.querySelectorAll('tbody')[0].children.length : -1; };
+    const movePager = () => (content.querySelectorAll('.pager').find(p => p.attrs['aria-label'] === 'Pages of Other') || { textContent: '' }).textContent;
+    ok('paging: a category view shows 50 items a page', moveRows() === 50 && new RegExp('1–50 of ' + otherCount + ' items').test(movePager()), `${moveRows()} rows of ${otherCount}`);
     t.ev('view = "dups"; renderNav(); renderView()');
     ok('paging: each list keeps its own page when coming back', /51–100 of 100 rows/.test(pagerText()) && t.ev('listPages.get("dots")') === 2, pagerText().slice(0, 40));
     // A new scan starts every list on page 1 again.
@@ -407,7 +412,7 @@ setTimeout(async () => {
     s2.Items = s2.Items.concat([{ Id: 'k1', Name: 'Photos', Path: 'C:\\Photos', Location: 'C:\\', IsDirectory: true, Size: 10, FileCount: 2, Modified: '2026-12-01', Category: 'Pictures', AutoCategory: 'Pictures', Overridden: false, Score: 80, Sure: true, Reasons: [], Choices: [], UserSkipped: false, Status: 'stay', Reason: 'You chose not to move C:\\Photos', Target: null },
       { Id: 'k2', Name: 'Outer', Path: 'C:\\Outer', Location: 'C:\\', IsDirectory: true, Size: 10, FileCount: 2, Modified: '2026-12-01', Category: 'Pictures', AutoCategory: 'Pictures', Overridden: false, Score: 80, Sure: true, Reasons: [], Choices: [], UserSkipped: false, Status: 'stay', Reason: 'Holds C:\\Outer\\Inner, which you chose not to move', Target: null }]);
     t.ev('view = "cat:Pictures"; listPages.clear(); renderNav(); renderView()');
-    const catRows = byId.content.querySelectorAll('tr').filter(r => r.children.length === 7 && r.children[0].tagName === 'TD');
+    const catRows = (byId.content.querySelectorAll('table').find(x => x.attrs.id === 'moveTable') || byId.content).querySelectorAll('tr').filter(r => r.children.length === 7 && r.children[0].tagName === 'TD');
     const photosRow = catRows.find(r => r.textContent.includes('📁 Photos')), outerRow = catRows.find(r => r.textContent.includes('📁 Outer'));
     ok('category view: "📌 Stays: you chose not to move it", box off, with the reason', !!photosRow && photosRow.children[6].textContent.startsWith('📌 Stays: you chose not to move it') && photosRow.children[0].children[0].disabled === true && photosRow.children[0].children[0].checked === false && /Holds C:\\Outer\\Inner, which you chose not to move/.test(outerRow.children[6].textContent), photosRow && photosRow.children[6].textContent);
     const navNot = byId.nav.querySelectorAll('button').find(b => b.textContent.includes('Not touched'));
@@ -541,6 +546,168 @@ setTimeout(async () => {
       ev('dupTier = "All"'); reset(); press('Tick all'); await ev('confirmRecycle()');
       ok('same book: two zips in the final summary: no note', !/the book stays only as a zip/.test(byId.modalBox.textContent), '');
       s2.Duplicates = saveDups; reset();
+    }
+    // ---------- A category page: its duplicates on top, with the Duplicates page's own tools (S10) ----------
+    {
+      const saveDups = s2.Duplicates, saveSummary = s2.DupSummary, saveScanId = s2.ScanId, seqBefore = t.ev('tickSync.seq');
+      const ev = x => t.ev(x), settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
+      const base = JSON.parse(JSON.stringify(dg));
+      const mk = (id, cat, drive, extra) => {
+        const g = JSON.parse(JSON.stringify(base)); g.Id = id; g.ParentId = ''; g.Between = false; g.Category = cat; g.Tie = false; g.Relation = 'IDENTICAL'; g.Badges = []; g.Kind = 'files'; g.Size = 1000;
+        g.Members = [0, 1].map(i => Object.assign({}, g.Members[i], { Path: drive + '\\' + id + '\\f' + i + '.dat', Name: id + '-' + i + '.dat', Location: drive + '\\' + id, Size: 1000, Keep: i === 0, Delete: i === 1, Locked: false, Tier: 'A', Role: 'file', Note: '', KeptIn: '', Unit: '', UnitPath: '', LockReason: '', Category: cat }));
+        if (extra) extra(g); return g;
+      };
+      s2.Duplicates = [mk('cD1', 'Documents', 'D:'), mk('cD2', 'Documents', 'E:'), mk('cP1', 'Pictures', 'D:'), mk('cM1', 'Music', 'D:'),
+        mk('cB1', 'Documents', 'D:', g => { g.Between = true; g.Members.forEach(m => { m.Locked = true; m.Delete = false; }); })];
+      const k1 = id => id + '|' + s2.Duplicates.find(g => g.Id === id).Members[1].Path;
+      const ticked = () => ev('[...dupChecks].filter(([k, v]) => v).map(([k]) => k.split("|")[0]).sort().join(",")');
+      const open = v => ev('view = ' + JSON.stringify(v) + '; renderNav(); renderView()');
+      const btn = text => content.querySelectorAll('button').find(b => b.textContent === text);
+      const sel = label => content.querySelectorAll('select').find(x => x.attrs['aria-label'] === label);
+      // The rows of the duplicates table (not the items to sort, not the section of matches between games).
+      const dupTable = () => content.querySelectorAll('table').find(x => x.attrs.id !== 'moveTable' && !content.querySelectorAll('details').some(d => d.querySelectorAll('table').includes(x)));
+      const shownIds = () => { const tb = dupTable(); return tb ? [...new Set(tb.querySelectorAll('span').filter(s => s.className === 'nm').map(s => s.textContent.split('-')[0]))].sort().join(',') : ''; };
+      const note = () => ev('(() => { const n = $("dupHiddenNote"); return n.hidden ? "" : n.textContent; })()');
+      ev('dupChecks.clear(); dupFilter = "All"; dupRelation = "All"; dupDrive = "All"; dupTier = "All"; dupUnit = "All"; dupSort.key = null; dupSort.desc = false; listPages.clear()');
+      open('cat:Documents');
+      const kids = content.children, part = id => kids.findIndex(c => c.attrs && c.attrs.id === id);
+      const dupsPart = kids[part('catDups')], movePart = kids[part('catMove')];
+      ok('category page: its duplicates on top, with the DRY RUN badge; the items to sort under them', part('catDups') === 1 && part('catMove') === 2 && kids[0].className === 'view-head' && dupsPart.children[0].textContent === 'Duplicates in Documents DRY RUN · nothing changed yet' &&
+        movePart.children[0].textContent === 'Items to sort' && !!movePart.querySelectorAll('table').find(x => x.attrs.id === 'moveTable') && !dupsPart.querySelectorAll('table').some(x => x.attrs.id === 'moveTable'), dupsPart ? dupsPart.children[0].textContent : 'no part');
+      ok('category page: only its own rows (no other category, no match between games)', shownIds() === 'cD1,cD2', shownIds());
+      ok('category page: the Duplicates page\'s tools, without the Category filter', !sel('Filter by category') && !!sel('Filter by relation') && !!sel('Filter by drive') && !!sel('Filter by tier') && !!sel('Filter by games and programs') &&
+        !!btn('Tick all') && !!btn('Untick all') && !!btn('⬇ Export selected to CSV') && !!btn('🗑 Move selected to Recycle Bin…'), '');
+      ok('category page: "N extra copies in this category" is plain text under the heading, no longer a link', /· \d+ extra cop(y|ies) in this category$/.test(kids[0].textContent) && !kids[0].querySelectorAll('button').length, kids[0].textContent);
+      // Ticks: a category page counts, exports and removes only its own; the ticks in other categories stay.
+      ev('dupChecks.set(' + JSON.stringify(k1('cP1')) + ', true); dupChecks.set(' + JSON.stringify(k1('cM1')) + ', true); renderView()');
+      btn('Tick all').click();
+      const afterTick = ticked();
+      ok('category page: Tick all ticks its own rows only; the ticks in other categories stay', afterTick === 'cD1,cD2,cM1,cP1', afterTick);
+      ok('category page: the total counts its own ticks; the line under it says where the others are', /^2 selected/.test(ev('$("dupSummary").textContent')) && note() === "2 more ticked copies are in other categories or in rows the filters hide. They are not counted and won't be removed from this page.", ev('$("dupSummary").textContent') + ' · ' + note());
+      sandbox.__exported = null; await t.exportSelected();
+      ok('category page: Export selected sends its own ticked rows only', !!sandbox.__exported && sandbox.__exported.groups.map(g => g.id).sort().join(',') === 'cD1,cD2', sandbox.__exported ? sandbox.__exported.groups.map(g => g.id).join(',') : 'none');
+      await ev('confirmRecycle()'); await settle();
+      const fin = byId.modalBox.textContent;
+      ok('category page: the final summary lists its own ticked copies only, and says the 2 others are not removed now', /move 2 items to the Recycle Bin/.test(fin) && fin.includes('D:\\cD1\\f1.dat') && fin.includes('E:\\cD2\\f1.dat') && !fin.includes('cP1') && !fin.includes('cM1') &&
+        fin.includes('2 more ticked copies are in other categories or in rows the filters hide, and are not removed now.'), fin.slice(0, 160));
+      ev('globalThis.__catDoRecycle = doRecycle; doRecycle = function (sel) { globalThis.__catRecycled = sel.map(s => s.group.Id).sort().join(","); }; globalThis.__catRecycled = null');
+      byId.modalBox.querySelectorAll('button').find(b => /^Confirm: move to Recycle Bin/.test(b.textContent)).click(); await settle(); await settle();
+      ok('category page: Confirm removes exactly its own ticked rows', ev('globalThis.__catRecycled') === 'cD1,cD2', String(ev('globalThis.__catRecycled')));
+      ev('doRecycle = globalThis.__catDoRecycle; closeModal()');
+      btn('Untick all').click();
+      ok('category page: Untick all unticks its own rows only, even with every filter on All', ticked() === 'cM1,cP1', ticked());
+      // The filters and the sort are shared with the Duplicates page; its Category filter is its own.
+      const drive = sel('Filter by drive'); drive.value = 'E:'; drive.dispatch('change');
+      const onDocs = shownIds();
+      open('dups');
+      const onDups = shownIds(), dupsDrive = sel('Filter by drive').value, catFilter = sel('Filter by category').value;
+      open('cat:Music');
+      const musicDrive = sel('Filter by drive'), musicEmpty = content.querySelectorAll('p').some(p => p.attrs.id === 'dupNoRows' && p.textContent === 'No rows match the filters.');
+      ok('filters are shared: Drive E: chosen on Documents holds on Duplicates and on Music, which has no row on E: and says so', onDocs === 'cD2' && onDups === 'cD2' && dupsDrive === 'E:' && catFilter === 'All' && !!musicDrive && musicDrive.value === 'E:' &&
+        musicDrive.children.some(o => (o.attrs.value || o.value) === 'E:') && shownIds() === '' && musicEmpty, `${onDocs} | ${onDups} | ${dupsDrive} | ${musicDrive && musicDrive.value} | ${musicEmpty}`);
+      ev('dupDrive = "All"; dupFilter = "Music"'); open('cat:Documents');
+      const docsUnderMusic = shownIds();
+      open('dups');
+      ok('the Duplicates page keeps its own Category filter; a category page shows its own rows whatever it is', docsUnderMusic === 'cD1,cD2' && ev('dupFilter') === 'Music' && sel('Filter by category').value === 'Music' && shownIds() === 'cM1', `${docsUnderMusic} | ${shownIds()}`);
+      ev('dupFilter = "All"'); open('cat:Documents');
+      content.querySelectorAll('th').find(x => x.textContent.startsWith('Size')).click();
+      const sortKey = ev('dupSort.key');
+      open('dups');
+      const sizeHead = content.querySelectorAll('th').find(x => x.textContent.startsWith('Size'));
+      ok('the sort is shared: Size chosen on a category page sorts the Duplicates page too', sortKey === 'size' && /\bsorted\b/.test(sizeHead.className), sizeHead.className);
+      ev('dupSort.key = null; dupSort.desc = false');
+      // Each page keeps its own page number; a filter change starts every list of duplicates from page 1.
+      s2.Duplicates = s2.Duplicates.concat(Array.from({ length: 30 }, (_, i) => mk('cN' + i, 'Documents', 'D:')));
+      const sizeWas = ev('pageSize');
+      ev('listPages.clear()'); open('cat:Documents');
+      const pagerOf = label => content.querySelectorAll('.pager').find(p => p.attrs['aria-label'] === label);
+      const docsPager = () => pagerOf('Pages of duplicates in Documents');
+      docsPager().querySelectorAll('button').find(b => b.textContent === '25').click();
+      docsPager().querySelectorAll('button').find(b => b.textContent === 'Next ›').click();
+      const docsPage = ev('listPages.get("dups:Documents")'), docsText = docsPager().textContent;
+      open('dups'); const dupsText = pagerOf('Pages of duplicates').textContent;
+      pagerOf('Pages of duplicates').querySelectorAll('button').find(b => b.textContent === 'Next ›').click();
+      const dupsPage = ev('listPages.get("dups")');
+      open('cat:Documents');
+      ok('each page keeps its own page number: page 2 of Documents\' duplicates, page 1 on Duplicates until changed there', docsPage === 1 && /26–32 of 32 rows/.test(docsText) && /1–25 of 34 rows/.test(dupsText) && dupsPage === 1 && /26–32 of 32 rows/.test(docsPager().textContent), `${docsText.slice(0, 60)} | ${dupsText.slice(0, 60)}`);
+      sel('Filter by tier').value = 'A'; sel('Filter by tier').dispatch('change');
+      ok('a filter change on a category page starts every list of duplicates again from page 1', ev('listPages.get("dups:Documents")') === 0 && ev('listPages.get("dups")') === 0, '');
+      ev('dupTier = "All"; pageSize = ' + sizeWas); s2.Duplicates = s2.Duplicates.filter(g => !g.Id.startsWith('cN'));
+      // A category without duplicates, the Pictures page's Visual compare, and the count when more groups exist.
+      open('cat:Movies');
+      const noDups = content.querySelectorAll('p').find(p => p.attrs.id === 'catNoDups');
+      ok('a category without duplicates says so, with no tools, and its items to sort under it', !!noDups && noDups.textContent === 'No duplicates in Movies.' && !btn('Tick all') && !btn('🗑 Move selected to Recycle Bin…') && content.children.findIndex(c => c.attrs && c.attrs.id === 'catMove') === 2, noDups ? noDups.textContent : 'none');
+      open('cat:Documents'); const noVisual = !content.querySelectorAll('button').some(b => b.attrs.id === 'visualBtn');
+      open('cat:Pictures');
+      const vbP = content.querySelectorAll('button').find(b => b.attrs.id === 'visualBtn');
+      sandbox.__winOpened = []; if (vbP) vbP.click();
+      ok('Visual compare: on the Pictures page too (on no other category page), opening the review tab', noVisual && !!vbP && vbP.textContent === '🖼 Visual compare' && sandbox.__winOpened.length === 1 && /\/photos$/.test(sandbox.__winOpened[0].url), JSON.stringify(sandbox.__winOpened));
+      s2.DupSummary = Object.assign({}, saveSummary, { TotalsByCategory: Object.assign({}, saveSummary.TotalsByCategory, { Documents: 9 }) });
+      open('cat:Documents');
+      const limit = content.querySelectorAll('div').find(d => d.attrs.id === 'catDupLimit');
+      ok('a category page with more duplicate groups than listed says how many it shows', !!limit && limit.textContent.startsWith('Showing the 2 biggest of 9 duplicate groups in Documents'), limit ? limit.textContent : 'none');
+      s2.DupSummary = saveSummary;
+      // Ticks changed in the photo review show on a category page at once.
+      ev('tickSync.send = false; for (const g of state.Duplicates) for (const m of g.Members) dupChecks.set(key(g, m), false); tickSync.send = true; tickSync.queue.length = 0');
+      byId.results.hidden = false; open('cat:Documents');
+      const box = name => content.querySelectorAll('input').find(x => x.attrs['aria-label'] === 'Remove ' + name);
+      const before = box('cD1-1.dat').checked;
+      ev('adoptTicks({ Seq: 900, ScanId: tickSync.scanId, Keys: [' + JSON.stringify(k1('cD1')) + '] })');
+      ok('ticks changed in the photo review show on a category page at once', before === false && box('cD1-1.dat').checked === true && box('cD2-1.dat').checked === false, '');
+      ev('tickSync.seq = ' + seqBefore);
+      // A row under a pair goes with the pair's category: listed and counted on the pair's page, not on its own.
+      const pairQ = mk('cQ', 'Documents', 'D:', g => { g.Kind = 'pair'; g.Relation = 'SAME_FILES'; g.Members.forEach((m, i) => { m.Role = i ? 'pairB' : 'pairA'; m.Delete = false; m.Keep = false; m.Tier = ''; }); });
+      s2.Duplicates = s2.Duplicates.concat([pairQ, mk('cQ1', 'Music', 'D:', g => { g.ParentId = 'cQ'; })]);
+      ev('dupChecks.set(' + JSON.stringify(k1('cQ1')) + ', true)');
+      const selIds = () => ev('selectedDups().map(s => s.group.Id).sort().join(",")').split(',');
+      open('cat:Documents'); const qDocs = shownIds().split(','), qSelDocs = selIds();
+      open('cat:Music'); const qMusic = shownIds().split(','), qSelMusic = selIds();
+      ok('a row under a pair goes with the pair\'s category: listed and removed from its page, not from its own category\'s', qDocs.includes('cQ1') && !qMusic.includes('cQ1') && qSelDocs.includes('cQ1') && !qSelMusic.includes('cQ1'), `${qDocs} | ${qMusic} | ${qSelDocs} | ${qSelMusic}`);
+      s2.Duplicates = s2.Duplicates.filter(g => !g.Id.startsWith('cQ'));
+      // Another page opened while the final summary read the ticks: no summary, since it would be that page's.
+      open('cat:Documents'); ev('closeModal()');
+      const pending = ev('confirmRecycle()'); open('dups'); await pending; await settle();
+      ok('the final summary is not shown when another page opened while the ticks were read', byId.modal.hidden === true, '');
+      // Confirm pressed, then another page opened before the removal started: the list confirmed is checked against its
+      // own page and removed, for that page; if its ticks changed meanwhile, nothing is removed and a notice says so.
+      const untickEvery = () => ev('tickSync.send = false; for (const g of state.Duplicates) for (const m of g.Members) dupChecks.set(key(g, m), false); tickSync.send = true; tickSync.queue.length = 0');
+      const tickRows = ids => ev(ids.map(id => 'dupChecks.set(' + JSON.stringify(k1(id)) + ', true)').join('; '));
+      const confirmBtn = () => byId.modalBox.querySelectorAll('button').find(b => /^Confirm: move to Recycle Bin/.test(b.textContent));
+      untickEvery(); tickRows(['cD1', 'cD2', 'cP1']);
+      open('cat:Documents'); await ev('confirmRecycle()'); await settle();
+      ev('globalThis.__catDoRecycle = doRecycle; doRecycle = function (sel, page) { globalThis.__catRecycled = sel.map(s => s.group.Id).sort().join(",") + "@" + page; }; globalThis.__catRecycled = null');
+      confirmBtn().click(); open('dups'); await settle(); await settle();
+      ok('Confirm, then another page opened: the list confirmed on Documents is removed, for that page, with no new summary', ev('globalThis.__catRecycled') === 'cD1,cD2@Documents' && byId.modal.hidden === true, String(ev('globalThis.__catRecycled')));
+      open('cat:Documents'); await ev('confirmRecycle()'); await settle();
+      ev('globalThis.__catRecycled = null'); byId.notice.hidden = true;
+      const sid = ev('tickSync.scanId'), onlyD1 = [k1('cD1')];
+      sandbox.__ticksReply = c => ({ Seq: 901, ScanId: sid, Keys: onlyD1 });
+      confirmBtn().click(); open('dups'); await settle(); await settle();
+      ok('Confirm, then another page opened, and the ticks changed meanwhile: nothing removed, no summary for the other page, a notice says so', ev('globalThis.__catRecycled') === null && byId.modal.hidden === true && !byId.notice.hidden && /The ticks changed since the Final summary, so nothing was removed/.test(byId.notice.textContent), byId.notice.textContent);
+      sandbox.__ticksReply = null; ev('doRecycle = globalThis.__catDoRecycle; tickSync.seq = ' + seqBefore);
+      // Back on Duplicates after a category page, the red button covers every category again.
+      untickEvery(); tickRows(['cD1', 'cP1', 'cM1']);
+      open('cat:Documents'); open('dups'); await ev('confirmRecycle()'); await settle();
+      const allCats = byId.modalBox.textContent;
+      ok('after a category page, the Duplicates page\'s red button covers every category again', /move 3 items to the Recycle Bin/.test(allCats) && ['D:\\cD1\\f1.dat', 'D:\\cP1\\f1.dat', 'D:\\cM1\\f1.dat'].every(p => allCats.includes(p)) && !allCats.includes('other categories'), allCats.slice(0, 160));
+      ev('closeModal()');
+      // A scan that ends without new results (stopped or failed, say) leaves nothing to reopen for a later one.
+      await ev('startScan(state.ScanRoots, false, "cat:Documents")'); await settle();
+      const lingering = ev('reopenView');
+      s2.ScanId = 'cat-page-scan-0'; ev('render()'); await settle();
+      ok('a scan that ends without new results leaves nothing to reopen: the next results open the first page', lingering === null && ev('view') === 'dups', `${lingering} · ${ev('view')}`);
+      // After a removal from a category page, its "Scan again" opens that page again; Rescan opens the first page.
+      open('cat:Documents');
+      sandbox.__dedupe = { Phase: 'done', Result: { Recycled: 2, LeftAlone: 0, Parked: 0, Lines: [], EmptyAfter: [] } };
+      await ev('doRecycle([], "Documents")'); await settle();
+      const again = byId.modalBox.querySelectorAll('button').find(b => b.textContent === 'Scan again');
+      s2.ScanId = 'cat-page-scan-1'; if (again) again.click(); await settle();
+      const afterAgain = ev('view');
+      s2.ScanId = 'cat-page-scan-2';
+      const rescan = byId.nav.querySelectorAll('button').find(b => b.textContent === '↻ Rescan'); rescan.click(); await settle();
+      ok('after a removal from a category page, its "Scan again" opens that page again; Rescan opens the first page', !!again && afterAgain === 'cat:Documents' && ev('view') === 'dups', `${afterAgain} then ${ev('view')}`);
+      sandbox.__dedupe = null;
+      s2.Duplicates = saveDups; s2.ScanId = saveScanId; ev('render()'); await settle();
     }
     // Duplicates table columns, read from the page's own source: vertical lines, and each header over its values.
     {

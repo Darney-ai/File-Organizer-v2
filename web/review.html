@@ -60,7 +60,7 @@ details.between{margin-top:18px;border:1px solid var(--line);border-radius:8px;p
   <div id="goneBox" class="box red" hidden>The organizer is closed, so this tab shows nothing more. You can close it.</div>
   <div id="staleBox" class="box red" hidden></div>
   <div id="busyBox" class="box amber" hidden></div>
-  <p class="muted">Every copy of each group of identical photos (the same file, byte for byte) from the Duplicates page, as pictures. The marks are the Duplicates page's: <b>KEEP</b> stays, <b>REMOVE</b> is ticked for removal, and 🔒 cannot be removed here, with the reason. The ticks here and on the Duplicates tab are the same ticks. A whole folder of photos that is the same as another, or inside another, is one line with its folders, as on the Duplicates page, ticked as a whole: open it to see its photos, each once, from the folder that stays. Nothing is removed from this tab: the removal is confirmed on the Duplicates tab, whose red button shows the Final summary of exactly what is ticked. Copies in rows that tab's filters hide stay ticked but are not removed while hidden.</p>
+  <p class="muted">Every copy of each group of identical photos (the same file, byte for byte) from the Duplicates page, as pictures. The marks are the Duplicates page's: <b>KEEP</b> stays, <b>REMOVE</b> is ticked for removal, and 🔒 cannot be removed here, with the reason. The ticks here and on the organizer's page are the same ticks. A whole folder of photos that is the same as another, or inside another, is one line with its folders, as on the Duplicates page, ticked as a whole: open it to see its photos, each once, from the folder that stays. Nothing is removed from this tab: the removal is confirmed on the organizer's page (Duplicates, or the Pictures page), whose red button shows the Final summary of exactly what is ticked. Copies in rows that page's filters hide stay ticked but are not removed while hidden.</p>
   <div id="summary" class="summary" hidden></div>
   <div id="pagerTop" class="pager"></div>
   <div id="groups"></div>
@@ -241,7 +241,7 @@ function renderSummary() {
   const s = $('summary'); s.hidden = false;
   s.replaceChildren(h('span', { text: plural(groups, 'group') + ' of identical photos · ' + copiesText(copies) + (folders ? ' · ' + plural(folders, 'folder group') + ' of photos' : '') }),
     h('span', { id: 'tickedText', class: n ? '' : 'muted', text: n ? num(n) + ' ticked for removal' + (foldersTicked ? ' (' + plural(foldersTicked, 'folder') + ')' : '') + ' · frees ' + bytes(size) : 'Nothing ticked for removal' }),
-    h('span', { class: 'spacer' }), h('span', { class: 'muted small', text: 'Confirm the removal on the Duplicates tab.' }));
+    h('span', { class: 'spacer' }), h('span', { class: 'muted small', text: 'Confirm the removal on the organizer\'s page.' }));
 }
 function groupBox(g, viewOnly) {
   if (isFolder(g)) return folderBox(g, viewOnly);

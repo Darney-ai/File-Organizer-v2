@@ -104,7 +104,7 @@ const posts = () => calls.filter(c => c.method === 'POST' && c.route === '/api/p
     ok('tile: a locked copy shows 🔒 with its reason, and has no tick box and no Keep this one', markText(3) === '🔒 LOCKED' && t3.className === 'tile lock' && t3.textContent.includes('only the whole photo set can be removed') && all(t3, 'input').length === 0 && !t3.textContent.includes('Keep this one'), t3.textContent.slice(0, 200));
     ok('tile: a note on a copy is shown', tileOf(4).textContent.includes('⚠ a name a person may have chosen'), '');
     ok('group: a tie says so', all(byId.groups, 'section')[1].textContent.includes('TIE'), '');
-    ok('summary: what is ticked and what it frees, counting the main list only; the removal is confirmed on the Duplicates tab', byId.summary.textContent.includes('60 groups of identical photos · 121 copies') && byId.summary.textContent.includes('60 ticked for removal · frees') && byId.summary.textContent.includes('Confirm the removal on the Duplicates tab.'), byId.summary.textContent);
+    ok('summary: what is ticked and what it frees, counting the main list only; the removal is confirmed on the organizer\'s page', byId.summary.textContent.includes('60 groups of identical photos · 121 copies') && byId.summary.textContent.includes('60 ticked for removal · frees') && byId.summary.textContent.includes('Confirm the removal on the organizer\'s page.'), byId.summary.textContent);
     // 3. Pictures two at a time, by number and version, never by path.
     const started = () => imgs().filter(i => i.src);
     // The stand-in's isConnected is false until a tile is appended to the page (as in a browser): a picture asked for

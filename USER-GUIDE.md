@@ -39,7 +39,7 @@ Started again while it runs, the organizer doesn't start a second time from the 
 - **Sizes** count in units of 1,024: 1 KB is 1,024 bytes, 1 MB is 1,024 KB, and so on, as File Explorer counts them (strictly KiB, MiB, GiB and TiB). Under 100 they show one decimal, such as 3.2 GB; from 100 on, none, such as 125 GB; bytes have none, such as 512 B.
 - **Counts** mostly use your browser's number format, such as 1,234 or 1 234; a few, such as the ticked counts, show plain digits.
 - **In this guide,** in a quoted text N and M stand for a number, L for a limit, P and Q for a percentage, and X, Y and Z for a size.
-- **DRY RUN · nothing changed yet** shows on Duplicates and Visual compare, and on Review & move until a move starts (and not for the results a move was cut off on). It is a reminder that nothing on your disk changes until you confirm it in a Final summary.
+- **DRY RUN · nothing changed yet** shows on Duplicates, on the duplicates of each category page and on Visual compare, and on Review & move until a move starts (and not for the results a move was cut off on). It is a reminder that nothing on your disk changes until you confirm it in a Final summary.
 - **Notices** appear under the top bar:
   - blue: information; it goes after 7 seconds;
   - amber: a warning; it goes after 7 seconds;
@@ -165,7 +165,7 @@ Each entry has a name, a number on the right and a line under it. The entries si
 - **☁ Not counted above: X in N rows whose copies are all in OneDrive or another synced folder. Delete those extra copies in the provider.** Those rows are listed, but the organizer removes none of their copies, so their space isn't in "to free".
 - **❓ Needs review** (only when there are any): the number of items it asks you about, with "folders to review" under it; it counts the groups that move as one too.
 - **Categories**: Movies, Music, Pictures, Documents, Books, Games, Applications, Other. The number is how many items it found in that category: the items right inside the folders you chose (a folder counts as one item, judged as a whole), including those that stay or are blocked (they are under Not touched too). The line under it is the first of these that applies:
-  - **N extra copies**: the extra copies in that category's rows of the duplicates list (a duplicate folder counts as one copy, however many files it holds);
+  - **N extra copies**: the extra copies in that category's rows of the duplicates list (a duplicate folder counts as one copy, however many files it holds); its page lists those rows on top ([A category](#a-category));
   - **stays in place**: you chose to leave this category where it is;
   - **→** a folder: its destination.
 - **Finish**:
@@ -184,13 +184,14 @@ The heading has the **DRY RUN** badge. Under it:
 - **↔ Removing duplicates and moving are separate jobs: nothing here moves anything.** It goes on with your folders not to move ("Kept in place: …" or "No folder is kept in place."), that they are still searched for duplicates, and "This scan was for duplicates only" after a scan for duplicates only, which earlier versions offered.
 - **No duplicates found. 🎉** when there are none.
 - **The amber box "Showing the N biggest of M duplicate groups (up to L per category, biggest savings first)…"**: the page lists at most L rows per category (`MaxGroupsShownPerCategory`, 1,000 by default). M is all of them. After removing the ones shown, scan again to see the next ones; the CSV next to the scan report lists them all.
+- **The same rows on each category's page.** Each category's page lists its own rows on top, with the tools below but without the Category filter ([A category](#a-category)).
 
 ### Filters
 
-Each filter has a small heading that says what it does. They work together: a row shows when it passes all of them.
+Each filter has a small heading that says what it does. They work together: a row shows when it passes all of them. All of them but Category are shared with the category pages: a filter chosen on one page holds on the others, and so does the column the table is sorted by. "No rows match the filters." when they leave no row.
 
-- **Category** · what kind of files: **All categories**, or one category. A row's category is the row's own; a row under a pair goes with the pair's.
-  - With **🖼️ Pictures** chosen, **🖼 Visual compare** shows next to it ([Visual compare](#visual-compare)).
+- **Category** · what kind of files: **All categories**, or one category. A row's category is the row's own; a row under a pair goes with the pair's. This filter is the Duplicates page's own: a category page always shows its own rows.
+  - With **🖼️ Pictures** chosen, **🖼 Visual compare** shows next to it ([Visual compare](#visual-compare)). The Pictures page has it too, when Pictures has duplicates.
 - **Match** · how the copies match: **All relations**, or one of the badges (all of them but ZIPPED). Only the badges that some row has are offered (their meanings are under [The table](#the-table)).
 - **Drive** · rows with a copy on it: **All drives**, a drive letter such as **D:**, or **network** for a network path.
   - As its tooltip says, the copy ticked for removal in such a row can be on another drive: choosing **D:** shows the rows with *a* copy on D:, and doesn't mean "remove only from D:". The **Location** column, and the list in the Final summary, show where each ticked copy is.
@@ -220,6 +221,7 @@ The buttons and numbers here cover the ticked copies in **the rows the filters s
   - **Why there are any:** when the results load, the suggested copies of every row are ticked already (the copies **Tick all** would tick). A filter only hides rows; it doesn't untick them.
   - Example: with the Category filter on Pictures, the suggested copies in every other category are still ticked; those are the ones this line counts. They stay ticked, and the red button doesn't remove them while they are hidden.
   - To remove only what a filter shows, you don't need to do anything. To clear the other ticks, set every filter to All and press **Untick all**, then filter and tick again.
+  - On a category page it reads "N more ticked copies are in other categories or in rows the filters hide. They are not counted and won't be removed from this page."
 - **Ticks stay when you change pages. …** (under the page buttons, when the list has pages): the same rule again, and "N ticked, N of them on this page."
 
 Ticks are kept by the organizer, so the Duplicates page and the Visual compare tab show the same ticks, and a reload keeps them. If the organizer refuses a tick (from the other tab, say): "⚠ N ticks could not be kept: at least one copy in every group must stay, and a locked copy is never ticked." If tick changes can't be passed on to the organizer (it refuses them, or can't be reached three times running), they are dropped, with "⚠ N changes of the ticks could not be shared with the photo review (…). The ticks the organizer holds are shown." Both tabs then show the same ticks again; tick again anything you still want changed.
@@ -311,7 +313,7 @@ Next to a path in the list:
 - "(the book stays only as a zip)";
 - "⚠ " and the copy's note.
 
-Also: "N more ticked copies are in rows the filters hide, and are not removed now." **Cancel** leaves everything as it is; **Confirm: move to Recycle Bin** starts. The ticks are read again first: if they changed in Visual compare, a new summary shows instead, with "⚠ The ticks changed in the photo review since the last summary. This is the new list."; if nothing is ticked any more, the notice "The ticks changed in the photo review: nothing is ticked now."
+Also: "N more ticked copies are in rows the filters hide, and are not removed now." (on a category page: "… in other categories or in rows the filters hide, and are not removed now."). **Cancel** leaves everything as it is; **Confirm: move to Recycle Bin** starts. The ticks are read again first: if they changed in Visual compare, a new summary shows instead, with "⚠ The ticks changed in the photo review since the last summary. This is the new list."; if nothing is ticked any more, the notice "The ticks changed in the photo review: nothing is ticked now."
 
 **Removing duplicates…** shows "Done N of M · N files hashed again" and the path in progress, with its own **Prevent sleep** switch.
 
@@ -327,15 +329,15 @@ Then:
 - **📭 N folders left empty by this removal**: "Nothing is left in them (apart from junk files such as Thumbs.db). Untick any you want to keep." **Move ticked empty folders to Recycle Bin** shows **Empty folders** with what was done, then **Scan again**; **Keep them and scan again** scans without removing them.
 - With no empty folders: "The folders are scanned again so the lists are up to date.", and **Scan again**.
 
-**Scan again** scans the same folders again, so the lists match the disk.
+**Scan again** scans the same folders again, so the lists match the disk. After a removal from a category page, that page opens again when the scan is done.
 
 ## Visual compare
 
-**🖼 Visual compare** (with the Category filter on Pictures) opens a tab of its own: every copy of each group of identical photos, as pictures. If the browser blocks the tab: "⚠ The browser blocked the new tab. Allow pop-ups for this page, then click Visual compare again."
+**🖼 Visual compare** (on the Pictures page, or on Duplicates with the Category filter on Pictures) opens a tab of its own: every copy of each group of identical photos, as pictures. If the browser blocks the tab: "⚠ The browser blocked the new tab. Allow pop-ups for this page, then click Visual compare again."
 
 - **🖼 Visual compare: identical photos**, with **DRY RUN · nothing changed yet** and "Scan of" the date.
-- **The intro**: the marks are the Duplicates page's: **KEEP** stays, **REMOVE** is ticked for removal, and 🔒 can't be removed here, with the reason. The ticks here and on the Duplicates tab are the same ticks. A whole folder of photos that is the same as another, or inside another, is one line, ticked as a whole (a folder group, below). Nothing is removed from this tab: the removal is confirmed on the Duplicates tab.
-- **The line at the top**: "N groups of identical photos · N copies", then "· N folder groups of photos" when there are any, "N ticked for removal · frees X" (with "(N folders)" when folders are ticked, or "Nothing ticked for removal"), and "Confirm the removal on the Duplicates tab." It counts every group here, whatever the Duplicates page's filters show; the Duplicates page removes only the ticked copies of the rows its filters show. A ticked folder counts what the Duplicates page counts for it: its size, or for a folder inside another the size of its files that are in the other one.
+- **The intro**: the marks are the Duplicates page's: **KEEP** stays, **REMOVE** is ticked for removal, and 🔒 can't be removed here, with the reason. The ticks here and on the organizer's page are the same ticks. A whole folder of photos that is the same as another, or inside another, is one line, ticked as a whole (a folder group, below). Nothing is removed from this tab: the removal is confirmed on the organizer's page (Duplicates, or the Pictures page).
+- **The line at the top**: "N groups of identical photos · N copies", then "· N folder groups of photos" when there are any, "N ticked for removal · frees X" (with "(N folders)" when folders are ticked, or "Nothing ticked for removal"), and "Confirm the removal on the organizer's page." It counts every group here, whatever the Duplicates page's filters show; the Duplicates page removes only the ticked copies of the rows its filters show. A ticked folder counts what the Duplicates page counts for it: its size, or for a folder inside another the size of its files that are in the other one.
 - With more than 25 groups: **Rows per page:** 25 · 50 · 100 · 200, above and below the list (50 at first, kept while the tab is open; the group shown first stays on the page when you change it). With more than one page: **◀ Previous**, "Page N of M · N groups", **Next ▶**. A folder group counts as one group, however many photos it has.
 - **A group**: the first copy's name (the copies' names can differ), "N copies · X each", **TIE** when the choice of the copy to keep was a close call, and **☁** with a note when every copy is in a cloud sync root.
 - **A copy**:
@@ -397,9 +399,25 @@ The table:
 
 ## A category
 
-Each category (Movies, Music, Pictures, Documents, Books, Games, Applications, Other) has a page.
+Each category (Movies, Music, Pictures, Documents, Books, Games, Applications, Other) has a page: its duplicates on top, then the items to sort.
 
-- **The line under the heading**: "N items · X · every folder moves as one unit": the items to sort in this category and their total size. Then **N extra copies in this category**, a link that opens Duplicates with the Category filter on this category.
+- **The line under the heading**: "N items · X · every folder moves as one unit": the items to sort in this category and their total size. Then "N extra copies in this category" when it has duplicates.
+
+### Duplicates in (category)
+
+The heading has the **DRY RUN** badge. Under it: "The same rows, ticks, filters and sort as on the Duplicates page, for (category) only. Removing copies here moves nothing; moving is under “Items to sort” below."
+
+- **The tools** are [the Duplicates page's](#duplicates), for this category's rows only: the filters but Category, **Tick all**, **Untick all**, the total, **⬇ Export selected to CSV**, **🗑 Move selected to Recycle Bin…**, the per-tier sums, the pages and the table. They count, export and remove only this category's ticked copies; the ticks in other categories stay as they are. A row under a pair goes with the pair's category, as with the Category filter. **Untick all** with every filter on All unticks this category's rows only.
+- **Shared with Duplicates:** the ticks, the filters but Category, and the sort. A filter chosen here holds on Duplicates and on the other category pages too. Each page keeps its own page number.
+- **N more ticked copies are in other categories or in rows the filters hide. They are not counted and won't be removed from this page.** The ticked copies this page leaves out; the Final summary says the same.
+- **🖼 Visual compare**: on the Pictures page ([Visual compare](#visual-compare)).
+- **The amber box "Showing the N biggest of M duplicate groups in (category) (biggest savings first)…"**: the category has more rows than the page lists (see the amber box on [Duplicates](#duplicates)).
+- "No duplicates in (category)." when it has none.
+- After a removal from here, **Scan again** opens this page again.
+- The three sections under the table (matches between different games, empty folders, games and programs found) are on Duplicates only.
+
+### Items to sort
+
 - **Move** (category) **to**: the destination folder, or "No folder chosen — items stay where they are". **📁 Browse…** chooses it, and **Clear** takes it away.
 - **Leave this category where it is**: nothing in it moves, whatever its destination.
 - **Drive** (letter) **· X free · Y comes from other drives**: the destination drive's free space, and how much of this category would come to it from other drives (a move on the same drive is a rename, which needs no space). "· free space unknown" when it can't be read.
