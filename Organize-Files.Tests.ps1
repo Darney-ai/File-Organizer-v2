@@ -1747,9 +1747,10 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 Invoke-EnumerateStep; Invoke-EnumerateStep
                 Stop-ScanJob
                 $statePath = Join-Path $script:ScanStatePath 'meta.json'
-                (ConvertFrom-Json ([IO.File]::ReadAllText($statePath))).Version | Should Be 3
+                (ConvertFrom-Json ([IO.File]::ReadAllText($statePath))).Version | Should Be 4
                 [bool](Get-UnfinishedScan).OlderVersion | Should Be $false
                 # Version 2: saved before names ending in a dot or a space were left out (results of version 2 still load).
+                # Version 3, before names Windows reserves for a device were left out too: the test of those names.
                 foreach ($path in @($statePath, (Join-Path $script:ScanStatePath 'summary.json'))) {
                     $json = ConvertFrom-Json ([IO.File]::ReadAllText($path)); $json.Version = 2
                     [IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject $json -Depth 8 -Compress))
@@ -11362,9 +11363,10 @@ Read-InterruptedMove
         }
 
         It 'looks at the text of a path first, and that quick look misses no such name, in a path or in a row' {
-            # Test-TrimmedPath, Get-TrimmedPart and the checks of a row look at the text first (TrimmedHint): at a path, or at
-            # the paths of a row joined one to a line. Every path built from these names, against the rule name by name.
-            $names = @('a', 'a.', 'a ', '.', '..', 'a.b', '. ', ' .', '...', '.git', ('a.' + [char]0xAD), 'COM1.')
+            # Test-TrimmedPath (TrimmedHint), and Test-LeftOutPath, Get-LeftOutPart and the checks of a row (LeftOutHint, names
+            # Windows reserves for a device too), look at the text first: at a path, or at the paths of a row joined one to a
+            # line. Every path built from these names, against each rule name by name.
+            $names = @('a', 'a.', 'a ', '.', '..', 'a.b', '. ', ' .', '...', '.git', ('a.' + [char]0xAD), 'COM1.', 'aux', 'nul.txt')
             $paths = New-Object 'System.Collections.Generic.List[string]'
             foreach ($start in @('D:\', '\\server\share\', '\\?\C:\', 'D:/')) {
                 foreach ($one in $names) {
@@ -11374,18 +11376,20 @@ Read-InterruptedMove
             }
             $wrong = New-Object 'System.Collections.Generic.List[string]'
             foreach ($path in $paths) {
-                # The path as far as its first such name, name by name.
-                $first = $null; $at = 0
+                # The path as far as its first such name, name by name: a name Windows would trim, or any name left out.
+                $first = $null; $firstOut = $null; $at = 0
                 foreach ($name in $path.Split([char[]]@('\', '/'))) {
                     if ($null -eq $first -and (Test-TrimmedName $name)) { $first = $path.Substring(0, $at + $name.Length) }
+                    if ($null -eq $firstOut -and (Test-LeftOutName $name)) { $firstOut = $path.Substring(0, $at + $name.Length) }
                     $at += $name.Length + 1
                 }
                 $joined = [string]::Join("`n", [string[]]@('D:\x\y.jpg', $path, 'D:\Photos\Set 1\IMG_0001.jpg'))
-                $missed = $null -ne $first -and -not ($script:TrimmedHint.IsMatch($path) -and $script:TrimmedHint.IsMatch($joined))
-                if ($missed -or (Test-TrimmedPath $path) -ne ($null -ne $first) -or [string](Get-TrimmedPart $path) -ne [string]$first) { [void]$wrong.Add($path) }
+                $missed = ($null -ne $first -and -not ($script:TrimmedHint.IsMatch($path) -and $script:TrimmedHint.IsMatch($joined))) -or
+                    ($null -ne $firstOut -and -not ($script:LeftOutHint.IsMatch($path) -and $script:LeftOutHint.IsMatch($joined)))
+                if ($missed -or (Test-TrimmedPath $path) -ne ($null -ne $first) -or (Test-LeftOutPath $path) -ne ($null -ne $firstOut) -or [string](Get-LeftOutPart $path) -ne [string]$firstOut) { [void]$wrong.Add($path) }
             }
             ($wrong.ToArray() -join '|') | Should Be ''
-            $paths.Count | Should Be 1296
+            $paths.Count | Should Be 1736
             # A row: the look at the row as it is kept gives what the check of its whole list of paths (Get-RowPaths) gives,
             # wherever the name is (a member, a file of a folder member, a folder in its snapshot, a matching file, a folder
             # above one), and with one match only, or one without a path (a saved line changed by hand).
@@ -11398,15 +11402,20 @@ Read-InterruptedMove
                 [pscustomobject]@{ Members = @([pscustomobject]@{ Path = 'D:\A'; Snapshot = $null }, [pscustomobject]@{ Path = 'D:\C'; Snapshot = $null }); Matches = $list } }
             $rows = @((& $newRow 'D:\In' 'q.jpg' 'D:\C\q.jpg'), (& $newRow 'D:\In.' 'q.jpg' 'D:\C\q.jpg'), (& $newRow 'D:\In\' 'q.jpg' 'D:\C\q.jpg'),
                 (& $newRow 'D:\In' 'q.jpg ' 'D:\C\q.jpg'), (& $newRow 'D:\In' 'Sub.\q.jpg' 'D:\C\q.jpg'), (& $newRow 'D:\In' 'q.jpg' 'D:\C\q.jpg.'),
-                (& $newRow 'D:\In' 'q.jpg' 'D:\C. \q.jpg'), (& $oneMatch ([pscustomobject]@{ Path = $null })), (& $oneMatch ([pscustomobject]@{ Path = 'D:\C\q.jpg.' })))
-            (@($rows | ForEach-Object { $whole = Get-TrimmedRowReason (Get-RowPaths $_); $quick = Get-TrimmedGroupReason $_; if ([string]$whole -cne [string]$quick) { 'x' } else { [int][bool]$quick } }) -join '') | Should Be '010111101'
-            # "Not touched" lists such a name once a scan, by the name itself, also in another case or with a character
-            # .NET refuses in a path ('|', which Linux can write).
+                (& $newRow 'D:\In' 'q.jpg' 'D:\C. \q.jpg'), (& $oneMatch ([pscustomobject]@{ Path = $null })), (& $oneMatch ([pscustomobject]@{ Path = 'D:\C\q.jpg.' })),
+                (& $newRow 'D:\In\AUX' 'q.jpg' 'D:\C\q.jpg'), (& $newRow 'D:\In' 'Sub\nul.jpg' 'D:\C\q.jpg'), (& $oneMatch ([pscustomobject]@{ Path = 'D:\CON\q.jpg' })),
+                (& $newRow 'D:\In' 'nul.jpg' 'D:\C\q.jpg'))
+            (@($rows | ForEach-Object { $whole = Get-TrimmedRowReason (Get-RowPaths $_); $quick = Get-TrimmedGroupReason $_; if ([string]$whole -cne [string]$quick) { 'x' } else { [int][bool]$quick } }) -join '') | Should Be '0101111011111'
+            # "Not touched" lists such a name once a scan, by the name itself and with the reason for its kind, also in
+            # another case or with a character .NET refuses in a path ('|', which Linux can write).
             $saved = @{ Job = $script:Job; Skipped = $script:Skipped }
             try {
                 $script:Job = @{ Phase = 'restore' }; $script:Skipped = New-Object 'System.Collections.Generic.List[object]'
-                foreach ($path in @('D:\x\a|b.\c.jpg', 'D:\X\A|B.\d.jpg', 'D:\y.', 'D:\y.\e.jpg')) { [void](Add-TrimmedEntry $path) }
-                (@($script:Skipped.ToArray() | ForEach-Object { "$($_.Name)=$($_.Path)" }) -join ' ') | Should Be 'a|b.=D:\x\a|b. y.=D:\y.'
+                # Two listed already (read back with saved step 1 progress): not listed again.
+                [void]$script:Skipped.Add([pscustomobject]@{ Name = 'Old.'; Path = 'D:\w\Old.'; Reason = $script:TrimmedNameReason })
+                [void]$script:Skipped.Add([pscustomobject]@{ Name = 'CON'; Path = 'D:\w\CON'; Reason = $script:DeviceNameReason })
+                foreach ($path in @('D:\x\a|b.\c.jpg', 'D:\X\A|B.\d.jpg', 'D:\y.', 'D:\y.\e.jpg', 'D:\z\AUX\f.jpg', 'D:\Z\aux\g.jpg', 'D:\w\old.\h.jpg', 'D:\W\con\i.jpg')) { [void](Add-LeftOutEntry $path) }
+                (@($script:Skipped.ToArray() | ForEach-Object { "$($_.Name)=$($_.Path)=$(if ($_.Reason -ceq $script:DeviceNameReason) { 'd' } elseif ($_.Reason -ceq $script:TrimmedNameReason) { 't' })" }) -join ' ') | Should Be 'Old.=D:\w\Old.=t CON=D:\w\CON=d a|b.=D:\x\a|b.=t y.=D:\y.=t AUX=D:\z\AUX=d'
             } finally { $script:Job = $saved.Job; $script:Skipped = $saved.Skipped }
         }
 
@@ -11907,6 +11916,385 @@ Read-InterruptedMove
                 if (Test-ScanRunning) { Stop-ScanJob }
                 $script:ApplyJob = $null; $script:DedupeJob = $null; $Settings.UseToDeleteFolder = $saved.Parked; $script:RoleOverrides = $saved.Roles
                 & $rawRemove $base; & $rawRemove $dest; & $rawRemove $trimParked
+            }
+        }
+    }
+    Describe 'Names Windows reserves for a device: never opened, compared, moved or removed (S25)' {
+        # CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9, and COM and LPT with a superscript 1, 2 or 3, in any case, alone or
+        # before a dot: Windows can open the device for such a name, and PowerShell's own file commands take every one
+        # for a device. The fixtures are made, read and removed only through \\?\ paths (which keep such a name as a
+        # name), inside the test folder: nothing here opens one by its plain path. Each file holds 400 bytes, so every file
+        # is read for its hash. Nothing reaches the Recycle Bin: the check says it takes nothing, and what would go is
+        # moved to $devParked (stood in for _to_delete), so a test sees it.
+        $devBase = "$moveSrc\Devices"
+        $devParked = "$moveSrc\DevicesParked"
+        $sup = @([string][char]0xB9, [string][char]0xB2, [string][char]0xB3)
+        $rawFile = { param([string]$Dir, [string]$Name, [string]$Text)
+            [void][IO.Directory]::CreateDirectory('\\?\' + $Dir)
+            [IO.File]::WriteAllText('\\?\' + $Dir + '\' + $Name, ($Text * 100)) }
+        # The first 4 characters of a file, read through \\?\ ('-' when it is not there).
+        $rawText = { param([string]$Path) $long = '\\?\' + $Path; if ([IO.File]::Exists($long)) { [IO.File]::ReadAllText($long).Substring(0, 4) } else { '-' } }
+        $rawRemove = { param([string]$Folder) if ([IO.Directory]::Exists('\\?\' + $Folder)) { [IO.Directory]::Delete('\\?\' + $Folder, $true) } }
+        # Joined in ordinal order, which does not depend on the culture of the test machine.
+        $ordinal = { param($Items) $list = [string[]]@($Items | Where-Object { $null -ne $_ }); [Array]::Sort($list, [StringComparer]::Ordinal); $list -join '|' }
+        $parked = New-Object 'System.Collections.Generic.List[string]'
+        # What was asked about just before it would go: nothing left alone for its name gets that far.
+        $asked = New-Object 'System.Collections.Generic.List[string]'
+        $useParking = {
+            function Get-RecycleBinEligibility([string]$Path, [long]$Size) { [void]$asked.Add($Path); return [pscustomobject]@{ Eligible = $false; Reason = 'stand-in: the Recycle Bin takes nothing here' } }
+            function Get-ToDeletePath([string]$Path, [string]$Stamp) { [void]$parked.Add($Path); return "$devParked\" + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '-' + [IO.Path]::GetFileName($Path) }
+            function Move-ToRecycleBin([string]$Path, [bool]$IsFolder, $ExpectedId = $null, [string[]]$KeptPaths = @()) { [void]$parked.Add($Path); throw 'stand-in: nothing is sent to the Recycle Bin' }
+        }
+
+        It 'knows these names, in any case, alone or before a dot, and nothing else' {
+            $device = @('CON', 'con', 'Prn', 'aux', 'NUL', 'nul.txt', 'Nul.tar.gz', 'COM1', 'com9.jpg', 'LPT1', 'lpt9.png', "COM$($sup[0])", "com$($sup[1]).jpg", "LPT$($sup[2])", 'CON .txt', 'AUX.', 'aux.d', 'aux.folder')
+            (@($device | ForEach-Object { [int](Test-DeviceName $_) }) -join '') | Should Be ('1' * $device.Count)
+            # COM0, LPT0, CONIN$, CONOUT$ and CLOCK$ open as any other name in a full path; the rest only look alike.
+            $plain = @('COM0', 'LPT0', 'COM10', 'lpt10.txt', 'CONIN$', 'CONOUT$', 'CLOCK$', 'CON1', 'Console.txt', 'xCON', 'CON-1.txt', 'NULL', 'auxiliary', 'COM', 'LPT', '.CON', 'COM1x.jpg', ('COM' + [char]0x2074), 'CON_.txt', 'a', '')
+            (@($plain | ForEach-Object { [int](Test-DeviceName $_) }) -join '') | Should Be ('0' * $plain.Count)
+            # Which kind a name is ("CON." ends in a dot first), and the first such name in a path.
+            (@('CON.', 'CON', 'a.jpg ', 'COM0', 'nul.txt', 'x') | ForEach-Object { "$(Get-LeftOutKind $_)" }) -join '|' | Should Be 'trimmed|device|trimmed||device|'
+            $paths = @('D:\Photos\AUX\a.jpg', 'D:\Dot.\CON', 'D:\CON\Dot.', 'D:\COM0\x.jpg', '\\?\C:\nul.txt', 'D:/x/lpt1.txt', 'D:\Plain\a.jpg', 'D:\', "D:\x\com$($sup[2]).png\y")
+            (@($paths | ForEach-Object { "$(Get-LeftOutPathKind $_)" }) -join '|') | Should Be 'device|trimmed|device||device|device|||device'
+            (@($paths | ForEach-Object { [int](Test-LeftOutPath $_) }) -join '') | Should Be '111011001'
+            # The reason, and the words for it, by the first such name.
+            Get-LeftOutReason 'D:\x\COM1.jpg' | Should Be $script:DeviceNameReason
+            Get-LeftOutReason 'D:\CON.\x' | Should Be $script:TrimmedNameReason
+            $script:DeviceNameReason | Should Be "Its name is one Windows reserves for a device, so the organizer can't check it: it is not compared, moved or removed"
+            "$(Get-LeftOutWhat 'D:\AUX\x') | $(Get-LeftOutWhat 'D:\x.\AUX')" | Should Be 'a name Windows reserves for a device | a name ending in a dot or a space'
+            Get-LeftOutWhy 'D:\AUX\x' 'It' 'more' | Should Be "It is one Windows reserves for a device, so the organizer can't check it"
+            # The quick look before the check of each file line read back from saved step 1 progress finds every one.
+            $missed = @(foreach ($name in $device) { foreach ($path in @("D:\x\$name", "D:\x\$name\y.jpg", "$name\y")) { if (-not $script:LeftOutHint.IsMatch($path)) { $path } } })
+            ($missed -join '|') | Should Be ''
+        }
+
+        It 'leaves out every such name with its own reason, never opens one, and refuses one browsed to, typed or listed' {
+            $base = "$devBase\Scan"
+            $kindAsked = New-Object 'System.Collections.Generic.List[string]'
+            $realKind = ${function:Get-PathKind}
+            try {
+                # Items of their own: the files "CON", "nul.txt" and "lpt².png", and the folder "AUX" (a photo in it). Inside
+                # items: "Sub\COM1.jpg", with the text of the plain pair below (it would join their row if it were read), and
+                # the folder "Deep\COM³". And plain names like them, read as any: "Plain\COM0.jpg" and "Plain\CON1.jpg".
+                & $rawFile $base 'CON' 'ccon'; & $rawFile $base 'nul.txt' 'cnul'; & $rawFile $base "lpt$($sup[1]).png" 'clpt'; & $rawFile $base 'top.jpg' 'ctop'
+                & $rawFile "$base\AUX" 'p.jpg' 'caux'
+                & $rawFile "$base\Sub" 'COM1.jpg' 'pair'; & $rawFile "$base\Sub" 'sub.jpg' 'csub'
+                & $rawFile "$base\Deep\COM$($sup[2])" 'g.jpg' 'cdep'
+                & $rawFile "$base\Plain" 'COM0.jpg' 'pair'; & $rawFile "$base\Plain" 'CON1.jpg' 'pair'
+                & $rawFile "$base\Real1" 'r.jpg' 'real'; & $rawFile "$base\Real2" 'r.jpg' 'real'
+                $logBefore = if ([IO.File]::Exists($script:LogPath)) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 }
+                $script:OpenedFiles = New-Object 'System.Collections.Generic.List[string]'
+                try {
+                    & { function Get-PathKind([string]$Path) { [void]$kindAsked.Add($Path); & $realKind $Path }; Invoke-TestScan @($base) }
+                    $opened = $script:OpenedFiles.ToArray()
+                } finally { $script:OpenedFiles = $null }
+                # Left out with their own reason, and nothing else is said of them: not "in use", not "could not be read".
+                $left = @($script:Skipped.ToArray() | Where-Object { $_.Path.StartsWith($base) } | ForEach-Object { $_.Path.Substring($base.Length + 1) + $(if ($_.Reason -ne $script:DeviceNameReason) { " ($($_.Reason))" }) })
+                (& $ordinal $left) | Should Be "AUX|CON|Deep\COM$($sup[2])|Sub\COM1.jpg|lpt$($sup[1]).png|nul.txt"
+                # Never opened, nor its kind read; the plain names like them are read.
+                "$(@($opened | Where-Object { $_ -eq "$base\Plain\COM0.jpg" }).Count -gt 0) $(@($opened | Where-Object { $_ -eq "$base\Plain\CON1.jpg" }).Count -gt 0)" | Should Be 'True True'
+                (@(@($opened) + @($kindAsked.ToArray()) | Where-Object { Test-LeftOutPath $_ }) -join '|') | Should Be ''
+                # No file, item or row holds such a name.
+                @($script:Files.ToArray() | Where-Object { Test-LeftOutPath $_.Path }).Count | Should Be 0
+                @($script:Tops.ToArray() | Where-Object { Test-LeftOutPath $_.Path }).Count | Should Be 0
+                (& $ordinal @($script:DupGroups | ForEach-Object { $_.Members } | ForEach-Object { $_.Path.Substring($base.Length + 1) } | Sort-Object -Unique)) | Should Be 'Plain\COM0.jpg|Plain\CON1.jpg|Real1|Real2'
+                # The item that holds one is never moved, and says why; one with plain names moves as any item.
+                $reasonOf = { param([string]$Name) @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$base\$Name" })[0].UnsafeReason }
+                & $reasonOf 'Sub' | Should Be "Holds a name Windows reserves for a device (not compared): $base\Sub\COM1.jpg"
+                & $reasonOf 'Deep' | Should Be "Holds a name Windows reserves for a device (not compared): $base\Deep\COM$($sup[2])"
+                & $reasonOf 'Plain' | Should BeNullOrEmpty
+                $log = [IO.File]::ReadAllText($script:LogPath)
+                $(if ($log.Length -ge $logBefore) { $log.Substring($logBefore) } else { $log }) | Should Match '0 names ending in a dot or a space left out \(never opened\), 6 names Windows reserves for a device left out \(never opened\)'
+                # The folder lists in the page leave such names out, as the scan does; browsed to, typed or listed, such a
+                # folder is not opened. A photo with one in its path is not read, opened or shown.
+                (@((Get-BrowseState $base).Folders | ForEach-Object { $_.Name }) -join '|') | Should Be 'Deep|Plain|Real1|Real2|Sub'
+                $tree = Get-FolderListing $base
+                "$(@($tree.Dirs | ForEach-Object { $_.Name }) -join '|') / $(@($tree.Files | ForEach-Object { $_.Name }) -join '|')" | Should Be 'Deep|Plain|Real1|Real2|Sub / top.jpg'
+                (@((Get-FolderListing "$base\Sub").Files | ForEach-Object { $_.Name }) -join '|') | Should Be 'sub.jpg'
+                $device = "is one Windows reserves for a device, so the organizer can't check it"
+                (Get-ErrorText { Get-BrowseState "$base\AUX" }) | Should Be "Folder: a name in '$base\AUX' $device."
+                (Get-ErrorText { Get-FolderListing "$base\Deep\COM$($sup[2])" }) | Should Be "Folder: a name in '$base\Deep\COM$($sup[2])' $device."
+                (Get-ErrorText { Resolve-ExistingFolder "$base\AUX\" 'Folder not to move' }) | Should Be "Folder not to move: a name in '$base\AUX\' $device."
+                (Get-ErrorText { Resolve-SafeScanRoot "$base\aux" @() }) | Should Be "A name in '$base\aux' $device."
+                (Get-ErrorText { Resolve-SafeDestination "$base\Sub\nul.d\x" @() }) | Should Be "A name in '$base\Sub\nul.d\x' ${device}: it cannot be used as a destination."
+                $photo = "a name in its path ${device}: scan again"
+                "$(Get-PhotoRefusal "$base\AUX\p.jpg") | $(Get-PhotoRefusal "$base\nul.txt")" | Should Be "$photo | $photo"
+                # Nor read from the list of folders not to move, written by hand: the file is refused, as for any wrong entry.
+                $keepFile = "$base\keep.json"
+                [IO.File]::WriteAllText($keepFile, ('{ "Folders": ["' + ("$base\AUX" -replace '\\', '\\') + '"] }'))
+                (Read-KeepInPlaceFile $keepFile).Error | Should Be "The list of folders not to move ($keepFile): item 1 of `"Folders`" has a name Windows reserves for a device, so the organizer can't check it: $base\AUX"
+                # Typed as a short name (such as AUX~1.FOL for "aux.folder"): it resolves to such a name, refused as it
+                # resolves. With the drive's own short name when it makes one, and always with Normalize-Path stood in for.
+                & $rawFile "$base\aux.folder" 's.jpg' 'csho'
+                $long = "$base\aux.folder"
+                if (-not ('S24Test.ShortName' -as [type])) {
+                    Add-Type -Namespace S24Test -Name ShortName -MemberDefinition '[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern uint GetShortPathNameW(string longPath, System.Text.StringBuilder shortPath, uint size);'
+                }
+                $buffer = New-Object Text.StringBuilder 1024
+                $short = if ([S24Test.ShortName]::GetShortPathNameW('\\?\' + $long, $buffer, 1024) -gt 0) { "$base\" + [IO.Path]::GetFileName($buffer.ToString()) } else { $long }
+                if ($short -ne $long) {
+                    (Get-ErrorText { Resolve-ExistingFolder $short 'Folder not to move' }) | Should Be "Folder not to move: a name in '$long' (typed as '$short') $device."
+                    [IO.File]::WriteAllText($keepFile, ('{ "Folders": ["' + ($short -replace '\\', '\\') + '"] }'))
+                    (Read-KeepInPlaceFile $keepFile).Error | Should Be "The list of folders not to move ($keepFile): item 1 of `"Folders`" leads to '$long', where a name $device`: $short"
+                }
+                $realNormalize = ${function:Normalize-Path}
+                & { function Normalize-Path([string]$Path) { if ($Path -eq "$base\Plain") { return $long }; & $realNormalize $Path }
+                    (Get-ErrorText { Get-FolderListing "$base\Plain" }) | Should Be "Folder: a name in '$long' (typed as '$base\Plain') $device."
+                    [IO.File]::WriteAllText($keepFile, ('{ "Folders": ["' + ("$base\Plain" -replace '\\', '\\') + '"] }'))
+                    (Read-KeepInPlaceFile $keepFile).Error | Should Be "The list of folders not to move ($keepFile): item 1 of `"Folders`" leads to '$long', where a name $device`: $base\Plain" }
+                # A plain one is taken as it is.
+                Resolve-ExistingFolder "$base\Plain" 'Folder' | Should Be "$base\Plain"
+                # And every file is still there.
+                ((& $rawText "$base\CON") + (& $rawText "$base\nul.txt") + (& $rawText "$base\AUX\p.jpg") + (& $rawText "$base\Sub\COM1.jpg")) | Should Be 'cconcnulcauxpair'
+            } finally { & $rawRemove $base }
+        }
+
+        It 'never measures, lists or copies through such a name, and never takes a folder that holds one for empty' {
+            $base = "$devBase\Measure"
+            $saved = @{ Parked = $Settings.UseToDeleteFolder }
+            $parked.Clear(); $asked.Clear()
+            . $useParking
+            try {
+                # ".cache" is not looked into, only measured: "AUX" in it would be measured as the device. Copy\Pics holds
+                # "com1.jpg" by the side of a plain photo. Hold holds only an empty folder "aux", which, read by its name on
+                # this Windows, would be found empty.
+                & $rawFile "$base\Cache\.cache\AUX" 'k.jpg' 'kaux'; & $rawFile "$base\Cache" 'pic.jpg' 'cpic'
+                & $rawFile "$base\Copy\Pics" 'p.jpg' 'pics'; & $rawFile "$base\Copy\Pics" 'com1.jpg' 'qcom'
+                [void][IO.Directory]::CreateDirectory('\\?\' + "$base\Hold\aux")
+                Invoke-TestScan @($base)
+                $reason = "Holds a name Windows reserves for a device (not compared): $base\Cache\.cache\AUX"
+                @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$base\Cache" })[0].UnsafeReason | Should Be $reason
+                # And the move's own check stops at it: the item that holds one is never moved.
+                (Get-ErrorText { Get-FolderSize "$base\Cache" }) | Should Be $reason
+                (Get-ErrorText { Get-FolderSize "$base\Cache\.cache\AUX" }) | Should Be "Its path holds a name Windows reserves for a device (not compared): $base\Cache\.cache\AUX"
+                # Measured, the folder that holds one stops at it, and such a folder itself is not measured.
+                $measured = Measure-SkippedFolder "$base\Cache\.cache"
+                "$($measured.Bytes) $($measured.Problem)" | Should Be "0 $reason"
+                $measured = Measure-SkippedFolder "$base\Cache\.cache\AUX"
+                "$($measured.Bytes) $($measured.Problem)" | Should Be "0 Its path holds a name Windows reserves for a device (not compared): $base\Cache\.cache\AUX"
+                # Copy\Pics is not fully compared; Hold, which holds only such a name, is not empty, and is not removed as empty.
+                Get-SubtreeBlock $script:Dirs["$base\Copy\Pics"] | Should Be "holds a name Windows reserves for a device ($base\Copy\Pics\com1.jpg), which is never opened, so this folder was not fully compared"
+                $script:Dirs["$base\Hold"].HasDots | Should Be $true
+                @($script:EmptyFolders | Where-Object { $_.Path.StartsWith($base) }).Count | Should Be 0
+                Test-FolderHasNothing "$base\Hold" | Should Be $false
+                $Settings.UseToDeleteFolder = $true
+                $result = Remove-EmptyFolders ([pscustomobject]@{ paths = @("$base\Hold") })
+                "$($result.Removed) $($result.LeftAlone) $($parked.Count) $($asked.Count)" | Should Be '0 1 0 0'
+                ($result.Lines -join '|') | Should Be "Empty folder left alone (it is not empty any more): $base\Hold"
+                [IO.Directory]::Exists('\\?\' + "$base\Hold\aux") | Should Be $true
+                # Read now, as before anything is removed: the copy that stays without the name, a folder to remove not at all.
+                ((Get-LiveSnapshot "$base\Copy" $true).Keys -join '|') | Should Be 'Pics\p.jpg'
+                (Get-ErrorText { Get-LiveSnapshot "$base\Copy" }) | Should Be "Holds a name Windows reserves for a device ($base\Copy\Pics\com1.jpg), which is never opened: scan again"
+                # Copied to another drive: its list of files stops at the name, and such an item is not listed nor copied.
+                $listing = New-CopyListing "$base\Copy" $true
+                (Get-ErrorText { [void](Step-CopyListing $listing "$base\Copy" ([Diagnostics.Stopwatch]::StartNew()) 60000) }) | Should Be "Holds a name Windows reserves for a device ($base\Copy\Pics\com1.jpg), so the organizer can't check it"
+                $moved = "a name in its path is one Windows reserves for a device, so the organizer can't check it: scan again"
+                (Get-ErrorText { New-CopyListing "$base\Cache\.cache\AUX" $true }) | Should Be $moved
+                (Get-ErrorText { New-CopyMove "$base\Cache\.cache\AUX" $true "$moveDst\DevicesCopy\AUX" 400 'S25' }) | Should Be $moved
+                # Refused by its own check, before the times of the folder are read: not by the listing it starts after them.
+                (Get-ErrorText { function New-CopyListing { return 'stand-in' }; New-CopyMove "$base\Cache\.cache\AUX" $true "$moveDst\DevicesCopy\AUX" 400 'S25' }) | Should Be $moved
+                [IO.Directory]::Exists("$moveDst\DevicesCopy") | Should Be $false
+                # A folder above a chosen one is read one level deep for a program: "aux" is not read (on this Windows, it
+                # would read as a folder).
+                & $rawFile "$base\Game\Bin" 'game.exe' 'gexe'; & $rawFile "$base\Game\Bin" 'x.dll' 'gdll'; & $rawFile "$base\Game\aux" 'y.dll' 'gaux'
+                $probe = New-ProbeRecord "$base\Game"
+                "$($probe.Record.Exe) $($probe.Record.Dll) $($probe.Record.Subdirs -join '|')" | Should Be "1 1 $base\Game\Bin"
+                # Counted among the folders the scan does not list, as the scan counts it: no music album holds one.
+                $probe.Record.Unlisted | Should Be 1
+                New-ProbeRecord "$base\Game\aux" | Should BeNullOrEmpty
+                ((& $rawText "$base\Copy\Pics\com1.jpg") + (& $rawText "$base\Cache\.cache\AUX\k.jpg")) | Should Be 'qcomkaux'
+            } finally {
+                $Settings.UseToDeleteFolder = $saved.Parked
+                & $rawRemove $base; & $rawRemove $devParked
+            }
+        }
+
+        It 'starts step 1 again when its saved progress holds such a name, and leaves out a file line with one, unread' {
+            $base = "$devBase\Waiting"
+            $kindAsked = New-Object 'System.Collections.Generic.List[string]'
+            $realKind = ${function:Get-PathKind}
+            $state = $script:ScanStatePath
+            try {
+                & $rawFile "$base\Top" 'a.jpg' 'same'; & $rawFile "$base\Other" 'a.jpg' 'same'; & $rawFile "$base\Z\In" 'b.jpg' 'zzzz'
+                # Each by itself, written by hand into a save of plain names: an item, a folder still to look through, a
+                # folder. Step 1 starts again, before anything of it is read, and the file that lists the folders is read
+                # to its end all the same, so the save that follows can replace it.
+                $restartFor = { param([scriptblock]$Edit, [string]$Found)
+                    Start-ScanJob @($base) $false
+                    while ($script:Job.Phase -eq 'enumerate' -and $script:Job.Stack.Count -eq 0) { Invoke-EnumerateStep }
+                    Stop-ScanJob
+                    & $Edit
+                    $before = [IO.File]::ReadAllText($script:LogPath).Length
+                    & { function Get-PathKind([string]$Path) { [void]$kindAsked.Add($Path); & $realKind $Path }; Start-ScanJob @($base) $true }
+                    $phase = $script:Job.Phase
+                    Stop-ScanJob
+                    $said = [IO.File]::ReadAllText($script:LogPath).Substring($before)
+                    "$Found $phase $($said.Contains("Saved step 1 progress holds a name Windows reserves for a device ($Found), so step 1 starts again (files already read are not read again): $state")) $($said.Contains('Step 1 progress saved: '))" | Should Be "$Found enumerate True True"
+                }
+                $editMeta = { param([scriptblock]$Change) $file = "$state\meta.json"; $json = ConvertFrom-Json ([IO.File]::ReadAllText($file)); & $Change $json; [IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject $json -Depth 8 -Compress)) }
+                & $restartFor { & $editMeta { param($Json) @($Json.Tops)[0].Path = "$base\CON" } } "$base\CON"
+                & $restartFor { & $editMeta { param($Json) @($Json.Stack)[0].Path = "$base\Top\aux" } } "$base\Top\aux"
+                & $restartFor { $file = "$state\dirs.tsv"; [IO.File]::WriteAllLines($file, [string[]](@("$base\Top\nul.d`t$base\Top`tnul.d`t1`tx") + @([IO.File]::ReadAllLines($file)))) } "$base\Top\nul.d"
+                (@($kindAsked.ToArray() | Where-Object { Test-LeftOutPath $_ }) -join '|') | Should Be ''
+                # Progress saved by version 3 (names ending in a dot or a space left out, these not yet) could list one of
+                # these, so it is not continued: a save marked version 3, whatever it holds, starts step 1 again.
+                Start-ScanJob @($base) $false
+                while ($script:Job.Phase -eq 'enumerate' -and $script:Job.Stack.Count -eq 0) { Invoke-EnumerateStep }
+                Stop-ScanJob
+                foreach ($name in @('meta.json', 'summary.json')) {
+                    $json = ConvertFrom-Json ([IO.File]::ReadAllText("$state\$name")); $json.Version = 3
+                    [IO.File]::WriteAllText("$state\$name", (ConvertTo-Json -InputObject $json -Depth 8 -Compress))
+                }
+                [bool](Get-UnfinishedScan).OlderVersion | Should Be $true
+                $before = [IO.File]::ReadAllText($script:LogPath).Length
+                Start-ScanJob @($base) $true
+                $phase = $script:Job.Phase
+                Stop-ScanJob
+                "$phase $([IO.File]::ReadAllText($script:LogPath).Substring($before).Contains('Saved step 1 progress was saved by an older version of the organizer, so step 1 starts again'))" | Should Be 'enumerate True'
+
+                # Should one reach step 1's list of folders to look through all the same, it is left out there, unread.
+                $kindAsked.Clear()
+                Start-ScanJob @($base) $false
+                while ($script:Job.Phase -eq 'enumerate' -and $script:Job.Stack.Count -eq 0) { Invoke-EnumerateStep }
+                $next = $script:Job.Stack.Peek()
+                $hand = "$($next.Top.Path)\COM$($sup[0])"
+                $script:Job.Stack.Push(@{ Path = $hand; Top = $next.Top; Dir = $next.Dir; Install = $null })
+                & { function Get-PathKind([string]$Path) { [void]$kindAsked.Add($Path); & $realKind $Path }; Invoke-EnumerateStep }
+                "$($kindAsked.Count) $($next.Top.UnsafeReason) | $($next.Dir.Trimmed)" | Should Be "0 Holds a name Windows reserves for a device (not compared): $hand | $hand"
+                @($script:Skipped.ToArray() | Where-Object { $_.Path -eq $hand -and $_.Reason -eq $script:DeviceNameReason }).Count | Should Be 1
+                # And an item whose own name is one, as the folder to look through: its own path, said so.
+                $self = "$base\LPT1"
+                $selfTop = [pscustomobject]@{ Path = $self; UnsafeReason = $null }
+                $selfDir = [pscustomobject]@{ Trimmed = $null }
+                $script:Job.Stack.Push(@{ Path = $self; Top = $selfTop; Dir = $selfDir; Install = $null })
+                & { function Get-PathKind([string]$Path) { [void]$kindAsked.Add($Path); & $realKind $Path }; Invoke-EnumerateStep }
+                "$($kindAsked.Count) $($selfTop.UnsafeReason) | $($selfDir.Trimmed)" | Should Be "0 Its path holds a name Windows reserves for a device (not compared): $self | $self"
+                Stop-ScanJob
+
+                # A file line, checked as it is read back, as step 1 checks a name it lists: left out with its own reason,
+                # its folder and item marked, never opened. "Top\nul.jpg" in a folder step 1 listed (Top), and
+                # "Z\In\AUX\b.jpg" and "Z\In\aux\c.jpg" in one it did not, the name in the middle of their path: the nearest
+                # folder above them that step 1 listed (Z\In) is marked, and "Not touched" names the folder "AUX" once.
+                Start-ScanJob @($base) $false
+                while ($script:Job.Phase -eq 'enumerate') { Invoke-EnumerateStep }
+                Stop-ScanJob
+                $lines = @([IO.File]::ReadAllLines("$state\files.tsv"))
+                $xParts = @($lines | Where-Object { $_.StartsWith("$base\Top\a.jpg`t") })[0].Split("`t"); $xParts[0] = "$base\Top\nul.jpg"
+                $zParts = @($lines | Where-Object { $_.StartsWith("$base\Z\In\b.jpg`t") })[0].Split("`t"); $zParts[0] = "$base\Z\In\AUX\b.jpg"; $zParts[4] = "$base\Z\In\AUX"
+                $cParts = [string[]]$zParts.Clone(); $cParts[0] = "$base\Z\In\aux\c.jpg"; $cParts[4] = "$base\Z\In\aux"
+                [IO.File]::WriteAllLines("$state\files.tsv", [string[]](@(($xParts -join "`t"), ($zParts -join "`t"), ($cParts -join "`t")) + $lines))
+                $logBefore = [IO.File]::ReadAllText($script:LogPath).Length
+                $script:OpenedFiles = New-Object 'System.Collections.Generic.List[string]'
+                try {
+                    Start-ScanJob @($base) $true
+                    $script:Job.Phase | Should Be 'restore'
+                    $watch = [Diagnostics.Stopwatch]::StartNew()
+                    while ($script:Job.Phase -eq 'restore') { Invoke-RestoreStep $watch 600000 }
+                    $slices = 0
+                    while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
+                    $opened = $script:OpenedFiles.ToArray()
+                } finally { $script:OpenedFiles = $null }
+                @($opened | Where-Object { $_ -eq "$base\Other\a.jpg" }).Count | Should BeGreaterThan 0
+                (@($opened | Where-Object { Test-LeftOutPath $_ }) -join '|') | Should Be ''
+                $left = @($script:Skipped.ToArray() | Where-Object { $_.Path.StartsWith($base) } | ForEach-Object { $_.Name + ' ' + $_.Path.Substring($base.Length + 1) + ': ' + $(if ($_.Reason -eq $script:DeviceNameReason) { 'left out' } else { $_.Reason }) })
+                (& $ordinal $left) | Should Be 'AUX Z\In\AUX: left out|nul.jpg Top\nul.jpg: left out'
+                @($script:Files.ToArray() | Where-Object { Test-LeftOutPath $_.Path }).Count | Should Be 0
+                "$($script:Dirs["$base\Top"].Trimmed) | $($script:Dirs["$base\Z\In"].Trimmed)" | Should Be "$base\Top\nul.jpg | $base\Z\In\AUX\b.jpg"
+                @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$base\Top" })[0].UnsafeReason | Should Be "Holds a name Windows reserves for a device (not compared): $base\Top\nul.jpg"
+                @($script:Tops.ToArray() | Where-Object { $_.Path -eq "$base\Z" })[0].UnsafeReason | Should Be "Holds a name Windows reserves for a device (not compared): $base\Z\In\AUX\b.jpg"
+                # No row holds such a name; Top, which holds one, is not removed as a whole.
+                @($script:DupGroups | Where-Object { Get-TrimmedRowReason (Get-RowPaths $_) }).Count | Should Be 0
+                @($script:DupGroups | Where-Object { @($_.Members | Where-Object { $_.Path -eq "$base\Top" -and -not $_.Locked }).Count }).Count | Should Be 0
+                $log = [IO.File]::ReadAllText($script:LogPath)
+                $(if ($log.Length -ge $logBefore) { $log.Substring($logBefore) } else { $log }) | Should Match '0 names ending in a dot or a space left out \(never opened\), 2 names Windows reserves for a device left out \(never opened\)'
+            } finally {
+                if (Test-ScanRunning) { Stop-ScanJob }
+                # The step 1 progress saved here is not left for a later test.
+                Remove-ScanState
+                & $rawRemove $base
+            }
+        }
+
+        It 'leaves alone a row, an item and an empty folder with such a name in results saved before, and never looks one up' {
+            $base = "$devBase\Older"
+            $dest = "$moveDst\DevicesOlder"
+            $saved = @{ Parked = $Settings.UseToDeleteFolder; Roles = $script:RoleOverrides }
+            $parked.Clear(); $asked.Clear()
+            . $useParking
+            try {
+                # Plain names on the disk, which the saved results will give as names of devices: "nulx.jpg" (a copy of
+                # "a.jpg") as "nul.jpg", the folder "Comx" as "COM1" and the empty folder "Auxx" as "AUX". Nothing is on the
+                # disk by those names, so whatever looks one up finds nothing there and drops it.
+                & $rawFile $base 'a.jpg' 'same'; & $rawFile $base 'nulx.jpg' 'same'
+                & $rawFile "$base\Comx" 'g.jpg' 'gcom'
+                [void][IO.Directory]::CreateDirectory("$base\Auxx")
+                & $rawFile "$base\Real1" 'r.jpg' 'real'; & $rawFile "$base\Real2" 'r.jpg' 'real'
+                Invoke-TestScan @($base)
+                @($script:EmptyFolders | Where-Object { $_.Path -eq "$base\Auxx" }).Count | Should Be 1
+                # Saved as a scan before such names were left out would have saved them.
+                foreach ($file in [IO.Directory]::GetFiles($script:ResultsPath)) {
+                    $text = [IO.File]::ReadAllText($file)
+                    [IO.File]::WriteAllText($file, $text.Replace('nulx.jpg', 'nul.jpg').Replace('Comx', 'COM1').Replace('Auxx', 'AUX'))
+                }
+                Import-ScanResults
+                # Kept as saved, never looked up: the row, the items and the empty folder.
+                $rowReason = "a name in '$base\nul.jpg' is one Windows reserves for a device, so the organizer can't check it: the row cannot be trusted, and nothing in it is removed. Scan again"
+                $row = @($script:DupGroups | Where-Object { @($_.Members | Where-Object { $_.Path -eq "$base\nul.jpg" }).Count })[0]
+                (@($row.Members | Sort-Object Path | ForEach-Object { $_.Path.Substring($base.Length + 1) + " $($_.Locked) $($_.Delete) $($_.LockReason)" }) -join '|') | Should Be "a.jpg True False $rowReason|nul.jpg True False $rowReason"
+                $row.Trimmed | Should Be $rowReason
+                @($script:EmptyFolders | Where-Object { $_.Path -eq "$base\AUX" }).Count | Should Be 1
+                # The page shows every copy of the row locked, none ticked.
+                $page = @((Get-ResultsPart -Fresh).Fields.Duplicates)
+                @($page | Where-Object { $_.Id -eq $row.Id } | ForEach-Object { $_.Members } | Where-Object { $_.Delete -or -not $_.Locked }).Count | Should Be 0
+                # The plan blocks such an item, with the reason (the chosen folder sorted item by item, as you can switch it).
+                $script:RoleOverrides = @{ $base = 'container' }
+                $plan = @{}
+                foreach ($entry in (Get-Plan)) { $plan[$entry.Top.Path] = $entry }
+                foreach ($name in @('nul.jpg', 'COM1')) {
+                    "$name $($plan["$base\$name"].Status) $($plan["$base\$name"].Reason)" | Should Be "$name blocked Its path holds a name Windows reserves for a device (not compared): $base\$name"
+                }
+                # Removing a copy of the row, or the empty folder: left alone, with why, and nothing goes.
+                (Get-ErrorText { Invoke-Dedupe ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $row.Id; delete = @("$base\a.jpg") }) }) }) | Should Be "'$base\a.jpg' cannot be removed: $rowReason."
+                $script:DedupeJob | Should BeNullOrEmpty
+                $Settings.UseToDeleteFolder = $true
+                $result = Remove-EmptyFolders ([pscustomobject]@{ paths = @("$base\AUX") })
+                "$($result.Removed) $($result.LeftAlone)" | Should Be '0 1'
+                ($result.Lines -join '|') | Should Be "Empty folder left alone (a name in its path is one Windows reserves for a device, so the organizer can't check it: scan again): $base\AUX"
+                # Moving such an item: left alone before anything is read.
+                [void][IO.Directory]::CreateDirectory($dest)
+                $script:OpLog = New-Object 'System.Collections.Generic.List[string]'
+                $tops = @($script:Tops.ToArray() | Where-Object { $_.Name -eq 'nul.jpg' -or $_.Name -eq 'COM1' })
+                $script:ApplyJob = @{ Phase = 'moving'; Entries = @($tops | ForEach-Object { [pscustomobject]@{ Top = $_; Destination = $dest; Category = 'Pictures' } }); Index = 0
+                    Reserved = (New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)); Stamp = 'S25'; Copy = $null
+                    Roots = @(); Pause = $null; Moved = 0; Copied = 0; LeftAlone = 0; Csv = (New-Object 'System.Collections.Generic.List[object]') }
+                $n = 0
+                while (($script:ApplyJob.Index -lt $script:ApplyJob.Entries.Count -or $script:ApplyJob.Copy) -and $script:ApplyJob.Phase -eq 'moving' -and $n -lt 5000) { [void](Invoke-ApplyStep ([Diagnostics.Stopwatch]::StartNew()) 0); $n++ }
+                $moved = "Left alone: a name in its path is one Windows reserves for a device, so the organizer can't check it: scan again"
+                (& $ordinal @($script:ApplyJob.Csv.ToArray() | ForEach-Object { $_.Item.Substring($base.Length + 1) + ': ' + $_.Result })) | Should Be "COM1: $moved|nul.jpg: $moved"
+                "$($script:ApplyJob.Moved) $($script:ApplyJob.Copied) $($parked.Count) $($asked.Count)" | Should Be '0 0 0 0'
+                @([IO.Directory]::GetFileSystemEntries('\\?\' + $dest)).Count | Should Be 0
+                ((& $rawText "$base\a.jpg") + (& $rawText "$base\nulx.jpg") + (& $rawText "$base\Comx\g.jpg")) | Should Be 'samesamegcom'
+                "$([IO.Directory]::Exists("$base\Auxx"))" | Should Be 'True'
+                $script:ApplyJob = $null
+                # A group item (moved as one) saved with such a path: blocked too. And so is one saved unblocked that holds
+                # such an item, as a group item that holds an item never moved is blocked.
+                $metaFile = Join-Path $script:ResultsPath 'meta.json'
+                $meta = ConvertFrom-Json ([IO.File]::ReadAllText($metaFile))
+                $nulId = [string]@($script:Tops.ToArray() | Where-Object { $_.Path -eq "$base\nul.jpg" })[0].Id
+                $handGroups = @([pscustomobject]@{ Id = 'S25-group'; Kind = 'set'; Path = "$base\AUX"; Name = 'AUX'; Members = @() }
+                    [pscustomobject]@{ Id = 'S25-holds'; Kind = 'set'; Path = "$base\Real1"; Name = 'Real1'; UnsafeReason = $null; Members = @($nulId) })
+                $meta | Add-Member -NotePropertyName Groups -NotePropertyValue @(@($meta.Groups | Where-Object { $_ }) + $handGroups) -Force
+                # And a game saved with such a path is kept as saved, not looked up.
+                $meta | Add-Member -NotePropertyName Units -NotePropertyValue @([pscustomobject]@{ Path = "$base\COM1"; Name = 'COM1'; Kind = 'Game' }) -Force
+                [IO.File]::WriteAllText($metaFile, (ConvertTo-Json -InputObject $meta -Depth 12 -Compress))
+                Import-ScanResults
+                (@($script:AppUnits | ForEach-Object { $_.Path }) -join '|') | Should Be "$base\COM1"
+                $script:TopById['S25-group'].UnsafeReason | Should Be "Its path holds a name Windows reserves for a device (not compared): $base\AUX"
+                $script:TopById['S25-holds'].UnsafeReason | Should Be "Holds an item that is never moved, nul.jpg: Its path holds a name Windows reserves for a device (not compared): $base\nul.jpg"
+            } finally {
+                if (Test-ScanRunning) { Stop-ScanJob }
+                $script:ApplyJob = $null; $script:DedupeJob = $null; $Settings.UseToDeleteFolder = $saved.Parked; $script:RoleOverrides = $saved.Roles
+                & $rawRemove $base; & $rawRemove $dest; & $rawRemove $devParked
             }
         }
     }

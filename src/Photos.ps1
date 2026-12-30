@@ -252,12 +252,12 @@ function Find-PhotoEntry([int]$Rv, [int]$Number) {
     return [pscustomobject]@{ Entry = $table.Entries[$Number]; Reply = $null }
 }
 
-# Why a photo may not be read or opened now, or $null: a name ending in a dot or a space in its path, not a photo,
-# online-only, a link, or a link or junction on the way.
+# Why a photo may not be read or opened now, or $null: a name ending in a dot or a space, or one Windows reserves for a
+# device, in its path, not a photo, online-only, a link, or a link or junction on the way.
 function Get-PhotoRefusal([string]$Path) {
     # First, before anything is read: results saved before such names were left out can hold one, and reading, opening or
-    # showing it could reach the file or folder Windows opens in its place.
-    if (Test-TrimmedPath $Path) { return 'a name in its path ends in a dot or a space, which Windows drops, so another file could be opened in its place: scan again' }
+    # showing it could reach the file, folder or device Windows opens in its place.
+    if (Test-LeftOutPath $Path) { return "$(Get-LeftOutWhy $Path 'a name in its path' 'another file could be opened in its place'): scan again" }
     if (-not (Test-PhotoName $Path)) { return 'it is not a photo' }
     switch (Get-PathKind $Path) {
         'online' { return 'it is online-only, kept in the cloud and not on this PC, so it is not downloaded' }
