@@ -1746,9 +1746,10 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 Invoke-EnumerateStep; Invoke-EnumerateStep
                 Stop-ScanJob
                 $statePath = Join-Path $script:ScanStatePath 'meta.json'
-                (ConvertFrom-Json ([IO.File]::ReadAllText($statePath))).Version | Should Be 3
+                (ConvertFrom-Json ([IO.File]::ReadAllText($statePath))).Version | Should Be 4
                 [bool](Get-UnfinishedScan).OlderVersion | Should Be $false
                 # Version 2: saved before names ending in a dot or a space were left out (results of version 2 still load).
+                # Version 3, before names Windows reserves for a device were left out too: the test of those names.
                 foreach ($path in @($statePath, (Join-Path $script:ScanStatePath 'summary.json'))) {
                     $json = ConvertFrom-Json ([IO.File]::ReadAllText($path)); $json.Version = 2
                     [IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject $json -Depth 8 -Compress))
