@@ -11167,6 +11167,20 @@ Read-InterruptedMove
             ((Get-OrganizerState).DupSummary.Between -ge 1) | Should Be $true
             @($row.Members | Where-Object { $_.Delete }).Count | Should Be 0
         }
+        It 'lets both pages show their empty icon: a page''s pictures may be its own or data: ones, and the rest stays as it was' {
+            $stream = New-Object IO.MemoryStream
+            try {
+                Write-HttpResponse $stream 200 'text/html; charset=utf-8' 'x'
+                $headers = [Text.Encoding]::ASCII.GetString($stream.ToArray())
+            } finally { $stream.Dispose() }
+            @($headers -split "`r`n" | Where-Object { $_ -like 'Content-Security-Policy:*' }) -join '|' | Should Be "Content-Security-Policy: default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+            # Both pages are sent with that policy (none of their own); a picture of the photo review keeps its stricter one.
+            $closing = @{ At = $script:ClosingAt; Main = $script:MainClosed }
+            try {
+                (Get-ApiResponse '/' 'GET' '').PSObject.Properties['Policy'] | Should BeNullOrEmpty
+                (Get-ApiResponse '/photos' 'GET' '').PSObject.Properties['Policy'] | Should BeNullOrEmpty
+            } finally { $script:ClosingAt = $closing.At; $script:MainClosed = $closing.Main }
+        }
         It 'makes every picture itself: a new JPEG turned as its EXIF says, never the file''s own bytes, by version and number only' {
             $table = & $photoTable
             $first = & $copyOf "$photoDrive\Камера Остапа\IMG_1.jpg"
