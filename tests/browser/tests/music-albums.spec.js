@@ -6,8 +6,7 @@ const { openDuplicates, filterCategory, showAllRows, dupRows } = require('../sup
 // and Album backup (songs, cover.jpg, folder.jpg), Box set and Box set backup (CD`1 and CD`2, each with songs and folder.jpg);
 // Duo A and Duo B are two different albums with the same cover.jpg, Duo C and Duo D two different box sets with the same folder.jpg
 // in each disc folder: those pictures are the albums' own, so no picture row is offered for them.
-// @pending: runs once step S18 (music-albums) is on main. Until then: npx.cmd playwright test --grep-invert @pending
-test.describe('music albums @pending', () => {
+test.describe('music albums', () => {
   test('two whole copies of an album are one row with one copy ticked, and no cover or song is listed alone', async ({ page }) => {
     await openDuplicates(page);
     await showAllRows(page);
