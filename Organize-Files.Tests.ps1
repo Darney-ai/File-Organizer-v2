@@ -13073,12 +13073,14 @@ Read-InterruptedMove
             # The object is let go of: when it is read, and when reading it fails.
             $disposed = New-Object 'System.Collections.Generic.List[string]'
             try {
-                $script:ProcessById = { param($Id) $process = [Diagnostics.Process]::GetProcessById($Id); $process.add_Disposed({ $disposed.Add('read') }.GetNewClosure()); $process }.GetNewClosure()
+                # A closure keeps only the variables of the scope it is made in: the list is copied into that scope first.
+                $script:ProcessById = { param($Id) $log = $disposed; $process = [Diagnostics.Process]::GetProcessById($Id); $process.add_Disposed({ $log.Add('read') }.GetNewClosure()); $process }.GetNewClosure()
                 [void](Get-ProcessInfo $PID)
                 # One whose start Windows does not say (another account's): 'unreadable', and let go of all the same.
-                $denied = New-Object PSObject
+                # Its Dispose writes to the list it carries.
+                $denied = New-Object PSObject -Property @{ Disposed = $disposed }
                 Add-Member -InputObject $denied -MemberType ScriptProperty -Name StartTime -Value { throw 'Access is denied' }
-                Add-Member -InputObject $denied -MemberType ScriptMethod -Name Dispose -Value ({ $disposed.Add('denied') }.GetNewClosure())
+                Add-Member -InputObject $denied -MemberType ScriptMethod -Name Dispose -Value { $this.Disposed.Add('denied') }
                 $script:ProcessById = { param($Id) $denied }.GetNewClosure()
                 (Get-ProcessInfo 4).StartTicks | Should Be 'unreadable'
                 Get-ProcessStartText 4 | Should Be 'unreadable'
@@ -13086,12 +13088,14 @@ Read-InterruptedMove
             ($disposed -join '|') | Should Be 'read|denied|denied'
         }
         It 'asks Windows about a drive in one place, once a session, and for the list of volumes again at each scan start (A5)' {
-            $root = "$windowsDrive\"
-            $id = Get-VolumeId "$windowsDrive\Windows"
-            $id | Should Match ('^' + [regex]::Escape($windowsDrive) + ' [0-9A-F]{8}$')
+            # The system drive, only read: Windows lists it as a volume (a letter made with subst it does not).
+            $drive = $env:SystemDrive
+            $root = "$drive\"
+            $id = Get-VolumeId "$drive\Windows"
+            $id | Should Match ('^' + [regex]::Escape($drive) + ' [0-9A-F]{8}$')
             $facts = Get-VolumeFacts $root 'ClusterBytes'
             $facts.Id | Should Be $id
-            $cluster = Get-ClusterBytes "$windowsDrive\Windows"
+            $cluster = Get-ClusterBytes "$drive\Windows"
             "$cluster $(($cluster -band ($cluster - 1)) -eq 0)" | Should Be "$($facts.ClusterBytes) True"
             # One record per drive, kept: asked again, the same record; the testing data knows the serial.
             [object]::ReferenceEquals((Get-VolumeFacts $root 'Id'), $facts) | Should Be $true
