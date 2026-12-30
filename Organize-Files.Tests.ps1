@@ -5252,13 +5252,13 @@ Restore-OrganizerConsole $quiet
 
     Describe 'The organizer''s folder in OneDrive: the page warns what OneDrive uploads' {
         It 'names the OneDrive folder that holds the organizer''s folder, and none for a folder outside it' {
-            $odRoot = 'C:\Users\Tester\OneDrive'
+            $odRoot = 'D:\OneDrive'
             # Inside, nested, the same folder, and given with a trailing backslash: in OneDrive.
-            Get-AppOneDriveRoot 'C:\Users\Tester\OneDrive\Desktop\File-Organizer-v2-main' @($odRoot) | Should Be $odRoot
-            Get-AppOneDriveRoot 'c:\users\tester\onedrive' @("$odRoot\") | Should Be $odRoot
-            Get-AppOneDriveRoot 'C:\Users\Tester\OneDrive - Work\Tools\Organizer' @($odRoot, 'C:\Users\Tester\OneDrive - Work') | Should Be 'C:\Users\Tester\OneDrive - Work'
+            Get-AppOneDriveRoot 'D:\OneDrive\Desktop\File-Organizer-v2-main' @($odRoot) | Should Be $odRoot
+            Get-AppOneDriveRoot 'd:\onedrive' @("$odRoot\") | Should Be $odRoot
+            Get-AppOneDriveRoot 'D:\OneDrive - Work\Tools\Organizer' @($odRoot, 'D:\OneDrive - Work') | Should Be 'D:\OneDrive - Work'
             # A folder whose name only starts the same, a folder outside, no OneDrive, and an entry that is no path: none.
-            Get-AppOneDriveRoot 'C:\Users\Tester\OneDriveBackup\Organizer' @($odRoot) | Should BeNullOrEmpty
+            Get-AppOneDriveRoot 'D:\OneDriveBackup\Organizer' @($odRoot) | Should BeNullOrEmpty
             Get-AppOneDriveRoot 'D:\Tools\File Organizer' @($odRoot) | Should BeNullOrEmpty
             Get-AppOneDriveRoot 'D:\Tools\File Organizer' @() | Should BeNullOrEmpty
             Get-AppOneDriveRoot 'D:\Tools\File Organizer' @('', "bad`0path") | Should BeNullOrEmpty

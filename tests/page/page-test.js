@@ -947,10 +947,10 @@ async function oneDriveAndIcon() {
   try {
     st.AppOneDrive = null; st.AppFolder = 'D:\\File Organizer'; t.ev('oneDriveHidden = false; renderOneDriveBox()');
     ok('OneDrive: no box when the organizer\'s folder is not in OneDrive', box.hidden === true && /<div id="physicalBox" class="notice warn" hidden><\/div>\n<div id="oneDriveBox" class="notice warn" hidden><\/div>/.test(pageText), '');
-    st.AppOneDrive = 'C:\\Users\\Tester\\OneDrive'; st.AppFolder = 'C:\\Users\\Tester\\OneDrive\\Desktop\\File-Organizer-v2-main';
+    st.AppOneDrive = 'D:\\OneDrive'; st.AppFolder = 'D:\\OneDrive\\Desktop\\File-Organizer-v2-main';
     t.ev('renderOneDriveBox()');
     const text = box.textContent;
-    ok('OneDrive: an amber box names the folder, what OneDrive uploads from it, and how to keep it on this PC', box.hidden === false && text.startsWith('☁ This organizer\'s folder is in OneDrive: C:\\Users\\Tester\\OneDrive\\Desktop\\File-Organizer-v2-main.')
+    ok('OneDrive: an amber box names the folder, what OneDrive uploads from it, and how to keep it on this PC', box.hidden === false && text.startsWith('☁ This organizer\'s folder is in OneDrive: D:\\OneDrive\\Desktop\\File-Organizer-v2-main.')
       && text.includes('the list of every scanned file with its hash (Data\\hash-cache.tsv), the logs, and the testing data with its key') && text.includes('“Quit and remove” isn\'t offered here')
       && text.includes('Quit, move the folder out of OneDrive (for example to C:\\File Organizer), and start it from there.'), text.slice(0, 120));
     const gotIt = box.querySelectorAll('button').find(b => b.textContent === 'Got it');
