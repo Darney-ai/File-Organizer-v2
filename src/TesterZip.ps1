@@ -278,7 +278,7 @@ function New-NameCoder {
     # ones this session looked up, and the ones of the results in memory; the tables in the zip add any other they hold.
     try { foreach ($disk in @(Get-CimInstance Win32_LogicalDisk -OperationTimeoutSec 15 -ErrorAction Stop)) { if ($disk.VolumeSerialNumber) { [void]$coder.AddSerial([string]$disk.VolumeSerialNumber) } } } catch {}
     $volumes = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-    foreach ($id in @($script:VolumeIds.Values)) { if ($id) { [void]$volumes.Add([string]$id) } }
+    foreach ($id in @(Get-KnownVolumeIds)) { if ($id) { [void]$volumes.Add([string]$id) } }
     if ($null -ne $script:DupGroups) { foreach ($group in $script:DupGroups) { foreach ($member in $group.Members) { if ($member.Volume) { [void]$volumes.Add([string]$member.Volume) } } } }
     foreach ($volume in $volumes) { if ($volume -match '^\S+\s([0-9A-Fa-f]{8})$') { [void]$coder.AddSerial($Matches[1]) } }
     # The tester's own words in the settings file (names never to remove, their own patterns, notes): hidden too, also

@@ -579,7 +579,6 @@ $script:MoveJournalPath = Join-Path (Split-Path $script:HashCachePath) 'moving.j
 $script:MoveNote = $null
 # The ScanId of the results shown when the cut-off move was found: the page leaves out DRY RUN on those results only.
 $script:MoveNoteScanId = $null
-$script:ClusterBytes = @{}
 
 # True when both paths are on one volume: the same drive letter and the same volume serial. A move there is a
 # rename. Two drive letters for one volume (subst) count as two: Move-Item would copy between them too.
@@ -590,18 +589,7 @@ function Test-SameVolume([string]$Path, [string]$Folder) {
 }
 
 # The cluster size of a drive (what one small file takes at least), 4096 when it cannot be read.
-function Get-ClusterBytes([string]$Path) {
-    $root = Get-VolumeRoot $Path
-    if (-not $script:ClusterBytes.ContainsKey($root)) {
-        [long]$size = 4096
-        try {
-            $volume = @(Get-CimInstance Win32_Volume -Filter ("DriveLetter='{0}'" -f $root.TrimEnd('\')) -ErrorAction Stop)
-            if ($volume.Count -and [long]$volume[0].BlockSize -gt 0) { $size = [long]$volume[0].BlockSize }
-        } catch {}
-        $script:ClusterBytes[$root] = $size
-    }
-    return [long]$script:ClusterBytes[$root]
-}
+function Get-ClusterBytes([string]$Path) { return [long](Get-VolumeFacts (Get-VolumeRoot $Path) 'ClusterBytes').ClusterBytes }
 
 # Writes one piece of a copy. A function of its own, so that the tests can make a drive look full.
 function Write-CopyChunk([IO.Stream]$Stream, [byte[]]$Buffer, [int]$Count) { $Stream.Write($Buffer, 0, $Count) }

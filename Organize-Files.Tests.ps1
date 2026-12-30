@@ -13085,6 +13085,28 @@ Read-InterruptedMove
             } finally { $script:ProcessById = $null }
             ($disposed -join '|') | Should Be 'read|denied|denied'
         }
+        It 'asks Windows about a drive in one place, once a session, and for the list of volumes again at each scan start (A5)' {
+            $root = "$windowsDrive\"
+            $id = Get-VolumeId "$windowsDrive\Windows"
+            $id | Should Match ('^' + [regex]::Escape($windowsDrive) + ' [0-9A-F]{8}$')
+            $facts = Get-VolumeFacts $root 'ClusterBytes'
+            $facts.Id | Should Be $id
+            $cluster = Get-ClusterBytes "$windowsDrive\Windows"
+            "$cluster $(($cluster -band ($cluster - 1)) -eq 0)" | Should Be "$($facts.ClusterBytes) True"
+            # One record per drive, kept: asked again, the same record; the testing data knows the serial.
+            [object]::ReferenceEquals((Get-VolumeFacts $root 'Id'), $facts) | Should Be $true
+            @(Get-KnownVolumeIds) -contains $id | Should Be $true
+            # A drive letter with no drive: the letter alone, and 4096.
+            $none = @([char[]]'BAHIJKL' | Where-Object { -not [IO.Directory]::Exists("$($_):\") })[0]
+            Get-VolumeId "$($none):\x" | Should Be "$($none):"
+            Get-ClusterBytes "$($none):\x" | Should Be 4096
+            # The list of volumes is asked again after a scan start; the drive's facts stay.
+            @(Get-VolumeList | Where-Object { $_.Name -eq $root }).Count | Should Be 1
+            $script:RecycleVolumes | Should Not BeNullOrEmpty
+            Clear-VolumeFacts
+            $script:RecycleVolumes | Should BeNullOrEmpty
+            [object]::ReferenceEquals((Get-VolumeFacts $root 'Id'), $facts) | Should Be $true
+        }
     }
 } finally {
     if (Test-ScanRunning) { Stop-ScanJob }

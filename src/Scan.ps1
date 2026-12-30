@@ -83,7 +83,7 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false) {
     $script:GroupTops = New-Object 'System.Collections.Generic.List[object]'
     $script:RoleOverrides = @{}
     $script:RecycleBinCache = @{}
-    $script:RecycleVolumes = $null
+    Clear-VolumeFacts
     $script:HashCache = Read-HashCache
     foreach ($category in $script:Categories) {
         if (-not $script:CategoryDestinations.ContainsKey($category)) { $script:CategoryDestinations[$category] = '' }
