@@ -928,15 +928,19 @@ function Get-KeepReason($Keeper, $Next, [bool]$Tie, [bool]$Book = $false) {
     # Copies of one book (step 22b): a zip stays over a plain copy when the copies are otherwise equal.
     if ($Book -and $Keeper.Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase) -and -not $Next.Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) { return 'the zipped copy: the same book, smaller, and the copies are otherwise equal' }
     $prefix = if ($Tie) { 'TIE: names score the same; ' } else { '' }
-    if ([long]$Keeper.Ticks -gt [long]$Next.Ticks) { return $prefix + 'newer copy' }
+    # The same order as Set-GroupKeeper: closer to the top first, then newer.
     if ([int]$Keeper.Depth -lt [int]$Next.Depth) { return $prefix + 'closer to the top of its drive' }
+    if ([long]$Keeper.Ticks -gt [long]$Next.Ticks) { return $prefix + 'newer copy' }
     return $prefix + 'shorter path'
 }
 
 # Picks the copy to keep and which copies to suggest for removal. Order: a copy that cannot be removed
 # anyway (locked) first, then a copy in a folder you keep in place (step 11, from the list the scan started with),
 # then project, game or program internals (protected), then the best-described path and the preferred drive, then
-# the newest, then the shallowest. A copy inside a folder that is itself being removed is never the keeper. When the
+# the shallowest (closest to the top of its drive: the fewest parts in its path as the scan saw it), then the newest.
+# $Deleted (folders whose copies are never the keeper) is passed by no caller today, so the suggestion looks at one row
+# at a time. What keeps a copy at removal is Get-KeptCopyPlan (Duplicates-Removal.ps1): the copy that stays is never
+# one ticked or inside a folder taken in the same removal, and with no such copy left the row is left alone. When the
 # best two are equally locked, kept and protected and score the same, the group is a TIE: either copy is fine. A copy
 # in a folder you keep in place that is not the keeper is never ticked for you (tier R, see Complete-Group).
 function Set-GroupKeeper($Group, $Deleted, [bool]$Suggest) {
@@ -954,7 +958,7 @@ function Set-GroupKeeper($Group, $Deleted, [bool]$Suggest) {
     $Group.Tie = $false
     if (-not $candidates.Count) { $Group.Note = 'Every copy sits inside a folder suggested for removal'; $Group.KeepReason = 'none: every copy sits inside a folder suggested for removal'; return }
     $guard = { if ($_.Locked) { 3 } elseif ($_.KeptIn) { 2 } elseif ($_.Protected) { 1 } else { 0 } }
-    $ranked = @($candidates | Sort-Object @{ Expression = $guard; Descending = $true }, @{ Expression = { [double]$_.Score }; Descending = $true }, @{ Expression = { if (& $isZip $_) { 1 } else { 0 } }; Descending = $true }, @{ Expression = { [long]$_.Ticks }; Descending = $true }, @{ Expression = { [int]$_.Depth }; Descending = $false }, @{ Expression = { $_.Path.Length }; Descending = $false }, @{ Expression = { $_.Path }; Descending = $false })
+    $ranked = @($candidates | Sort-Object @{ Expression = $guard; Descending = $true }, @{ Expression = { [double]$_.Score }; Descending = $true }, @{ Expression = { if (& $isZip $_) { 1 } else { 0 } }; Descending = $true }, @{ Expression = { [int]$_.Depth }; Descending = $false }, @{ Expression = { [long]$_.Ticks }; Descending = $true }, @{ Expression = { $_.Path.Length }; Descending = $false }, @{ Expression = { $_.Path }; Descending = $false })
     $keeper = $ranked[0]
     $keeper.Keep = $true
     $same = { param($a, $b) [bool]$a.Locked -eq [bool]$b.Locked -and [bool]$a.KeptIn -eq [bool]$b.KeptIn -and [bool]$a.Protected -eq [bool]$b.Protected -and [double]$a.Score -eq [double]$b.Score -and [bool](& $isZip $a) -eq [bool](& $isZip $b) }

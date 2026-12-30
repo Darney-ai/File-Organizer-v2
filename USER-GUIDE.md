@@ -560,7 +560,7 @@ After "· keep": why that copy stays.
 - "part of a project, game or program; the other copy is loose";
 - "better described by its name or drive (score N against M)": its path scores higher (a year, an event, a descriptive name, a preferred drive);
 - "the zipped copy: the same book, smaller, and the copies are otherwise equal";
-- "newer copy", "closer to the top of its drive", "shorter path": the next rules, when the scores are the same;
+- "closer to the top of its drive", "newer copy", "shorter path": the next rules, in that order, when the scores are the same (closer to the top: fewer folders in its path as the scan saw it, so a copy on a drive letter made with subst, or mapped to a network folder, counts from that letter, and a copy on a network share reached as `\\server\share\…` counts three folders deeper than the same folders at the top of a drive);
 - "TIE: names score the same; …": a tie, decided by the rule that follows;
 - "the only copy left to keep"; and "none: every copy sits inside a folder suggested for removal";
 - for two folders: "holds every file of '…'" (the bigger folder stays), "only part of this folder is in the other one, so neither folder is removed; its duplicate files are listed under it", and "folders stay; the keeper is chosen for each duplicate file under it" (a pair).

@@ -627,6 +627,100 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
         }
     }
 
+    # S39: when the guards, the name score and the zip rule are equal (a TIE), the copy closer to the top of its drive
+    # stays, and only at the same depth does the newer one; then the shorter path. Depth counts the parts of the path
+    # as the scan saw it.
+    Describe 'Which copy stays: closer to the top of its drive before newer' {
+        $copy = {
+            param([string]$Path, [long]$Ticks, [hashtable]$More)
+            $m = [pscustomobject]@{ Path = $Path; Name = [IO.Path]::GetFileName($Path); Location = [IO.Path]::GetDirectoryName($Path); Score = 0; Ticks = $Ticks; Depth = $Path.Split('\').Length
+                Locked = $false; LockReason = $null; KeptIn = $null; Protected = $false; Synced = $false; Note = $null; Keep = $false; Tie = $false; Delete = $false }
+            if ($More) { foreach ($k in $More.Keys) { $m.$k = $More[$k] } }
+            $m
+        }
+        $rank = {
+            param($Members, [string]$Relation = 'IDENTICAL', [string]$Kind = 'files')
+            $g = [pscustomobject]@{ Kind = $Kind; Relation = $Relation; Members = @($Members); Tie = $false; KeepReason = $null; Note = $null }
+            Set-GroupKeeper $g $null $true
+            $g
+        }
+        # The kept copy, the reason, the order of the copies after it, the ticked ones and the TIE mark.
+        $view = { param($g) "$(@($g.Members | Where-Object { $_.Keep })[0].Path) | $($g.KeepReason) | $(@($g.Members | ForEach-Object { $_.Path }) -join ', ') | ticked: $(@($g.Members | Where-Object { $_.Delete } | ForEach-Object { $_.Path }) -join ', ') | tie: $($g.Tie)" }
+        It 'keeps the copy closer to the top over a newer one deeper down, and names it as the reason' {
+            & $view (& $rank @((& $copy 'Q:\Photos\Old\Backup\p.jpg' 200), (& $copy 'Q:\Photos\p.jpg' 100))) |
+                Should Be 'Q:\Photos\p.jpg | TIE: names score the same; closer to the top of its drive | Q:\Photos\p.jpg, Q:\Photos\Old\Backup\p.jpg | ticked: Q:\Photos\Old\Backup\p.jpg | tie: True'
+            # Three copies: the depth orders them all, whatever their times.
+            & $view (& $rank @((& $copy 'Q:\A\B\p.jpg' 300), (& $copy 'Q:\A\B\C\p.jpg' 200), (& $copy 'Q:\A\p.jpg' 100))) |
+                Should Be 'Q:\A\p.jpg | TIE: names score the same; closer to the top of its drive | Q:\A\p.jpg, Q:\A\B\p.jpg, Q:\A\B\C\p.jpg | ticked: Q:\A\B\p.jpg, Q:\A\B\C\p.jpg | tie: True'
+            # A copy on a network share counts the two empty parts before the server's name.
+            & $view (& $rank @((& $copy '\\nas\share\p.jpg' 200), (& $copy 'Q:\Pics\p.jpg' 100))) |
+                Should Be 'Q:\Pics\p.jpg | TIE: names score the same; closer to the top of its drive | Q:\Pics\p.jpg, \\nas\share\p.jpg | ticked: \\nas\share\p.jpg | tie: True'
+        }
+        It 'at the same depth keeps the newer copy, and with the same time the shorter path' {
+            & $view (& $rank @((& $copy 'Q:\One\p.jpg' 100), (& $copy 'Q:\Two\p.jpg' 200))) |
+                Should Be 'Q:\Two\p.jpg | TIE: names score the same; newer copy | Q:\Two\p.jpg, Q:\One\p.jpg | ticked: Q:\One\p.jpg | tie: True'
+            & $view (& $rank @((& $copy 'Q:\Longer\p.jpg' 100), (& $copy 'Q:\Zz\p.jpg' 100))) |
+                Should Be 'Q:\Zz\p.jpg | TIE: names score the same; shorter path | Q:\Zz\p.jpg, Q:\Longer\p.jpg | ticked: Q:\Longer\p.jpg | tie: True'
+        }
+        It 'still puts a lock, a folder kept in place, a better name and a book''s zip before the depth' {
+            $deep = 'Q:\Photos\Old\Backup\p.jpg'; $top = 'Q:\Photos\p.jpg'
+            & $view (& $rank @((& $copy $top 200), (& $copy $deep 100 @{ Locked = $true; LockReason = 'inside the photo set Q:\Photos\Old' }))) |
+                Should Be "$deep | cannot be removed anyway: inside the photo set Q:\Photos\Old | $deep, $top | ticked: $top | tie: False"
+            & $view (& $rank @((& $copy $top 200), (& $copy $deep 100 @{ KeptIn = 'Q:\Photos\Old' }))) |
+                Should Be "$deep | in a folder you keep in place (Q:\Photos\Old); the other copy is not | $deep, $top | ticked: $top | tie: False"
+            & $view (& $rank @((& $copy $top 200), (& $copy $deep 100 @{ Score = 2 }))) |
+                Should Be "$deep | better described by its name or drive (score 2 against 0) | $deep, $top | ticked: $top | tie: False"
+            & $view (& $rank @((& $copy 'Q:\Books\novel.epub' 200), (& $copy 'Q:\Books\Old\Backup\novel.zip' 100)) 'SAME_BOOK') |
+                Should Be 'Q:\Books\Old\Backup\novel.zip | the zipped copy: the same book, smaller, and the copies are otherwise equal | Q:\Books\Old\Backup\novel.zip, Q:\Books\novel.epub | ticked: Q:\Books\novel.epub | tie: False'
+        }
+        It 'ranks two identical folders the same way: the one closer to the top stays over a newer one deeper down' {
+            & $view (& $rank @((& $copy 'Q:\Pictures\Old\Backup\Trip' 200), (& $copy 'Q:\Pictures\Trip' 100)) 'IDENTICAL' 'folders') |
+                Should Be 'Q:\Pictures\Trip | TIE: names score the same; closer to the top of its drive | Q:\Pictures\Trip, Q:\Pictures\Old\Backup\Trip | ticked: Q:\Pictures\Old\Backup\Trip | tie: True'
+        }
+        It 'uses the same order in the duplicates listed while a scan runs' {
+            $saved = @{ Job = $script:Job; Files = $script:Files; Keep = $script:ScanKeepFolders }
+            try {
+                $script:Files = New-Object 'System.Collections.Generic.List[object]'
+                # The deeper copy is the newer one; no name has a word of three letters, so the paths score the same.
+                foreach ($c in @(@('22\33\44\p.jpg', [long]636000010000000000), @('99\p.jpg', [long]636000000000000000))) {
+                    $path = "$keepDrive\$($c[0])"
+                    [void]$script:Files.Add([pscustomobject]@{ Path = $path; Name = 'p.jpg'; Dir = (Split-Path $path); Size = [long]4096; Ticks = $c[1]; Hash = 'H39'; Category = 'Pictures' })
+                }
+                (Get-PathScore "$keepDrive\99\p.jpg" $false) | Should Be (Get-PathScore "$keepDrive\22\33\44\p.jpg" $false)
+                $count = New-Object 'System.Collections.Generic.Dictionary[string,int]'; $count['H39'] = 2
+                $script:ScanKeepFolders = @()
+                $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveTotals = $null; LiveSorted = $null }
+                $live = Get-LiveDuplicates ([pscustomobject]@{ category = 'All'; offset = 0; limit = 100; sort = ''; desc = $false })
+                (@($live.Groups[0].Members | ForEach-Object { "$($_.Path)|$($_.Keep)" }) -join ', ') | Should Be "$keepDrive\99\p.jpg|True, $keepDrive\22\33\44\p.jpg|False"
+            } finally { $script:Job = $saved.Job; $script:Files = $saved.Files; $script:ScanKeepFolders = $saved.Keep }
+        }
+        It 'in a scan: the older copy closer to the top stays, and the newer one deeper down is ticked' {
+            $letter = Get-FreeDriveLetter
+            $place = Join-Path $runRoot 'keeper-depth'
+            # Each folder also holds a file of its own, so no folder is a duplicate and the two copies are a row of files.
+            # The folder and file names have no word of three letters, so every path scores 0 and the group is a TIE.
+            [void][IO.Directory]::CreateDirectory("$place\11"); [void][IO.Directory]::CreateDirectory("$place\22\33\44")
+            $bytes = New-Object byte[] 4096
+            (New-Object Random 3939).NextBytes($bytes)
+            [IO.File]::WriteAllBytes("$place\11\p.dat", $bytes); [IO.File]::WriteAllBytes("$place\22\33\44\p.dat", $bytes)
+            (New-Object Random 3940).NextBytes($bytes); [IO.File]::WriteAllBytes("$place\11\a.dat", $bytes)
+            (New-Object Random 3941).NextBytes($bytes); [IO.File]::WriteAllBytes("$place\22\33\44\b.dat", $bytes)
+            [IO.File]::SetLastWriteTimeUtc("$place\11\p.dat", [DateTime]::UtcNow.AddDays(-2))
+            [void](& subst.exe "$($letter):" $place)
+            try {
+                (Get-PathScore "$($letter):\11\p.dat" $false) | Should Be (Get-PathScore "$($letter):\22\33\44\p.dat" $false)
+                Invoke-TestScan @("$($letter):\")
+                $group = @($script:DupGroups | Where-Object { $_.Kind -eq 'files' -and @($_.Members | Where-Object { $_.Name -eq 'p.dat' }).Count })
+                $group.Count | Should Be 1
+                "$(@($group[0].Members | Where-Object { $_.Keep })[0].Path) > $(@($group[0].Members | Where-Object { $_.Delete })[0].Path) | $($group[0].KeepReason)" |
+                    Should Be "$($letter):\11\p.dat > $($letter):\22\33\44\p.dat | TIE: names score the same; closer to the top of its drive"
+            } finally {
+                if (Test-ScanRunning) { Stop-ScanJob }
+                [void](& subst.exe "$($letter):" /D)
+            }
+        }
+    }
+
     Describe 'A folder is a duplicate only when 100% of it is in the other folder' {
         It 'with the default (100): the inside folder can go, the 90% folders are a pair row that is never removed' {
             $Settings.MostlyDuplicatePercent | Should Be 100
@@ -6745,6 +6839,56 @@ Restore-OrganizerConsole $quiet
             } finally {
                 if ($psSaved) { $script:Job = $psSaved.Job; $script:ApplyJob = $psSaved.Apply }
                 $script:QuitPressed = $false; Remove-Fixture22; Sync-PreventSleep
+            }
+        }
+    }
+    # The copy that stays at removal (Get-KeptCopyPlan): never one ticked, nor one inside a folder the same removal takes.
+    # A scan never lists a file inside a matched folder in a row of its own (the folder row stands for it), so a row for
+    # the file alone stands in for one here, as in the Quit test above. The fixture drive is a subst drive: what goes is
+    # moved to _to_delete on it, never to the Recycle Bin.
+    Describe 'Removing: the copy that stays is never inside a folder the same removal takes' {
+        It 'leaves a file row alone when its kept copy is inside a folder this removal takes, in either order; the folder goes only while its twin is unchanged' {
+            $stamps = New-Object 'System.Collections.Generic.List[string]'
+            $case = {
+                param([bool]$FileRowFirst, [bool]$ChangeTwin)
+                Remove-Fixture22
+                foreach ($place in 'A', 'B') { New-Plain22 "P\$place\x.txt" 'X'; New-Plain22 "P\$place\y.txt" 'Y' }
+                $null = Invoke-TestScan @("$moveSrc\U22\P")
+                $folderGroup = @($script:DupGroups | Where-Object { $_.Kind -eq 'folders' })[0]
+                $drop = @($folderGroup.Members | Where-Object { -not $_.Keep })[0].Path
+                $twin = @($folderGroup.Members | Where-Object { $_.Keep })[0]
+                # A third copy of x.txt, outside both folders, made after the scan.
+                New-Plain22 'Loose\x.txt' 'X'
+                $loose = "$moveSrc\U22\Loose\x.txt"
+                $member = { param($Path, $Keep) [pscustomobject]@{ Path = $Path; Name = 'x.txt'; Role = 'copy'; Keep = $Keep; Delete = -not $Keep; Tier = 'A'; Size = (Get-Item -LiteralPath $Path).Length; Locked = $false; LockReason = $null } }
+                # The file row: its kept copy is the one inside the folder that goes, and the copy outside is ticked. Its hash
+                # is the scan's, so only the rule under test can leave the ticked copy alone.
+                $fileGroup = [pscustomobject]@{ Id = 'gk'; Kind = 'files'; Relation = 'IDENTICAL'; Alias = $null; ParentId = ''; Pct = 100; KeepReason = 'stand-in row'; Category = 'Documents'
+                    Hash = ([string]$twin.Snapshot['x.txt']).Split('|')[2]; Members = @((& $member "$drop\x.txt" $true), (& $member $loose $false)) }
+                $script:DupGroups = @($script:DupGroups) + $fileGroup
+                if ($ChangeTwin) { [IO.File]::AppendAllText("$($twin.Path)\y.txt", ' changed') }
+                $rows = @([pscustomobject]@{ id = $folderGroup.Id; delete = @($drop) }, [pscustomobject]@{ id = $fileGroup.Id; delete = @($loose) })
+                if ($FileRowFirst) { [array]::Reverse($rows) }
+                [void](Invoke-Dedupe ([pscustomobject]@{ groups = $rows }))
+                $n = 0
+                while ($script:DedupeJob.Phase -eq 'running' -and $n -lt 1000) { [void](Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) 60000); $n++ }
+                [void]$stamps.Add($script:DedupeJob.Stamp)
+                # Parked items go at once: two cases in the same second would share this stamp's folder.
+                Remove-Item -LiteralPath "$moveSrc\_to_delete\$($script:DedupeJob.Stamp)\U22" -Recurse -Force -ErrorAction SilentlyContinue
+                $left = [string]$script:DedupeJob.Results["gk|$loose"]
+                $why = if ($left -match '^Left alone.*the copy you keep is missing, changed, or also being removed') { 'left alone: kept copy also being removed' } else { $left }
+                # The content of x.txt: its copies still on disk.
+                $copies = @(@("$drop\x.txt", "$($twin.Path)\x.txt", $loose) | Where-Object { Test-Path -LiteralPath $_ })
+                "$why | folder gone: $(-not (Test-Path -LiteralPath $drop)) | copies left: $($copies.Count)"
+            }
+            try {
+                & $case $true $false | Should Be 'left alone: kept copy also being removed | folder gone: True | copies left: 2'
+                & $case $false $false | Should Be 'left alone: kept copy also being removed | folder gone: True | copies left: 2'
+                # The twin changed since the scan: the folder stays too, and every copy is still there.
+                & $case $true $true | Should Be 'left alone: kept copy also being removed | folder gone: False | copies left: 3'
+            } finally {
+                Remove-Fixture22
+                foreach ($stamp in $stamps) { Remove-Item -LiteralPath "$moveSrc\_to_delete\$stamp\U22" -Recurse -Force -ErrorAction SilentlyContinue }
             }
         }
     }

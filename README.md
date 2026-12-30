@@ -57,7 +57,7 @@ Every step runs in short slices, so the page keeps answering. **⏸ Pause** and 
   3. a copy inside the internals of a project, game or program (`bin`, `saves`, `src`…), over a loose copy;
   4. the better-described path: a year, an event or a descriptive name scores over `New folder`, `Downloads`, `(1)` or `- Copy`, and a name marked as a copy (`- Copy`, `Copy of`, `Копия`, `копія`, `copy 2`) scores below the same name without the mark; your preferred drives (`KeepDrivePreference`) add to the score;
   5. for a book, the ZIP archive, because it takes less space;
-  6. the newest copy, then the one closest to the top of its drive.
+  6. the copy closest to the top of its drive, then the newest one.
 
   A copy inside a folder that is itself suggested for removal never stays.
 - **Tiers.** Every copy that can go gets one:
