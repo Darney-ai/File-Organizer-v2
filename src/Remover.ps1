@@ -25,11 +25,12 @@ $script:RemovalCodeFiles = @('src\Settings.ps1', 'src\Protection.ps1', 'src\Stor
     'web\index.html', 'web\review.html')
 # The names the organizer writes in Data and Reports, as paths relative to its folder (a person's own file there, such as
 # notes.txt or budget.json, is not one of them and stays). From the code that writes them: the hash cache, the last scan,
-# the list of folders not to move, the record of a move to another drive, the saved results and the scan state (folders,
+# the list of folders not to move, the record of a move to another drive (with its temporary files, and one set aside as
+# damaged), the saved results and the scan state (folders,
 # with the tables and JSON inside), the logs, the reports and lists of a scan, of removing and of moving, the testing data
 # (with the half-written files of its zip), and the saved copies of a scan (Baselines).
 $script:RemovalRunFiles = @(
-    '^Data\\hash-cache\.tsv(\.tmp)?$', '^Data\\last-scan\.json(\.tmp)?$', '^Data\\keep-in-place\.json(\.bak|\.tmp)?$', '^Data\\moving\.json(\.tmp)?$',
+    '^Data\\hash-cache\.tsv(\.tmp)?$', '^Data\\last-scan\.json(\.tmp)?$', '^Data\\keep-in-place\.json(\.bak|\.tmp)?$', '^Data\\moving\.json(\.tmp|\.mend|\.damaged-\d{8}-\d{6})?$',
     '^Reports\\FileOrganizer-\d{8}-\d{6}\.log$', '^Reports\\FileOrganizer-[A-Za-z]+-\d{8}-\d{6}\.txt$', '^Reports\\Decisions-[A-Za-z]+-\d{8}-\d{6}\.csv$',
     '^Reports\\Selected-Duplicates-\d{8}-\d{6}\.csv$', '^Reports\\Scan-Report-\d{8}-\d{4}(-duplicates\.csv|\.html)$',
     '^Reports\\Testing data\\Testing-data-\d{8}-\d{6}(-\d+)?(\.zip| - KEY, keep it, do not send\.txt|\.[0-9a-f]{8}\.partial(\.key)?)$')
@@ -219,10 +220,14 @@ function Remove-RemovalItem([string]$Path, [bool]$IsFolder, [int]$Retries, [int]
 }
 
 # The script's whole job, run after the organizer has quit. $PlanPath is the JSON the organizer wrote next to it:
-# Folder, ExpectedReal, Extra, NoData, Copy, WaitPids, TimeoutSeconds, Retries, RetryDelayMs, DryRun, MessageFile and
-# ResultFile (tests: where the message and the result go instead of a message box and nothing).
+# Folder, ExpectedReal, Extra, NoData, Copy, WaitPids, MutexName, TimeoutSeconds, Retries, RetryDelayMs, DryRun, MessageFile
+# and ResultFile (tests: where the message and the result go instead of a message box and nothing).
 function Invoke-OrganizerRemoval([string]$PlanPath) {
     $plan = [pscustomobject]@{}
+    # The folder's mutex while the remover holds it (one organizer per folder, src\Server.ps1). It is let go when the work
+    # ends, before a message box waits for OK: a start from the folder meanwhile then runs, or finds the folder marked.
+    $hold = @{ Mutex = $null; Owned = $false }
+    $letGo = { if ($hold.Mutex) { if ($hold.Owned) { try { $hold.Mutex.ReleaseMutex() } catch {} }; $hold.Mutex.Dispose(); $hold.Mutex = $null } }
     $scriptFolder = $PSScriptRoot
     $retries = 10; $delay = 1000; $timeout = 120
     $result = [ordered]@{ Outcome = $null; Text = $null; Kept = @(); Left = @() }
@@ -230,6 +235,7 @@ function Invoke-OrganizerRemoval([string]$PlanPath) {
         param([string]$Outcome, [string]$Text, [bool]$Show)
         $result.Outcome = $Outcome; $result.Text = $Text
         if ($plan.ResultFile) { [IO.File]::WriteAllText([string]$plan.ResultFile, (ConvertTo-Json -InputObject ([pscustomobject]$result) -Compress), (New-Object Text.UTF8Encoding($false))) }
+        & $letGo
         if ($Show -and $Text) {
             if ($plan.MessageFile) { [IO.File]::WriteAllText([string]$plan.MessageFile, $Text, (New-Object Text.UTF8Encoding($false))) }
             else { try { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($Text, 'File Organizer', [Windows.Forms.MessageBoxButtons]::OK, [Windows.Forms.MessageBoxIcon]::Information) } catch {} }
@@ -250,6 +256,24 @@ function Invoke-OrganizerRemoval([string]$PlanPath) {
                 $left = [int][Math]::Max(1, ($deadline - (Get-Date)).TotalMilliseconds)
                 if (-not $process.WaitForExit($left)) { & $finish 'still-running' "The organizer was not removed: a program that was running it (process $waitPid) did not end within $timeout seconds. Nothing was changed. Delete the folder $($plan.Folder) yourself if you want it gone." $true; return }
             }
+        }
+        # One organizer per folder (src\Server.ps1): from here until its work ends ($finish), the remover holds the folder's
+        # mutex, so the organizer does not start in the folder while it is removed. When another holds it, the organizer was
+        # started again from this folder after it quit: nothing is removed.
+        if ($plan.MutexName) {
+            try {
+                $created = $false
+                $hold.Mutex = New-Object System.Threading.Mutex($false, [string]$plan.MutexName, [ref]$created)
+                try { $hold.Owned = $hold.Mutex.WaitOne(0) }
+                catch {
+                    $inner = $_.Exception; while ($inner.InnerException) { $inner = $inner.InnerException }
+                    if ($inner -is [System.Threading.AbandonedMutexException]) { $hold.Owned = $true } else { throw }
+                }
+            } catch {
+                $inner = $_.Exception; while ($inner.InnerException) { $inner = $inner.InnerException }
+                & $finish 'refused' "The organizer was not removed: whether it was started again from this folder could not be checked ($($inner.Message)). Nothing was changed." $true; return
+            }
+            if (-not $hold.Owned) { & $finish 'refused' 'The organizer was not removed: it was started again from this folder. Nothing was changed.' $true; return }
         }
         $extra = @($plan.Extra | Where-Object { $_ })
         $found = Get-RemovalPlan ([string]$plan.Folder) ([string]$plan.ExpectedReal) $extra $(if ($null -ne $plan.OneDriveRoots) { @($plan.OneDriveRoots) } else { $null })
@@ -324,6 +348,7 @@ function Invoke-OrganizerRemoval([string]$PlanPath) {
     } catch {
         & $finish 'failed' "The organizer could not be removed: $($_.Exception.Message)" $true
     } finally {
+        & $letGo
         # Nothing of the remover stays: this script and its folder go, from a command that outlives it.
         if ($scriptFolder -and [IO.Path]::GetFileName($scriptFolder).StartsWith('FileOrganizer-removal-') -and [IO.Directory]::Exists($scriptFolder)) {
             Start-Process -FilePath ([Environment]::GetEnvironmentVariable('ComSpec')) -ArgumentList ('/c ping -n 3 127.0.0.1 >nul & rd /s /q "' + $scriptFolder + '"') -WorkingDirectory ([IO.Path]::GetDirectoryName($scriptFolder)) -WindowStyle Hidden

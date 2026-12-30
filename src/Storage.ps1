@@ -1043,7 +1043,7 @@ function Save-ScanState([bool]$Complete) {
         } finally { $writer.Dispose() }
         $writer = New-Object System.IO.StreamWriter((Join-Path $temporary 'dirs.tsv'), $false, $encoding)
         try {
-            foreach ($record in $script:Dirs.Values) { $writer.WriteLine($record.Path + "`t" + $record.Parent + "`t" + $record.Name + "`t" + $record.Depth + "`t" + $record.TopId + "`t" + $record.Dots + "`t" + $record.Links + "`t" + $record.Online + "`t" + $record.Trimmed) }
+            foreach ($record in $script:Dirs.Values) { $writer.WriteLine($record.Path + "`t" + $record.Parent + "`t" + $record.Name + "`t" + $record.Depth + "`t" + $record.TopId + "`t" + $record.Dots + "`t" + $record.Links + "`t" + $record.Online + "`t" + $record.Trimmed + "`t" + $record.Unlisted) }
         } finally { $writer.Dispose() }
         Save-DotItems (Join-Path $temporary 'dots.tsv')
         $tops = foreach ($top in $script:Tops) {
@@ -1476,6 +1476,9 @@ function Start-ScanStateRestore {
         if ($parts.Length -gt 6 -and $parts[6]) { $record.Links = $parts[6] }
         if ($parts.Length -gt 7 -and $parts[7]) { $record.Online = $parts[7] }
         if ($parts.Length -gt 8 -and $parts[8]) { $record.Trimmed = $parts[8] }
+        # Saved by an older version, with no count of unlisted folders: none. 2.0-beta.15 to 17 saved nine fields, the
+        # ninth the name ending in a dot or a space; the count is the tenth.
+        if ($parts.Length -gt 9 -and $parts[9]) { $record.Unlisted = [int]$parts[9] }
         $record.Volume = Get-VolumeId $record.Path
         $script:Dirs[$record.Path] = $record
     }
@@ -1635,16 +1638,5 @@ function Stop-PreventSleep {
     $ps = $script:PreventSleep
     $ps.On = $false; $ps.Resume = $false; $ps.Active = $false
     Set-KeepAwake $false
-}
-
-# A removal from "Duplicates found so far" runs inside one request, so the server loop never sees it as a run. While the
-# scan runs, the scan's switch covers it. While the scan is paused, the removal is the work that runs: the PC is kept
-# awake for that request as the switch would be if the scan ran (so not when the user turned it off in this scan).
-function Invoke-KeepingAwake([scriptblock]$Work) {
-    Sync-PreventSleep
-    $ps = $script:PreventSleep
-    $hold = [bool]($ps.Paused -and $ps.Resume -and -not $ps.Active -and $script:PowerReady)
-    if ($hold) { Set-KeepAwake $true }
-    try { return (& $Work) } finally { if ($hold) { Set-KeepAwake $false } }
 }
 
