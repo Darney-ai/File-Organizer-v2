@@ -18,7 +18,7 @@ test.describe('Visual compare', () => {
     const before = page.context().pages().length;
     const [review] = await Promise.all([page.context().waitForEvent('page'), page.locator('#visualBtn').click()]);
     await review.waitForLoadState('domcontentloaded');
-    expect(review.url(), 'the tab is the photo review page').toMatch(/\/photos$/);
+    expect(review.url(), 'the tab is the photo review page').toMatch(/\/photos(#.*)?$/);   // S30: the size range goes after the #
     await expect(review.getByText('DRY RUN')).toBeVisible();
     await expect(review.getByText(/folder groups of photos/)).toBeVisible();
     expect(page.context().pages().length, 'exactly one tab was added').toBe(before + 1);
