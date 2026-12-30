@@ -50,7 +50,7 @@ function Invoke-Dedupe($Payload) {
         foreach ($pick in $selected) {
             if ($trimmedRows[$group.Id]) { break }
             $freshLock = Get-LockReason ([string]$pick.Path) ($group.Kind -ne 'files')
-            if ($freshLock -and $freshLock -match '^(inside the (game|program|project|photo set|unit) \(|inside a running program|holds a running program|a Windows user folder)') { throw "'$($pick.Path)' cannot be removed: $freshLock." }
+            if ($freshLock -and $freshLock -match '^(inside the (game|program|project|photo set|music album|unit) \(|inside a running program|holds a running program|a Windows user folder)') { throw "'$($pick.Path)' cannot be removed: $freshLock." }
             # Whatever the results say (results saved before carry no such lock): an item a cloud provider keeps in sync,
             # or one that is online-only now, is never removed. Read on the disk now, with every folder above it.
             $synced = Get-SyncReason ([string]$pick.Path) ($group.Kind -ne 'files') $true
