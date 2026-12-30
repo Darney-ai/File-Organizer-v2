@@ -49,6 +49,18 @@ if (process.env.FO_BIN_HALT) {
   fs.writeFileSync(path.join(appDir, 'Data', 'recycle-bin-halt.json'), record);
 }
 
+// FO_MOVE_RECORD=1: a record of a move to another drive that was cut off, in Data\\moving.json of this private copy before the
+// organizer starts. Its source is on a drive letter that does not exist (never a real drive), its target on the second made-up
+// drive, so the page shows the "not connected" note and "Forget this move" (S23). Nothing is made at either place.
+let moveRecordDrive = null;
+if (process.env.FO_MOVE_RECORD) {
+  moveRecordDrive = ['K', 'L', 'B', 'A'].find(l => !fs.existsSync(l + ':\\'));
+  if (!moveRecordDrive) { console.error('No unused drive letter for the made-up record: the run stops.'); cleanup(); process.exit(1); }
+  fs.mkdirSync(path.join(appDir, 'Data'), { recursive: true });
+  const rec = { Stage: 'copy', Source: moveRecordDrive + ':\\Made up\\photos', Target: letter2 + ':\\Sorted\\photos', Temp: letter2 + ':\\Sorted\\.photos.copying', TempId: '', Started: '2026-12-29T07:00:00' };
+  fs.writeFileSync(path.join(appDir, 'Data', 'moving.json'), JSON.stringify(rec));
+}
+
 // FO_CULTURE (for example th-TH) runs the organizer under that culture: dates, numbers and calendars of a PC set up that way.
 const script = path.join(appDir, 'Organize-Files.ps1');
 const args = process.env.FO_CULTURE
@@ -74,7 +86,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK']) process.on(sig, () => { cle
 process.on('exit', cleanup);
 
 target.then(({ port, token }) => {
-  fs.writeFileSync(RUN_INFO, JSON.stringify({ runDir, fixtureDir, letter, scanRoot, letter2, destDir, organizerPid: organizer.pid, organizerPort: port, token }, null, 2));
+  fs.writeFileSync(RUN_INFO, JSON.stringify({ runDir, fixtureDir, letter, scanRoot, letter2, destDir, moveRecordDrive, organizerPid: organizer.pid, organizerPort: port, token }, null, 2));
   const proxy = http.createServer((req, res) => {
     // The page asks for '/' and '/api/...'; the organizer wants its secret path in front of them.
     const url = req.url.startsWith(token + '/') || req.url === token ? req.url : token + (req.url === '/' ? '/' : req.url);
