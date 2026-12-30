@@ -411,6 +411,7 @@ function Get-ProfileFolderReason([string]$Path) {
 # installation), so that the item holding it moves with the size the move check finds (Get-FolderSize).
 # Problem names a link inside (the move check refuses one) or a folder that cannot be read.
 function Measure-SkippedFolder([string]$Path) {
+    if (Test-TrimmedPath $Path) { return [pscustomobject]@{ Bytes = [long]0; Problem = "Its path holds a name ending in a dot or a space (not compared): $Path" } }
     [long]$total = 0
     $pending = New-Object 'System.Collections.Generic.Stack[string]'
     $pending.Push($Path)
@@ -421,6 +422,9 @@ function Measure-SkippedFolder([string]$Path) {
             $kinds = Get-ListingKinds $folder $children
             foreach ($child in $children) {
                 if ($kinds.Count -and $kinds.ContainsKey($child.Name)) { return [pscustomobject]@{ Bytes = $total; Problem = (Get-KindStop $kinds[$child.Name] $child.FullName) } }
+                # A name ending in a dot or a space is never opened (Test-TrimmedName): listed, a folder with one would list
+                # the folder Windows opens in its place. The move check stops at it too (Get-FolderSize).
+                if (Test-TrimmedName $child.Name) { return [pscustomobject]@{ Bytes = $total; Problem = "Holds a name ending in a dot or a space (not compared): $($child.FullName)" } }
                 if ($child -is [IO.DirectoryInfo]) { $pending.Push($child.FullName) } else { $total += [long]$child.Length }
             }
         }

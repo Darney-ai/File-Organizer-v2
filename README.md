@@ -8,7 +8,7 @@ A scan only reads. Nothing is moved or removed until you confirm it on the page,
 
 > **Testing it?** Read the **[testers' guide](https://github.com/Darney-ai/File-Organizer-v2/blob/main/CONTRIBUTING.md)**, the **Contributing** tab next to this README on GitHub. It covers downloading and starting the organizer, what to scan, and sending the testing data.
 
-**Current version: 2.0-beta.14,** a test version. [What is new in it](https://github.com/Darney-ai/File-Organizer-v2/blob/main/CONTRIBUTING.md#8-new-in-this-version).
+**Current version: 2.0-beta.16,** a test version. [What is new in it](https://github.com/Darney-ai/File-Organizer-v2/blob/main/CONTRIBUTING.md#8-new-in-this-version).
 
 The organizer runs only on Windows, not on a Mac or Linux.
 
@@ -33,7 +33,7 @@ The page shows each step and the time it took.
 
 **Only the bytes count.** Two files are duplicates when their contents are the same byte for byte (for a book in a ZIP archive, the file inside it). Their names, folders and dates play no part in the match, so the same photo under two names in two folders is found. When copies sit inside games, programs, projects or photo sets, what the list shows is under **Copies inside units** below. Empty files are not listed. The match is exact: a photo that was recompressed or saved again, or whose metadata changed (sent through a messenger app, rotated, its tags edited), has other bytes and is not a duplicate. The organizer doesn't compare how pictures look.
 
-Every step runs in short slices, so the page keeps answering. **⏸ Pause** and **Stop scan** work at any time. Progress is saved every two minutes and when the organizer stops, and **▶ Continue unfinished scan** goes on from there. While step 4 runs, **Duplicates found so far** lists the duplicate files found by then, and you can remove them from there without waiting for the end. **Prevent sleep** (top right) keeps Windows from going to sleep by itself while a scan, a move or a removal runs.
+Every step runs in short slices, so the page keeps answering. **⏸ Pause** and **Stop scan** work at any time. Progress is saved every two minutes and when the organizer stops, and **▶ Continue unfinished scan** goes on from there. While step 4 runs, **Duplicates found so far** lists the duplicate files found by then, for reading only: you remove duplicates from the results, once the scan has finished. Files inside two identical folders are not listed there: those folders are compared as whole folders, in the final results. **Prevent sleep** (top right) keeps Windows from going to sleep by itself while a scan, a move or a removal runs.
 
 ### Duplicates, and how sure each one is
 
@@ -81,11 +81,11 @@ Every step runs in short slices, so the page keeps answering. **⏸ Pause** and 
 
 ### Removing
 
-- Duplicates are removed only after a list of every item and a confirm: with **🗑 Move selected to Recycle Bin…** on the Duplicates page, or with **🗑 Move ticked to Recycle Bin…** in **Duplicates found so far** while step 4 runs.
+- Duplicates are removed only after a list of every item and a confirm: with **🗑 Move selected to Recycle Bin…** on the Duplicates page.
 - Right before each item, the organizer checks again: the item and the copy that stays are still there and are separate items on disk; the protection rules still allow it; the item is not a link and not in use; the item is hashed again and must still match the scan, and so is the copy that stays, once per row. If either one changed while they were hashed, the item stays.
-- Then the item goes to the Recycle Bin. When the Recycle Bin can't take it (that drive has none, or the item is too big for it), removing after the scan moves it to `<drive>:\_to_delete\<time>\…` on the same drive, which is a rename (setting `UseToDeleteFolder`). During step 4, or when that isn't possible either, it stays.
+- Then the item goes to the Recycle Bin. When the Recycle Bin can't take it (that drive has none, or the item is too big for it), removing moves it to `<drive>:\_to_delete\<time>\…` on the same drive, which is a rename (setting `UseToDeleteFolder`). When that isn't possible either, it stays.
 - The copy that stays is checked again after each item, and removing stops if it changed.
-- Removals and moves are logged. Removing after the scan and moving also write a decisions CSV, with how to undo each action. Afterwards the organizer offers the folders the removal left empty, with a confirm of their own; one the Recycle Bin can't take stays.
+- Removals and moves are logged. Removing duplicates and moving also write a decisions CSV, with how to undo each action. Afterwards the organizer offers the folders the removal left empty, with a confirm of their own; one the Recycle Bin can't take stays.
 
 ## What it promises
 

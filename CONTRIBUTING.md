@@ -4,7 +4,7 @@ This guide is for friends who test the File Organizer: how to download and start
 
 You got this link from a friend who is building it. Thank you for testing it. No programming, installation or setting changes are needed.
 
-**This is test version 2.0-beta.14.** What is new in it is [at the end of this page](#8-new-in-this-version).
+**This is test version 2.0-beta.16.** What is new in it is [at the end of this page](#8-new-in-this-version).
 
 **The short version**
 
@@ -156,6 +156,19 @@ When you send the archive, a few words help:
 - **If you moved or removed anything,** those items are in the Windows Recycle Bin. A folder named `_to_delete` may also be on a drive. Delete these yourself when you no longer need them.
 
 ## 8. New in this version
+
+**2.0-beta.16:**
+
+- **Duplicates found so far is for reading only.** While step 4 compared folders, copies could be ticked in **Duplicates found so far** and moved to the Recycle Bin from there. A copy removed there from one of two identical folders broke their match: the final results then never showed those two folders as one, so neither could go whole. Now that list only shows what was found, with no tick boxes and no button to remove. Remove duplicates on **Duplicates** once the scan has finished.
+- **Files inside two identical folders are left out of that list.** The final results show two identical folders as one row and list nothing inside them on its own, but **Duplicates found so far** still listed their files one by one. Now it leaves them out. Copies of those files elsewhere are still listed when there are at least two of them.
+- Prevent sleep now comes before New scan in the header.
+
+**2.0-beta.15:**
+
+- **A name that ends in a dot or a space is never opened, moved or removed.** Windows drops a dot or a space at the end of a name when a program opens it, so "photo.jpg." opens "photo.jpg", and the folder "Trip." opens "Trip". Such names can come from a Mac, from Linux or from an archive tool. Before, the organizer read such a file or folder through the other one: two different photos could look identical, and removing or moving one could reach the other one instead, perhaps the only copy of its photo. Now such a file or folder is left out of the scan with everything inside it, and is never compared, moved or removed. **⏭️ Not touched** lists it with a reason that starts "Name ends in a dot or a space".
+  - The item that holds one is never moved, and a folder that holds one is never removed as a whole nor listed as an empty folder.
+  - The folder chooser and the folder lists leave such names out. A folder typed with one is refused as a folder to scan, a destination or a folder not to move, and so is a short name (such as HOLIDA~1) that leads to such a folder.
+- **Scans and results from an earlier version:** a scan paused in an earlier version starts again from the beginning when you continue it; files already checked are not read again. Results saved by an earlier version can still hold such a name. A row of duplicates that holds one is then locked: every copy shows 🔒 with the reason, nothing in it is ticked or removed, and its space is not counted as space to free; such an item is not moved, such an empty folder is not removed, and such a photo is not shown. Scan again to get results without them.
 
 **2.0-beta.14:**
 
