@@ -1116,7 +1116,8 @@ function Get-OrganizerState($ResultsPart = $null) {
         $set = if ($root.SetId) { $script:TopById[[string]$root.SetId] } else { $null }
         [void]$roots.Add([pscustomobject]@{
             Path = $root.Path; Role = $role; AutoRole = $root.AutoRole; Overridden = ($role -ne $root.AutoRole); Reason = $root.Reason
-            CanSwitch = [bool]$root.CanSwitch; Fixed = $(if ($root.CanSwitch) { $null } elseif ($role -eq 'group') { 'always moves as a whole' } else { 'always sorted item by item' })
+            # A group that is blocked (inside a game or a running program, on a boot partition...) stays where it is.
+            CanSwitch = [bool]$root.CanSwitch; Fixed = $(if ($root.CanSwitch) { $null } elseif ($role -eq 'group' -and $group -and $group.UnsafeReason) { 'always stays where it is' } elseif ($role -eq 'group') { 'always moves as a whole' } else { 'always sorted item by item' })
             Items = [int]$itemsByRoot[[string]$root.Path]; GroupBlocked = $(if ($group) { $group.UnsafeReason } else { $null })
             ProfileSet = $(if ($set) { @(foreach ($id in @($set.Members)) { $member = $script:TopById[[string]$id]; if ($member) { $member.Name } }) } else { $null })
         })

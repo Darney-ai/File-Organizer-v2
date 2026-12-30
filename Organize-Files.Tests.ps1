@@ -4921,6 +4921,9 @@ Initialize-NameCoder
                 $role.Reason | Should Match '^inside the game \(.*\) at .*Games\\Foo: it stays where it is; it is still searched for duplicates$'
                 $script:TopById[$role.GroupId].UnsafeReason | Should Match '^Part of the game \(.*\) at .*Games\\Foo: only the whole game can be moved$'
                 @($script:Tops | Where-Object { $_.Root -eq $mods -and -not $_.UnsafeReason }).Count | Should Be 0
+                # The page's Switch column and the testing data say it stays, not that it moves as a whole.
+                $shown = @((Get-OrganizerState).Roots | Where-Object { $_.Path -eq $mods })[0]
+                "$($shown.Role) $($shown.CanSwitch) $($shown.Fixed)" | Should Be 'group False always stays where it is'
                 @($script:Tops | Where-Object { $_.Root -eq "$moveSrc\U21\Downloads" -and $_.UnsafeReason }).Count | Should Be 0
                 [IO.File]::ReadAllText($script:LogPath) | Should Match 'Chosen folder kept in place as one group \(inside a game\): .*Games\\Foo\\Mods'
                 [IO.File]::ReadAllText($script:LogPath) | Should Match 'The chosen folder .*Games\\Foo\\Mods is inside the game \(.*\) at .*Games\\Foo: it is searched for duplicates, but nothing in it is moved or removed\.'
