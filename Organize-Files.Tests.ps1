@@ -12818,6 +12818,122 @@ Read-InterruptedMove
         Remove-ScanState
         [IO.Directory]::Delete($exBase, $true)
     }
+    Describe 'Folders not to move with exceptions: the deepest listed folder decides (S36)' {
+        # Photos is kept; "To sort" in it is an exception (what is in it may be moved); Best in that is kept again. A copy
+        # of a.jpg sits in each part and in Loose, a copy of b.jpg in Best and in Loose. One more exception has a name
+        # found nowhere else (for the testing data); it need not exist.
+        $kxBase = "$moveSrc\KeepEx"
+        $kxSort = "$kxBase\Photos\To sort"
+        $kxSecret = "$kxBase\Photos\Тека Ярини"
+        $kxFile = { param([string]$Relative, [string]$Text) $path = Join-Path $kxBase $Relative; [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)); [IO.File]::WriteAllText($path, ($Text * 100)) }
+        & $kxFile 'Photos\2019\a.jpg' 'alpha'; & $kxFile 'Photos\To sort\a.jpg' 'alpha'; & $kxFile 'Loose\a.jpg' 'alpha'
+        & $kxFile 'Photos\To sort\Best\b.jpg' 'bravo'; & $kxFile 'Loose\b.jpg' 'bravo'; & $kxFile 'Photos\To sort\x.txt' 'xray'
+        $kxBefore = @($script:KeepInPlace)
+        $kxSet = { param([string[]]$Folders, [string[]]$Except)
+            Sync-KeepInPlace
+            [void](Set-KeepInPlace ([pscustomobject]@{ folders = @($Folders); base = @($script:KeepInPlace); except = @($Except); baseExcept = @($script:KeepExcept) }))
+        }
+        $kxScan = { param($Roots)
+            Start-ScanJob $Roots $false
+            $slices = 0
+            while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
+            if (Test-ScanRunning) { throw 'The test scan did not finish.' }
+        }
+        $kxMember = { param([string]$Path) foreach ($group in $script:DupGroups) { foreach ($member in $group.Members) { if ($member.Path -eq $Path) { return $member } } } }
+        $kxItem = { param([string]$Path) @((Get-OrganizerState).Items | Where-Object { $_.Path -eq $Path -and $_.Kind -ne 'profiles' })[0] }
+
+        It 'saves the exceptions in a file of their own, as strictly as the list, and the route gives and takes them' {
+            Test-Path -LiteralPath $script:KeepExceptPath | Should Be $false
+            & $kxSet @("$kxBase\Photos", "$kxSort\Best") @($kxSort, "$kxSort\Best\Raw", "$kxBase\Loose")
+            (@($script:KeepExcept) -join '|') | Should Be "$kxSort|$kxSort\Best\Raw"
+            (@((Read-KeepExceptFile $script:KeepExceptPath).Folders) -join '|') | Should Be "$kxSort|$kxSort\Best\Raw"
+            # The list file is as an older organizer reads it: only "Folders", and its note names the other file.
+            $listText = [IO.File]::ReadAllText($script:KeepInPlacePath)
+            $listText | Should Not Match '"Except"'
+            $listText | Should Match 'keep-in-place-except\.json'
+            [IO.File]::ReadAllText($script:LogPath) | Should Match ([regex]::Escape("Exception dropped: it is not inside a folder not to move: $kxBase\Loose"))
+            [IO.File]::ReadAllText($script:LogPath) | Should Match ([regex]::Escape("Now: `"$kxBase\Photos`" (except `"$kxSort`"), `"$kxSort\Best`" (except `"$kxSort\Best\Raw`")"))
+            $got = (Get-ApiResponse '/api/keep-in-place' 'GET' $null).Body | ConvertFrom-Json
+            (@($got.Except) -join '|') | Should Be "$kxSort|$kxSort\Best\Raw"
+            (@((Get-OrganizerState).KeepExcept) -join '|') | Should Be "$kxSort|$kxSort\Best\Raw"
+            # Through the route, as the page sends it: a page that loaded other exceptions is refused.
+            $body = ConvertTo-Json -Compress ([pscustomobject]@{ folders = @($script:KeepInPlace); base = @($script:KeepInPlace); except = @($kxSort); baseExcept = @($kxSort) })
+            ((Get-ApiResponse '/api/keep-in-place' 'POST' $body).Body | ConvertFrom-Json).Error | Should Be 'The list changed since this page loaded. Reload the page.'
+            $body = ConvertTo-Json -Compress ([pscustomobject]@{ folders = @($script:KeepInPlace); base = @($script:KeepInPlace); except = @($kxSort, $kxSecret); baseExcept = @($script:KeepExcept) })
+            [void](Get-ApiResponse '/api/keep-in-place' 'POST' $body)
+            (@($script:KeepExcept) -join '|') | Should Be "$kxSort|$kxSecret"
+        }
+        It 'moves what is in an exception, keeps what is kept again inside it, and never moves an item that holds a kept folder' {
+            & $kxScan @($kxSort, "$kxBase\Loose")
+            "$((& $kxItem "$kxSort\a.jpg").Status -ne 'stay') $((& $kxItem "$kxSort\x.txt").Status -ne 'stay')" | Should Be 'True True'
+            (& $kxItem "$kxSort\Best").Reason | Should Be "You chose not to move $kxSort\Best"
+            & $kxScan @($kxBase)
+            (& $kxItem "$kxBase\Photos").Reason | Should Be "You chose not to move $kxBase\Photos"
+            & $kxScan @("$kxBase\Photos")
+            (& $kxItem "$kxBase\Photos\2019").Reason | Should Be "You chose not to move $kxBase\Photos"
+            # "To sort" is an exception, but holds Best, which is kept.
+            (& $kxItem $kxSort).Reason | Should Be "Holds $kxSort\Best, which you chose not to move"
+        }
+        It 'prefers a kept copy as the keeper, never one in an exception, and ticks a copy in an exception like any other' {
+            & $kxScan @($kxBase)
+            "$((& $kxMember "$kxBase\Photos\2019\a.jpg").KeptIn)|$((& $kxMember "$kxSort\a.jpg").KeptIn)|$((& $kxMember "$kxBase\Loose\a.jpg").KeptIn)" | Should Be "$kxBase\Photos||"
+            "$((& $kxMember "$kxSort\Best\b.jpg").KeptIn)|$((& $kxMember "$kxBase\Loose\b.jpg").KeptIn)" | Should Be "$kxSort\Best|"
+            # The kept copy stays; the copy in the exception is ticked for removal like the loose one.
+            "$((& $kxMember "$kxBase\Photos\2019\a.jpg").Delete)|$((& $kxMember "$kxSort\a.jpg").Delete)|$((& $kxMember "$kxBase\Loose\a.jpg").Delete)" | Should Be 'False|True|True'
+            (& $kxMember "$kxSort\Best\b.jpg").Delete | Should Be $false
+            [IO.File]::ReadAllText($script:LogPath) | Should Match ([regex]::Escape("Folders not to move for this scan's keeper choice: `"$kxBase\Photos`" (except `"$kxSort`", `"$kxSecret`"), `"$kxSort\Best`""))
+        }
+        It 'keeps the scan''s exceptions with its results and its saved progress; results saved before have none' {
+            Import-ScanResults
+            (@($script:ScanKeepExcept) -join '|') | Should Be "$kxSort|$kxSecret"
+            (Get-KeptInFolder "$kxSort\a.jpg" $false) | Should Be ''
+            # A change to the list counts from the next scan: the results keep what their scan started with.
+            & $kxSet @($script:KeepInPlace) @()
+            Import-ScanResults
+            (@($script:ScanKeepExcept) -join '|') | Should Be "$kxSort|$kxSecret"
+            $metaFile = Join-Path $script:ResultsPath 'meta.json'
+            $kept = [IO.File]::ReadAllText($metaFile)
+            try {
+                $meta = ConvertFrom-Json $kept
+                $meta.PSObject.Properties.Remove('KeepExcept')
+                [IO.File]::WriteAllText($metaFile, (ConvertTo-Json -InputObject $meta -Depth 12 -Compress))
+                Import-ScanResults
+                @($script:ScanKeepExcept).Count | Should Be 0
+                # Then the copy in the former exception counts as kept again: the safe side.
+                (Get-KeptInFolder "$kxSort\a.jpg" $false) | Should Be "$kxBase\Photos"
+            } finally { [IO.File]::WriteAllText($metaFile, $kept); Import-ScanResults }
+            # Continued: the exceptions saved with step 1's progress, whatever the list is now.
+            & $kxSet @($script:KeepInPlace) @($kxSort)
+            & $kxScan @($kxBase)
+            try {
+                Save-ScanState $false
+                & $kxSet @($script:KeepInPlace) @()
+                Start-ScanJob @($kxBase) $true
+                $slices = 0
+                while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
+                [IO.File]::ReadAllText($script:LogPath) | Should Match 'Continued scan: loaded'
+                (@($script:ScanKeepExcept) -join '|') | Should Be $kxSort
+            } finally { Remove-ScanState }
+        }
+        It 'codes an exception''s name in the testing data, and its file goes with the data and with Save scan' {
+            & $kxSet @($script:KeepInPlace) @($kxSort, $kxSecret)
+            & $kxScan @($kxBase)
+            $zip = New-TestingDataZip $null
+            $texts = Read-ZipTexts $zip.Path
+            (Find-NamesInZip $texts @('Тека Ярини')) -join "`n" | Should BeNullOrEmpty
+            @($texts.Keys | Where-Object { $_ -eq 'data/keep-in-place-except.json' }).Count | Should Be 1
+            $copy = Save-ScanCopy
+            [IO.File]::ReadAllText((Join-Path $copy.Path 'keep-in-place-except.json')) | Should Be ([IO.File]::ReadAllText($script:KeepExceptPath))
+            (Get-Content -LiteralPath (Join-Path $copy.Path 'README.txt') -Raw) | Should Match 'keep-in-place-except\.json\s+the exceptions to the folders not to move'
+        }
+        if (Test-ScanRunning) { Stop-ScanJob }
+        Remove-ScanState
+        # The list as it was, without exceptions; the exceptions file and its copy go (an organizer that never had one).
+        & $kxSet $kxBefore @()
+        foreach ($kxLeft in @($script:KeepExceptPath, ($script:KeepExceptPath + '.bak'))) { if (Test-Path -LiteralPath $kxLeft -PathType Leaf) { [IO.File]::Delete($kxLeft) } }
+        $script:KeepInPlaceStamp = $null; Sync-KeepInPlace
+        [IO.Directory]::Delete($kxBase, $true)
+    }
 } finally {
     if (Test-ScanRunning) { Stop-ScanJob }
     [void](& subst.exe "$($fixtureLetter):" /d)

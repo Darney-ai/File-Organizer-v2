@@ -1014,14 +1014,28 @@ $script:KeepInPlaceStamp = $null
 # duplicates only (nothing from it is moved). Both are saved with the results.
 $script:ScanKeepFolders = @()
 $script:ScanDuplicatesOnly = $false
-$script:KeepInPlaceAbout = 'Folders not to move. Organize-Files.ps1 never moves them, anything in them, or anything that holds one; they are still searched for duplicates. Change the list on the page ("Folders not to move"). Full paths, with each \ written \\.'
+$script:KeepInPlaceAbout = 'Folders not to move. Organize-Files.ps1 never moves them, anything in them, or anything that holds one; they are still searched for duplicates. Exceptions inside them are in keep-in-place-except.json. Change the list on the page ("Folders not to move"). Full paths, with each \ written \\.'
+# Exceptions (S36): folders inside a folder not to move whose contents may be moved after all ("D:\Photos\To sort" in
+# "D:\Photos"), and whose copies are not preferred as the copy to keep. They live in a second file, Data\keep-in-place-
+# except.json, read and written as strictly as the list: an older organizer does not read it, so it keeps the whole
+# folder (more stays put; nothing moves that should not). The deepest listed folder at or above a path decides: a
+# folder not to move keeps it, an exception lets it go, and a folder chosen again inside an exception is kept.
+$script:KeepExceptPath = Join-Path (Split-Path $script:HashCachePath) 'keep-in-place-except.json'
+$script:KeepExcept = @()
+# The exceptions when the scan behind the results shown started (its keeper choice used them); saved with the results.
+$script:ScanKeepExcept = @()
+$script:KeepExceptAbout = 'Exceptions to the folders not to move (keep-in-place-except.json): what is in these folders may be moved, though they are inside a folder not to move. Change them on the page ("Folders not to move": untick a folder inside a ticked one). Full paths, with each \ written \\.'
 
 # Reads the list file strictly: Folders (full paths, as Normalize-Path gives them) and Error (with the line and the
 # position for a JSON mistake). A missing file is an empty list.
-function Read-KeepInPlaceFile([string]$Path) {
+function Read-KeepInPlaceFile([string]$Path) { return (Read-KeepListFile $Path 'Folders' "The list of folders not to move ($Path)" 'D:\\Photos' 'kept') }
+# The exceptions file, read the same strict way: its list is "Except".
+function Read-KeepExceptFile([string]$Path) { return (Read-KeepListFile $Path 'Except' "The exceptions to the folders not to move ($Path)" 'D:\\Photos\\To sort' 'moved') }
+# ListName: the name of the list; Example: a path as written in the file; Effect: what could happen to another folder put in
+# the place of one whose name Windows drops ('kept' or 'moved').
+function Read-KeepListFile([string]$Path, [string]$ListName, [string]$Lead, [string]$Example, [string]$Effect) {
     $result = [pscustomobject]@{ Folders = @(); Error = $null; ReadFailed = $false }
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $result }
-    $lead = "The list of folders not to move ($Path)"
     try { $text = [IO.File]::ReadAllText($Path) }
     catch {
         $problem = $_.Exception.GetBaseException()
@@ -1036,107 +1050,152 @@ function Read-KeepInPlaceFile([string]$Path) {
         $result.Error = if ($problem -is [OrganizerJsonException]) { "$lead is not valid JSON at line $($problem.Line), position $($problem.Column): $($problem.Message)" } else { "$lead is not valid JSON: $($problem.Message)" }
         return $result
     }
-    if ($parsed -isnot [Collections.Specialized.OrderedDictionary]) { $result.Error = "$lead must hold one { } such as { `"Folders`": [`"D:\\Photos`"] }"; return $result }
+    if ($parsed -isnot [Collections.Specialized.OrderedDictionary]) { $result.Error = "$lead must hold one { } such as { `"$ListName`": [`"$Example`"] }"; return $result }
     foreach ($key in @($parsed.Keys)) {
         $name = [string]$key
-        if ($name.StartsWith('_') -or $name -eq 'Folders') { continue }
-        $result.Error = "$lead has a name the organizer does not know: '$name' (only `"Folders`" and notes starting with _)"
+        if ($name.StartsWith('_') -or $name -eq $ListName) { continue }
+        $result.Error = "$lead has a name the organizer does not know: '$name' (only `"$ListName`" and notes starting with _)"
         return $result
     }
-    if (-not $parsed.Contains('Folders')) { $result.Error = "$lead has no `"Folders`" list"; return $result }
-    $items = $parsed['Folders']
-    if ($items -isnot [object[]]) { $result.Error = "$lead`: `"Folders`" must be a list in [ ], such as [`"D:\\Photos`"]"; return $result }
+    if (-not $parsed.Contains($ListName)) { $result.Error = "$lead has no `"$ListName`" list"; return $result }
+    $items = $parsed[$ListName]
+    if ($items -isnot [object[]]) { $result.Error = "$lead`: `"$ListName`" must be a list in [ ], such as [`"$Example`"]"; return $result }
     $folders = New-Object 'System.Collections.Generic.List[string]'
     $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     for ($i = 0; $i -lt $items.Length; $i++) {
         $item = $items[$i]
-        if ($item -isnot [string] -or $item -notmatch '^[A-Za-z]:\\') { $result.Error = "$lead`: item $($i + 1) of `"Folders`" must be a full path in double quotes, such as `"D:\\Photos`" or `"C:\\`""; return $result }
-        # Read as written: normalized, a name ending in a dot or a space would lose it, and another folder be kept in its
-        # place; a name Windows reserves for a device would lead to the device.
-        if (Test-LeftOutPath $item) { $result.Error = "$lead`: item $($i + 1) of `"Folders`" has $(if ((Get-LeftOutPathKind $item) -eq 'device') { "a name Windows reserves for a device, so the organizer can't check it" } else { 'a name ending in a dot or a space, which Windows drops, so another folder could be kept in its place' }): $item"; return $result }
-        try { $normalized = Normalize-Path $item } catch { $result.Error = "$lead`: item $($i + 1) of `"Folders`" is not a valid path: $item"; return $result }
+        if ($item -isnot [string] -or $item -notmatch '^[A-Za-z]:\\') { $result.Error = "$lead`: item $($i + 1) of `"$ListName`" must be a full path in double quotes, such as `"$Example`"$(if ($ListName -eq 'Folders') { ' or "C:\\"' })"; return $result }
+        # Read as written: normalized, a name ending in a dot or a space would lose it, and another folder be kept (or, for
+        # an exception, moved) in its place; a name Windows reserves for a device would lead to the device.
+        if (Test-LeftOutPath $item) { $result.Error = "$lead`: item $($i + 1) of `"$ListName`" has $(if ((Get-LeftOutPathKind $item) -eq 'device') { "a name Windows reserves for a device, so the organizer can't check it" } else { "a name ending in a dot or a space, which Windows drops, so another folder could be $Effect in its place" }): $item"; return $result }
+        try { $normalized = Normalize-Path $item } catch { $result.Error = "$lead`: item $($i + 1) of `"$ListName`" is not a valid path: $item"; return $result }
         # And as it resolves: a short name (such as HOLIDA~1 for "Holiday Photos.", or AUX~1.FOL for "aux.folder") comes
         # back with the dot, or with the name of a device.
-        if (Test-LeftOutPath $normalized) { $result.Error = "$lead`: item $($i + 1) of `"Folders`" leads to '$normalized', where $(if ((Get-LeftOutPathKind $normalized) -eq 'device') { "a name is one Windows reserves for a device, so the organizer can't check it" } else { 'a name ends in a dot or a space, which Windows drops, so another folder could be kept in its place' }): $item"; return $result }
+        if (Test-LeftOutPath $normalized) { $result.Error = "$lead`: item $($i + 1) of `"$ListName`" leads to '$normalized', where $(if ((Get-LeftOutPathKind $normalized) -eq 'device') { "a name is one Windows reserves for a device, so the organizer can't check it" } else { "a name ends in a dot or a space, which Windows drops, so another folder could be $Effect in its place" }): $item"; return $result }
         if ($seen.Add($normalized)) { [void]$folders.Add($normalized) }
     }
     $result.Folders = $folders.ToArray()
     return $result
 }
 
-# Reads the file again when it changed (a hand edit too). A broken file leaves the list in use as it was and sets
+# Reads the file again when it changed (a hand edit too), with the exceptions file: a change to either reads both. A
+# broken file (either) leaves the list in use as it was and sets
 # KeepInPlaceError, which stops scans, reviews and moves until it is fixed. A file that could not be read at all (in
 # use by another program for a moment, say) is tried again at the next call; a file read but wrong waits for a change.
 # While moving (running or paused), the list in use is the one the move was confirmed with: a change to the file is
 # read once the move has ended (Complete-ApplyJob), with one line in the log, and a broken file is shown only then.
 function Sync-KeepInPlace {
-    $stamp = Get-SettingsStamp $script:KeepInPlacePath
+    $stamp = Get-KeepStamp
     if ($stamp -eq $script:KeepInPlaceStamp) { return }
     if (Test-MoveUnderWay) { $script:KeepInPlaceChangedWhileMoving = $true; return }
     $afterMove = [bool]$script:KeepInPlaceChangedWhileMoving
     $script:KeepInPlaceChangedWhileMoving = $false
     $read = Read-KeepInPlaceFile $script:KeepInPlacePath
-    if (-not $read.ReadFailed) { $script:KeepInPlaceStamp = $stamp }
-    if ($read.Error) {
-        if ($read.Error -ne $script:KeepInPlaceError) {
-            Write-Host $read.Error -ForegroundColor Red
-            Write-Log "STOPPED: $($read.Error). No scan or move starts until it is fixed; the list in use is not changed.$(if ($afterMove) { ' (The file was changed while moving and is read now that moving has ended.)' })"
+    $except = Read-KeepExceptFile $script:KeepExceptPath
+    if (-not $read.ReadFailed -and -not $except.ReadFailed) { $script:KeepInPlaceStamp = $stamp }
+    $problem = if ($read.Error) { $read.Error } else { $except.Error }
+    if ($problem) {
+        if ($problem -ne $script:KeepInPlaceError) {
+            Write-Host $problem -ForegroundColor Red
+            Write-Log "STOPPED: $problem. No scan or move starts until it is fixed; the list in use is not changed.$(if ($afterMove) { ' (The file was changed while moving and is read now that moving has ended.)' })"
         }
-        $script:KeepInPlaceError = $read.Error
+        $script:KeepInPlaceError = $problem
         return
     }
     $script:KeepInPlaceError = $null
     $script:KeepInPlace = @($read.Folders)
-    Write-Log "Folders not to move$(if ($afterMove) { ' (the file was changed while moving; used from now on)' }): $(Format-KeepList $script:KeepInPlace)"
+    $script:KeepExcept = @($except.Folders)
+    Write-Log "Folders not to move$(if ($afterMove) { ' (the file was changed while moving; used from now on)' }): $(Format-KeepList $script:KeepInPlace $script:KeepExcept)"
 }
+
+# Both files at once: a change to either one reads both again.
+function Get-KeepStamp { return (Get-SettingsStamp $script:KeepInPlacePath) + ' / ' + (Get-SettingsStamp $script:KeepExceptPath) }
 
 # Moving has been confirmed and is not over (running or paused): the list of folders not to move cannot change.
 function Test-MoveUnderWay { return [bool]($script:ApplyJob -and $script:ApplyJob.Phase -in @('moving', 'paused')) }
 $script:KeepInPlaceChangedWhileMoving = $false
 $script:KeepInPlaceMovingText = 'Finish or stop the move to change this list'
 
-# A list of folders for the log, each in double quotes ("D:\Photos", "E:\"), or 'none'.
-function Format-KeepList($Folders) {
+# A list of folders for the log, each in double quotes ("D:\Photos", "E:\"), or 'none'. With exceptions, each folder
+# is followed by those it is the nearest listed folder above: "D:\Photos" (except "D:\Photos\To sort"). An exception
+# under no folder of the list (a hand edit) does nothing, and is named at the end.
+function Format-KeepList($Folders, $Except) {
     $list = @($Folders | Where-Object { $_ })
-    if (-not $list.Count) { return 'none' }
-    return ($list | ForEach-Object { '"' + $_ + '"' }) -join ', '
+    $exceptions = @($Except | Where-Object { $_ })
+    $quote = { param($Paths) (@($Paths) | ForEach-Object { '"' + $_ + '"' }) -join ', ' }
+    $text = if ($list.Count) {
+        (@($list | ForEach-Object {
+            $folder = $_
+            $mine = @($exceptions | Where-Object { (Get-DeepestAbove $_ $list) -eq $folder })
+            '"' + $folder + '"' + $(if ($mine.Count) { ' (except ' + (& $quote $mine) + ')' })
+        })) -join ', '
+    } else { 'none' }
+    $loose = @($exceptions | Where-Object { -not (Get-DeepestAbove $_ $list) })
+    return $text + $(if ($loose.Count) { "; exceptions under no folder of the list (they do nothing): $(& $quote $loose)" })
 }
 
-# Writes the list: the file before it is kept as .bak, the new one goes to .tmp first and then takes the file's place.
-function Save-KeepInPlace([string[]]$Folders) {
-    $path = $script:KeepInPlacePath
-    $temporary = $path + '.tmp'
-    $text = ConvertTo-SettingsJson ([ordered]@{ _about = $script:KeepInPlaceAbout; Folders = [object[]]@($Folders) })
-    $folder = Split-Path $path
+# The deepest folder of a list strictly above a path (not the path itself), or $null.
+function Get-DeepestAbove([string]$Path, $Folders) {
+    return (Get-DeepestOver $Path @(@($Folders) | Where-Object { $_ -and -not ([string]$_).Equals($Path, [StringComparison]::OrdinalIgnoreCase) }))
+}
+
+# Writes one list file: the file before it is kept as .bak, the new one goes to .tmp first and is read back (strictly)
+# before it takes the file's place. Returns what was read back.
+function Write-KeepListFile([string]$Path, [string]$ListName, [string]$About, [string[]]$Folders) {
+    $temporary = $Path + '.tmp'
+    $text = ConvertTo-SettingsJson ([ordered]@{ _about = $About; $ListName = [object[]]@($Folders) })
+    $folder = Split-Path $Path
     if (-not (Test-Path -LiteralPath $folder)) { [void](New-Item -ItemType Directory -Path $folder) }
-    if (Test-Path -LiteralPath $path -PathType Leaf) { Copy-Item -LiteralPath $path -Destination ($path + '.bak') -Force }
+    if (Test-Path -LiteralPath $Path -PathType Leaf) { Copy-Item -LiteralPath $Path -Destination ($Path + '.bak') -Force }
     [IO.File]::WriteAllText($temporary, $text, (New-Object System.Text.UTF8Encoding($false)))
-    $check = Read-KeepInPlaceFile $temporary
-    if ($check.Error) { throw "The list of folders not to move was not saved: $($check.Error)" }
-    if (Test-Path -LiteralPath $path -PathType Leaf) { [IO.File]::Replace($temporary, $path, [NullString]::Value) } else { [IO.File]::Move($temporary, $path) }
-    $script:KeepInPlace = @($check.Folders)
-    $script:KeepInPlaceError = $null
-    $script:KeepInPlaceStamp = Get-SettingsStamp $path
+    if ($ListName -eq 'Folders') {
+        $check = Read-KeepInPlaceFile $temporary
+        if ($check.Error) { throw "The list of folders not to move was not saved: $($check.Error)" }
+    } else {
+        $check = Read-KeepExceptFile $temporary
+        if ($check.Error) { throw "The exceptions to the folders not to move were not saved: $($check.Error)" }
+    }
+    if (Test-Path -LiteralPath $Path -PathType Leaf) { [IO.File]::Replace($temporary, $Path, [NullString]::Value) } else { [IO.File]::Move($temporary, $Path) }
+    return $check
 }
 
-# POST /api/keep-in-place: the whole list as the page has it ("folders"), and the list the page loaded ("base"). When
-# "base" is not the list in the file now (another tab or a hand edit changed it), nothing is written: the page would
-# otherwise put back what was changed. A folder already on the list stays as it is (it may be gone by now); a new one
-# must exist (any folder or drive, the Windows drive too). The plan follows at once; the keeper choice of the
+# Writes the list, then the exceptions ($null: they are not changed). The exceptions file is written only once it has
+# something in it, or is there already: an organizer whose list never had an exception keeps one file.
+function Save-KeepInPlace([string[]]$Folders, $Except) {
+    $script:KeepInPlace = @((Write-KeepListFile $script:KeepInPlacePath 'Folders' $script:KeepInPlaceAbout $Folders).Folders)
+    if ($null -ne $Except -and (@($Except).Count -or (Test-Path -LiteralPath $script:KeepExceptPath -PathType Leaf))) {
+        $script:KeepExcept = @((Write-KeepListFile $script:KeepExceptPath 'Except' $script:KeepExceptAbout @($Except)).Folders)
+    }
+    $script:KeepInPlaceError = $null
+    $script:KeepInPlaceStamp = Get-KeepStamp
+}
+
+# Two lists of folders are the same, folder by folder and in order (case aside).
+function Test-SameKeepList($Loaded, $Now) {
+    $loadedList = @($Loaded); $nowList = @($Now)
+    if ($loadedList.Count -ne $nowList.Count) { return $false }
+    for ($i = 0; $i -lt $nowList.Count; $i++) { if (-not (($loadedList[$i] -is [string]) -and [string]::Equals($loadedList[$i], $nowList[$i], [StringComparison]::OrdinalIgnoreCase))) { return $false } }
+    return $true
+}
+
+# POST /api/keep-in-place: the whole list as the page has it ("folders"), and the list the page loaded ("base"); with
+# the exceptions in them ("except") and the exceptions the page loaded ("baseExcept"). When a "base" is not what the
+# files hold now (another tab or a hand edit changed them), nothing is written: the page would otherwise put back what
+# was changed. A folder already on the list stays as it is (it may be gone by now); a new one must exist (any folder or
+# drive, the Windows drive too). A page that sends no exceptions leaves them as they are. Either way the exceptions of a
+# folder taken off the list go with it (Resolve-KeepExcept). The plan follows at once; the keeper choice of the
 # duplicates follows at the next scan, so no row of the results changes here. The route answers with the state.
 function Set-KeepInPlace($Payload) {
     if (-not $Payload -or -not $Payload.PSObject.Properties['folders'] -or $null -eq $Payload.folders) { throw 'The list of folders not to move was not sent ("folders").' }
     if (-not $Payload.PSObject.Properties['base'] -or $null -eq $Payload.base) { throw 'The list this page loaded was not sent ("base"). Reload the page.' }
     if ($Payload.base -isnot [Array]) { throw 'The list this page loaded must be sent as a list ("base": [ ]). Reload the page.' }
+    $sentExcept = [bool]($Payload.PSObject.Properties['except'] -and $null -ne $Payload.except)
+    if ($sentExcept -and (-not $Payload.PSObject.Properties['baseExcept'] -or $Payload.baseExcept -isnot [Array])) { throw 'The exceptions this page loaded must be sent as a list ("baseExcept": [ ]). Reload the page.' }
     # The list is the one the move was confirmed with until moving has ended.
     if (Test-MoveUnderWay) { throw $script:KeepInPlaceMovingText }
     Sync-KeepInPlace
     if ($script:KeepInPlaceError) { throw "$($script:KeepInPlaceError). Fix the file by hand (or take it away) first: the organizer does not write over it." }
-    # Folder by folder, in order (case aside).
-    $loaded = @($Payload.base); $now = @($script:KeepInPlace)
-    $same = $loaded.Count -eq $now.Count
-    for ($i = 0; $same -and $i -lt $now.Count; $i++) { $same = ($loaded[$i] -is [string]) -and [string]::Equals($loaded[$i], $now[$i], [StringComparison]::OrdinalIgnoreCase) }
-    if (-not $same) { throw 'The list changed since this page loaded. Reload the page.' }
+    if (-not (Test-SameKeepList $Payload.base $script:KeepInPlace) -or ($sentExcept -and -not (Test-SameKeepList $Payload.baseExcept $script:KeepExcept))) { throw 'The list changed since this page loaded. Reload the page.' }
     $current = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     foreach ($folder in $script:KeepInPlace) { [void]$current.Add($folder) }
     $folders = New-Object 'System.Collections.Generic.List[string]'
@@ -1147,21 +1206,73 @@ function Set-KeepInPlace($Payload) {
         $path = if ($current.Contains($text)) { $text } else { Resolve-ExistingFolder $text 'Folder not to move' }
         if ($seen.Add($path)) { [void]$folders.Add($path) }
     }
+    $exceptions = Resolve-KeepExcept $(if ($sentExcept) { @($Payload.except) } else { @($script:KeepExcept) }) $folders.ToArray()
     $added = @($folders | Where-Object { -not $current.Contains($_) })
     $removed = @($script:KeepInPlace | Where-Object { -not $seen.Contains($_) })
-    Save-KeepInPlace $folders.ToArray()
-    Write-Log "Folders not to move changed$(if ($added.Count) { "; added: $(Format-KeepList $added)" })$(if ($removed.Count) { "; taken out: $(Format-KeepList $removed)" }). Now: $(Format-KeepList $folders)"
+    $oldExcept = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($exception in @($script:KeepExcept)) { [void]$oldExcept.Add($exception) }
+    $newExcept = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($exception in $exceptions) { [void]$newExcept.Add($exception) }
+    $exceptAdded = @($exceptions | Where-Object { -not $oldExcept.Contains($_) })
+    $exceptRemoved = @($script:KeepExcept | Where-Object { -not $newExcept.Contains($_) })
+    Save-KeepInPlace $folders.ToArray() $exceptions
+    Write-Log "Folders not to move changed$(if ($added.Count) { "; added: $(Format-KeepList $added)" })$(if ($removed.Count) { "; taken out: $(Format-KeepList $removed)" })$(if ($exceptAdded.Count) { "; exceptions added: $(Format-KeepList $exceptAdded)" })$(if ($exceptRemoved.Count) { "; exceptions taken out: $(Format-KeepList $exceptRemoved)" }). Now: $(Format-KeepList $folders $exceptions)"
 }
 
-# Why an item of the plan stays because of the list, or $null: it is a listed folder, sits inside one, or holds one.
-# Profile folders side by side on a drive (Path = the drive) are judged by their own folders, never by the drive.
+# The exceptions as the page sent them, checked: each a full path, without a name Windows drops or reserves for a
+# device, as the list's folders are; it need not exist. One already in the file stays as written. One that does
+# nothing is dropped, with a line in the log: a folder of the list itself, one under no folder of the list, and one
+# inside another exception with no folder of the list between them (let go with that one already).
+function Resolve-KeepExcept($Except, [string[]]$Folders) {
+    $known = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($path in @($script:KeepExcept)) { [void]$known.Add($path) }
+    $checked = New-Object 'System.Collections.Generic.List[string]'
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($raw in @($Except)) {
+        $text = [string]$raw
+        if ([string]::IsNullOrWhiteSpace($text)) { continue }
+        $path = $text
+        if (-not $known.Contains($text)) {
+            if ($text -notmatch '^[A-Za-z]:\\') { throw "An exception to the folders not to move must be a full path: $text" }
+            if (Test-LeftOutPath $text) { throw "An exception to the folders not to move has a name ending in a dot or a space, or one Windows reserves for a device, so it is not used: $text" }
+            try { $path = Normalize-Path $text } catch { throw "An exception to the folders not to move is not a valid path: $text" }
+            if (Test-LeftOutPath $path) { throw "An exception to the folders not to move leads to '$path', where a name ends in a dot or a space or is one Windows reserves for a device, so it is not used: $text" }
+        }
+        if ($seen.Add($path)) { [void]$checked.Add($path) }
+    }
+    $final = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($path in $checked) {
+        if (@($Folders | Where-Object { $_ -and $_.Equals($path, [StringComparison]::OrdinalIgnoreCase) }).Count) { Write-Log "Exception dropped: it is a folder not to move itself: $path"; continue }
+        $owner = Get-DeepestAbove $path $Folders
+        if (-not $owner) { Write-Log "Exception dropped: it is not inside a folder not to move: $path"; continue }
+        $over = Get-DeepestAbove $path $checked
+        if ($over -and $over.TrimEnd('\').Length -gt $owner.TrimEnd('\').Length) { Write-Log "Exception dropped: it is inside $over, which is an exception too: $path"; continue }
+        [void]$final.Add($path)
+    }
+    return , $final.ToArray()
+}
+
+# Whether a path inside a folder of the list is kept by it: no exception lies between them (one at or above the path,
+# and below the folder). Without exceptions every folder of the list keeps what is inside it, as before. So the deepest
+# listed folder at or above a path decides, and a folder chosen again inside an exception keeps what is in it.
+function Test-KeptBy([string]$Path, [string]$Folder, $Except) {
+    foreach ($exception in $Except) {
+        if ($exception -and (Test-Under $Path $exception) -and (Test-Under $exception $Folder) -and -not $exception.Equals($Folder, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    }
+    return $true
+}
+
+# Why an item of the plan stays because of the list, or $null: it is a listed folder, sits inside one (and not inside
+# an exception in it), or holds one. An item equal to an exception, or inside one, may be moved, unless it holds a
+# listed folder. Profile folders side by side on a drive (Path = the drive) are judged by their own folders, never by
+# the drive.
 function Get-KeepInPlaceReason($Top) {
     if (-not $script:KeepInPlace.Count) { return $null }
     $held = if ($Top.Kind -eq 'profiles') { @(foreach ($id in @($Top.Members)) { $member = $script:TopById[[string]$id]; if ($member) { [string]$member.Path } }) } else { @([string]$Top.Path) }
     # Profile folders side by side: one of them on the list is held by the set, not the set itself.
     $isSet = $Top.Kind -eq 'profiles'
     foreach ($folder in $script:KeepInPlace) {
-        foreach ($path in $held) { if ($path -and (Test-Under $path $folder) -and -not ($isSet -and $path.Equals($folder, [StringComparison]::OrdinalIgnoreCase))) { return "You chose not to move $folder" } }
+        foreach ($path in $held) { if ($path -and (Test-Under $path $folder) -and -not ($isSet -and $path.Equals($folder, [StringComparison]::OrdinalIgnoreCase)) -and (Test-KeptBy $path $folder $script:KeepExcept)) { return "You chose not to move $folder" } }
     }
     if ($Top.IsDirectory) {
         foreach ($folder in $script:KeepInPlace) {
@@ -1171,10 +1282,11 @@ function Get-KeepInPlaceReason($Top) {
     return $null
 }
 
-# For the keeper choice (step 4): the listed folder a copy is in (or, for a folder, holds), from the list the scan
-# started with, or ''. Callers ask only when that list is not empty.
+# For the keeper choice (step 4): the listed folder a copy is in (or, for a folder, holds), from the list and the
+# exceptions the scan started with, or ''. A copy inside an exception is in none. Callers ask only when that list is
+# not empty.
 function Get-KeptInFolder([string]$Path, [bool]$IsFolder) {
-    foreach ($folder in $script:ScanKeepFolders) { if (Test-Under $Path $folder) { return [string]$folder } }
+    foreach ($folder in $script:ScanKeepFolders) { if ((Test-Under $Path $folder) -and (Test-KeptBy $Path $folder $script:ScanKeepExcept)) { return [string]$folder } }
     if ($IsFolder) { foreach ($folder in $script:ScanKeepFolders) { if (Test-Under $folder $Path) { return [string]$folder } } }
     return ''
 }
@@ -1333,6 +1445,7 @@ function Save-ScanCopy {
     & $copyFile $script:SettingsPath 'the settings file when this copy was saved'
     & $copyFile $script:LastScanPath 'the folders chosen'
     & $copyFile $script:KeepInPlacePath 'the folders not to move when this copy was saved'
+    & $copyFile $script:KeepExceptPath 'the exceptions to the folders not to move when this copy was saved'
     if (Test-Path -LiteralPath $script:ResultsPath -PathType Container) {
         Copy-Item -LiteralPath $script:ResultsPath -Destination (Join-Path $target 'results') -Recurse
         $listed.Add(('  {0,-46} {1}' -f 'results\', 'the saved results the page loads'))

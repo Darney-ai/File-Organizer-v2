@@ -57,7 +57,7 @@ const sandbox = {
       Drives: [{ Root: 'C:\\', Label: '', Free: 1073741824, CanScan: !!sandbox.__cCanScan, HoldsWindows: true }, { Root: 'D:\\', Label: 'Data', Free: 1073741824, CanScan: true, HoldsWindows: false }],
       Folders: [{ Name: 'Users', Path: 'C:\\Users' }, { Name: 'Photos', Path: 'C:\\Photos' }] }; }
     else if (route === '/api/validate') { const p = JSON.parse(opts.body); (sandbox.__validated = sandbox.__validated || []).push(p); body = { Results: p.paths.map(x => ({ Input: x, Path: x, Error: null, HoldsWindows: /^C:\\$/.test(x) })) }; }
-    else if (route === '/api/keep-in-place') { const p = JSON.parse(opts.body); sandbox.__keepBase = p.base; if (sandbox.__keepStale || (sandbox.__serverKeep && JSON.stringify(p.base) !== JSON.stringify(sandbox.__serverKeep))) return { ok: false, status: 400, json: async () => ({ Error: 'The list changed since this page loaded. Reload the page.' }) }; sandbox.__keepPosted = p.folders; body = Object.assign({}, sandbox.__t.getState(), { KeepInPlace: p.folders }); }
+    else if (route === '/api/keep-in-place') { const p = JSON.parse(opts.body); sandbox.__keepBase = p.base; sandbox.__keepExcept = p.except; sandbox.__keepBaseExcept = p.baseExcept; if (sandbox.__keepStale || (sandbox.__serverKeep && JSON.stringify(p.base) !== JSON.stringify(sandbox.__serverKeep))) return { ok: false, status: 400, json: async () => ({ Error: 'The list changed since this page loaded. Reload the page.' }) }; sandbox.__keepPosted = p.folders; body = Object.assign({}, sandbox.__t.getState(), { KeepInPlace: p.folders, KeepExcept: p.except || [] }); }
     else if (route === '/api/live-dups') body = sandbox.__live;
     else if (route === '/api/scan') { sandbox.__scanPayload = JSON.parse(opts.body); body = sandbox.__t.getState(); }
     // "Got it" under the OneDrive warning: the organizer remembers it for this run and answers with the state.
@@ -528,6 +528,55 @@ setTimeout(async () => {
     Object.assign(s36, { ScanRoots: keepRoots, ScanExcluded: keepEx });
     sandbox.__browse = undefined;
     t.ev('scanPaths = []; scanOut = []; windowsRoots.clear(); installSeen.clear(); chipsOpen.clear(); browserSel.clear(); browserOut.clear()');
+    }
+    {
+    // ---------- S36: folders not to move, with exceptions (the same tree, keep words) ----------
+    const folders = { 'C:\\': ['Photos', 'Users'], 'C:\\Photos': ['2019', 'To sort'], 'C:\\Photos\\To sort': ['Best', 'Junk'], 'D:\\': ['Games'] };
+    sandbox.__browse = p => { const cur = p || 'C:\\'; const up = /^[A-Z]:\\$/.test(cur) ? null : cur.replace(/\\[^\\]+$/, '').replace(/^([A-Z]:)$/, '$1\\');
+      return { CurrentPath: cur, Parent: up, CanChoose: true, ListingError: null, InstallRoot: false,
+        Drives: [{ Root: 'C:\\', Label: '', Free: 1073741824, CanScan: false, HoldsWindows: true }, { Root: 'D:\\', Label: 'Data', Free: 1073741824, CanScan: true, HoldsWindows: false }],
+        Folders: (folders[cur] || []).map(n => ({ Name: n, Path: (cur.endsWith('\\') ? cur : cur + '\\') + n })) }; };
+    const drive = l => byId.driveList.children.find(r => r.children[1].textContent.startsWith('💽 ' + l));
+    const row = n => byId.folderList.children.find(r => r.children[1] && r.children[1].textContent === '📁 ' + n);
+    const tick = r => { const cb = r.children[0]; cb.checked = !cb.checked; cb.dispatch('change'); };
+    const st = r => (r.children[0].indeterminate ? 'partial' : r.children[0].checked ? 'on' : 'off') + (r.children[2].hidden ? '' : '+excluded');
+    const sel = () => t.ev('JSON.stringify([...browserSel.values()])');
+    const open = async p => { await t.ev('loadBrowser(' + JSON.stringify(p) + ')'); await settle(); };
+    const keepBefore = { KeepInPlace: t.getState().KeepInPlace, KeepExcept: t.getState().KeepExcept, Apply: t.getState().Apply };
+    Object.assign(t.getState(), { KeepInPlace: ['C:\\Photos', 'C:\\Photos\\2019'], KeepExcept: [], KeepInPlaceError: null, Apply: null });
+    t.ev('chipsOpen.clear(); installSeen.clear(); windowsRoots.clear()');
+    t.ev('openBrowser({ kind: "keep" }, "C:\\\\Photos")'); await settle();
+    ok('keep tree: a kept folder inside a kept one merges into it as the dialog opens', sel() === JSON.stringify(['C:\\Photos']), sel());
+    ok('keep tree: in a kept folder its folders show kept, with no “Sort” box, and “Tick the open folder” is off (“Already kept with C:\\Photos”)', st(row('2019')) === 'on' && st(row('To sort')) === 'on' && row('2019').children.length === 3 && byId.chooseCurrent.disabled === true && byId.chooseCurrent.title === 'Already kept with C:\\Photos', byId.chooseCurrent.title);
+    tick(row('To sort'));
+    ok('keep tree: unticking a folder in a kept one makes an exception: the tag “may be moved”, “1 selected · 1 exception”, the chip “· 1 exception ▾”', st(row('To sort')) === 'off+excluded' && row('To sort').children[2].textContent === 'may be moved' && byId.selCount.textContent === '1 selected · 1 exception' && /C:\\Photos· 1 exception ▾/.test(byId.selChips.textContent), byId.selCount.textContent + ' | ' + byId.selChips.textContent);
+    ok('keep tree: the tooltips use the keep words', row('To sort').children[0].title === 'May be moved: an exception in a kept folder. Click to keep it again.' && row('2019').children[0].title === 'Kept with C:\\Photos. Click to let what is in it be moved.' && /^Not kept: what is in it may be moved, and its copies aren't preferred as the one that stays\./.test(row('To sort').children[2].attrs.title), row('To sort').children[0].title);
+    await open('C:\\Photos\\To sort'); tick(row('Best'));
+    ok('keep tree: a folder ticked inside an exception is kept again, with its own chip', st(row('Best')) === 'on' && st(row('Junk')) === 'off' && sel() === JSON.stringify(['C:\\Photos', 'C:\\Photos\\To sort\\Best']), sel());
+    await open('C:\\');
+    ok('keep tree: the kept folder with an exception shows the partial mark, and so does the unticked drive above it', st(row('Photos')) === 'partial' && st(drive('C:')) === 'partial' && drive('C:').children[0].disabled === false, st(row('Photos')) + ' ' + st(drive('C:')));
+    sandbox.__keepPosted = undefined;
+    await t.ev('addSelected()'); await settle();
+    ok('keep OK: the list, the exceptions, and both as the dialog opened are sent', JSON.stringify(sandbox.__keepPosted) === JSON.stringify(['C:\\Photos', 'C:\\Photos\\To sort\\Best']) && JSON.stringify(sandbox.__keepBase) === JSON.stringify(['C:\\Photos', 'C:\\Photos\\2019']) && JSON.stringify(sandbox.__keepExcept) === JSON.stringify(['C:\\Photos\\To sort']) && JSON.stringify(sandbox.__keepBaseExcept) === '[]' && byId.folderModal.hidden === true, JSON.stringify([sandbox.__keepPosted, sandbox.__keepBase, sandbox.__keepExcept, sandbox.__keepBaseExcept]));
+    t.ev('setupMode = true; renderSetup()');
+    let block = byId.keepSetup;
+    ok('keep block: the chip reads “📁 C:\\Photos · 1 exception ▾”, and the text says how to make an exception', /📁 C:\\Photos· 1 exception ▾/.test(block.textContent) && /Untick a folder inside a kept one to let what is in it be moved\./.test(block.textContent), block.textContent.slice(0, 160));
+    ok('keep text: “Kept in place” names the exception after its folder', t.ev('keptText()') === 'Kept in place: C:\\Photos (except C:\\Photos\\To sort), C:\\Photos\\To sort\\Best.', t.ev('keptText()'));
+    block.querySelectorAll('button').find(b => b.className === 'chip-more').click();
+    block = byId.keepSetup;
+    const kx = block.querySelectorAll('button').find(b => b.attrs['aria-label'] === 'Keep C:\\Photos\\To sort again');
+    ok('keep block: ▾ lists the exception (↪), with × to keep it again', !!kx && /↪ C:\\Photos\\To sort/.test(block.textContent), block.textContent.slice(0, 240));
+    sandbox.__keepPosted = undefined;
+    await Promise.all((kx.listeners.click || []).map(f => f({ target: kx }))); await settle();
+    ok('keep block: × on an exception keeps it again; the folder kept inside it merges into its folder', JSON.stringify(sandbox.__keepExcept) === '[]' && JSON.stringify(sandbox.__keepBaseExcept) === JSON.stringify(['C:\\Photos\\To sort']) && JSON.stringify(sandbox.__keepPosted) === JSON.stringify(['C:\\Photos']), JSON.stringify([sandbox.__keepPosted, sandbox.__keepExcept]));
+    Object.assign(t.getState(), { KeepInPlace: ['C:\\Photos', 'D:\\Games'], KeepExcept: ['C:\\Photos\\To sort'] });
+    t.ev('renderSetup()');
+    const kt = byId.keepSetup.querySelectorAll('button').find(b => b.attrs['aria-label'] === 'Take out C:\\Photos');
+    await Promise.all((kt.listeners.click || []).map(f => f({ target: kt }))); await settle();
+    ok('keep block: × on a kept folder takes its exceptions with it', JSON.stringify(sandbox.__keepPosted) === JSON.stringify(['D:\\Games']) && JSON.stringify(sandbox.__keepExcept) === '[]' && JSON.stringify(sandbox.__keepBaseExcept) === JSON.stringify(['C:\\Photos\\To sort']), JSON.stringify([sandbox.__keepPosted, sandbox.__keepExcept]));
+    Object.assign(t.getState(), keepBefore);
+    sandbox.__browse = undefined;
+    t.ev('setupMode = false; chipsOpen.clear(); browserSel.clear(); browserOut.clear()'); byId.folderModal.hidden = true;
     }
     // The category view, Not touched and the nav count.
     const s2 = t.getState();

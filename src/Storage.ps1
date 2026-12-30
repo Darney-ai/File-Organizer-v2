@@ -1077,7 +1077,7 @@ function Save-ScanState([bool]$Complete) {
         $meta = [pscustomobject]@{
             Version = $script:ProgressFormatVersion; Roots = @($job.Roots); Complete = $Complete; Started = $script:ScanStarted; StepStart = $job.StepStart
             InstallRoots = @($script:InstallRoots.ToArray())
-            DuplicatesOnly = [bool]$script:ScanDuplicatesOnly; KeepInPlace = @($script:ScanKeepFolders); Excluded = @($script:ScanExcluded)
+            DuplicatesOnly = [bool]$script:ScanDuplicatesOnly; KeepInPlace = @($script:ScanKeepFolders); KeepExcept = @($script:ScanKeepExcept); Excluded = @($script:ScanExcluded)
             RootIndex = $job.RootIndex; NextTop = $job.NextTop; DirsScanned = $job.DirsScanned; FilesFound = $job.FilesFound; Elapsed = [int](Get-ScanElapsed)
             Stack = @($job.Stack | ForEach-Object { [pscustomobject]@{ Path = $_.Path; TopId = $_.Top.Id } })
             Tops = @($tops); Skipped = @($script:Skipped.ToArray())
@@ -1192,7 +1192,7 @@ function Save-ScanResults {
             Groups = $groups.ToArray(); Roots = $script:RootRoles.ToArray()
             # Step 11: the folders not to move when the scan started (its keeper choice used them), and a scan for duplicates
             # only (offered by earlier versions).
-            KeepInPlace = @($script:ScanKeepFolders); DuplicatesOnly = [bool]$script:ScanDuplicatesOnly
+            KeepInPlace = @($script:ScanKeepFolders); KeepExcept = @($script:ScanKeepExcept); DuplicatesOnly = [bool]$script:ScanDuplicatesOnly
             # The folders you excluded from this scan ("Scan again" excludes them again; results saved before have none).
             ScanExcluded = @($script:ScanExcluded)
             # The sync roots this scan used: their paths and providers only (never the registry key, the SID or the account ID).
@@ -1380,6 +1380,8 @@ function Import-ScanResults {
         # Step 11: the folders not to move when that scan started, and whether it was for duplicates only (offered by
         # earlier versions; results saved before have neither).
         $script:ScanKeepFolders = @(if ($meta.PSObject.Properties['KeepInPlace']) { @($meta.KeepInPlace) | Where-Object { $_ } | ForEach-Object { [string]$_ } })
+        # The exceptions (S36); results saved before them had none.
+        $script:ScanKeepExcept = @(if ($meta.PSObject.Properties['KeepExcept']) { @($meta.KeepExcept) | Where-Object { $_ } | ForEach-Object { [string]$_ } })
         $script:ScanDuplicatesOnly = [bool]($meta.PSObject.Properties['DuplicatesOnly'] -and $meta.DuplicatesOnly)
         # Step 8: the group items and the role of each chosen folder (results saved before have neither, so
         # every chosen folder is sorted item by item, as it was), then the roles you switched.
@@ -1442,7 +1444,7 @@ function Import-ScanResults {
         $script:DupGroups = @(); $script:Tops = New-Object 'System.Collections.Generic.List[object]'; $script:TopById = @{}; $script:EmptyFolders = @()
         $script:Skipped = New-Object 'System.Collections.Generic.List[object]'; $script:Scanned = $false
         $script:GroupTops = New-Object 'System.Collections.Generic.List[object]'; $script:RootRoles = New-Object 'System.Collections.Generic.List[object]'; $script:RoleOverrides = @{}
-        $script:ScanKeepFolders = @(); $script:ScanDuplicatesOnly = $false
+        $script:ScanKeepFolders = @(); $script:ScanKeepExcept = @(); $script:ScanDuplicatesOnly = $false
         Set-ScanExcluded @()
     }
 }
@@ -1548,8 +1550,10 @@ function Start-ScanStateRestore {
     if ($meta.Started) { $script:ScanStarted = [string]$meta.Started }
     # A scan for duplicates only (offered by earlier versions) stays one when it is continued (step 11).
     if ($meta.PSObject.Properties['DuplicatesOnly'] -and [bool]$meta.DuplicatesOnly) { $script:ScanDuplicatesOnly = $true }
-    # And keeps the folders not to move it started with, for its keeper choice.
+    # And keeps the folders not to move it started with, for its keeper choice, with their exceptions (progress saved
+    # before them had none).
     if ($meta.PSObject.Properties['KeepInPlace']) { $script:ScanKeepFolders = @(@($meta.KeepInPlace) | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
+    if ($meta.PSObject.Properties['KeepInPlace']) { $script:ScanKeepExcept = @(if ($meta.PSObject.Properties['KeepExcept']) { @($meta.KeepExcept) | Where-Object { $_ } | ForEach-Object { [string]$_ } }) }
     $job.Reader = New-Object System.IO.StreamReader((Join-Path $script:ScanStatePath 'files.tsv'), [Text.Encoding]::UTF8)
     $job.Phase = 'restore'
     return $true

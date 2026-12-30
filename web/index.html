@@ -190,10 +190,12 @@ const windowsRoots = new Set(), bootRoots = new Set(), bootParts = new Set(); le
 let dupFilter = 'All', pollTimer = null, applyTimer = null, closed = false, noticeTimer = null, pingTimer = null, pingFailures = 0, lastSleep = null;
 let browserTarget = null, browserState = null;
 const browserSel = new Map();
-// The list of folders not to move as it was when the dialog opened: what its ticks started from (step 11).
-let browserBase = [];
+// The list of folders not to move as it was when the dialog opened: what its ticks started from (step 11), and its
+// exceptions (S36).
+let browserBase = [], browserBaseExcept = [];
 // The folder tree of the scan chooser: browserSel holds the ticked folders, browserOut the folders excluded from the
-// scan inside them (lower case to path). A folder inside a ticked one is included unless an excluded folder sits at or
+// scan inside them (lower case to path). In "Folders not to move" the same tree holds the kept folders and the
+// exceptions in them (folders whose contents may be moved). A folder inside a ticked one is included unless an excluded folder sits at or
 // above it, nearer than the ticked one. treeRows: the rows as drawn, painted again in place after each click, so the
 // focus stays where it was.
 const browserOut = new Map();
@@ -421,7 +423,10 @@ function renderOneDriveBox() {
     } }));
 }
 function keepLabel(p) { return (/^[A-Za-z]:\\$/.test(p) ? '💽 ' : '📁 ') + p; }
-function keptText() { const list = state.KeepInPlace || []; return list.length ? 'Kept in place: ' + list.join(', ') + '.' : 'No folder is kept in place.'; }
+function keptText() {
+  const list = state.KeepInPlace || [], sel = new Map(list.map(p => [lc(p), p])), out = new Map((state.KeepExcept || []).map(p => [lc(p), p]));
+  return list.length ? 'Kept in place: ' + list.map(p => { const mine = ownExcluded(p, sel, out); return p + (mine.length ? ' (except ' + mine.join(', ') + ')' : ''); }).join(', ') + '.' : 'No folder is kept in place.';
+}
 // One line under the intro of Duplicates and of Review & move: the two jobs are separate.
 function jobsNote(where) {
   // A scan for duplicates only: offered by earlier versions, and kept when their results are read back or continued.
@@ -430,27 +435,28 @@ function jobsNote(where) {
     ? '↔ Removing duplicates and moving are separate jobs: nothing here moves anything. ' + keptText() + (some ? ' Those folders are still searched for duplicates.' : '') + only
     : '↔ Moving and removing duplicates are separate jobs: nothing here removes a copy. ' + keptText() + (some ? ' Nothing in them, and nothing that holds one, is moved.' : '') + only;
 }
-async function saveKeep(folders, base) {
+async function saveKeep(folders, base, except = state.KeepExcept || [], baseExcept = state.KeepExcept || []) {
   // With the list the change started from (the block as shown, or the dialog as opened): when another tab or a hand
-  // edit changed it since, nothing is written over it.
-  try { state = await api('/api/keep-in-place', 'POST', { folders, base: [...base] }); }
+  // edit changed it since, nothing is written over it. The same for its exceptions.
+  try { state = await api('/api/keep-in-place', 'POST', { folders, base: [...base], except: [...except], baseExcept: [...baseExcept] }); }
   catch (e) { notify(e.message, 'error'); return false; }
   render();
   return true;
 }
 // "Folders not to move", under the setup scan list and under Review & move.
 function renderKeepBlock(host, where) {
-  const list = [...(state.KeepInPlace || [])], broken = !!state.KeepInPlaceError;
+  const list = [...(state.KeepInPlace || [])], except = [...(state.KeepExcept || [])], broken = !!state.KeepInPlaceError;
+  const sel = new Map(list.map(p => [lc(p), p])), out = new Map(except.map(p => [lc(p), p]));
   // While moving (running or paused) the list is the one the move was confirmed with.
   const moving = !!(state.Apply && ['moving', 'paused'].includes(state.Apply.Phase)), off = broken || moving;
   host.replaceChildren(
     h('h3', { text: 'Folders not to move · still searched for duplicates' }),
-    h('p', { class: 'muted small', style: 'margin:0', text: 'Nothing in these folders, and no item that holds one, is moved. Their copies are still found and listed as duplicates; from the next scan on, a copy in one of them is preferred as the one to keep and is never ticked for you. Any folder or drive can be chosen, the Windows drive too.' }),
-    h('div', { class: 'chips', id: where + 'KeepList' }, ...(list.length ? list.map(p => h('div', { class: 'chip' }, h('span', { text: keepLabel(p) }),
-      h('button', { type: 'button', class: 'chip-x', title: 'Take out of the list', 'aria-label': 'Take out ' + p, text: '×', disabled: off, onclick: () => saveKeep(list.filter(x => x.toLowerCase() !== p.toLowerCase()), list) })))
+    h('p', { class: 'muted small', style: 'margin:0', text: 'Nothing in these folders, and no item that holds one, is moved. Their copies are still found and listed as duplicates; from the next scan on, a copy in one of them is preferred as the one to keep and is never ticked for you. Any folder or drive can be chosen, the Windows drive too. Untick a folder inside a kept one to let what is in it be moved.' }),
+    h('div', { class: 'chips', id: where + 'KeepList' }, ...(list.length ? list.map(p => treeChip(p, ownExcluded(p, sel, out), { keep: true, key: 'keep-' + where, removeTitle: 'Take out of the list', disabled: off,
+      onRemove: () => { const s2 = new Map(sel), o2 = new Map(out); s2.delete(lc(p)); tidyTree(s2, o2, true); saveKeep([...s2.values()], list, [...o2.values()], except); }, onInclude: x => { const s2 = new Map(sel), o2 = new Map(out); o2.delete(lc(x)); tidyTree(s2, o2, true); saveKeep([...s2.values()], list, [...o2.values()], except); }, redraw: () => renderKeepBlock(host, where) }))
       : [h('p', { class: 'muted small', style: 'margin:0', text: 'None yet: every folder can be moved.' })])),
     h('div', { class: 'row' },
-      h('button', { type: 'button', text: '✕ Clear', disabled: !list.length || off, onclick: () => { if (confirm('Take every folder off the list of folders not to move? They can be moved again after that.')) saveKeep([], list); } }),
+      h('button', { type: 'button', text: '✕ Clear', disabled: !list.length || off, onclick: () => { if (confirm('Take every folder off the list of folders not to move? They can be moved again after that.')) saveKeep([], list, [], except); } }),
       h('button', { type: 'button', text: '📁 Choose folders not to move…', disabled: off, onclick: () => openBrowser({ kind: 'keep' }, state.Desktop) })),
     moving ? h('p', { id: where + 'KeepMoving', class: 'muted small', style: 'margin:6px 0 0', text: 'Finish or stop the move to change this list' }) : '');
 }
@@ -490,9 +496,9 @@ function renderSetup() {
   tidyTree(sel, out); scanPaths = [...sel.values()]; scanOut = [...out.values()];
   const list = $('scanList'); list.replaceChildren();
   if (!scanPaths.length) list.append(h('p', { class: 'muted', text: 'Nothing chosen yet. Use “Choose folders or drives…”.' }));
-  for (const path of scanPaths) list.append(treeChip(path, ownExcluded(path, sel, out), 'Remove',
-    () => { scanPaths = scanPaths.filter(p => p.toLowerCase() !== path.toLowerCase()); windowsRoots.delete(path.toLowerCase()); bootRoots.delete(path.toLowerCase()); bootParts.delete(path.toLowerCase()); renderSetup(); },
-    x => { scanOut = scanOut.filter(p => lc(p) !== lc(x)); renderSetup(); }, renderSetup));
+  for (const path of scanPaths) list.append(treeChip(path, ownExcluded(path, sel, out), { key: 'setup', removeTitle: 'Remove',
+    onRemove: () => { scanPaths = scanPaths.filter(p => p.toLowerCase() !== path.toLowerCase()); windowsRoots.delete(path.toLowerCase()); bootRoots.delete(path.toLowerCase()); bootParts.delete(path.toLowerCase()); renderSetup(); },
+    onInclude: x => { scanOut = scanOut.filter(p => lc(p) !== lc(x)); renderSetup(); }, redraw: renderSetup }));
   // A chosen drive or folder that holds Windows, or a boot or recovery partition: one line under the list says what
   // its scan leaves out.
   const held = scanPaths.filter(p => windowsRoots.has(p.toLowerCase()));
@@ -1560,24 +1566,26 @@ function treeState(p, sel, out) {
 // After every change, as the scan reads the lists: an excluded folder with no ticked folder above it, or inside another
 // excluded one, does nothing and goes. A ticked folder inside another ticked one is covered by it and goes, except
 // inside a Windows installation or a boot or recovery partition (sorted on its own there) or with an excluded folder
-// between them (a chosen folder of its own).
-function tidyTree(sel, out) {
+// between them (a chosen folder of its own). keep: the folders not to move, where a folder inside a kept one is always
+// kept with it (no "Sort" there).
+function tidyTree(sel, out, keep) {
   const nearestIsOut = p => { const a = deepestOver(p, sel, true), b = deepestOver(p, out, true); return !a ? (b ? true : null) : (!!b && b.length > a.length); };
   for (let changed = true; changed;) {
     changed = false;
     for (const [k, v] of [...out]) { const n = nearestIsOut(v); if (n === null || n) { out.delete(k); changed = true; } }
-    for (const [k, v] of [...sel]) { if (nearestIsOut(v) === false && !isInstallRoot(deepestOver(v, sel, true))) { sel.delete(k); changed = true; } }
+    for (const [k, v] of [...sel]) { if (nearestIsOut(v) === false && (keep || !isInstallRoot(deepestOver(v, sel, true)))) { sel.delete(k); changed = true; } }
   }
 }
 // A click on a row's box, as in any tree of checkboxes: an included row is excluded (a ticked one leaves the list,
 // with what was excluded in it); an excluded row, or a partly included one, is ticked whole again (the exclusions
 // below it go); any other row is ticked, inside an excluded folder too (a chosen folder of its own).
-function treeClick(p, sel, out) {
+function treeClick(p, sel, out, keep) {
   const s = treeState(p, sel, out), k = lc(p);
   if (s.included && !s.partial) { sel.delete(k); if (treeState(p, sel, out).included) out.set(k, p); }
   else treeTick(p, sel, out);
-  tidyTree(sel, out);
+  tidyTree(sel, out, keep);
 }
+const keepTree = () => browserTarget.kind === 'keep';
 function treeTick(p, sel, out) {
   for (const [k, x] of [...out]) if (isUnder(x, p)) out.delete(k);
   out.delete(lc(p));
@@ -1586,22 +1594,26 @@ function treeTick(p, sel, out) {
 // The excluded folders that belong to a ticked folder: those it is the nearest ticked folder above.
 function ownExcluded(p, sel, out) { return [...out.values()].filter(x => lc(deepestOver(x, sel, true) || '') === lc(p)); }
 // A chip of a ticked folder; with excluded folders in it, "· 2 excluded ▾" opens their list, each with × to include it
-// again.
-function treeChip(p, outs, removeTitle, onRemove, onInclude, redraw) {
-  const k = lc(p), open = outs.length > 0 && chipsOpen.has(k);
+// again. o: removeTitle, onRemove, onInclude, redraw; keep: a folder not to move, whose exceptions read "· 1 exception
+// ▾" (× keeps one again); key: where the chip is (its open list is remembered by it); disabled: its buttons are off.
+function treeChip(p, outs, o) {
+  const k = (o.key || '') + '|' + lc(p), open = outs.length > 0 && chipsOpen.has(k);
   const chip = h('div', { class: 'chip' }, h('span', { text: (/^[A-Za-z]:\\$/.test(p) ? '💽 ' : '📁 ') + p }),
-    outs.length ? h('button', { type: 'button', class: 'chip-more', 'aria-expanded': open ? 'true' : 'false', title: (open ? 'Hide' : 'Show') + ' the folders excluded from the scan', text: '· ' + outs.length + ' excluded ' + (open ? '▴' : '▾'),
-      onclick: () => { if (open) chipsOpen.delete(k); else chipsOpen.add(k); redraw(); } }) : null,
-    h('button', { type: 'button', class: 'chip-x', title: removeTitle, 'aria-label': 'Take out ' + p, text: '×', onclick: onRemove }));
+    outs.length ? h('button', { type: 'button', class: 'chip-more', 'aria-expanded': open ? 'true' : 'false', title: (open ? 'Hide' : 'Show') + (o.keep ? ' the folders in it whose contents may be moved' : ' the folders excluded from the scan'),
+      text: '· ' + (o.keep ? plural(outs.length, 'exception') : outs.length + ' excluded') + ' ' + (open ? '▴' : '▾'),
+      onclick: () => { if (open) chipsOpen.delete(k); else chipsOpen.add(k); o.redraw(); } }) : null,
+    h('button', { type: 'button', class: 'chip-x', title: o.removeTitle, 'aria-label': 'Take out ' + p, text: '×', disabled: !!o.disabled, onclick: o.onRemove }));
   if (!open) return chip;
-  return h('div', { class: 'chip-group' }, chip, h('div', { class: 'chip-sub' }, ...outs.map(x => h('div', { class: 'chip' }, h('span', { text: '🚫 ' + x }),
-    h('button', { type: 'button', class: 'chip-x', title: 'Include it in the scan again', 'aria-label': 'Include ' + x + ' again', text: '×', onclick: () => onInclude(x) })))));
+  return h('div', { class: 'chip-group' }, chip, h('div', { class: 'chip-sub' }, ...outs.map(x => h('div', { class: 'chip' }, h('span', { text: (o.keep ? '↪ ' : '🚫 ') + x }),
+    h('button', { type: 'button', class: 'chip-x', title: o.keep ? 'Keep it again' : 'Include it in the scan again', 'aria-label': (o.keep ? 'Keep ' : 'Include ') + x + ' again', text: '×', disabled: !!o.disabled, onclick: () => o.onInclude(x) })))));
 }
 // A row of the tree: its box, its name (a click opens it), the "excluded" tag, and under a ticked Windows drive (or
 // another ticked installation or boot partition) the "Sort" box, which makes the folder a chosen folder of its own.
 function treeBox(path, label, selectable, open, folder) {
-  const cb = h('input', { type: 'checkbox', 'aria-label': path, disabled: !selectable, onchange: () => { treeClick(path, browserSel, browserOut); paintTree(); } });
-  const tag = h('span', { class: 'out-tag', text: 'excluded', title: 'Excluded from the scan: not read, so nothing in it is compared, moved or removed. Tick it to include it again.' });
+  const cb = h('input', { type: 'checkbox', 'aria-label': path, disabled: !selectable, onchange: () => { treeClick(path, browserSel, browserOut, keepTree()); paintTree(); } });
+  const tag = keepTree() ? h('span', { class: 'out-tag', text: 'may be moved', title: 'Not kept: what is in it may be moved, and its copies aren\'t preferred as the one that stays. Tick it to keep it again.' })
+    : h('span', { class: 'out-tag', text: 'excluded', title: 'Excluded from the scan: not read, so nothing in it is compared, moved or removed. Tick it to include it again.' });
+  folder = folder && !keepTree();
   const sortCb = folder ? h('input', { type: 'checkbox', 'aria-label': 'Sort ' + path, onchange: e => { sortClick(path, e.target.checked); paintTree(); } }) : null;
   const sort = folder ? h('label', { class: 'sort-box' }, sortCb, 'Sort') : null;
   const box = h('div', { class: 'pick' }, cb, h('button', { type: 'button', text: label, onclick: open }), tag, sort);
@@ -1614,14 +1626,20 @@ function sortClick(p, on) {
   if (on) { browserOut.delete(lc(p)); browserSel.set(lc(p), p); } else browserSel.delete(lc(p));
   tidyTree(browserSel, browserOut);
 }
+// The box's tooltip, as the row stands: scan mode, or keep mode (folders not to move).
+function treeTitle(s, mine, keep) {
+  if (keep) return s.partial ? 'Partly kept: ' + (s.included ? 'what is in some folders in it may be moved' : 'some folders in it are kept') + '. Click to keep all of it.'
+    : s.included ? (mine ? 'Kept: nothing in it is moved. Click to take it off the list.' : 'Kept with ' + s.by + '. Click to let what is in it be moved.')
+    : s.excluded ? 'May be moved: an exception in a kept folder. Click to keep it again.' : 'Click to keep it.';
+  return s.partial ? 'Partly scanned: some folders in it are ' + (s.included ? 'excluded' : 'ticked') + '. Click to scan all of it.'
+    : s.included ? (mine ? 'Ticked: it is scanned. Click to take it off the list.' : 'Scanned with ' + s.by + '. Click to exclude it from the scan.')
+    : s.excluded ? 'Excluded from the scan. Click to include it again.' : 'Click to tick it.';
+}
 function paintTree() {
   for (const r of treeRows) {
     const s = treeState(r.path, browserSel, browserOut), mine = !!s.by && lc(s.by) === lc(r.path);
     r.cb.checked = s.included; r.cb.indeterminate = s.partial;
-    r.cb.title = !r.selectable ? 'This cannot be scanned as a whole'
-      : s.partial ? 'Partly scanned: some folders in it are ' + (s.included ? 'excluded' : 'ticked') + '. Click to scan all of it.'
-      : s.included ? (mine ? 'Ticked: it is scanned. Click to take it off the list.' : 'Scanned with ' + s.by + '. Click to exclude it from the scan.')
-      : s.excluded ? 'Excluded from the scan. Click to include it again.' : 'Click to tick it.';
+    r.cb.title = !r.selectable ? 'This cannot be scanned as a whole' : treeTitle(s, mine, keepTree());
     r.box.classList.toggle('sel', s.included); r.box.classList.toggle('out', s.excluded);
     r.tag.hidden = !s.excluded;
     if (r.sort) {
@@ -1634,10 +1652,10 @@ function paintTree() {
         : 'Sort this folder: what is in it is moved by category. Without it, it is only searched for duplicates: nothing right in ' + win + ' is moved.';
     }
   }
-  if (browserTarget.kind === 'scan' && browserState) {
+  if (browserState) {
     const s = treeState(browserState.CurrentPath, browserSel, browserOut);
     $('chooseCurrent').disabled = !browserState.CanChoose || s.included;
-    $('chooseCurrent').title = s.included ? 'Already included with ' + s.by : '';
+    $('chooseCurrent').title = s.included ? (keepTree() ? 'Already kept with ' : 'Already included with ') + s.by : '';
   }
   updateSelCount();
 }
@@ -1646,9 +1664,14 @@ function openBrowser(target, start) {
   const keep = target.kind === 'keep', multi = target.kind === 'scan' || keep;
   // Start from the list already on the setup screen, so it can be changed rather than rebuilt.
   if (target.kind === 'scan') { for (const p of (scanPaths || [])) browserSel.set(p.toLowerCase(), p); for (const p of scanOut) browserOut.set(p.toLowerCase(), p); tidyTree(browserSel, browserOut); }
-  if (keep) { browserBase = [...(state.KeepInPlace || [])]; for (const p of browserBase) browserSel.set(p.toLowerCase(), p); }
+  if (keep) {
+    browserBase = [...(state.KeepInPlace || [])]; browserBaseExcept = [...(state.KeepExcept || [])];
+    for (const p of browserBase) browserSel.set(p.toLowerCase(), p);
+    for (const p of browserBaseExcept) browserOut.set(p.toLowerCase(), p);
+    tidyTree(browserSel, browserOut, true);
+  }
   $('browserTitle').textContent = keep ? 'Choose folders not to move' : multi ? 'Choose folders or drives to scan' : 'Choose where ' + target.name + ' should go';
-  $('browserHint').textContent = keep ? 'Tick the folders and drives whose contents stay where they are; they are still searched for duplicates. Any drive can be ticked, the Windows drive too. Then press “OK”. What is on the list now is ticked already. Click a name to open it.' : multi ? 'Tick the folders and drives to scan (they stay ticked while you browse), then press “OK”. Open a ticked folder and untick a folder in it to exclude it from the scan. What you chose last time is ticked already. Click a name to open it.' : 'Open the folder you want, then press “Choose this folder”.';
+  $('browserHint').textContent = keep ? 'Tick the folders and drives whose contents stay where they are; they are still searched for duplicates. Any drive can be ticked, the Windows drive too. Open a ticked folder and untick a folder in it to let what is in it be moved. Then press “OK”. What is on the list now is ticked already. Click a name to open it.' : multi ? 'Tick the folders and drives to scan (they stay ticked while you browse), then press “OK”. Open a ticked folder and untick a folder in it to exclude it from the scan. What you chose last time is ticked already. Click a name to open it.' : 'Open the folder you want, then press “Choose this folder”.';
   $('addSelected').hidden = !multi; $('selCount').hidden = !multi; $('clearSelected').hidden = !multi; $('selPanel').hidden = !multi;
   $('chooseCurrent').textContent = multi ? 'Tick the open folder' : 'Choose this folder';
   $('chooseCurrent').className = multi ? '' : 'primary'; $('chooseCurrent').title = '';
@@ -1659,8 +1682,8 @@ async function loadBrowser(path) {
   catch (e) { $('browserError').textContent = e.message; $('browserError').hidden = false; }
 }
 function pickBox(path, label, selectable, open, folder) {
-  if (browserTarget.kind === 'scan') return treeBox(path, label, selectable, open, folder);
-  const multi = browserTarget.kind === 'keep';
+  if (browserTarget.kind === 'scan' || browserTarget.kind === 'keep') return treeBox(path, label, selectable, open, folder);
+  const multi = false;
   const box = h('div', { class: 'pick' + (browserSel.has(path.toLowerCase()) ? ' sel' : '') });
   if (multi) box.append(h('input', { type: 'checkbox', checked: browserSel.has(path.toLowerCase()), disabled: !selectable, title: selectable ? 'Select' : 'This cannot be scanned as a whole',
     onchange: e => { if (e.target.checked) browserSel.set(path.toLowerCase(), path); else browserSel.delete(path.toLowerCase()); box.classList.toggle('sel', e.target.checked); updateSelCount(); } }));
@@ -1668,14 +1691,14 @@ function pickBox(path, label, selectable, open, folder) {
   return box;
 }
 function updateSelCount() {
-  const tree = browserTarget.kind === 'scan';
-  $('selCount').textContent = (browserSel.size ? browserSel.size + ' selected' : 'Nothing selected') + (tree && browserOut.size ? ' · ' + browserOut.size + ' excluded' : '');
+  const tree = browserTarget.kind === 'scan' || browserTarget.kind === 'keep', keep = keepTree();
+  $('selCount').textContent = (browserSel.size ? browserSel.size + ' selected' : 'Nothing selected') + (tree && browserOut.size ? ' · ' + (keep ? plural(browserOut.size, 'exception') : browserOut.size + ' excluded') : '');
   $('clearSelected').disabled = !browserSel.size;
   $('addSelected').disabled = false;
   $('addSelected').textContent = 'OK' + (browserSel.size ? ' (' + browserSel.size + ')' : '');
-  const retree = () => { tidyTree(browserSel, browserOut); paintTree(); };
+  const retree = () => { tidyTree(browserSel, browserOut, keep); paintTree(); };
   const chips = [...browserSel.values()].map(p => tree
-    ? treeChip(p, ownExcluded(p, browserSel, browserOut), 'Take out of the list', () => { browserSel.delete(lc(p)); retree(); }, x => { browserOut.delete(lc(x)); retree(); }, updateSelCount)
+    ? treeChip(p, ownExcluded(p, browserSel, browserOut), { keep, key: 'browser', removeTitle: 'Take out of the list', onRemove: () => { browserSel.delete(lc(p)); retree(); }, onInclude: x => { browserOut.delete(lc(x)); retree(); }, redraw: updateSelCount })
     : h('div', { class: 'chip' }, h('span', { text: (/^[A-Za-z]:\\$/.test(p) ? '💽 ' : '📁 ') + p }),
       h('button', { type: 'button', class: 'chip-x', title: 'Take out of the list', text: '×', onclick: () => { browserSel.delete(p.toLowerCase()); renderBrowser(); } })));
   $('selChips').replaceChildren(...(chips.length ? chips : [h('span', { class: 'muted small', text: 'Nothing ticked: pressing OK leaves the list empty.' })]));
@@ -1693,7 +1716,7 @@ function renderBrowser() {
   $('folderList').replaceChildren(...browserState.Folders.map(f => pickBox(f.Path, '📁 ' + f.Name, true, () => loadBrowser(f.Path), true)));
   if (!browserState.Folders.length) $('folderList').append(h('div', { class: 'muted small', text: 'No subfolders here.' }));
   if (browserState.ListingError) { $('browserError').textContent = browserState.ListingError; $('browserError').hidden = false; } else $('browserError').hidden = true;
-  if (browserTarget.kind === 'scan') paintTree(); else updateSelCount();
+  if (browserTarget.kind === 'scan' || browserTarget.kind === 'keep') paintTree(); else updateSelCount();
 }
 async function addScanPaths(paths) {
   const r = await api('/api/validate', 'POST', { purpose: 'scan', paths });
@@ -1713,10 +1736,10 @@ async function addKeepPaths() {
   const fresh = ticked.filter(p => !known.has(p.toLowerCase()));
   const r = fresh.length ? await api('/api/validate', 'POST', { purpose: 'keep', paths: fresh }) : { Results: [] };
   const bad = r.Results.filter(x => x.Error);
-  if (bad.length) { $('browserError').textContent = bad.map(b => b.Input + ': ' + b.Error).join(' · '); $('browserError').hidden = false; for (const b of bad) browserSel.delete(String(b.Input).toLowerCase()); renderBrowser(); return; }
+  if (bad.length) { $('browserError').textContent = bad.map(b => b.Input + ': ' + b.Error).join(' · '); $('browserError').hidden = false; for (const b of bad) browserSel.delete(String(b.Input).toLowerCase()); tidyTree(browserSel, browserOut, true); renderBrowser(); return; }
   const resolved = new Map(r.Results.filter(x => x.Path).map(x => [String(x.Input).toLowerCase(), x.Path]));
   const folders = ticked.map(p => known.has(p.toLowerCase()) ? p : resolved.get(p.toLowerCase())).filter(Boolean);
-  if (await saveKeep(folders, browserBase)) $('folderModal').hidden = true;
+  if (await saveKeep(folders, browserBase, [...browserOut.values()], browserBaseExcept)) $('folderModal').hidden = true;
 }
 async function addSelected() {
   if (browserTarget.kind === 'keep') { try { await addKeepPaths(); } catch (e) { $('browserError').textContent = e.message; $('browserError').hidden = false; } return; }
@@ -1736,8 +1759,7 @@ async function chooseCurrent() {
       const r = await api('/api/validate', 'POST', { purpose: browserTarget.kind, paths: [path] });
       if (r.Results[0].Error) throw new Error(r.Results[0].Error);
       // In the tree, as a click on its box: an excluded folder is included again, any other one is ticked.
-      if (browserTarget.kind === 'scan') { treeTick(r.Results[0].Path, browserSel, browserOut); tidyTree(browserSel, browserOut); }
-      else browserSel.set(r.Results[0].Path.toLowerCase(), r.Results[0].Path);
+      treeTick(r.Results[0].Path, browserSel, browserOut); tidyTree(browserSel, browserOut, keepTree());
       renderBrowser();
     } else {
       const r = await api('/api/validate', 'POST', { purpose: 'destination', paths: [path] });

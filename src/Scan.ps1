@@ -48,6 +48,7 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false, [string[]]$Excl
     # scan is never for duplicates only: only earlier versions offered that ("Only look for duplicates in this scan"),
     # and one of their scans stays one when it is continued (Start-ScanStateRestore) or its results are read back.
     $script:ScanKeepFolders = @($script:KeepInPlace)
+    $script:ScanKeepExcept = @($script:KeepExcept)
     $script:ScanDuplicatesOnly = $false
 
     $script:ScanId++
@@ -143,6 +144,7 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false, [string[]]$Excl
             # Started again: the folders not to move as they are now, and a scan like any new one, never for duplicates
             # only (the saved progress may have set that before it failed).
             $script:ScanKeepFolders = @($script:KeepInPlace)
+            $script:ScanKeepExcept = @($script:KeepExcept)
             $script:ScanDuplicatesOnly = $false
         }
     } else {
@@ -157,7 +159,7 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false, [string[]]$Excl
     $script:ScanThisRun = $true
     Write-Log "Scan started: $($finalRoots -join '; ') (FolderNameMode=$($Settings.FolderNameMode), MatchRenamedContent=$($Settings.MatchRenamedContent), MostlyDuplicatePercent=$($Settings.MostlyDuplicatePercent), $($script:HashCache.Count) hashes in the cache)"
     if ($script:ScanExcluded.Count) { Write-Log "Excluded from this scan: $(@($script:ScanExcluded | ForEach-Object { '"' + $_ + '"' + $(if (-not [IO.Directory]::Exists($_)) { ' (not found)' }) }) -join ', ')" }
-    Write-Log "Folders not to move for this scan's keeper choice: $(Format-KeepList $script:ScanKeepFolders)$(if ($script:ScanDuplicatesOnly) { '. This scan is for duplicates only: nothing from it is moved.' })"
+    Write-Log "Folders not to move for this scan's keeper choice: $(Format-KeepList $script:ScanKeepFolders $script:ScanKeepExcept)$(if ($script:ScanDuplicatesOnly) { '. This scan is for duplicates only: nothing from it is moved.' })"
     # The sync roots for this scan: those Windows lists, and those a continued scan had found by their cloud tags.
     Update-SyncRoots $false
 }

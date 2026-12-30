@@ -60,7 +60,7 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
             '/api/progress' { return New-JsonResponse (Add-PreventSleepState (Get-ScanProgress)) }
             '/api/apply-status' { return New-JsonResponse (Add-PreventSleepState (Get-ApplyStatus)) }
             '/api/dedupe-status' { return New-JsonResponse (Add-PreventSleepState (Get-DedupeStatus)) }
-            '/api/keep-in-place' { Sync-KeepInPlace; return New-JsonResponse ([pscustomobject]@{ Folders = @($script:KeepInPlace); Error = $script:KeepInPlaceError; Path = $script:KeepInPlacePath }) }
+            '/api/keep-in-place' { Sync-KeepInPlace; return New-JsonResponse ([pscustomobject]@{ Folders = @($script:KeepInPlace); Except = @($script:KeepExcept); Error = $script:KeepInPlaceError; Path = $script:KeepInPlacePath }) }
             '/report' {
                 if (-not $script:ScanReportPath -or -not (Test-Path -LiteralPath $script:ScanReportPath)) { return New-JsonResponse ([pscustomobject]@{ Error = 'No scan report yet. It is created when a scan finishes.' }) 404 }
                 return [pscustomobject]@{ Status = 200; Type = 'text/html; charset=utf-8'; Body = [IO.File]::ReadAllText($script:ScanReportPath, [Text.Encoding]::UTF8) }
