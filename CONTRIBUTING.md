@@ -4,7 +4,7 @@ This guide is for friends who test the File Organizer: how to download and start
 
 You got this link from a friend who is building it. Thank you for testing it. No programming, installation or setting changes are needed.
 
-**This is test version 2.0-beta.17.** What is new in it is [at the end of this page](#8-new-in-this-version).
+**This is test version 2.0-beta.18.** What is new in it is [at the end of this page](#8-new-in-this-version).
 
 **The short version**
 
@@ -157,6 +157,14 @@ When you send the archive, a few words help:
 - **If you moved or removed anything,** those items are in the Windows Recycle Bin. A folder named `_to_delete` may also be on a drive. Delete these yourself when you no longer need them.
 
 ## 8. New in this version
+
+**2.0-beta.18:**
+
+- **Music albums are units, like games, programs, projects and photo sets.** The same cover in the disc folders of one album (`folder.jpg` in `CD 1`, `CD 2` and `CD 3`, say) was listed as duplicates, with two copies ticked for removal, which would have broken those discs' album art. Now a folder of songs with its cover (`cover.jpg`, `front.jpg`), a `.cue` file or a folder of covers or scans is one music album, and so is a folder whose music sits in disc folders (`CD 1`, `Disc 2`). Nothing inside an album is compared with the rest of it, or moved or removed on its own: its cover, songs, `.cue`, `.log` and playlists go only with the whole album. Two whole copies of an album are still one row, and the whole copy can go; a loose copy of a song or a cover elsewhere is still listed, and that copy can go.
+  - The pictures Windows Media Player writes (`folder.jpg`, `AlbumArtSmall.jpg`) make an album only when most of the folder's songs begin with a track number (`01 …`, `1-01 …`): the Player leaves them in any folder it played, a mix or a folder of downloads too.
+  - An album holds only music, pictures and an album's small files (`.cue`, `.log`, `.txt`, `.nfo`, playlists, a `.pdf` or `.djvu` booklet), and no folders but its disc folders and folders of covers or scans. So an artist's folder of albums is not one album (each album in it is), and nor is a few songs next to documents or next to photos that weigh more, old floppies (`Disk 1`, `Disk 2`) with a `.mid` among documents, an old game on two CDs with its sounds, or a folder with a link or a folder the scan leaves out.
+  - A row of folders with a music album in it is filed under Music, so an album whose scans weigh more than its songs no longer shows in Visual compare.
+  - A chosen folder that is one album moves as one group, and a chosen disc folder (`CD 2`) stays where it is, as part of its album. After a restart the album is found again from the disk. A cover or song inside an album ticked in results saved by 2.0-beta.17 is refused when you remove it; scan again to see the albums.
 
 **2.0-beta.17:**
 

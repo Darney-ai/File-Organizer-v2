@@ -188,7 +188,7 @@ setTimeout(async () => {
     const sectionOf = () => content.querySelectorAll('details').find(x => x.attrs.id === 'betweenList');
     let sec = sectionOf();
     const mainTitles = content.querySelectorAll('tr').filter(r => r.className.includes('group-row') && !r.className.includes('child-row') && !(sec && sec.querySelectorAll('tr').includes(r))).length;
-    ok('a row between two games leaves the main list for its own section, closed', !!sec && mainTitles === allTops - 1 && /🔗 Matches between different games, programs, projects and photo sets \(1\)/.test(sec.textContent) && !sec.querySelectorAll('tr').length && content.children.indexOf(sec) > content.children.findIndex(x => x.className === 'table-wrap'), `${mainTitles} of ${allTops - 1} main rows`);
+    ok('a row between two games leaves the main list for its own section, closed', !!sec && mainTitles === allTops - 1 && /🔗 Matches between different games, programs, projects, photo sets and music albums \(1\)/.test(sec.textContent) && !sec.querySelectorAll('tr').length && content.children.indexOf(sec) > content.children.findIndex(x => x.className === 'table-wrap'), `${mainTitles} of ${allTops - 1} main rows`);
     sec.open = true; sec.dispatch('toggle');
     const secRows = sec.querySelectorAll('tr').filter(r => r.className.includes('group-row'));
     ok('opened: its row, each copy saying which game it is in, nothing to tick', secRows.length === 1 && /in game “Half-Life”/.test(sec.textContent) && /in game “Black Mesa”/.test(sec.textContent) && !sec.querySelectorAll('input').length, `${secRows.length} row(s)`);

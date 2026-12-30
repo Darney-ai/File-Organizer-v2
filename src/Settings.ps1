@@ -610,6 +610,9 @@ class DirRec {
     [string]$Links
     # An online-only file or folder found directly inside (not downloaded, so not compared), or empty.
     [string]$Online
+    # How many folders found directly inside the scan does not list: links, online-only and dot folders, the folders it
+    # leaves out. A folder that holds one is no music album (Get-AlbumSign).
+    [int]$Unlisted
     # A name ending in a dot or a space found directly inside (Test-TrimmedName: never opened, so not compared), the
     # folder's own path when its path holds one (a saved step 1 changed by hand: Invoke-EnumerateStep), or empty.
     [string]$Trimmed
