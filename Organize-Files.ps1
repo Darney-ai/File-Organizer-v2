@@ -184,6 +184,12 @@ $script:AppRoot = $PSScriptRoot
 # Everything the organizer makes goes into its own folder. Run as text (pasted, or a selection run in an editor), it
 # has no file and so no folder: it stops here, before anything is read or made.
 if ([string]::IsNullOrWhiteSpace($script:AppRoot)) { throw 'The organizer must be started from its folder: double-click "Start File Organizer.bat" there. It does not run as pasted or selected text, because it keeps everything it makes in its own folder.' }
+# A PC whose security policy limits PowerShell (Constrained Language mode) cannot run the organizer: its parts use classes
+# and compiled C#, which that mode refuses with an error that names neither. Said in words here, before any part is read.
+if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
+    Write-Host "File Organizer can't run on this PC: PowerShell is limited here (Constrained Language mode, set by the PC's security policy, such as AppLocker, Device Guard or a work or school policy). Nothing was changed. Ask whoever manages this PC, or use another PC." -ForegroundColor Red
+    exit 1
+}
 $script:SourceParts = @('Settings', 'Protection', 'Storage', 'Scan', 'Duplicates', 'Organize', 'TesterZip', 'Moving', 'Duplicates-Removal', 'Remover', 'Removal', 'Photos', 'Server') | ForEach-Object { Join-Path $script:AppRoot "src\$_.ps1" }
 $script:PartFiles = @($script:SourceParts) + @('OrganizerJson', 'OrganizerPhysical', 'OrganizerNameCoder' | ForEach-Object { Join-Path $script:AppRoot "csharp\$_.cs" }) + @('index', 'review' | ForEach-Object { Join-Path $script:AppRoot "web\$_.html" })
 # `exit` inside a part ends only that part, so a part that must stop the organizer sets ExitNow (a settings file that is broken).

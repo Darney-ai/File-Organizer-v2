@@ -37,10 +37,12 @@ function Test-TestingWorth {
     return [bool]($script:TestingEarlier -or $script:ScanThisRun -or $script:Scanned -or $script:LogProblem -or (Test-ScanRunning))
 }
 
-# The coder is compiled the first time testing data is collected, so starting the organizer takes no longer.
+# The coder is compiled the first time testing data is collected, so starting the organizer takes no longer. When
+# Windows does not let it be built, the page says why in words.
 function Initialize-NameCoder {
     if ('OrganizerNameCoder' -as [type]) { return }
-    Add-Type -LiteralPath (Join-Path $script:AppRoot 'csharp\OrganizerNameCoder.cs')
+    try { Add-Type -LiteralPath (Join-Path $script:AppRoot 'csharp\OrganizerNameCoder.cs') }
+    catch { throw ((Get-CodeBlockedText 'OrganizerNameCoder' $_.Exception.Message) + ' So testing data cannot be collected on this PC.') }
 }
 
 # The words of the organizer's own default settings file: names of settings, default values and notes.

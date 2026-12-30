@@ -4975,6 +4975,10 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
             $warning = "WARNING: Real-path lookup is not available ($reason): nothing is removed or moved, and links are not recognised."
             $result.Output.Contains("!!  $warning") | Should Be $true
             $result.Log.Contains($warning) | Should Be $true
+            # Its C# could not be built: a second line says in words what may have blocked it.
+            $cause = 'Windows did not let File Organizer build this helper code (csharp\OrganizerPhysical.cs). Smart App Control, an antivirus or a policy of this PC may block it.'
+            $result.Output.Contains("!!  $cause") | Should Be $true
+            $result.Log.Contains($cause) | Should Be $true
             $result.Output.Contains("ASSERT=Real-path lookup is not available ($reason), so nothing is moved. Restart the organizer; if this message stays, see the log file.") | Should Be $true
             $result.Output | Should Match 'BIN=Real-path lookup is not available\r?\n'
             $result.Output.Contains("STATE=$reason") | Should Be $true
@@ -5060,6 +5064,36 @@ function Get-DriveBinEligibility { [pscustomobject]@{ Eligible = $true; Limit = 
                 "$(Test-Path -LiteralPath "$root\solo.txt") $(Test-Path -LiteralPath "$root\Empty\Thumbs.db")" | Should Be 'True True'
             } finally { $Settings.UseToDeleteFolder = $true; $script:ScanRoots = $saved.Roots; $script:Job = $saved.Job; $script:Files = $saved.Files; $script:Dirs = $saved.Dirs; Test-PhysicalLookup }
             $script:PhysicalLookupError | Should BeNullOrEmpty
+        }
+    }
+
+    Describe 'A PC that cannot run the organizer: it says why in words, and makes nothing' {
+        It 'stops in Constrained Language mode before any part is read, with the cause and what to do' {
+            $clRoot = Join-Path $runRoot ('clm-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+            [void][IO.Directory]::CreateDirectory($clRoot); Copy-OrganizerTree $clRoot
+            # The session is set to Constrained Language mode, as a PC's security policy sets it, then starts the copy.
+            $clProbe = Join-Path $runRoot ('clm-probe-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.ps1')
+            [IO.File]::WriteAllText($clProbe, "`$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'`n& '$((Join-Path $clRoot 'Organize-Files.ps1').Replace("'", "''"))' -TestMode`nexit `$LASTEXITCODE`n", (New-Object System.Text.UTF8Encoding($true)))
+            $clOut = Join-Path $runRoot 'clm-stdout.txt'; $clErr = Join-Path $runRoot 'clm-stderr.txt'
+            $clProcess = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $clProbe) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $clOut -RedirectStandardError $clErr
+            $clText = [IO.File]::ReadAllText($clOut) + "`n" + [IO.File]::ReadAllText($clErr)
+            $clProcess.ExitCode | Should Be 1
+            $clText | Should Match "File Organizer can't run on this PC: PowerShell is limited here \(Constrained Language mode, set by the PC's security policy"
+            $clText | Should Match 'Nothing was changed\. Ask whoever manages this PC, or use another PC\.'
+            $clText | Should Not Match 'Class keyword'
+            # Nothing was made in the copy's folder.
+            @(Get-ChildItem -LiteralPath $clRoot -Directory | Where-Object { $_.Name -in 'Data', 'Reports' }).Count | Should Be 0
+        }
+        It 'stops with the cause in words when its JSON reader cannot be built, and nothing is made' {
+            # The copy's csharp\OrganizerJson.cs does not compile, as when Windows does not let it be built.
+            $result = Invoke-SettingsCase $null $null { param($Folder)
+                [IO.File]::AppendAllText((Join-Path $Folder 'csharp\OrganizerJson.cs'), "`nint broken = ;`n")
+            }
+            $result.ExitCode | Should Be 1
+            $result.Output | Should Match ("File Organizer can't start: Windows did not let File Organizer build its helper code OrganizerJson\.cs \(" + [regex]::Escape((Join-Path $result.Folder 'csharp\OrganizerJson.cs')) + '\(\d+\) : \S')
+            $result.Output | Should Match 'Smart App Control, an antivirus or a policy of this PC may block it\. Nothing was changed\. If your antivirus says it blocked something, allow File Organizer there and start it again; otherwise use another PC\.'
+            $result.Log | Should BeNullOrEmpty
+            @(Get-ChildItem -LiteralPath $result.Folder -Directory | Where-Object { $_.Name -in 'Data', 'Reports' }).Count | Should Be 0
         }
     }
 

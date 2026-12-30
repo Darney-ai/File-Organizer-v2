@@ -29,12 +29,26 @@ function Get-ClosestSettingName([string]$Name, [string[]]$ValidNames) {
     return $best
 }
 
+# Why a piece of C# (csharp\<Name>.cs) could not be built, in words: Smart App Control, an antivirus or a policy of the
+# PC can block the C# compiler or the code it makes. Of the compiler's message only its first line is kept (the file,
+# the line and the error); the lines after it are the code.
+function Get-CodeBlockedText([string]$Name, [string]$Message) {
+    $first = @($Message -split '\r?\n' | Where-Object { $_.Trim() })[0]
+    return "Windows did not let File Organizer build its helper code $Name.cs ($(([string]$first -replace '\s+', ' ').Trim())). Smart App Control, an antivirus or a policy of this PC may block it."
+}
+
 # A strict JSON reader. Windows PowerShell's own reader lets a stray comma before '}', single quotes, names
-# without quotes and a repeated name through, and often cannot say where a mistake is.
+# without quotes and a repeated name through, and often cannot say where a mistake is. Without it the organizer
+# cannot read its settings, so it stops here, with the cause and what to do.
 if (-not ('OrganizerJson' -as [type])) {
     # -LiteralPath: with -Path, [ ] in the organizer's folder name are a pattern ("Organizer [2]" would load the C#
     # of a folder "Organizer 2" next to it).
-    Add-Type -LiteralPath (Join-Path $script:AppRoot 'csharp\OrganizerJson.cs')
+    try { Add-Type -LiteralPath (Join-Path $script:AppRoot 'csharp\OrganizerJson.cs') }
+    catch {
+        Write-Host ("File Organizer can't start: " + (Get-CodeBlockedText 'OrganizerJson' $_.Exception.Message) + ' Nothing was changed. If your antivirus says it blocked something, allow File Organizer there and start it again; otherwise use another PC.') -ForegroundColor Red
+        $script:ExitNow = 1
+        return
+    }
 }
 
 # What a setting may hold, besides the type of its default (list of texts, true/false, text, whole number).

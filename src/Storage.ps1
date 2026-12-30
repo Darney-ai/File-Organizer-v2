@@ -329,14 +329,18 @@ function Test-PhysicalLookup {
 Test-PhysicalLookup
 
 # The start-up warning when the lookup is missing: in the log, on the console, and on the page (PhysicalLookupError).
+# When its C# could not be built, a second line says what may have blocked it.
 function Write-PhysicalLookupWarning {
     if (-not $script:PhysicalLookupError) { return }
     $text = "WARNING: Real-path lookup is not available ($($script:PhysicalLookupError)): nothing is removed or moved, and links are not recognised."
+    $cause = if ($script:PhysicalLoadError) { 'Windows did not let File Organizer build this helper code (csharp\OrganizerPhysical.cs). Smart App Control, an antivirus or a policy of this PC may block it.' }
     Write-Log $text
+    if ($cause) { Write-Log $cause }
     $bar = '!' * 100
     Write-Host ''
     Write-Host $bar -ForegroundColor Yellow
     Write-Host "!!  $text" -ForegroundColor Yellow
+    if ($cause) { Write-Host "!!  $cause" -ForegroundColor Yellow }
     Write-Host $bar -ForegroundColor Yellow
     Write-Host ''
 }
