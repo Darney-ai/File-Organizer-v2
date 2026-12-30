@@ -3,8 +3,7 @@ const { rescan } = require('../support/helpers');
 
 // S29: the header reads Prevent sleep, New scan, Quit (left to right). Looked at by position on the page, not by the order in
 // the file, and kept as a picture in the report.
-// @pending: needs S29 (header order), in main with the next release.
-test.describe('the header controls @pending', () => {
+test.describe('the header controls', () => {
   test('Prevent sleep comes before New scan, then Quit', async ({ page, request }, testInfo) => {
     await rescan(request);
     await page.goto('/');
