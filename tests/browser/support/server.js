@@ -68,6 +68,8 @@ const args = process.env.FO_CULTURE
   : ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-NoBrowser'];
 const organizer = spawn('powershell.exe', args, { cwd: appDir, windowsHide: true });
 let out = '';
+// FO_CONSOLE_LOG=<file>: everything the organizer prints is also appended to that file (tools\soak.js counts "Local request error" lines in it).
+if (process.env.FO_CONSOLE_LOG) { const keep = d => { try { fs.appendFileSync(process.env.FO_CONSOLE_LOG, d); } catch (_) {} }; organizer.stdout.on('data', keep); organizer.stderr.on('data', keep); }
 const target = new Promise((resolve, reject) => {
   const onData = d => { out += d; const m = /Organizer page: http:\/\/127\.0\.0\.1:(\d+)(\/[0-9a-f]+)\//.exec(out); if (m) resolve({ port: Number(m[1]), token: m[2] }); };
   organizer.stdout.on('data', onData);

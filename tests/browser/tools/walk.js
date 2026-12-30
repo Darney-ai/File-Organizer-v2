@@ -26,7 +26,10 @@ const clean = s => String(s || '').replace(/\s+/g, ' ').trim();
 
 async function walk(page, ctx) {
   const dir = ctx.shotDir; fs.mkdirSync(dir, { recursive: true });
-  const out = { pages: [], findings: [] };
+  const out = { pages: [], findings: [], latency: { slowest: 0, over1s: 0, probes: 0 } };
+  const base = String(ctx.url).replace(/\/$/, '');
+  // A small request before and after every click: an answer that comes late means the single thread was busy (a spare browser connection that sends nothing can hold it up to 5 s).
+  const ping = async where => { const t = Date.now(); try { await page.request.get(base + '/api/ping', { timeout: 15000 }); } catch (_) {} const d = Date.now() - t; out.latency.probes++; if (d > out.latency.slowest) out.latency.slowest = d; if (d > 1000) { out.latency.over1s++; (out.latency.late = out.latency.late || []).push(where + ': ' + d + ' ms'); } };
   const seen = [];   // [pageName, text]
   const f = (severity, where, text) => { out.findings.push({ severity, where, text }); ctx.note && ctx.note(severity, 'walk: ' + where + ': ' + text); };
   const shot = async name => { const p = path.join(dir, name.replace(/[^\w.-]+/g, '-') + '.png'); await page.screenshot({ path: p, fullPage: false }).catch(() => {}); return path.basename(p); };
@@ -54,7 +57,7 @@ async function walk(page, ctx) {
   for (let i = 0; i < navCount; i++) {
     const item = page.locator('#nav .nav-item').nth(i);
     const label = clean(await item.innerText());
-    await item.click(); await page.waitForTimeout(500);
+    await ping('before ' + label); await item.click(); await ping('after click on ' + label); await page.waitForTimeout(500);
     v = await visible();
     const headings = (await page.locator('#content h1, #content h2, #content h3').allInnerTexts()).map(clean).filter(Boolean);
     const rec = { name: label, headings, buttons: v.buttons, shot: await shot(String(i + 1).padStart(2, '0') + '-' + label.slice(0, 30)) };
@@ -89,6 +92,7 @@ async function walk(page, ctx) {
   const all = seen.map(s => s[1]).join('\n');
   for (const [a, b, label] of PAIRS) if (a.test(all) && b.test(all)) f('low', 'all pages', 'both words are used: ' + label + ' (read the places in walk-texts.json before judging)');
 
+  if (out.latency.over1s) f('medium', 'all pages', out.latency.over1s + ' request(s) to the organizer answered after more than 1 s (slowest ' + out.latency.slowest + ' ms): ' + out.latency.late.join('; '));
   fs.writeFileSync(path.join(dir, 'walk-texts.json'), JSON.stringify(seen.map(([name, text]) => ({ name, text })), null, 2));
   out.textsFile = path.join(dir, 'walk-texts.json');
   return out;

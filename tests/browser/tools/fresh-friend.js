@@ -201,6 +201,7 @@ async function runCopy(copy, label, steps, opts = {}) {
       if (removing && (s.programFolderExists || s.removerFolders.length)) note('high', label + ': after Quit and remove the program folder or the remover folder is still there');
     }
   } finally { if (browser) await browser.close(); kill(); }
+  { const m = /Log file: (.+)/.exec(out); let inLog = null; try { if (m) inLog = (fs.readFileSync(m[1].trim(), 'utf8').match(/Local request error/g) || []).length; } catch (_) {} s.localRequestErrors = { inConsole: (out.match(/Local request error/g) || []).length, inLog }; }
   s.problems = problems;
   if (problems.length) note('low', label + ': page problems: ' + problems.join(' | '));
   return s;

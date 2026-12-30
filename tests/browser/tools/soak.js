@@ -23,7 +23,7 @@ const { spawn, spawnSync } = require('child_process');
 const { PORT, RUN_INFO, runParent, releaseLetter, removeRunDir, safeToDelete, listFiles } = require('../support/common.js');
 
 const WARMUP = 10;
-const COLS = ['cycle', 'seconds', 'private_bytes', 'working_set', 'handles', 'threads', 'children', 'js_heap', 'cycle_ms', 'status'];
+const COLS = ['cycle', 'seconds', 'private_bytes', 'working_set', 'handles', 'threads', 'children', 'js_heap', 'cycle_ms', 'req_errors', 'max_api_ms', 'slow_api', 'status'];
 
 // ---- the pass rule (pure; used by `analyze` and `selftest`)
 const median = a => { const s = a.slice().sort((x, y) => x - y); const n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : NaN; };
@@ -104,6 +104,7 @@ async function run() {
   const SAFE = path.join(os.tmpdir(), 'e2e-test');
   const work = path.join(SAFE, 'soak-' + new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14));
   fs.mkdirSync(work, { recursive: true });
+  const consoleLog = path.join(work, 'organizer-console.txt');
   const csvPath = path.join(work, 'soak.csv'), logPath = path.join(work, 'soak.log');
   const log = s => { const line = new Date().toISOString().slice(11, 19) + ' ' + s; fs.appendFileSync(logPath, line + '\n'); console.log(line); };
   fs.writeFileSync(csvPath, COLS.join(',') + '\n');
@@ -114,6 +115,7 @@ async function run() {
   let server = null, browser = null, finished = false, runDir = null;
   const t0 = () => Math.round((Date.now() - started) / 1000);
   const problems = [];
+  const probe = { max: 0, slow: 0, stop: false };
 
   const cleanup = () => {
     try { if (browser) browser.close().catch(() => {}); } catch (_) {}
@@ -127,6 +129,8 @@ async function run() {
     report.seconds = t0();
     try { const rows = parseCsv(fs.readFileSync(csvPath, 'utf8')); report.analysis = analyze(rows); } catch (e) { report.analysis = { pass: false, failures: ['no analysis: ' + e.message] }; }
     report.problems = problems.slice(0, 40);
+    try { report.localRequestErrorsInLog = report.countLog ? report.countLog() : null; delete report.countLog; } catch (_) {}
+    probe.stop = true;
     cleanup();
     setTimeout(() => {
       report.leftovers = leftovers(null);
@@ -140,7 +144,7 @@ async function run() {
   process.on('SIGINT', () => { report.status = 'interrupted'; finish(130); });
 
   // 1. the private organizer
-  server = spawn(process.execPath, [path.join(__dirname, '..', 'support', 'server.js')], { cwd: path.join(__dirname, '..'), env: { ...process.env, FO_PROGRAM_ROOT: path.resolve(program) }, windowsHide: true });
+  server = spawn(process.execPath, [path.join(__dirname, '..', 'support', 'server.js')], { cwd: path.join(__dirname, '..'), env: { ...process.env, FO_PROGRAM_ROOT: path.resolve(program), FO_CONSOLE_LOG: consoleLog }, windowsHide: true });
   let sout = ''; server.stdout.on('data', d => { sout += d; }); server.stderr.on('data', d => { sout += d; });
   server.on('exit', c => { if (!finished) { log('the private organizer stopped by itself (' + c + '): ' + sout.slice(-400)); report.status = 'server stopped'; finish(1); } });
   for (let i = 0; i < 120 && !fs.existsSync(RUN_INFO); i++) await new Promise(r => setTimeout(r, 500));
@@ -169,10 +173,17 @@ async function run() {
   page.on('pageerror', e => problems.push('script error: ' + e.message));
   page.on('console', m => { if (m.type() === 'error' && !/favicon/.test(m.text() + (m.location().url || ''))) problems.push('console error: ' + m.text()); });
   page.on('response', r => { if (r.status() >= 400 && !/favicon\.ico/.test(r.url())) problems.push('HTTP ' + r.status() + ': ' + r.url().replace(/[0-9a-f]{16,}/, '<token>')); });
+  // A probe: a small request to the organizer every 250 ms for the whole run. Its slowest answer per cycle and the number of answers over
+  // 1 s go in the CSV (a frozen single thread shows here); "Local request error" lines are counted in the console copy and in the log.
+  (async () => { while (!probe.stop) { const t = Date.now(); try { await fetch(base + '/api/ping'); } catch (_) {} const d = Date.now() - t; if (d > probe.max) probe.max = d; if (d > 1000) probe.slow++; await new Promise(r => setTimeout(r, 250)); } })();
+  const re = /Local request error/g;
+  const countErrors = () => { try { return (fs.readFileSync(consoleLog, 'utf8').match(re) || []).length; } catch (_) { return 0; } };   // the console copy; the log file is counted at the end (the same events, written twice)
+  const countLog = () => { let n = 0; try { for (const f of listFiles(path.join(info.runDir, 'app')).filter(x => /\.log$/i.test(x))) n += (fs.readFileSync(f, 'utf8').match(re) || []).length; } catch (_) {} return n; };
+  report.countLog = countLog;
   const csvLine = (cycle, status, ms) => {
     const s = sampleProcess(info.organizerPid);
     return page.evaluate(() => (performance.memory ? performance.memory.usedJSHeapSize : '')).catch(() => '').then(heap => {
-      const row = [cycle, t0(), s ? s.private : '', s ? s.ws : '', s ? s.handles : '', s ? s.threads : '', s ? s.children : '', heap, ms || '', status];
+      const row = [cycle, t0(), s ? s.private : '', s ? s.ws : '', s ? s.handles : '', s ? s.threads : '', s ? s.children : '', heap, ms || '', countErrors(), probe.max, probe.slow, status]; probe.max = 0;
       fs.appendFileSync(csvPath, row.join(',') + '\n'); return s;
     });
   };
