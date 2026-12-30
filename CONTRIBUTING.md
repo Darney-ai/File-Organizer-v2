@@ -125,7 +125,7 @@ When you send the archive, a few words help:
 - Press **Quit** at the top right of the page, then **Quit** in the dialog. The page says "The organizer is closed. You can close this tab.", and the terminal window closes.
 - The Quit dialog also has a box, off by default: **Also remove the organizer from this PC** ([section 7](#7-a-new-test-version-and-removing-it)). Leave it off while you are still testing.
 - If you close the terminal window instead, the organizer stops at once. Within about 20 seconds the page says "The organizer is no longer running".
-- Closing the browser tab also works. The organizer stops by itself about 15 seconds later, or after 5 minutes if the browser closed without telling it.
+- Closing the browser tab also works. The organizer stops by itself about 15 seconds later, or after 5 minutes if the browser closed without telling it (counted from the end of a scan, a move or a removal that was running).
 - While it is moving or removing files, it doesn't stop by itself. It waits until that is finished, or until you press **Quit**.
 - If you close it during a scan, the scan's progress is saved. Next time, press **▶ Continue unfinished scan**.
 

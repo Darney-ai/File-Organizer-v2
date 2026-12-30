@@ -172,14 +172,21 @@ function Write-StopReason([string]$Text, [switch]$LogOnly) {
     Write-Log $Text
 }
 # The server stops by itself when the page was closed and no request followed within 15 seconds, or after five
-# minutes without any sign of the page; never while moving or removing (or while a move is paused). $true when it
-# stops; the reason is then on the console and in the log.
+# minutes without any sign of the page. $true when it stops; the reason is then on the console and in the log.
+# Work under way changes that, in two ways:
+# - Moving or removing (or a move paused): it never stops by itself, page closed or not (Test-ApplyRunning).
+# - A scan that runs (not paused): the five minutes without a sign do not stop it, because a tab can sleep or freeze
+#   for hours on a PC that keeps scanning. Closing the page still stops it 15 seconds later, as the friend chose; the
+#   scan's progress is saved (Stop-OrganizerWork), and "Continue unfinished scan" goes on from there.
+# For both, the five minutes count from when the work ended (or was paused), not from the page's last sign before it.
 # The page can give no sign while the PC sleeps or one long step (a very big file) holds up the server, and its requests
 # wait until this has run: after such a gap, the five minutes start again, and a photo review tab keeps the time it had
 # left before it.
 function Test-SelfStop {
     $why = $null
     $now = Get-Date
+    $applying = Test-ApplyRunning
+    if ($applying -or ((Test-ScanRunning) -and -not $script:Job.Paused)) { $script:LastHeartbeat = $now }
     $gap = if ($null -ne $script:LastStopCheck) { ($now - $script:LastStopCheck).TotalSeconds } else { 0 }
     $script:LastStopCheck = $now
     if ($gap -gt 60) {
@@ -195,7 +202,7 @@ function Test-SelfStop {
     # A photo review tab still open keeps the server: closing the Duplicates tab alone does not stop it.
     if ($null -ne $script:ClosingAt -and ((Get-Date) - $script:ClosingAt).TotalSeconds -gt 15 -and -not (Test-ReviewOpen)) { $why = 'No browser request followed page close; stopping the local server.' }
     elseif (((Get-Date) - $script:LastHeartbeat).TotalSeconds -gt 300) { $why = 'No browser heartbeat for five minutes; stopping the local server.' }
-    if (-not $why -or (Test-ApplyRunning)) { return $false }
+    if (-not $why -or $applying) { return $false }
     Write-StopReason $why
     return $true
 }

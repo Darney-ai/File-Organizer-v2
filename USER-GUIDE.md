@@ -512,9 +512,9 @@ On the results, these are at the bottom of the list on the left. On the first sc
 
 **It also stops by itself:**
 
-- 15 seconds after you closed the page, if no request followed (while a Visual compare tab is open, it waits for that tab too);
-- after five minutes without any sign of the page; time the PC was asleep doesn't count;
-- never while it is moving or removing files, or while a move is paused.
+- 15 seconds after you closed the page, if no request followed (while a Visual compare tab is open, it waits for that tab too). A scan that runs stops then too: its progress is saved, and **Continue unfinished scan** goes on from there;
+- after five minutes without any sign of the page; time the PC was asleep doesn't count, and neither does the time a scan runs. A browser tab can sleep or freeze during a long scan, so the scan goes on, and the page has five minutes after the scan ends (or is paused);
+- never while it is moving or removing files, or while a move is paused, even when you closed the page. The five minutes count from when that ends.
 
 Then, and after you closed its terminal window, an open page says: "The organizer is no longer running (its window was closed, or it stopped by itself after a while with no sign of this page). You can close this tab. To go on, start it again with Start File Organizer."
 

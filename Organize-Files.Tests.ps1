@@ -6423,6 +6423,8 @@ Restore-OrganizerConsole $quiet
         It 'writes why it stops by itself to the log as well as the console, and where it was stopped from otherwise' {
             $whySaved = @{ Closing = $script:ClosingAt; Beat = $script:LastHeartbeat; Check = $script:LastStopCheck; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob; Reason = $script:StopReason; Quit = $script:QuitPressed }
             try {
+                # No scan under way: a running one keeps the five minutes from counting.
+                $whySaved.Job = $script:Job; $script:Job = $null
                 $script:ApplyJob = $null; $script:DedupeJob = $null; $script:QuitPressed = $false
                 $script:ClosingAt = $null; $script:LastHeartbeat = Get-Date
                 Test-SelfStop | Should Be $false
@@ -6456,7 +6458,7 @@ Restore-OrganizerConsole $quiet
                 Stop-OrganizerWork
                 & $whyLogSince $from | Should Not Match 'console window'
             } finally {
-                $script:ClosingAt = $whySaved.Closing; $script:LastHeartbeat = $whySaved.Beat; $script:LastStopCheck = $whySaved.Check; $script:ApplyJob = $whySaved.Apply; $script:DedupeJob = $whySaved.Dedupe
+                $script:Job = $whySaved.Job; $script:ClosingAt = $whySaved.Closing; $script:LastHeartbeat = $whySaved.Beat; $script:LastStopCheck = $whySaved.Check; $script:ApplyJob = $whySaved.Apply; $script:DedupeJob = $whySaved.Dedupe
                 $script:StopReason = $whySaved.Reason; $script:QuitPressed = $whySaved.Quit
                 Sync-PreventSleep
             }
@@ -6464,7 +6466,8 @@ Restore-OrganizerConsole $quiet
         It 'gives the page five minutes again after the PC slept or one step held up the server' {
             $gapSaved = @{ Closing = $script:ClosingAt; Beat = $script:LastHeartbeat; Check = $script:LastStopCheck; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob; Reason = $script:StopReason; Tabs = [Collections.Generic.Dictionary[string, datetime]]::new($script:ReviewTabs) }
             try {
-                # No review tab: one left from another test would move on with the gap and keep the server.
+                # No review tab: one left from another test would move on with the gap and keep the server. No scan either.
+                $gapSaved.Job = $script:Job; $script:Job = $null
                 $script:ApplyJob = $null; $script:DedupeJob = $null; $script:ClosingAt = $null; $script:ReviewTabs.Clear()
                 # Seven hours without a check or a sign of the page: the PC slept.
                 $script:LastStopCheck = (Get-Date).AddHours(-7); $script:LastHeartbeat = (Get-Date).AddHours(-7)
@@ -6480,9 +6483,79 @@ Restore-OrganizerConsole $quiet
                 Test-SelfStop | Should Be $true
             } finally {
                 $script:ReviewTabs.Clear(); foreach ($tab in $gapSaved.Tabs.Keys) { $script:ReviewTabs[$tab] = $gapSaved.Tabs[$tab] }
-                $script:ClosingAt = $gapSaved.Closing; $script:LastHeartbeat = $gapSaved.Beat; $script:LastStopCheck = $gapSaved.Check
+                $script:Job = $gapSaved.Job; $script:ClosingAt = $gapSaved.Closing; $script:LastHeartbeat = $gapSaved.Beat; $script:LastStopCheck = $gapSaved.Check
                 $script:ApplyJob = $gapSaved.Apply; $script:DedupeJob = $gapSaved.Dedupe; $script:StopReason = $gapSaved.Reason
             }
+        }
+        # Work under way and the two stops by itself (Test-SelfStop): the clock is stood in for by moving the times it reads,
+        # and each check comes right after the one before, so no gap (a PC that slept) is seen.
+        $workCheck = { $script:LastStopCheck = Get-Date; Test-SelfStop }
+        $workSave = { @{ Job = $script:Job; Closing = $script:ClosingAt; Beat = $script:LastHeartbeat; Check = $script:LastStopCheck; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob; Reason = $script:StopReason; Tabs = [Collections.Generic.Dictionary[string, datetime]]::new($script:ReviewTabs) } }
+        $workRestore = { param($Saved)
+            $script:ReviewTabs.Clear(); foreach ($tab in $Saved.Tabs.Keys) { $script:ReviewTabs[$tab] = $Saved.Tabs[$tab] }
+            $script:Job = $Saved.Job; $script:ClosingAt = $Saved.Closing; $script:LastHeartbeat = $Saved.Beat; $script:LastStopCheck = $Saved.Check
+            $script:ApplyJob = $Saved.Apply; $script:DedupeJob = $Saved.Dedupe; $script:StopReason = $Saved.Reason
+        }
+        # Moving, a move paused, removing.
+        $workApply = @{ Apply = @{ Phase = 'moving' } }, @{ Apply = @{ Phase = 'paused' } }, @{ Dedupe = @{ Phase = 'running' } }
+        It 'never stops for five minutes without a sign of the page while a scan runs or while moving or removing, and gives the page five minutes after the work' {
+            $saved = & $workSave
+            try {
+                $script:ApplyJob = $null; $script:DedupeJob = $null; $script:ClosingAt = $null; $script:ReviewTabs.Clear(); $script:StopReason = $null
+                # A scan runs, and the page has given no sign for ten minutes (a tab that sleeps, or froze).
+                $script:Job = @{ Phase = 'hash'; Paused = $false }
+                $script:LastHeartbeat = (Get-Date).AddMinutes(-10)
+                & $workCheck | Should Be $false
+                # The scan ends: the five minutes count from then. Four minutes later it still runs; six minutes later it stops.
+                $script:Job.Phase = 'done'
+                $script:LastHeartbeat = $script:LastHeartbeat.AddMinutes(-4)
+                & $workCheck | Should Be $false
+                $script:LastHeartbeat = $script:LastHeartbeat.AddMinutes(-2)
+                & $workCheck | Should Be $true
+                $script:StopReason | Should Be 'No browser heartbeat for five minutes; stopping the local server.'
+                # A paused scan is no work under way: the five minutes count.
+                $script:StopReason = $null; $script:Job = @{ Phase = 'hash'; Paused = $true }
+                $script:LastHeartbeat = (Get-Date).AddMinutes(-4)
+                & $workCheck | Should Be $false
+                $script:LastHeartbeat = (Get-Date).AddMinutes(-6)
+                & $workCheck | Should Be $true
+                # Moving, a move paused or removing: the same, and the five minutes count from when it ended too.
+                foreach ($work in $workApply) {
+                    $script:StopReason = $null; $script:Job = $null; $script:ApplyJob = $work.Apply; $script:DedupeJob = $work.Dedupe
+                    $script:LastHeartbeat = (Get-Date).AddMinutes(-10)
+                    & $workCheck | Should Be $false
+                    $script:ApplyJob = $null; $script:DedupeJob = $null
+                    $script:LastHeartbeat = $script:LastHeartbeat.AddMinutes(-4)
+                    & $workCheck | Should Be $false
+                    $script:StopReason | Should BeNullOrEmpty
+                }
+            } finally { & $workRestore $saved }
+        }
+        It 'stops 15 seconds after the page closed while a scan runs, with its progress saved, but never while moving or removing' {
+            $saved = & $workSave
+            $hashSaves = New-Object 'System.Collections.Generic.List[int]'
+            # The scan's checked files, saved for "Continue unfinished scan"; stood in for, so the run's own cache is left as it is.
+            function Save-HashCache { [void]$hashSaves.Add(1) }
+            try {
+                $script:ApplyJob = $null; $script:DedupeJob = $null; $script:ReviewTabs.Clear(); $script:StopReason = $null
+                $script:Job = @{ Phase = 'hash'; Paused = $false }; $script:LastHeartbeat = Get-Date
+                $script:ClosingAt = (Get-Date).AddSeconds(-10)
+                & $workCheck | Should Be $false
+                $script:ClosingAt = (Get-Date).AddSeconds(-16)
+                & $workCheck | Should Be $true
+                $script:StopReason | Should Be 'No browser request followed page close; stopping the local server.'
+                $from = & $whyLogLength
+                Stop-OrganizerWork
+                $hashSaves.Count | Should Be 1
+                & $whyLogSince $from | Should Match 'Server stopped during a scan; progress is saved, use "Continue unfinished scan" next time\.'
+                # Moving, a move paused or removing: never, however long ago the page closed.
+                foreach ($work in $workApply) {
+                    $script:StopReason = $null; $script:Job = $null; $script:ApplyJob = $work.Apply; $script:DedupeJob = $work.Dedupe
+                    $script:ClosingAt = (Get-Date).AddMinutes(-30); $script:LastHeartbeat = (Get-Date).AddMinutes(-30)
+                    & $workCheck | Should Be $false
+                    $script:StopReason | Should BeNullOrEmpty
+                }
+            } finally { & $workRestore $saved; Sync-PreventSleep }
         }
         It 'keeps a photo review tab open across such a gap: seen a minute before it keeps the server, six minutes before it does not' {
             $tabSaved = @{ Closing = $script:ClosingAt; Beat = $script:LastHeartbeat; Check = $script:LastStopCheck; Main = $script:MainClosed; Apply = $script:ApplyJob; Dedupe = $script:DedupeJob; Reason = $script:StopReason; Tabs = [Collections.Generic.Dictionary[string, datetime]]::new($script:ReviewTabs) }
