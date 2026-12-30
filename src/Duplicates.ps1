@@ -718,40 +718,53 @@ function Test-InsideLockRoot([string]$Path) {
     return $false
 }
 
-# Why an item can never be suggested or ticked for removal on its own, or $null. A copy on a boot or recovery
-# partition stays; its twins elsewhere can go.
-function Get-LockReason([string]$Path, [bool]$IsFolder, [bool]$WithSync = $true) {
+# Why an item can never be suggested or ticked for removal on its own, or $null: the rule that holds it (Kind) and the
+# words for it (Reason). The kinds: 'never-name' (a name never removed), 'protected-name' (a protected Windows name),
+# 'boot' (a boot or recovery partition), 'user-folder' (a Windows user folder, or one that holds one), 'program' (in or
+# holding a running program or installed app), 'unit' (inside a game, program, project, photo set or music album: only
+# the whole can go) and 'sync' (in or holding a cloud provider's sync root). A copy on a boot or recovery partition
+# stays; its twins elsewhere can go.
+function Get-LockRule([string]$Path, [bool]$IsFolder, [bool]$WithSync = $true) {
     $parts = $Path.Split('\')
     $last = if ($IsFolder) { $parts.Length - 1 } else { $parts.Length - 2 }
     for ($i = 1; $i -le $last; $i++) {
         $part = $parts[$i]
-        if ($script:NeverRemoveSet.Contains($part)) { return $(if ($i -eq $parts.Length - 1) { "named '$part', which is never removed" } else { "inside '$part', which is never removed" }) }
+        if ($script:NeverRemoveSet.Contains($part)) { return [pscustomobject]@{ Kind = 'never-name'; Reason = $(if ($i -eq $parts.Length - 1) { "named '$part', which is never removed" } else { "inside '$part', which is never removed" }) } }
         # Removal is strict: nothing with a protected name in its path is removed, even where the scan looks in.
-        if (Test-ProtectedFolderName $part) { return $(if ($i -eq $parts.Length - 1) { "named '$part', a protected Windows name: never removed" } else { "inside a folder named '$part', a protected Windows name: never removed" }) }
+        if (Test-ProtectedFolderName $part) { return [pscustomobject]@{ Kind = 'protected-name'; Reason = $(if ($i -eq $parts.Length - 1) { "named '$part', a protected Windows name: never removed" } else { "inside a folder named '$part', a protected Windows name: never removed" }) } }
     }
-    if (Get-BootPartitionOf $Path) { return 'on a boot or recovery partition: never removed' }
+    if (Get-BootPartitionOf $Path) { return [pscustomobject]@{ Kind = 'boot'; Reason = 'on a boot or recovery partition: never removed' } }
     # A whole Windows user folder (Documents, Desktop, Pictures...), or a folder that holds one, is never offered.
-    if ($IsFolder) { $userFolder = Get-UserFolderReason $Path; if ($userFolder) { return $userFolder } }
+    if ($IsFolder) { $userFolder = Get-UserFolderReason $Path; if ($userFolder) { return [pscustomobject]@{ Kind = 'user-folder'; Reason = $userFolder } } }
     # A running program or an installed app inside the scanned folders (the scan's snapshot): removal refuses it
     # anyway, so it is never offered. The file itself, then every folder above it.
     if ($script:LockRootSet.Count) {
         $probe = $Path.TrimEnd('\')
         while ($probe) {
-            if ($script:LockRootSet.Contains($probe)) { return "inside a running program or installed app ($probe): never removed" }
+            if ($script:LockRootSet.Contains($probe)) { return [pscustomobject]@{ Kind = 'program'; Reason = "inside a running program or installed app ($probe): never removed" } }
             $probe = [IO.Path]::GetDirectoryName($probe)
         }
     }
     # A folder that holds a running program or an installed app is refused at removal too: never offered.
     if ($IsFolder -and $script:LockRootSet.Count) {
         $prefix = $Path.TrimEnd('\') + '\'
-        foreach ($lockRoot in $script:LockRootSet) { if ($lockRoot.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return "holds a running program or installed app ($lockRoot): never removed" } }
+        foreach ($lockRoot in $script:LockRootSet) { if ($lockRoot.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return [pscustomobject]@{ Kind = 'program'; Reason = "holds a running program or installed app ($lockRoot): never removed" } } }
     }
     $unit = if ($IsFolder) { Get-EnclosingUnit $Path $false } else { Get-EnclosingUnit ([IO.Path]::GetDirectoryName($Path)) $true }
-    if ($unit) { return "inside the $($unit.Reason) at $($unit.Path): only the whole $(Get-UnitWord $unit.Kind) can be removed" }
+    if ($unit) { return [pscustomobject]@{ Kind = 'unit'; Reason = "inside the $($unit.Reason) at $($unit.Path): only the whole $(Get-UnitWord $unit.Kind) can be removed" } }
     # In a cloud provider's sync root (OneDrive and the like), or a folder that holds one: compared, never removed. The
     # zip pass ($WithSync off) still looks into a synced zip kept on this PC: reading it downloads nothing.
     if (-not $WithSync) { return $null }
-    return Get-SyncReason $Path $IsFolder
+    $synced = Get-SyncReason $Path $IsFolder
+    if ($synced) { return [pscustomobject]@{ Kind = 'sync'; Reason = $synced } }
+    return $null
+}
+
+# The words of Get-LockRule: why an item can never be suggested or ticked for removal on its own, or $null.
+function Get-LockReason([string]$Path, [bool]$IsFolder, [bool]$WithSync = $true) {
+    $rule = Get-LockRule $Path $IsFolder $WithSync
+    if ($rule) { return $rule.Reason }
+    return $null
 }
 
 # Project, game or program internals (node_modules, .git, Assets, bin, saves...): REVIEW only.

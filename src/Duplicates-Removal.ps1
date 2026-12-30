@@ -15,6 +15,12 @@ function Test-UnderAny([string]$Path, $Folders) {
 
 function Test-DedupeRunning { return [bool]($script:DedupeJob -and $script:DedupeJob.Phase -eq 'running') }
 
+# The locks a confirmed removal asks again for each ticked item (Get-LockRule kinds), whatever the results saved: a
+# Windows user folder, a running program or installed app, and a part of a game, program, project, photo set or music
+# album. A name never removed or protected and a boot partition count as the results saved them (a member's Locked);
+# a sync root is read again on its own (Get-SyncReason).
+$script:RemovalAskedLocks = @('user-folder', 'program', 'unit')
+
 function Invoke-Dedupe($Payload) {
     if (-not $script:Scanned) { throw 'Scan your folders first.' }
     if ((Test-ScanRunning) -or (Test-ApplyRunning)) { throw 'Wait until the current task has finished.' }
@@ -46,11 +52,11 @@ function Invoke-Dedupe($Payload) {
         # were left out): nothing of it is read now, as Get-SyncReason would read the item or device Windows opens in its
         # place. The removal leaves it alone and says why (Invoke-DedupeStep).
         $trimmedRows[$group.Id] = [string](Get-TrimmedGroupReason $group)
-        # Results saved before a lock rule existed carry no lock for it: asked again.
+        # Results saved before a lock rule existed carry no lock for it: asked again (RemovalAskedLocks).
         foreach ($pick in $selected) {
             if ($trimmedRows[$group.Id]) { break }
-            $freshLock = Get-LockReason ([string]$pick.Path) ($group.Kind -ne 'files')
-            if ($freshLock -and $freshLock -match '^(inside the (game|program|project|photo set|music album|unit) \(|inside a running program|holds a running program|a Windows user folder)') { throw "'$($pick.Path)' cannot be removed: $freshLock." }
+            $freshLock = Get-LockRule ([string]$pick.Path) ($group.Kind -ne 'files')
+            if ($freshLock -and $script:RemovalAskedLocks -contains $freshLock.Kind) { throw "'$($pick.Path)' cannot be removed: $($freshLock.Reason)." }
             # Whatever the results say (results saved before carry no such lock): an item a cloud provider keeps in sync,
             # or one that is online-only now, is never removed. Read on the disk now, with every folder above it.
             $synced = Get-SyncReason ([string]$pick.Path) ($group.Kind -ne 'files') $true
