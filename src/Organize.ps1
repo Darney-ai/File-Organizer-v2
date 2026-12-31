@@ -243,7 +243,8 @@ function New-GroupTop([string]$Id, [string]$Kind, [string]$Path, [string]$Name, 
     foreach ($member in @($Members)) {
         [void]$ids.Add([string]$member.Id)
         $size += [long]$member.Size; $moveSize += [long]$member.MoveSize; $fileCount += [int]$member.FileCount
-        if ($member.Unscanned) { foreach ($kind in @($unscanned.Keys)) { $unscanned[$kind] += [long]$member.Unscanned[$kind] } }
+        # $part, not $kind: names ignore case, and $Kind is this function's parameter.
+        if ($member.Unscanned) { foreach ($part in @($unscanned.Keys)) { $unscanned[$part] += [long]$member.Unscanned[$part] } }
         if ([string]::CompareOrdinal([string]$member.Modified, $modified) -gt 0) { $modified = [string]$member.Modified }
         if (-not $blocked -and $member.UnsafeReason -and $member.UnsafeReason -ne $partReason) { $blocked = "Holds an item that is never moved, $($member.Name): $($member.UnsafeReason)" }
         $memberStats = $member.Stats

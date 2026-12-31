@@ -14863,6 +14863,8 @@ Read-InterruptedMove
             # A catch-all folder can be switched to move as one: measured whole, it holds .top too, which belongs to no item.
             $groupWords = "+ $(Format-Bytes (4.75MB + 10KB)) not scanned (names starting with a dot; other files the scan does not read)"
             & $groupNote | Should BeExactly $groupWords
+            # The group keeps its own kind while it adds up its items' parts.
+            @($script:GroupTops | Where-Object { $_.Path -eq $usDownloads })[0].Kind | Should Be 'group'
             Save-ScanResults
             Import-ScanResults
             & $parts | Should Be "$(3.5MB) 0 $(10KB)"
