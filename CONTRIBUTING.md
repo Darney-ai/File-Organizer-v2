@@ -4,7 +4,7 @@ This guide is for friends who test the File Organizer: how to download and start
 
 You got this link from a friend who is building it. Thank you for testing it. No programming, installation or setting changes are needed.
 
-**This is test version 2.0-beta.19.** What is new in it is [at the end of this page](#8-new-in-this-version).
+**This is test version 2.0-beta.20.** What is new in it is [at the end of this page](#8-new-in-this-version).
 
 **The short version**
 
@@ -157,6 +157,23 @@ When you send the archive, a few words help:
 - **If you moved or removed anything,** those items are in the Windows Recycle Bin. A folder named `_to_delete` may also be on a drive. Delete these yourself when you no longer need them.
 
 ## 8. New in this version
+
+**2.0-beta.20:**
+
+- **Ready for a friend's first start.** This version is about the first minutes with the organizer on someone else's PC.
+  - **One name and a version you can see.** The page, its tab, the console window, the log and the testing data all say "File Organizer", and the page shows the version next to the name. A start that fails says "File Organizer did not start".
+  - **A PC that can't run it says why.** On a PC whose security policy limits PowerShell (Constrained Language mode, set by AppLocker, Device Guard or a work or school policy), the window now says so in words, says that nothing was changed and what to do, and stays open. A helper the organizer builds that the PC blocks is named in words too, instead of a raw error.
+  - **Started from inside the ZIP,** `Start File Organizer.bat` now says "Extract the whole ZIP first (right-click it, Extract All...), then start Start File Organizer in the extracted folder." and waits for a key.
+  - **README and this guide** say what Windows may show at the first start, what to do on a work or school PC whose policy is set for it (Unblock the ZIP helps under RemoteSigned; under AllSigned, or with scripts turned off, the organizer can't run there), and to extract the ZIP outside OneDrive.
+- **The console window.** It lists only the settings that differ from the built-in ones, or says "Settings: the built-in defaults." (every setting is still in the log). Its last lines are the version, "Organizer page:" with the page's address, the log file and how to stop. If the browser doesn't open, it says so with the address to open by hand, and the organizer keeps running. A click in the window no longer pauses the organizer: QuickEdit is off while it runs and on again when it ends.
+- **A scan is not stopped while the page is out of sight.** Five minutes without a sign of the page (a browser tab asleep in the background, say) no longer stop the organizer while a scan runs, as they already didn't while it moves or removes; they count from when that work ends or is paused. Closing the page still stops a running scan 15 seconds later, with its progress saved, and **Continue unfinished scan** goes on from there; moving and removing are never stopped by it.
+- **A warning when the organizer's own folder is in OneDrive.** An amber box at the top says that OneDrive uploads to your account what the organizer keeps there (the list of every scanned file with its hash, the logs, the testing data with its key), that "Quit and remove" isn't offered there, and how to move the folder out. **Got it** hides it until the next start, also after a reload. The organizer remembers that only while it runs, and the browser stores nothing.
+- **Removing empty folders writes a decisions CSV,** `Decisions-EmptyFolders-(time).csv` in `Reports`, as removing duplicates does: each folder, what was done or why it was left alone, and how to undo it. The result on the page names it.
+- **Clearer hints on the Duplicates page.** With a tier chosen (A, B or R), the hint says that "Tick all" ticks only that tier's copies, while the totals, the CSV and the red button count every ticked copy in the rows shown. Review names its two other cases: a copy in a folder you keep in place, and a copy whose kept copy is in OneDrive or another synced folder. The Drive filter's tooltip says that the copy ticked for removal in such a row can be on another drive.
+- **"Needs your choice" is now "Needs review",** with "folders to review" under it in the list on the left, and "N folders still need review before moving." with **Review now** before a move.
+- **No "Only look for duplicates" box.** A scan always looks for both what to move and the duplicates, and nothing is moved until you confirm it. Results and unfinished scans for duplicates only from an earlier version are still read as such.
+- **Quit and remove:** its last message comes up over other windows, after the cleanup has started. It says "1 item" or "N items", and names a Command Prompt or PowerShell window whose current folder is in the organizer's folder as one thing that can keep an item there.
+- **Smaller things:** the browser no longer asks the organizer for an icon; the CSV files use commas, and README and the user guide say how to open them in Excel set to a semicolon (**Data → From Text/CSV**).
 
 **2.0-beta.19:**
 

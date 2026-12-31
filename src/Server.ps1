@@ -486,7 +486,9 @@ function Write-HttpResponse($Stream, [int]$Status, [string]$Type, [object]$Body,
     $reason = switch ($Status) { 200 { 'OK' } 400 { 'Bad Request' } 404 { 'Not Found' } 409 { 'Conflict' } 422 { 'Unprocessable Entity' } 503 { 'Service Unavailable' } default { 'Internal Server Error' } }
     # (Assigned inside the branches: an if statement's output would hand the bytes on one by one.)
     if ($Body -is [byte[]]) { $bytes = $Body } else { $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes([string]$Body) }
-    if (-not $Policy) { $Policy = "default-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" }
+    # A page's pictures: its own, and data: ones, for the empty icon both pages name so the browser asks for no favicon.
+    # (img-src takes the place of default-src for pictures, so 'self' is named again.)
+    if (-not $Policy) { $Policy = "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'" }
     $headers = "HTTP/1.1 $Status $reason`r`nContent-Type: $Type`r`nContent-Length: $($bytes.Length)`r`nConnection: close`r`nCache-Control: no-store`r`nX-Content-Type-Options: nosniff`r`nReferrer-Policy: no-referrer`r`nContent-Security-Policy: $Policy`r`n`r`n"
     $headerBytes = [Text.Encoding]::ASCII.GetBytes($headers)
     $Stream.Write($headerBytes, 0, $headerBytes.Length)
