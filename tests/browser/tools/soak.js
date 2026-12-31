@@ -2,7 +2,7 @@
 // with the organizer process's private memory, handles and threads written down every cycle. NOT part of the Playwright suite
 // (it sits in tools\; nothing in `npx playwright test` runs it). Run it by hand, in a test turn, under tools\watch-job.ps1.
 //
-//   node tools\soak.js run --program <folder holding Organize-Files.ps1> [--cycles 60] [--limit-min 90] [--headless] [--kill-at N]
+//   node tools\soak.js run --program <folder holding Organize-Files.ps1> [--cycles 60] [--limit-min 90] [--headless] [--kill-at N] [--grow]
 //   node tools\soak.js analyze <soak.csv>            the pass rule on a finished (or made-up) CSV
 //   node tools\soak.js selftest                       the pass rule on made-up numbers: steady, leak, handle leak, short run
 //   node tools\soak.js leftovers                      what a finished or killed run left behind (read only)
@@ -99,8 +99,8 @@ async function run() {
   const args = process.argv.slice(3);
   const opt = (n, d) => { const i = args.indexOf('--' + n); return i < 0 ? d : args[i + 1]; };
   const program = opt('program');
-  if (!program || !fs.existsSync(path.join(program, 'Organize-Files.ps1'))) { console.error('usage: node tools\\soak.js run --program <folder holding Organize-Files.ps1> [--cycles 60] [--limit-min 90] [--headless] [--kill-at N]'); process.exit(1); }
-  const cycles = Number(opt('cycles', 60)), limitMin = Number(opt('limit-min', 90)), killAt = Number(opt('kill-at', 0)), headless = args.includes('--headless');
+  if (!program || !fs.existsSync(path.join(program, 'Organize-Files.ps1'))) { console.error('usage: node tools\\soak.js run --program <folder holding Organize-Files.ps1> [--cycles 60] [--limit-min 90] [--headless] [--kill-at N] [--grow]'); process.exit(1); }
+  const cycles = Number(opt('cycles', 60)), limitMin = Number(opt('limit-min', 90)), killAt = Number(opt('kill-at', 0)), headless = args.includes('--headless'), grow = args.includes('--grow');
   const SAFE = path.join(os.tmpdir(), 'e2e-test');
   const work = path.join(SAFE, 'soak-' + new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14));
   fs.mkdirSync(work, { recursive: true });
@@ -204,13 +204,13 @@ async function run() {
       const t1 = Date.now(); let status = 'ok';
       try {
         // (1) a new pair: the same name in two folders, the same text, a new text every cycle
-        const name = 'soak-c' + c + '-' + Math.random().toString(36).slice(2, 7) + '.txt', body = 'Soak cycle ' + c + '\n' + 'lorem ipsum '.repeat(30 + c);
+        const name = 'soak-c' + c + '-' + Math.random().toString(36).slice(2, 7) + '.txt', body = 'Soak cycle ' + c + '\n' + 'lorem ipsum '.repeat(30 + (c % 7));
         const dirA = path.join(info.fixtureDir, 'Soak', 'c' + c, 'x'), dirB = path.join(info.fixtureDir, 'Soak', 'c' + c, 'y');
         fs.mkdirSync(dirA, { recursive: true }); fs.mkdirSync(dirB, { recursive: true });
         fs.writeFileSync(path.join(dirA, name), body); fs.writeFileSync(path.join(dirB, name), body);
         // each folder also holds a file of its own, so the two folders are not twins (then the pair of files is listed by its file name)
-        fs.writeFileSync(path.join(dirA, 'only-x-' + c + '.txt'), 'only in x, cycle ' + c + ' ' + 'alpha '.repeat(40 + c));
-        fs.writeFileSync(path.join(dirB, 'only-y-' + c + '.txt'), 'only in y, cycle ' + c + ' other ' + 'beta '.repeat(45 + c));
+        fs.writeFileSync(path.join(dirA, 'only-x-' + c + '.txt'), 'only in x, cycle ' + c + ' ' + 'alpha '.repeat(40 + (c % 7)));
+        fs.writeFileSync(path.join(dirB, 'only-y-' + c + '.txt'), 'only in y, cycle ' + c + ' other ' + 'beta '.repeat(45 + (c % 7)));
         // (2) scan
         await scan();
         // (3) Duplicates > Documents: tick one copy of the new pair, remove it
@@ -254,6 +254,9 @@ async function run() {
         // (6) reload
         await page.reload(); await expect(page.locator('#results')).toBeVisible();
       } catch (e) { status = String(e.message || e).replace(/[\r\n,]+/g, ' ').slice(0, 160); log('cycle ' + c + ' FAILED: ' + status); }
+      // fixed data (the default): this cycle's pair folder is removed again (inside the fixture's Soak folder only), so the files the next
+      // scan reads stay the same number; --grow keeps them, as the first version of this tool did
+      if (!grow) { try { const cdir = path.join(info.fixtureDir, 'Soak', 'c' + c); if (path.relative(path.join(info.fixtureDir, 'Soak'), cdir) === 'c' + c) fs.rmSync(cdir, { recursive: true, force: true }); } catch (_) {} }
       await csvLine(String(c), status, Date.now() - t1);
       // the parked copies of earlier cycles are this run's own made-up files: clear them now and then so the fixture stays the same size
       if (c % 10 === 0) { try { for (const e of fs.readdirSync(parkedRoot)) fs.rmSync(path.join(parkedRoot, e), { recursive: true, force: true }); } catch (_) {} }
