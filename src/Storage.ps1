@@ -195,24 +195,38 @@ function Get-FolderSize([string]$Path) {
     # it (in a dot folder too, which the scan does not look into): the move check stops, so the item that holds one is
     # never moved. Listed, such a folder would list the folder or device Windows opens in its place.
     if (Test-LeftOutPath $Path) { throw "Its path holds $(Get-LeftOutWhat $Path) (not compared): $Path" }
+    $measured = @{ Bytes = [long]0; Problem = $null }
+    Measure-FolderTree $Path $measured
+    if ($measured.Problem) { throw $measured.Problem }
+    return $measured.Bytes
+}
+
+# The walk of the move check (Get-FolderSize) and of the size of a folder the scan does not look into
+# (Measure-SkippedFolder), so that both stop at the same entries: the bytes of every file below $Path go to
+# $Result.Bytes, and the first entry that stops a move to $Result.Problem. A folder that cannot be listed throws, with
+# what was counted before it in $Result.Bytes.
+function Measure-FolderTree([string]$Path, $Result) {
     [long]$total = 0
     $pending = New-Object 'System.Collections.Generic.Stack[string]'
     $pending.Push($Path)
-    while ($pending.Count -gt 0) {
-        $folder = $pending.Pop()
-        $children = ([IO.DirectoryInfo]$folder).GetFileSystemInfos()
-        $kinds = Get-ListingKinds $folder $children
-        foreach ($child in $children) {
-            # A folder you excluded from the scan: never read, and the move check stops (results saved before it was known
-            # to block the item, too).
-            if (($child -is [IO.DirectoryInfo]) -and $script:ScanExcludedSet.Count -and $script:ScanExcludedSet.Contains($child.FullName)) { throw "Holds $($child.FullName), which you excluded from the scan" }
-            # A link, a synced item or an online-only one: the move check stops (moving would follow, upload or download it).
-            if ($kinds.Count -and $kinds.ContainsKey($child.Name)) { throw (Get-KindStop $kinds[$child.Name] $child.FullName) }
-            if (Test-LeftOutName $child.Name) { throw "Holds $(Get-LeftOutWhat $child.Name) (not compared): $($child.FullName)" }
-            if ($child -is [IO.DirectoryInfo]) { $pending.Push($child.FullName) } else { $total += [long]$child.Length }
+    try {
+        while ($pending.Count -gt 0) {
+            $folder = $pending.Pop()
+            $children = ([IO.DirectoryInfo]$folder).GetFileSystemInfos()
+            $kinds = Get-ListingKinds $folder $children
+            foreach ($child in $children) {
+                # A folder you excluded from the scan: never read, and the move check stops (results saved before it was
+                # known to block the item, too).
+                if (($child -is [IO.DirectoryInfo]) -and $script:ScanExcludedSet.Count -and $script:ScanExcludedSet.Contains($child.FullName)) { $Result.Problem = "Holds $($child.FullName), which you excluded from the scan"; return }
+                # A link, a synced item or an online-only one: the move check stops (moving would follow, upload or
+                # download it).
+                if ($kinds.Count -and $kinds.ContainsKey($child.Name)) { $Result.Problem = Get-KindStop $kinds[$child.Name] $child.FullName; return }
+                # A name ending in a dot or a space, or one Windows reserves for a device (Test-LeftOutName): never opened.
+                if (Test-LeftOutName $child.Name) { $Result.Problem = "Holds $(Get-LeftOutWhat $child.Name) (not compared): $($child.FullName)"; return }
+                if ($child -is [IO.DirectoryInfo]) { $pending.Push($child.FullName) } else { $total += [long]$child.Length }
+            }
         }
-    }
-    return $total
+    } finally { $Result.Bytes = $total }
 }
 
 # Every file in a folder (junk ignored) as "relative path" -> "size|modified ticks".

@@ -428,28 +428,13 @@ function Get-ProfileFolderReason([string]$Path) {
 # Problem names a link inside (the move check refuses one) or a folder that cannot be read.
 function Measure-SkippedFolder([string]$Path) {
     if (Test-LeftOutPath $Path) { return [pscustomobject]@{ Bytes = [long]0; Problem = "Its path holds $(Get-LeftOutWhat $Path) (not compared): $Path" } }
-    [long]$total = 0
-    $pending = New-Object 'System.Collections.Generic.Stack[string]'
-    $pending.Push($Path)
-    try {
-        while ($pending.Count -gt 0) {
-            $folder = $pending.Pop()
-            $children = ([IO.DirectoryInfo]$folder).GetFileSystemInfos()
-            $kinds = Get-ListingKinds $folder $children
-            foreach ($child in $children) {
-                # A folder you excluded from the scan (inside a dot folder, say) is never read: the item that holds it
-                # never moves, as when the scan meets one.
-                if (($child -is [IO.DirectoryInfo]) -and $script:ScanExcludedSet.Count -and $script:ScanExcludedSet.Contains($child.FullName)) { return [pscustomobject]@{ Bytes = $total; Problem = "Holds $($child.FullName), which you excluded from the scan" } }
-                if ($kinds.Count -and $kinds.ContainsKey($child.Name)) { return [pscustomobject]@{ Bytes = $total; Problem = (Get-KindStop $kinds[$child.Name] $child.FullName) } }
-                # A name ending in a dot or a space, or one Windows reserves for a device, is never opened
-                # (Test-LeftOutName): listed, a folder with one would list the folder or device Windows opens in its place.
-                # The move check stops at it too (Get-FolderSize).
-                if (Test-LeftOutName $child.Name) { return [pscustomobject]@{ Bytes = $total; Problem = "Holds $(Get-LeftOutWhat $child.Name) (not compared): $($child.FullName)" } }
-                if ($child -is [IO.DirectoryInfo]) { $pending.Push($child.FullName) } else { $total += [long]$child.Length }
-            }
-        }
-    } catch { return [pscustomobject]@{ Bytes = $total; Problem = "A subfolder could not be read: $Path" } }
-    return [pscustomobject]@{ Bytes = $total; Problem = $null }
+    # The move check's own walk (Measure-FolderTree), so both stop at the same entries: a folder you excluded from the
+    # scan (inside a dot folder, say; the item that holds it never moves, as when the scan meets one), a link, a synced
+    # or online-only item, or a name Windows would trim or reserves for a device (listed, a folder with one would list
+    # the folder or device Windows opens in its place).
+    $measured = @{ Bytes = [long]0; Problem = $null }
+    try { Measure-FolderTree $Path $measured } catch { return [pscustomobject]@{ Bytes = $measured.Bytes; Problem = "A subfolder could not be read: $Path" } }
+    return [pscustomobject]@{ Bytes = $measured.Bytes; Problem = $measured.Problem }
 }
 
 $script:OrganizerFolder = Normalize-Path $script:AppRoot
