@@ -1,12 +1,13 @@
 // The page helpers both pages share (web\index.html and web\review.html). The server puts this text into each page's
 // script at its marker as it reads the pages (Read-PageText, src\Server.ps1), so each page stays one file and its
 // security policy (scripts inside the page only) stays as it is. The first helpers need nothing of a page; the requests,
-// the notices and the stop box use what both pages have: base, closed, $, noticeTimer, #notice and #fatalBox. The
-// Prevent sleep switch uses lastSleep and the page's route, SLEEP_ROUTE. The dialogs keep the keyboard inside the one on
-// top (openDialog, closeDialog; openModal for #modal), Escape presses its Cancel, Back or Close, and they stand down
-// while #fatalBox or #goneBox shows. The last section, removing ticked copies (the red button's Final summary, the
-// removal, its progress and Done boxes), works for the page it is given as a removal page object and uses #modal and
-// #modalBox: the Duplicates page's is DUP_PAGE, the photo review's RV_PAGE.
+// the notices and the stop box use what both pages have: base, closed, $, noticeTimer, #notice and #fatalBox; the
+// waiting line, a page's #waitBox where it has one. The Prevent sleep switch uses lastSleep and the page's route,
+// SLEEP_ROUTE. The dialogs keep the keyboard inside the one on top (openDialog, closeDialog; openModal for #modal),
+// Escape presses its Cancel, Back or Close, and they stand down while #fatalBox or #goneBox shows. The last section,
+// removing ticked copies (the red button's Final summary, the removal, its progress and Done boxes), works for the page
+// it is given as a removal page object and uses #modal and #modalBox: the Duplicates page's is DUP_PAGE, the photo
+// review's RV_PAGE.
 function h(tag, props, ...kids) {
   const el = document.createElement(tag);
   if (props) for (const [k, v] of Object.entries(props)) {
@@ -31,12 +32,39 @@ function num(v) { return Number(v || 0).toLocaleString(); }
 function hms(s) { s = Math.max(0, Math.floor(Number(s || 0))); const p = n => String(n).padStart(2, '0'); return p(Math.floor(s / 3600)) + ':' + p(Math.floor(s / 60) % 60) + ':' + p(s % 60); }
 function plural(n, word) { return num(n) + ' ' + word + (Number(n) === 1 ? '' : 's'); }
 function leaf(p) { const parts = String(p).replace(/\\+$/, '').split('\\'); return parts[parts.length - 1] || p; }
+// A request the organizer has not answered within a second may be waiting for Windows (its management service, WMI,
+// can be busy): a page with the waiting line (#waitBox, the Duplicates page) then asks /api/waiting every second, never
+// two of them at once, and shows its line until every request has its answer. The organizer answers that, and its
+// ping, during such a wait; other requests are answered once it ends. A page without the line asks nothing more.
+let waitingCount = 0, waitingTimer = null, waitingOpen = false;
+function showWaiting(text) { const box = $('waitBox'); if (box) { box.textContent = text || ''; box.hidden = !text; } }
+function requestStarted() { if (!$('waitBox')) return; waitingCount++; if (!waitingTimer && !waitingOpen) waitingTimer = setTimeout(askWaiting, 1000); }
+function requestEnded() {
+  if (!$('waitBox')) return;
+  waitingCount = Math.max(0, waitingCount - 1);
+  if (waitingCount) return;
+  if (waitingTimer) { clearTimeout(waitingTimer); waitingTimer = null; }
+  showWaiting(null);
+}
+async function askWaiting() {
+  waitingTimer = null;
+  if (!waitingCount || waitingOpen || closed) return;
+  waitingOpen = true;
+  let text = null;
+  try { const response = await fetch(base + '/api/waiting'); const data = await response.json(); text = data && data.Waiting; } catch (_) {}
+  waitingOpen = false;
+  if (!waitingCount) return;
+  showWaiting(text);
+  if (!waitingTimer) waitingTimer = setTimeout(askWaiting, 1000);
+}
 async function api(route, method = 'GET', payload = null) {
   // After Quit, or once the organizer is gone, the page asks nothing more (a removal still waiting for its status stops too).
   if (closed && route !== '/api/quit') throw new Error('The organizer is closed.');
   const opts = { method, headers: {}, cache: 'no-store' };
   if (payload !== null) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(payload); }
-  const response = await fetch(base + route, opts);
+  requestStarted();
+  let response;
+  try { response = await fetch(base + route, opts); } finally { requestEnded(); }
   let data = null; try { data = await response.json(); } catch (_) {}
   // The results changed since the page was loaded (the photo review's routes): a page that shows such a list says so.
   if (response.status === 409 && data && data.Stale && typeof showStale === 'function') showStale();

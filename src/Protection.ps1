@@ -119,6 +119,9 @@ $script:PartitionTypeLetters = $null
 $script:PartitionTypeRead = $null
 $script:PartitionTypeFailed = $false
 $script:PartitionTypeLongWaitOver = $false
+# Reads given up on (no answer after GiveUp): each is stopped, and let go of once it has ended. Disposing one that still
+# runs would wait for it, so a later call does it (Clear-StoppedPartitionReads).
+$script:PartitionTypeStopped = New-Object 'System.Collections.Generic.List[object]'
 
 # The drive letters there are now; a function of its own, so that the tests can stand in for a change.
 function Get-DriveLetterSet { return (@([IO.Directory]::GetLogicalDrives()) -join ',') }
@@ -152,11 +155,22 @@ function Set-PartitionTypesFailed([string]$Problem, [string]$Letters) {
     Clear-InstallRootCache
 }
 
+# Lets go of the reads given up on that have ended since.
+function Clear-StoppedPartitionReads {
+    for ($i = $script:PartitionTypeStopped.Count - 1; $i -ge 0; $i--) {
+        $stopped = $script:PartitionTypeStopped[$i]
+        if (-not $stopped.Async.IsCompleted) { continue }
+        try { $stopped.Shell.Dispose() } catch {}
+        $script:PartitionTypeStopped.RemoveAt($i)
+    }
+}
+
 # Starts a read when none was made yet or the drive letters changed (and again at the start of a scan, a move or a
 # removal after one that failed), waits up to $WaitMs for one that is running, and takes what it gave. A start that
 # takes a read made for drive letters that changed since reads again for the ones there are now. Never throws.
 function Sync-PartitionTypes([int]$WaitMs = 0) {
     try {
+        Clear-StoppedPartitionReads
         $isStart = $WaitMs -ge $script:PartitionTypeWaitMs.Job
         if ($isStart -and $script:PartitionTypeLongWaitOver) { $WaitMs = 0 }
         $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -181,9 +195,11 @@ function Sync-PartitionTypes([int]$WaitMs = 0) {
             if (-not $done -and $left -gt 0) { $done = $read.Async.AsyncWaitHandle.WaitOne($left) }
             if (-not $done) {
                 if ($read.Age.ElapsedMilliseconds -ge $script:PartitionTypeWaitMs.GiveUp) {
-                    # No answer at all: it is left to stop by itself, and a start or new drive letters read again.
+                    # No answer at all: it is stopped and let go of once it has ended, and a start or new drive letters
+                    # read again.
                     $script:PartitionTypeRead = $null
                     try { [void]$read.Shell.BeginStop($null, $null) } catch {}
+                    [void]$script:PartitionTypeStopped.Add($read)
                     Set-PartitionTypesFailed "no answer within $([int]($script:PartitionTypeWaitMs.GiveUp / 1000)) seconds" $read.Letters
                 } elseif ($isStart -and $WaitMs -gt 0) {
                     $script:PartitionTypeLongWaitOver = $true
@@ -531,12 +547,126 @@ function Read-UninstallEntries([string]$RegistryPath) {
     } finally { $parent.Dispose() }
 }
 
+# ---------------------------------------------------------------- questions to Windows (S41)
+# What the organizer asks Windows' management service (WMI): the running programs, and the drives. WMI can be busy or
+# stuck, and the server answers one request at a time, so a question runs in a runspace of its own with a time limit.
+# While it waits, the server answers the page's ping and its waiting line, and holds every other request, answered in
+# order once the wait has ended (Receive-RequestsWhileWaiting). With no answer within the limit the question is given up:
+# it is stopped and let go of once it has ended (as the partition reads are), and the caller is told why, as on any
+# failure. For as long as the limit after a give-up, and until the question given up on has ended, a new one fails at
+# once: one stuck service holds up one wait, not one per question (a removal asks once per empty folder).
+$script:WindowsQueryLimitMs = 120000
+$script:WindowsQuerySliceMs = 200
+# The question. It runs in a runspace of its own and sees nothing of this script (the tests put a stand-in here). CIM's
+# own limit ($Seconds) is 15 seconds past the organizer's, so the organizer's comes first, and CIM's ends a question
+# whose stop does not.
+$script:WindowsQueryRunner = {
+    param([string]$ClassName, [string]$Filter, [int]$Seconds)
+    if ($Filter) { @(Get-CimInstance -ClassName $ClassName -Filter $Filter -OperationTimeoutSec $Seconds -ErrorAction Stop) }
+    else { @(Get-CimInstance -ClassName $ClassName -OperationTimeoutSec $Seconds -ErrorAction Stop) }
+}
+# The runspace the questions run in (kept between them, and replaced after one is given up); the last give-up (since
+# when, and the limit then, which is also how long no question is asked); the wait going on (what it waits for, and
+# since when); the questions given up on.
+$script:WindowsQueryRunspace = $null
+$script:WindowsQueryGaveUp = $null
+$script:WindowsWait = $null
+$script:WindowsQueryStopped = New-Object 'System.Collections.Generic.List[object]'
+
+# The page's waiting line while a question waits, or $null.
+function Get-WaitingText {
+    $wait = $script:WindowsWait
+    if ($null -eq $wait) { return $null }
+    return "Waiting for Windows to $($wait.Task)... $([int][Math]::Floor($wait.Watch.Elapsed.TotalSeconds)) s"
+}
+
+# The limit in words: "2 minutes", "1 minute", "30 seconds".
+function Get-WindowsLimitText([int]$LimitMs) {
+    $count = if ($LimitMs -ge 60000 -and $LimitMs % 60000 -eq 0) { $LimitMs / 60000; $word = 'minute' } else { [Math]::Ceiling($LimitMs / 1000); $word = 'second' }
+    return "$count $word$(if ($count -ne 1) { 's' })"
+}
+
+function Get-WindowsStuckText([string]$Task, [int]$LimitMs) {
+    return "Windows did not $Task within $(Get-WindowsLimitText $LimitMs): its management service (WMI) is busy or stuck. Nothing was changed; try again later, or restart Windows if it keeps happening."
+}
+
+# Why a question is not asked at all, so soon after one was given up on (or while that one still runs).
+function Get-WindowsRestText([int]$LimitMs) {
+    return "Windows did not answer the organizer's last question within $(Get-WindowsLimitText $LimitMs): its management service (WMI) is busy or stuck, so it is not asked again for now. Nothing was changed; try again in a few minutes, or restart Windows if it keeps happening."
+}
+
+# Lets go of the questions given up on that have ended since, with their runspace.
+function Clear-StoppedWindowsQueries {
+    for ($i = $script:WindowsQueryStopped.Count - 1; $i -ge 0; $i--) {
+        $stopped = $script:WindowsQueryStopped[$i]
+        if (-not $stopped.Async.IsCompleted) { continue }
+        try { $stopped.Shell.Dispose() } catch {}
+        try { $stopped.Runspace.Dispose() } catch {}
+        $script:WindowsQueryStopped.RemoveAt($i)
+    }
+}
+
+# Asks Windows for the instances of one CIM class (with a filter, or all), as Get-CimInstance with -ErrorAction Stop
+# does: returns them, or throws its error. $Task says what the wait is for, in the page's waiting line and in the error
+# after the time limit ("list the running programs").
+function Invoke-WindowsQuery([string]$Task, [string]$ClassName, [string]$Filter = '') {
+    Clear-StoppedWindowsQueries
+    $limitMs = [int]$script:WindowsQueryLimitMs
+    $gaveUp = $script:WindowsQueryGaveUp
+    if (($gaveUp -and $gaveUp.Watch.ElapsedMilliseconds -lt $gaveUp.LimitMs) -or $script:WindowsQueryStopped.Count) {
+        throw (Get-WindowsRestText $(if ($gaveUp) { $gaveUp.LimitMs } else { $limitMs }))
+    }
+    if ($null -eq $script:WindowsQueryRunspace) {
+        $script:WindowsQueryRunspace = [RunspaceFactory]::CreateRunspace()
+        $script:WindowsQueryRunspace.Open()
+    }
+    $shell = [PowerShell]::Create()
+    $shell.Runspace = $script:WindowsQueryRunspace
+    [void]$shell.AddScript($script:WindowsQueryRunner.ToString()).AddArgument($ClassName).AddArgument($Filter).AddArgument([int][Math]::Max(1, [Math]::Ceiling($limitMs / 1000)) + 15)
+    $outer = $script:WindowsWait
+    # A connection left with nothing sent after an earlier wait is watched again in this one.
+    if ($null -eq $outer) { Resume-WaitConnections }
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        $async = $shell.BeginInvoke()
+        $script:WindowsWait = @{ Task = $Task; Watch = $watch }
+        while (-not $async.IsCompleted) {
+            if ($watch.ElapsedMilliseconds -ge $limitMs) {
+                # Given up: stopped, and let go of once it has ended (disposing one that still runs would wait for it).
+                try { [void]$shell.BeginStop($null, $null) } catch {}
+                [void]$script:WindowsQueryStopped.Add(@{ Shell = $shell; Async = $async; Runspace = $script:WindowsQueryRunspace })
+                $script:WindowsQueryRunspace = $null
+                $script:WindowsQueryGaveUp = @{ Watch = [Diagnostics.Stopwatch]::StartNew(); LimitMs = $limitMs }
+                $shell = $null
+                Write-Log "Windows did not $Task within $(Get-WindowsLimitText $limitMs): the question was given up."
+                throw (Get-WindowsStuckText $Task $limitMs)
+            }
+            [void]$async.AsyncWaitHandle.WaitOne([Math]::Min([int]$script:WindowsQuerySliceMs, [Math]::Max(1, $limitMs - [int]$watch.ElapsedMilliseconds)))
+            Receive-RequestsWhileWaiting
+        }
+        try { $rows = $shell.EndInvoke($async) }
+        catch {
+            # The question's own error, as the caller would have had it from Get-CimInstance.
+            $problem = $_.Exception
+            while ($problem -is [Management.Automation.MethodInvocationException] -and $problem.InnerException) { $problem = $problem.InnerException }
+            throw $problem
+        }
+        # Answered: a give-up before it no longer counts. One by one, as Get-CimInstance gives them (callers take them with @()).
+        $script:WindowsQueryGaveUp = $null
+        return $rows
+    } finally {
+        $script:WindowsWait = $outer
+        if ($shell) { $shell.Dispose() }
+        if ($null -eq $outer) { Close-WaitConnections }
+    }
+}
+
 # Folders and files of running programs and installed applications. Nothing inside them is touched.
 function Get-ProtectedRoots {
     $roots = New-Object 'System.Collections.Generic.List[string]'
     $broad = Get-BroadFolders
     try {
-        $processes = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop)
+        $processes = @(Invoke-WindowsQuery 'list the running programs' 'Win32_Process')
     } catch {
         throw "Cannot inspect running processes safely: $($_.Exception.Message)"
     }

@@ -76,10 +76,11 @@ function Test-PhotoName([string]$Path) { return $script:PhotoExtensions.Contains
 # Why previews and actions wait now, or $null: they read the photos' drives, which a scan, a move or a removal is using,
 # and the list they come from changes when those finish.
 function Get-PhotoBusyReason {
-    if (Test-ScanRunning) { return 'A scan is running: the photo review waits until it finishes.' }
-    # A removal counts as work under way for Test-ApplyRunning too, so it is asked first.
-    if (Test-DedupeRunning) { return 'Duplicates are being removed: the photo review waits until that finishes.' }
-    if (Test-ApplyRunning) { return 'Files are being moved: the photo review waits until that finishes.' }
+    switch (Get-RunningWork) {
+        'scan' { return 'A scan is running: the photo review waits until it finishes.' }
+        'removal' { return 'Duplicates are being removed: the photo review waits until that finishes.' }
+        'move' { return 'Files are being moved: the photo review waits until that finishes.' }
+    }
     return $null
 }
 

@@ -1,8 +1,17 @@
 ﻿# ---------------------------------------------------------------- scanning (runs in time slices)
 
 function Test-ScanRunning { return [bool]($script:Job -and $script:Job.Phase -in @('restore', 'enumerate', 'partial', 'hash', 'folders')) }
-# Moving, or removing duplicates: either one keeps other tasks (and the idle shutdown) waiting.
-function Test-ApplyRunning { return [bool](($script:ApplyJob -and $script:ApplyJob.Phase -in @('moving', 'paused')) -or ($script:DedupeJob -and $script:DedupeJob.Phase -eq 'running')) }
+# Moving (running or paused), or removing duplicates: either one keeps other tasks (and the idle shutdown) waiting.
+function Test-ApplyRunning { return [bool]((Test-MoveUnderWay) -or (Test-DedupeRunning)) }
+# What runs now: 'scan' (paused too), 'move' (moving or paused), 'removal' (removing duplicates) or 'none'. One at most: a
+# scan, a move and a removal each refuse to start while another runs (Start-ScanJob, Start-ApplyJob, Invoke-Dedupe).
+# Prevent sleep, the main loop and the photo review go by it.
+function Get-RunningWork {
+    if (Test-ScanRunning) { return 'scan' }
+    if (Test-MoveUnderWay) { return 'move' }
+    if (Test-DedupeRunning) { return 'removal' }
+    return 'none'
+}
 
 function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false) {
     if (Test-ScanRunning) { throw 'A scan is already running.' }
@@ -55,35 +64,17 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false) {
     $script:ScanRoots = @($finalRoots)
     $script:BootMounts = $null
     $script:ProtectedRoots = $protected
-    $script:Files = New-Object 'System.Collections.Generic.List[object]'
-    $script:Dirs = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
-    $script:Tops = New-Object 'System.Collections.Generic.List[object]'
-    $script:TopById = @{}
-    $script:DupGroups = @()
+    # The old results and their caches go, as when the organizer starts (Settings.ps1).
+    Reset-ScanCollections
     # The stored parts of the old results (the between-games answer, the page state part with its JSON) go at once.
     $script:BetweenStore = $null
     $script:ResultsPartStore = $null
-    $script:EmptyFolders = @()
-    $script:Skipped = New-Object 'System.Collections.Generic.List[object]'
-    $script:DotItems = New-Object 'System.Collections.Generic.List[object]'
     # Synced items this scan finds by their cloud tags outside the sync roots Windows lists (Add-ScanSyncRoot).
     $script:ScanSyncRoots = New-Object 'System.Collections.Generic.List[object]'
-    $script:InstallRoots = New-Object 'System.Collections.Generic.List[string]'
-    $script:UnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
-    $script:OuterUnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
-    $script:AncestorCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
     # Running programs and installed apps inside the scanned folders: nothing in them is ever removed (Get-LockReason).
-    $script:LockRootSet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    # Get-GuardRoots reads only the chosen folders ($script:ScanRoots, set above).
     foreach ($lockRoot in (Get-GuardRoots $protected)) { if ($lockRoot) { [void]$script:LockRootSet.Add(([string]$lockRoot).TrimEnd('\')) } }
-    $script:RootRecs = $null
-    $script:AppUnits = @()
-    $script:ItemCategory = @{}
-    $script:ItemSkipped = @{}
-    $script:RootRoles = New-Object 'System.Collections.Generic.List[object]'
-    $script:GroupTops = New-Object 'System.Collections.Generic.List[object]'
-    $script:RoleOverrides = @{}
-    $script:RecycleBinCache = @{}
-    $script:RecycleVolumes = $null
+    Clear-VolumeFacts
     $script:HashCache = Read-HashCache
     foreach ($category in $script:Categories) {
         if (-not $script:CategoryDestinations.ContainsKey($category)) { $script:CategoryDestinations[$category] = '' }

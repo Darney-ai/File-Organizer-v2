@@ -297,21 +297,54 @@ function Test-FileInUse([string]$Path) {
 
 function Get-VolumeRoot([string]$Path) { return [IO.Path]::GetPathRoot((Normalize-Path $Path)) }
 
+# What Windows says about one drive, asked once per drive and kept until the next scan starts, each fact the first time
+# it is needed ($Need): Id, the drive letter plus the volume serial number ("F: 1A2B3C4D"; the letter alone when Windows does
+# not say), and ClusterBytes, what one small file takes at least (4096 when it cannot be read). Keyed by the root as
+# given. The list of every volume (Get-VolumeList) is the other thing asked of Windows about drives; Clear-VolumeFacts
+# lets it go at each scan start.
+$script:VolumeFacts = @{}
+function Get-VolumeFacts([string]$Root, [string]$Need) {
+    $facts = $script:VolumeFacts[$Root]
+    if ($null -eq $facts) { $facts = [pscustomobject]@{ Root = $Root; Id = $null; ClusterBytes = $null }; $script:VolumeFacts[$Root] = $facts }
+    $letter = $Root.TrimEnd('\')
+    if ($Need -eq 'Id' -and $null -eq $facts.Id) {
+        $id = $letter
+        try {
+            $disk = @(Invoke-WindowsQuery 'describe the drives' 'Win32_LogicalDisk' ("DeviceID='{0}'" -f $letter)) | Select-Object -First 1
+            if ($disk -and $disk.VolumeSerialNumber) { $id = $id + ' ' + $disk.VolumeSerialNumber }
+        } catch {}
+        $facts.Id = $id
+    }
+    if ($Need -eq 'ClusterBytes' -and $null -eq $facts.ClusterBytes) {
+        [long]$size = 4096
+        try {
+            $volume = @(Invoke-WindowsQuery 'describe the drives' 'Win32_Volume' ("DriveLetter='{0}'" -f $letter))
+            if ($volume.Count -and [long]$volume[0].BlockSize -gt 0) { $size = [long]$volume[0].BlockSize }
+        } catch {}
+        $facts.ClusterBytes = $size
+    }
+    return $facts
+}
+
+# The serials known so far, for the testing data's coder ("F: 1A2B3C4D").
+function Get-KnownVolumeIds { return @($script:VolumeFacts.Values | Where-Object { $_.Id } | ForEach-Object { [string]$_.Id }) }
+
+# Every volume Windows lists (Win32_Volume: Name, DriveType, DeviceID), asked once and again after Clear-VolumeFacts.
+# A failure is not kept: it throws, and the next call asks again.
+function Get-VolumeList {
+    if ($null -eq $script:RecycleVolumes) { $script:RecycleVolumes = @(Invoke-WindowsQuery 'describe the drives' 'Win32_Volume') }
+    return $script:RecycleVolumes
+}
+
+# At each scan start: the volume list and each drive's facts are asked again (drives come and go between scans, and a USB
+# stick back under the same letter may be another one).
+function Clear-VolumeFacts { $script:RecycleVolumes = $null; $script:VolumeFacts = @{} }
+
 # Drive letter plus volume serial number (for example "F: 1A2B3C4D"), looked up once per drive.
-$script:VolumeIds = @{}
 function Get-VolumeId([string]$Path) {
     $root = [IO.Path]::GetPathRoot($Path)
     if (-not $root) { return '' }
-    $id = $script:VolumeIds[$root]
-    if ($null -eq $id) {
-        $id = $root.TrimEnd('\')
-        try {
-            $disk = Get-CimInstance Win32_LogicalDisk -Filter ("DeviceID='{0}'" -f $root.TrimEnd('\')) -ErrorAction Stop
-            if ($disk -and $disk.VolumeSerialNumber) { $id = $id + ' ' + $disk.VolumeSerialNumber }
-        } catch {}
-        $script:VolumeIds[$root] = $id
-    }
-    return $id
+    return (Get-VolumeFacts $root 'Id').Id
 }
 
 # Where a path really is on disk: volume serial + file ID, and the real path with every junction, link,
@@ -738,9 +771,9 @@ function Get-DriveBinEligibility([string]$Path, [long]$Size) {
     try {
         $drive = New-Object System.IO.DriveInfo((Get-VolumeRoot $Path))
         if ($drive.DriveType -ne [IO.DriveType]::Fixed) { return [pscustomobject]@{ Eligible = $false; Reason = 'Drive is not a fixed drive' } }
-        if ($null -eq $script:RecycleVolumes) { $script:RecycleVolumes = @(Get-CimInstance -ClassName Win32_Volume -ErrorAction Stop) }
+        $volumes = Get-VolumeList
         $normalized = Normalize-Path $Path
-        $volume = @($script:RecycleVolumes | Where-Object { $_.Name -and $_.Name -notlike '\\?\*' -and (Test-Under $normalized (Normalize-Path ([string]$_.Name))) } |
+        $volume = @($volumes | Where-Object { $_.Name -and $_.Name -notlike '\\?\*' -and (Test-Under $normalized (Normalize-Path ([string]$_.Name))) } |
             Sort-Object { ([string]$_.Name).Length } -Descending | Select-Object -First 1)
         if ($volume.Count -eq 0 -or [int]$volume[0].DriveType -ne 3) { return [pscustomobject]@{ Eligible = $false; Reason = 'Drive is not a fixed drive' } }
         $volume = $volume[0]
@@ -1362,6 +1395,9 @@ function Import-ScanResults {
         $gone = $present.Gone
         $script:DupGroups = $present.Groups
 
+        # Each collection that saved results hold is set from them here, not with Reset-ScanCollections: the others
+        # (the file list, the folders and the caches) are already empty when results are loaded, as the organizer
+        # starts, and a failed load (below) empties only what it may have begun to fill, as it always has.
         $script:Tops = New-Object 'System.Collections.Generic.List[object]'
         $script:TopById = @{}
         foreach ($saved in @($meta.Tops)) {
@@ -1634,9 +1670,11 @@ $script:PreventSleep = @{ Run = $null; On = $false; Resume = $false; Running = $
 function Sync-PreventSleep {
     $ps = $script:PreventSleep
     $run = $null; $work = ''; $running = $false
-    if (Test-ScanRunning) { $run = $script:Job; $work = 'scan'; $running = -not $script:Job.Paused }
-    elseif ($script:ApplyJob -and $script:ApplyJob.Phase -in @('moving', 'paused')) { $run = $script:ApplyJob; $work = 'move'; $running = $script:ApplyJob.Phase -eq 'moving' }
-    elseif (Test-DedupeRunning) { $run = $script:DedupeJob; $work = 'removal'; $running = $true }
+    switch (Get-RunningWork) {
+        'scan' { $run = $script:Job; $work = 'scan'; $running = -not $script:Job.Paused }
+        'move' { $run = $script:ApplyJob; $work = 'move'; $running = $script:ApplyJob.Phase -eq 'moving' }
+        'removal' { $run = $script:DedupeJob; $work = 'removal'; $running = $true }
+    }
     if (-not [object]::ReferenceEquals($run, $ps.Run)) {
         $ps.Run = $run
         $ps.Resume = [bool]($run -and $Settings.KeepAwakeWhileScanning)

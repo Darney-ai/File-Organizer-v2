@@ -280,47 +280,28 @@ try {
         Sync-PreventSleep
         # The page closed, or no sign of it for five minutes: the reason goes to the console and the log.
         if (Test-SelfStop) { break }
-        if (-not $script:Listener.Pending()) {
+        # Requests held while the organizer waited for Windows (Invoke-WindowsQuery) are answered first, in order.
+        $held = if ($script:HeldRequests.Count) { $script:HeldRequests.Dequeue() } else { $null }
+        if (-not $held -and -not $script:Listener.Pending()) {
             # Background work runs between requests in short slices so the page stays responsive.
             $worked = $false
-            if ($script:ApplyJob -and $script:ApplyJob.Phase -eq 'moving') { $worked = Invoke-ApplyStep }
-            elseif (Test-DedupeRunning) { $worked = Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) 150 }
-            elseif (Test-ScanRunning) { $worked = Invoke-ScanSlice 150 }
+            switch (Get-RunningWork) {
+                'move' { if ($script:ApplyJob.Phase -eq 'moving') { $worked = Invoke-ApplyStep } }
+                'removal' { $worked = Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) 150 }
+                'scan' { $worked = Invoke-ScanSlice 150 }
+            }
             if (-not $worked) { Start-Sleep -Milliseconds 60 }
             continue
         }
-        $client = $script:Listener.AcceptTcpClient()
-        $client.ReceiveTimeout = 5000
-        try {
-            $request = Read-HttpRequest $client
-            if ($null -eq $request) { continue }
-            $rawPath = ($request.Target -split '\?', 2)[0]
-            $decodedPath = [Uri]::UnescapeDataString($rawPath)
-            $prefix = '/' + $script:Token
-            if (-not $decodedPath.StartsWith($prefix, [StringComparison]::Ordinal) -or
-                ($decodedPath.Length -gt $prefix.Length -and $decodedPath[$prefix.Length] -ne '/')) {
-                Write-HttpResponse $request.Stream 404 'application/json; charset=utf-8' '{"error":"Not found"}'
-                continue
-            }
-            $route = $decodedPath.Substring($prefix.Length)
-            if ([string]::IsNullOrEmpty($route)) { $route = '/' }
-            try {
-                $response = Get-ApiResponse $route $request.Method $request.Body
-                Write-HttpResponse $request.Stream $response.Status $response.Type $response.Body $response.Policy
-            } catch {
-                $message = $_.Exception.Message
-                Write-Host "Request failed: $message"
-                Write-Log "Request $route failed: $message"
-                Write-HttpResponse $request.Stream 400 'application/json; charset=utf-8' (ConvertTo-JsonResponse ([pscustomobject]@{ Error = $message; Fatal = [bool]$script:SettingsFatal }))
-            }
-        } catch {
-            Write-Host "Local request error: $($_.Exception.Message)"
-            try { Write-HttpResponse $client.GetStream() 400 'application/json; charset=utf-8' '{"error":"Bad request"}' } catch {}
-        } finally {
-            $client.Close()
-            $client = $null
-            $script:LastHeartbeat = Get-Date
+        $client = if ($held) { $held.Client } else { $script:Listener.AcceptTcpClient() }
+        $request = if ($held) { $held.Request } else { $null }
+        $readError = $null
+        if ($null -eq $request) {
+            $client.ReceiveTimeout = 5000
+            try { $request = Read-HttpRequest $client } catch { $readError = $_ }
         }
+        Complete-HttpRequest $client $request $readError
+        $client = $null
     }
 } catch {
     # An error that ends the server: its text goes to the log too, then on as before (the console shows it, exit code 1).
@@ -330,6 +311,7 @@ try {
     # A second start from now on waits for this one to stop (src\Server.ps1).
     Publish-OrganizerPage 'stopping'
     if ($client) { $client.Close() }
+    Close-HeldConnections
     if ($script:Listener) { $script:Listener.Stop(); $script:Listener = $null }
     Stop-OrganizerWork
     Write-Host 'File Organizer server stopped.'

@@ -10,6 +10,58 @@ $sourceScript = Join-Path $projectRoot 'Organize-Files.ps1'
 $runRoot = Join-Path $env:TEMP ('organize-files-tests-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
 $copyRoot = Join-Path $runRoot 'organizer'
 New-Item -ItemType Directory -Path $copyRoot | Out-Null
+
+# A run that did not end cleanly (stopped, or its window closed) leaves its subst letters mapped into its folder, and
+# the letters stay taken until Windows restarts. Each run writes its owner (this process and when it started) into its
+# folder; at the start of the next run, a letter that leads into a test folder whose owner is gone is released. One
+# whose owner still runs is left alone, and so is every other letter. A folder with no owner (made by a version of these
+# tests from before) counts as gone only when the time in its name is more than 2 hours ago: a whole run takes about 15
+# minutes. The old folders themselves stay.
+$runOwnerName = 'run-owner.txt'
+function Get-RunOwnerText {
+    $self = [Diagnostics.Process]::GetCurrentProcess()
+    try { return "$($self.Id) $($self.StartTime.ToUniversalTime().Ticks)" } finally { $self.Dispose() }
+}
+function Test-RunOwnerLive([string]$RunFolder) {
+    $owner = Join-Path $RunFolder $runOwnerName
+    if (-not [IO.File]::Exists($owner)) { return $false }
+    $parts = ([IO.File]::ReadAllText($owner)).Trim() -split ' '
+    $id = 0; if ($parts.Count -ne 2 -or -not [int]::TryParse($parts[0], [ref]$id)) { return $false }
+    $process = $null
+    try { $process = [Diagnostics.Process]::GetProcessById($id); return [string]$process.StartTime.ToUniversalTime().Ticks -eq $parts[1] }
+    catch { return $false }
+    finally { if ($process) { $process.Dispose() } }
+}
+function Test-TestRunGone([string]$RunFolder, [datetime]$Now) {
+    if ([IO.File]::Exists((Join-Path $RunFolder $runOwnerName))) { return -not (Test-RunOwnerLive $RunFolder) }
+    if ([IO.Path]::GetFileName($RunFolder) -notmatch '^organize-files-tests-(\d{8}-\d{6})-') { return $false }
+    $started = [datetime]::MinValue
+    if (-not [datetime]::TryParseExact($matches[1], 'yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$started)) { return $false }
+    return ($Now - $started).TotalHours -gt 2
+}
+# The letters (without the colon) of $SubstLines (as subst.exe prints them) that lead into a test folder right in one of
+# $TempRoots whose run is gone (Test-TestRunGone).
+function Get-StaleTestLetters([string[]]$SubstLines, [string[]]$TempRoots, [datetime]$Now = (Get-Date)) {
+    $stale = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($line in @($SubstLines)) {
+        if ([string]$line -notmatch '^([A-Za-z]):\\: => (.+)$') { continue }
+        $letter = $matches[1].ToUpperInvariant(); $target = $matches[2].Trim()
+        foreach ($temp in @($TempRoots)) {
+            if (-not $temp) { continue }
+            $prefix = $temp.TrimEnd('\') + '\'
+            if (-not $target.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            $folder = ($target.Substring($prefix.Length) -split '\\')[0]
+            if ($folder -like 'organize-files-tests-*' -and (Test-TestRunGone ($prefix + $folder) $Now)) { [void]$stale.Add($letter) }
+            break
+        }
+    }
+    return ,$stale
+}
+[IO.File]::WriteAllText((Join-Path $runRoot $runOwnerName), (Get-RunOwnerText))
+foreach ($staleLetter in (Get-StaleTestLetters @(& subst.exe) @($env:TEMP, [IO.Path]::GetTempPath()))) {
+    [void](& subst.exe "$($staleLetter):" /D)
+    Write-Host "Released $($staleLetter): it was left mapped into the folder of a test run that did not end cleanly."
+}
 # The organizer is several files (step 19): its script, src\*.ps1, csharp\*.cs and web\index.html. A copy takes all of them.
 function Copy-OrganizerTree([string]$Destination) {
     Copy-Item -LiteralPath $sourceScript -Destination $Destination
@@ -4888,7 +4940,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 # The shared styles once, inside the page's own stylesheet.
                 $sheet = [regex]::Match($page[1], '(?s)<style>(.*?)</style>').Groups[1].Value
                 ([regex]::Matches($sheet, [regex]::Escape($styles))).Count | Should Be 1
-                foreach ($name in 'h', 'setKids', 'bytes', 'num', 'hms', 'plural', 'leaf', 'api', 'notify', 'showFatal', 'renderSleep', 'sleepSwitch', 'toggleSleep', 'openDialog', 'closeDialog', 'stepDialog', 'shownDialog', 'openModal', 'closeModal') { ([regex]::Matches($page[1], "(?m)^(async )?function $name\(")).Count | Should Be 1 }
+                foreach ($name in 'h', 'setKids', 'bytes', 'num', 'hms', 'plural', 'leaf', 'showWaiting', 'requestStarted', 'requestEnded', 'askWaiting', 'api', 'notify', 'showFatal', 'renderSleep', 'sleepSwitch', 'toggleSleep', 'openDialog', 'closeDialog', 'stepDialog', 'shownDialog', 'openModal', 'closeModal') { ([regex]::Matches($page[1], "(?m)^(async )?function $name\(")).Count | Should Be 1 }
                 ([regex]::Matches($page[1], '(?m)^const GONE_TEXT = ')).Count | Should Be 1
             }
         }
@@ -13248,6 +13300,299 @@ Read-InterruptedMove
                 if (Test-ScanRunning) { Stop-ScanJob }
                 $script:ApplyJob = $null; $script:DedupeJob = $null; $Settings.UseToDeleteFolder = $saved.Parked; $script:RoleOverrides = $saved.Roles
                 & $rawRemove $base; & $rawRemove $dest; & $rawRemove $devParked
+            }
+        }
+    }
+    Describe 'What the organizer asks Windows: one place for each kind of question (windows-queries)' {
+        It 'reads a process by its ID in one place, and lets go of the process object every time (A4)' {
+            $info = Get-ProcessInfo $PID
+            $own = [Diagnostics.Process]::GetProcessById($PID)
+            try {
+                "$($info.Id)|$($info.Name)|$($info.StartTicks)" | Should Be "$PID|$($own.ProcessName)|$([string]$own.StartTime.ToUniversalTime().Ticks)"
+                $info.StartTime | Should Be $own.StartTime
+                "$($info.MemoryBytes -gt 0) $($info.PeakMemoryBytes -ge $info.MemoryBytes)" | Should Be 'True True'
+            } finally { $own.Dispose() }
+            Get-ProcessStartText $PID | Should Be $info.StartTicks
+            # No process with that ID (Windows' IDs are multiples of 4): nothing, as before.
+            Get-ProcessInfo 2147483647 | Should BeNullOrEmpty
+            Get-ProcessStartText 2147483647 | Should BeNullOrEmpty
+            # The object is let go of: when it is read, and when reading it fails.
+            $disposed = New-Object 'System.Collections.Generic.List[string]'
+            try {
+                # A closure keeps only the variables of the scope it is made in: the list is copied into that scope first.
+                $script:ProcessById = { param($Id) $log = $disposed; $process = [Diagnostics.Process]::GetProcessById($Id); $process.add_Disposed({ $log.Add('read') }.GetNewClosure()); $process }.GetNewClosure()
+                [void](Get-ProcessInfo $PID)
+                # One whose start Windows does not say (another account's): 'unreadable', and let go of all the same.
+                # Its Dispose writes to the list it carries.
+                $denied = New-Object PSObject -Property @{ Disposed = $disposed }
+                Add-Member -InputObject $denied -MemberType ScriptProperty -Name StartTime -Value { throw 'Access is denied' }
+                Add-Member -InputObject $denied -MemberType ScriptMethod -Name Dispose -Value { $this.Disposed.Add('denied') }
+                $script:ProcessById = { param($Id) $denied }.GetNewClosure()
+                (Get-ProcessInfo 4).StartTicks | Should Be 'unreadable'
+                Get-ProcessStartText 4 | Should Be 'unreadable'
+            } finally { $script:ProcessById = $null }
+            ($disposed -join '|') | Should Be 'read|denied|denied'
+        }
+        It 'asks Windows about a drive in one place, once a session, and for the list of volumes again at each scan start (A5)' {
+            # The system drive, only read: Windows lists it as a volume (a letter made with subst it does not).
+            $drive = $env:SystemDrive
+            $root = "$drive\"
+            $id = Get-VolumeId "$drive\Windows"
+            $id | Should Match ('^' + [regex]::Escape($drive) + ' [0-9A-F]{8}$')
+            $facts = Get-VolumeFacts $root 'ClusterBytes'
+            $facts.Id | Should Be $id
+            $cluster = Get-ClusterBytes "$drive\Windows"
+            "$cluster $(($cluster -band ($cluster - 1)) -eq 0)" | Should Be "$($facts.ClusterBytes) True"
+            # One record per drive, kept: asked again, the same record; the testing data knows the serial.
+            [object]::ReferenceEquals((Get-VolumeFacts $root 'Id'), $facts) | Should Be $true
+            @(Get-KnownVolumeIds) -contains $id | Should Be $true
+            # A drive letter with no drive: the letter alone, and 4096.
+            $none = @([char[]]'BAHIJKL' | Where-Object { -not [IO.Directory]::Exists("$($_):\") })[0]
+            Get-VolumeId "$($none):\x" | Should Be "$($none):"
+            Get-ClusterBytes "$($none):\x" | Should Be 4096
+            # The list of volumes is asked again after a scan start; the drive's facts stay.
+            @(Get-VolumeList | Where-Object { $_.Name -eq $root }).Count | Should Be 1
+            $script:RecycleVolumes | Should Not BeNullOrEmpty
+            Clear-VolumeFacts
+            $script:RecycleVolumes | Should BeNullOrEmpty
+            [object]::ReferenceEquals((Get-VolumeFacts $root 'Id'), $facts) | Should Be $true
+        }
+        It 'releases at its start the subst letters a run that did not end cleanly left, and no other (B11)' {
+            # Made-up subst lines into made-up test folders: one whose owner is this run, one whose owner is gone (a
+            # process ID with another start), two with no owner (made 10 minutes and 3 hours ago), one with no owner
+            # and no time in its name, one more letter of the gone one, and other places.
+            $temp = Join-Path $runRoot 'b11-temp'
+            $now = Get-Date
+            $young = 'organize-files-tests-' + $now.AddMinutes(-10).ToString('yyyyMMdd-HHmmss') + '-aaaaaa'
+            $old = 'organize-files-tests-' + $now.AddHours(-3).ToString('yyyyMMdd-HHmmss') + '-bbbbbb'
+            foreach ($name in 'organize-files-tests-live', 'organize-files-tests-gone', $young, $old, 'organize-files-tests-none') { [void][IO.Directory]::CreateDirectory((Join-Path $temp $name)) }
+            [IO.File]::WriteAllText((Join-Path $temp "organize-files-tests-live\$runOwnerName"), (Get-RunOwnerText))
+            [IO.File]::WriteAllText((Join-Path $temp "organize-files-tests-gone\$runOwnerName"), "$PID 1")
+            $lines = @(
+                "P:\: => $temp\organize-files-tests-live\fixture",
+                "Q:\: => $temp\organize-files-tests-gone\fixture",
+                "r:\: => $temp\$young\fixture",
+                "S:\: => $temp\$old\move\src",
+                "T:\: => $temp\organize-files-tests-none",
+                "V:\: => $($temp.ToUpperInvariant())\organize-files-tests-gone\move\src",
+                "W:\: => $temp\other-folder\organize-files-tests-x",
+                "X:\: => C:\Data",
+                'not a subst line')
+            ((Get-StaleTestLetters $lines @('', "$temp\") $now).ToArray() -join '|') | Should Be 'Q|S|V'
+            # This run's own folder is owned by this run.
+            Test-RunOwnerLive $runRoot | Should Be $true
+        }
+        It 'lets go of a read of partition types it gave up on, once that read has ended (B9)' {
+            $saved = @{ Reader = $script:PartitionTypeReader; GiveUp = $script:PartitionTypeWaitMs.GiveUp }
+            $reset = {
+                if ($script:PartitionTypeRead) { try { $script:PartitionTypeRead.Shell.Dispose() } catch {} }
+                $script:PartitionTypeMap = $null; $script:PartitionTypeLetters = $null; $script:PartitionTypeRead = $null; $script:PartitionTypeFailed = $false; $script:PartitionTypeLongWaitOver = $false
+            }
+            try {
+                & $reset
+                # A read that would take 30 seconds, given up on after 0.2.
+                $script:PartitionTypeReader = { Start-Sleep -Seconds 30; @() }
+                $script:PartitionTypeWaitMs.GiveUp = 200
+                Sync-PartitionTypes 0
+                $read = $script:PartitionTypeRead
+                $runspace = $read.Shell.Runspace
+                Start-Sleep -Milliseconds 300
+                Sync-PartitionTypes 0
+                "$($null -eq $script:PartitionTypeRead) $($script:PartitionTypeFailed) $($script:PartitionTypeStopped.Contains($read))" | Should Be 'True True True'
+                # Stopped, it ends; it is let go of at the next call, not before.
+                $watch = [Diagnostics.Stopwatch]::StartNew()
+                while (-not $read.Async.IsCompleted -and $watch.ElapsedMilliseconds -lt 10000) { Start-Sleep -Milliseconds 50 }
+                "$($read.Async.IsCompleted) $($runspace.RunspaceStateInfo.State)" | Should Be 'True Opened'
+                Sync-PartitionTypes 0
+                "$($script:PartitionTypeStopped.Contains($read)) $($runspace.RunspaceStateInfo.State)" | Should Be 'False Closed'
+            } finally {
+                $script:PartitionTypeReader = $saved.Reader; $script:PartitionTypeWaitMs.GiveUp = $saved.GiveUp
+                & $reset
+                Clear-StoppedPartitionReads
+            }
+        }
+        It 'asks Windows with a time limit: its rows, its own error, given up at the limit, then at once for as long again and while that one runs (S41)' {
+            $saved = @{ Runner = $script:WindowsQueryRunner; Limit = $script:WindowsQueryLimitMs }
+            try {
+                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) @([pscustomobject]@{ C = $ClassName; F = $Filter; S = $Seconds }, [pscustomobject]@{ C = 'two' }) }
+                $rows = @(Invoke-WindowsQuery 'list the running programs' 'Win32_Process' 'ProcessId=1')
+                "$($rows.Count) $($rows[0].C) $($rows[0].F) $($rows[0].S) [$($script:WindowsWait)]" | Should Be '2 Win32_Process ProcessId=1 135 []'
+                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) throw 'Access is denied.' }
+                Get-ErrorText { Get-ProtectedRoots } | Should Be 'Cannot inspect running processes safely: Access is denied.'
+                # No answer within the limit (a short one here): given up, and a new question fails at once while it runs.
+                $script:WindowsQueryLimitMs = 1000
+                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) [Threading.Thread]::Sleep(5000); @('late') }
+                $watch = [Diagnostics.Stopwatch]::StartNew()
+                Get-ErrorText { Invoke-WindowsQuery 'list the running programs' 'Win32_Process' } | Should Be 'Windows did not list the running programs within 1 second: its management service (WMI) is busy or stuck. Nothing was changed; try again later, or restart Windows if it keeps happening.'
+                ($watch.ElapsedMilliseconds -lt 2000) | Should Be $true
+                "$($script:WindowsQueryStopped.Count) [$($script:WindowsQueryRunspace)]" | Should Be '1 []'
+                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) @('quick') }
+                $watch.Restart()
+                Get-ErrorText { Get-ProtectedRoots } | Should Be 'Cannot inspect running processes safely: Windows did not answer the organizer''s last question within 1 second: its management service (WMI) is busy or stuck, so it is not asked again for now. Nothing was changed; try again in a few minutes, or restart Windows if it keeps happening.'
+                ($watch.ElapsedMilliseconds -lt 500) | Should Be $true
+                # Past that time, but while the question given up on still runs: still at once.
+                Start-Sleep -Milliseconds 1300
+                Get-ErrorText { Invoke-WindowsQuery 'describe the drives' 'Win32_Volume' } | Should Match '^Windows did not answer the organizer''s last question within 1 second:'
+                # Once it has ended, it is let go of with its runspace, and questions work again.
+                $ended = [Diagnostics.Stopwatch]::StartNew()
+                while ($script:WindowsQueryStopped.Count -and -not $script:WindowsQueryStopped[0].Async.IsCompleted -and $ended.ElapsedMilliseconds -lt 10000) { Start-Sleep -Milliseconds 50 }
+                @(Invoke-WindowsQuery 'describe the drives' 'Win32_Volume') -join ',' | Should Be 'quick'
+                $script:WindowsQueryStopped.Count | Should Be 0
+                # A question that ends when it is stopped, as a CIM question does: the next ones fail at once all the same,
+                # for as long as the limit (2 seconds here), then are asked again.
+                $script:WindowsQueryLimitMs = 2000
+                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) Start-Sleep -Seconds 10; @('late') }
+                Get-ErrorText { Invoke-WindowsQuery 'list the running programs' 'Win32_Process' } | Should Match '^Windows did not list the running programs within 2 seconds:'
+                $ended.Restart()
+                while ($script:WindowsQueryStopped.Count -and -not $script:WindowsQueryStopped[0].Async.IsCompleted -and $ended.ElapsedMilliseconds -lt 1500) { Start-Sleep -Milliseconds 20 }
+                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) @('quick') }
+                $watch.Restart()
+                Get-ErrorText { Get-ProtectedRoots } | Should Match '^Cannot inspect running processes safely: Windows did not answer the organizer''s last question within 2 seconds:'
+                "$($watch.ElapsedMilliseconds -lt 500) $($script:WindowsQueryStopped.Count)" | Should Be 'True 0'
+                Start-Sleep -Milliseconds 2100
+                @(Invoke-WindowsQuery 'describe the drives' 'Win32_Volume') -join ',' | Should Be 'quick'
+            } finally {
+                $script:WindowsQueryRunner = $saved.Runner; $script:WindowsQueryLimitMs = $saved.Limit; $script:WindowsQueryGaveUp = $null
+            }
+        }
+        It 'answers the ping and the waiting line during a wait, holds other requests in order, never waits on a silent or slow connection, and closes what it holds at a stop (S41)' {
+            $saved = @{ Runner = $script:WindowsQueryRunner; Listener = $script:Listener; Token = $script:Token; ClosingAt = $script:ClosingAt; MainClosed = $script:MainClosed; Heartbeat = $script:LastHeartbeat }
+            $fake = { param([string]$Text, [string]$Name)
+                $stream = New-Object IO.MemoryStream
+                $bytes = [Text.Encoding]::ASCII.GetBytes($Text); $stream.Write($bytes, 0, $bytes.Length); $stream.Position = 0
+                $client = New-Object PSObject -Property @{ Stream = $stream; Size = $bytes.Length; Closed = $false; ReceiveTimeout = 0; Available = $bytes.Length; Name = $Name }
+                $client | Add-Member ScriptMethod GetStream { $this.Stream }
+                $client | Add-Member ScriptMethod Close { $this.Closed = $true }
+                $client
+            }
+            $answer = { param($Client) $all = $Client.Stream.ToArray(); if ($all.Length -le $Client.Size) { '' } else { [Text.Encoding]::UTF8.GetString($all, $Client.Size, $all.Length - $Client.Size) } }
+            $queue = New-Object 'System.Collections.Generic.Queue[object]'
+            $listener = New-Object PSObject -Property @{ Q = $queue }
+            $listener | Add-Member ScriptMethod Pending { $this.Q.Count -gt 0 }
+            $listener | Add-Member ScriptMethod AcceptTcpClient { $this.Q.Dequeue() }
+            try {
+                $script:Token = 'tok123'
+                $ping = & $fake "GET /tok123/api/ping HTTP/1.1`r`nHost: x`r`n`r`n" 'ping'
+                $progress = & $fake "GET /tok123/api/progress HTTP/1.1`r`n`r`n" 'progress'
+                # The silent one sends nothing during the first wait, and a ping before the second.
+                $silent = & $fake "GET /tok123/api/ping HTTP/1.1$([char]13)$([char]10)$([char]13)$([char]10)" 'silent'; $silent.Available = 0
+                $waiting = & $fake "GET /tok123/api/waiting HTTP/1.1`r`n`r`n" 'waiting'
+                $wrong = & $fake "GET /other/api/ping HTTP/1.1`r`n`r`n" 'wrong'
+                foreach ($client in $ping, $progress, $silent, $waiting, $wrong) { $queue.Enqueue($client) }
+                $script:Listener = $listener
+                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) [Threading.Thread]::Sleep(1200); @('done') }
+                $watch = [Diagnostics.Stopwatch]::StartNew()
+                @(Invoke-WindowsQuery 'list the running programs' 'Win32_Process') -join ',' | Should Be 'done'
+                ($watch.ElapsedMilliseconds -lt 2500) | Should Be $true
+                "$((& $answer $ping) -match '^HTTP/1.1 200') $($ping.Closed)" | Should Be 'True True'
+                (& $answer $waiting) | Should Match '"Waiting":"Waiting for Windows to list the running programs... [0-9] s"'
+                "$((& $answer $progress) -eq '') $($progress.Closed) $((& $answer $wrong) -eq '')" | Should Be 'True False True'
+                (@($script:HeldRequests.ToArray() | ForEach-Object { "$($_.Client.Name):$([bool]$_.Request)" }) -join ' ') | Should Be 'progress:True wrong:True silent:False'
+                "$($script:WaitConnections.Count) [$(Get-WaitingText)]" | Should Be '0 []'
+                # The main loop's turn: each held one answered as any other (the silent one would be read there, as before).
+                $unread = @(); $count = $script:HeldRequests.Count
+                for ($k = 0; $k -lt $count; $k++) { $held = $script:HeldRequests.Dequeue(); if ($held.Request) { Complete-HttpRequest $held.Client $held.Request } else { $unread += $held } }
+                foreach ($held in $unread) { $script:HeldRequests.Enqueue($held) }
+                "$((& $answer $progress) -match '^HTTP/1.1 200') $((& $answer $wrong) -match '^HTTP/1.1 404') $($progress.Closed) $($wrong.Closed)" | Should Be 'True True True True'
+                # A second wait watches the silent one again: its ping, sent now, is answered at once.
+                $silent.Available = $silent.Size
+                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) [Threading.Thread]::Sleep(600); @('again') }
+                @(Invoke-WindowsQuery 'list the running programs' 'Win32_Process') -join ',' | Should Be 'again'
+                "$((& $answer $silent) -match '^HTTP/1.1 200') $($silent.Closed) $($script:HeldRequests.Count)" | Should Be 'True True 0'
+                # A request that comes a byte at a time holds the wait about a second, then is answered "Bad request".
+                $slow = New-Object PSObject -Property @{ Data = [Text.Encoding]::ASCII.GetBytes("GET /tok123/api/ping HTTP/1.1$([char]13)$([char]10)$([char]13)$([char]10)"); Pos = 0; Out = (New-Object IO.MemoryStream) }
+                $slow | Add-Member ScriptMethod ReadByte { Start-Sleep -Milliseconds 250; if ($this.Pos -ge $this.Data.Length) { return -1 }; $this.Pos++; return [int]$this.Data[$this.Pos - 1] }
+                $slow | Add-Member ScriptMethod Write { param($Bytes, $Offset, $Count) $this.Out.Write($Bytes, $Offset, $Count) }
+                $slow | Add-Member ScriptMethod Flush { }
+                $trickle = New-Object PSObject -Property @{ Stream = $slow; Closed = $false; ReceiveTimeout = 0; Available = 1 }
+                $trickle | Add-Member ScriptMethod GetStream { $this.Stream }
+                $trickle | Add-Member ScriptMethod Close { $this.Closed = $true }
+                $queue.Enqueue($trickle)
+                $watch.Restart(); Receive-RequestsWhileWaiting
+                "$($watch.ElapsedMilliseconds -lt 1700) $($trickle.Closed) $([Text.Encoding]::ASCII.GetString($slow.Out.ToArray()) -match '^HTTP/1.1 400')" | Should Be 'True True True'
+                # A request with one pause, whole within the second: read and held (each read waits for the time left; a
+                # stand-in for the socket's own limit fails a read that is given less than the pause).
+                $paused = New-Object PSObject -Property @{ Data = [Text.Encoding]::ASCII.GetBytes("GET /tok123/api/progress HTTP/1.1$([char]13)$([char]10)Host: x$([char]13)$([char]10)$([char]13)$([char]10)"); Pos = 0; Owner = $null }
+                $paused | Add-Member ScriptMethod ReadByte {
+                    if ($this.Pos -eq 35) { if ($this.Owner.ReceiveTimeout -gt 0 -and $this.Owner.ReceiveTimeout -lt 400) { throw (New-Object IO.IOException 'timed out') }; Start-Sleep -Milliseconds 400 }
+                    if ($this.Pos -ge $this.Data.Length) { return -1 }; $this.Pos++; return [int]$this.Data[$this.Pos - 1]
+                }
+                $pauser = New-Object PSObject -Property @{ Stream = $paused; Closed = $false; ReceiveTimeout = 0; Available = 1; Name = 'paused' }
+                $pauser | Add-Member ScriptMethod GetStream { $this.Stream }
+                $pauser | Add-Member ScriptMethod Close { $this.Closed = $true }
+                $paused.Owner = $pauser
+                $queue.Enqueue($pauser)
+                Receive-RequestsWhileWaiting
+                (@($script:HeldRequests.ToArray() | ForEach-Object { "$($_.Client.Name):$($_.Request.Target)" }) -join ' ') | Should Be 'paused:/tok123/api/progress'
+                # When the server stops, what is still held or watched is closed.
+                $left = & $fake "GET /tok123/api/progress HTTP/1.1$([char]13)$([char]10)$([char]13)$([char]10)" 'left'; $quiet = & $fake '' 'quiet'
+                $script:HeldRequests.Enqueue(@{ Client = $left; Request = $null }); [void]$script:WaitConnections.Add($quiet)
+                Close-HeldConnections
+                "$($pauser.Closed) $($left.Closed) $($quiet.Closed) $($script:HeldRequests.Count) $($script:WaitConnections.Count)" | Should Be 'True True True 0 0'
+                # Outside a wait, the waiting line is empty.
+                (Get-ApiResponse '/api/waiting' 'GET' '').Body | Should Be '{"Waiting":null}'
+            } finally {
+                $script:WindowsQueryRunner = $saved.Runner; $script:Listener = $saved.Listener; $script:Token = $saved.Token
+                $script:ClosingAt = $saved.ClosingAt; $script:MainClosed = $saved.MainClosed; $script:LastHeartbeat = $saved.Heartbeat
+                $script:HeldRequests.Clear(); $script:WaitConnections.Clear()
+            }
+        }
+        It 'reads each drive''s facts again after a scan start, and as before on an answer or a failure (S41)' {
+            $saved = @{ Runner = $script:WindowsQueryRunner; Facts = $script:VolumeFacts; Volumes = $script:RecycleVolumes }
+            try {
+                $script:VolumeFacts = @{}
+                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) if ($ClassName -eq 'Win32_LogicalDisk') { @([pscustomobject]@{ VolumeSerialNumber = 'ABCD1234' }) } else { @([pscustomobject]@{ BlockSize = 8192 }) } }
+                "$((Get-VolumeFacts 'Q:' 'Id').Id) $((Get-VolumeFacts 'Q:' 'ClusterBytes').ClusterBytes)" | Should Be 'Q: ABCD1234 8192'
+                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) throw 'no' }
+                "$((Get-VolumeFacts 'Q:' 'Id').Id) $((Get-VolumeFacts 'Q:' 'ClusterBytes').ClusterBytes)" | Should Be 'Q: ABCD1234 8192'
+                Clear-VolumeFacts
+                "$((Get-VolumeFacts 'Q:' 'Id').Id) $((Get-VolumeFacts 'Q:' 'ClusterBytes').ClusterBytes)" | Should Be 'Q: 4096'
+                Get-ErrorText { Get-VolumeList } | Should Be 'no'
+            } finally {
+                $script:WindowsQueryRunner = $saved.Runner; $script:VolumeFacts = $saved.Facts; $script:RecycleVolumes = $saved.Volumes
+            }
+        }
+        It 'says what runs in one place, as each place decided it before, in every phase of each job (A10)' {
+            $saved = @{ Job = $script:Job; ApplyJob = $script:ApplyJob; DedupeJob = $script:DedupeJob }
+            # The conditions as each place wrote them before (A10), for one job at a time: only one can run.
+            $old = {
+                $scan = [bool]($script:Job -and $script:Job.Phase -in @('restore', 'enumerate', 'partial', 'hash', 'folders'))
+                $move = [bool]($script:ApplyJob -and $script:ApplyJob.Phase -in @('moving', 'paused'))
+                $removal = [bool]($script:DedupeJob -and $script:DedupeJob.Phase -eq 'running')
+                $sleep = if ($scan) { "scan $(-not $script:Job.Paused)" } elseif ($move) { "move $($script:ApplyJob.Phase -eq 'moving')" } elseif ($removal) { 'removal True' } else { ' False' }
+                $loop = if ($script:ApplyJob -and $script:ApplyJob.Phase -eq 'moving') { 'apply' } elseif ($removal) { 'dedupe' } elseif ($scan) { 'scan' } else { '' }
+                $photo = if ($scan) { 'scan' } elseif ($removal) { 'removal' } elseif ($move -or $removal) { 'move' } else { '' }
+                "$sleep|$loop|$photo|$($move -or $removal)"
+            }
+            $new = {
+                $work = Get-RunningWork
+                $sleep = switch ($work) { 'scan' { "scan $(-not $script:Job.Paused)" } 'move' { "move $($script:ApplyJob.Phase -eq 'moving')" } 'removal' { 'removal True' } default { ' False' } }
+                $loop = switch ($work) { 'move' { if ($script:ApplyJob.Phase -eq 'moving') { 'apply' } else { '' } } 'removal' { 'dedupe' } 'scan' { 'scan' } default { '' } }
+                $reason = Get-PhotoBusyReason
+                $photo = if (-not $reason) { '' } elseif ($reason -like 'A scan*') { 'scan' } elseif ($reason -like 'Duplicates*') { 'removal' } else { 'move' }
+                "$sleep|$loop|$photo|$(Test-ApplyRunning)"
+            }
+            $states = New-Object 'System.Collections.Generic.List[object]'
+            [void]$states.Add(@{})
+            foreach ($phase in 'restore', 'enumerate', 'partial', 'hash', 'folders', 'done', 'stopped') { foreach ($paused in $false, $true) { [void]$states.Add(@{ Job = [pscustomobject]@{ Phase = $phase; Paused = $paused } }) } }
+            foreach ($phase in 'moving', 'paused', 'done', 'stopped', 'review') { [void]$states.Add(@{ ApplyJob = [pscustomobject]@{ Phase = $phase } }) }
+            foreach ($phase in 'running', 'done', 'stopped') { [void]$states.Add(@{ DedupeJob = [pscustomobject]@{ Phase = $phase } }) }
+            try {
+                $seen = @{}
+                foreach ($state in $states) {
+                    $script:Job = $state.Job; $script:ApplyJob = $state.ApplyJob; $script:DedupeJob = $state.DedupeJob
+                    $was = & $old; $now = & $new
+                    "$(($state.Keys | ForEach-Object { "$_ $($state[$_].Phase) $($state[$_].Paused)" }) -join ',') => $now" | Should Be "$(($state.Keys | ForEach-Object { "$_ $($state[$_].Phase) $($state[$_].Paused)" }) -join ',') => $was"
+                    $seen[(Get-RunningWork)] = $true
+                }
+                (@($seen.Keys) | Sort-Object) -join '|' | Should Be 'move|none|removal|scan'
+                # Sync-PreventSleep reads the same: the work and whether it is paused.
+                $script:Job = $null; $script:ApplyJob = [pscustomobject]@{ Phase = 'paused' }; $script:DedupeJob = $null
+                Sync-PreventSleep
+                "$($script:PreventSleep.Work) $($script:PreventSleep.Running) $($script:PreventSleep.Paused)" | Should Be 'move False True'
+            } finally {
+                $script:Job = $saved.Job; $script:ApplyJob = $saved.ApplyJob; $script:DedupeJob = $saved.DedupeJob
+                Sync-PreventSleep
             }
         }
     }
