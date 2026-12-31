@@ -1111,17 +1111,23 @@ function Remove-ScanState {
 
 function Get-ScanElapsed { return [double]$script:Job.ElapsedOffset + $script:Job.Watch.Elapsed.TotalSeconds }
 
-# Seconds spent in each step so far (pauses not counted); a step that has not started is left out.
-function Get-StepSeconds {
+# Whole seconds, rounded down, as Format-Hms shows them: the steps and the total are all rounded the same way, so no
+# step shows more time than the whole scan, and the steps never add up to more than the total.
+function Get-WholeSeconds([double]$Seconds) { return [long][Math]::Floor([Math]::Max([double]0, $Seconds)) }
+
+# Seconds spent in each step so far (pauses not counted), in whole seconds; a step that has not started is left out.
+# $Now is the scan's time to count the running step up to: give the one a total shown with the steps is read from, so
+# both come from one reading of the clock.
+function Get-StepSeconds($Now = $null) {
     $order = @('enumerate', 'partial', 'hash', 'folders', 'done')
-    $now = Get-ScanElapsed
+    $now = if ($null -ne $Now) { [double]$Now } else { Get-ScanElapsed }
     $result = [ordered]@{}
     for ($i = 0; $i -lt 4; $i++) {
         $name = $order[$i]
         if (-not $script:Job.StepStart.ContainsKey($name)) { continue }
         $end = $now
         for ($j = $i + 1; $j -lt $order.Count; $j++) { if ($script:Job.StepStart.ContainsKey($order[$j])) { $end = $script:Job.StepStart[$order[$j]]; break } }
-        $result[$name] = [int][Math]::Max([double]0, [double]($end - $script:Job.StepStart[$name]))
+        $result[$name] = Get-WholeSeconds ([double]$end - [double]$script:Job.StepStart[$name])
     }
     return [pscustomobject]$result
 }
@@ -1163,7 +1169,7 @@ function Save-ScanState([bool]$Complete) {
             Version = $script:ProgressFormatVersion; Roots = @($job.Roots); Complete = $Complete; Started = $script:ScanStarted; StepStart = $job.StepStart
             InstallRoots = @($script:InstallRoots.ToArray())
             DuplicatesOnly = [bool]$script:ScanDuplicatesOnly; KeepInPlace = @($script:ScanKeepFolders); KeepExcept = @($script:ScanKeepExcept); Excluded = @($script:ScanExcluded)
-            RootIndex = $job.RootIndex; NextTop = $job.NextTop; DirsScanned = $job.DirsScanned; FilesFound = $job.FilesFound; Elapsed = [int](Get-ScanElapsed)
+            RootIndex = $job.RootIndex; NextTop = $job.NextTop; DirsScanned = $job.DirsScanned; FilesFound = $job.FilesFound; Elapsed = [double](Get-ScanElapsed)
             Stack = @($job.Stack | ForEach-Object { [pscustomobject]@{ Path = $_.Path; TopId = $_.Top.Id } })
             Tops = @($tops); Skipped = @($script:Skipped.ToArray())
             # Synced items found by their cloud tags outside the sync roots Windows lists, and the online-only files and folders left out.

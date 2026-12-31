@@ -162,7 +162,7 @@ function Stop-ScanJob {
     if (Test-ScanRunning) { Save-HashCache }
     # One line with the time of each step so far (pauses not counted), the folders chosen at its end.
     if ($script:Job) {
-        $times = try { Format-StepTimes (Get-StepSeconds) (Get-ScanElapsed) } catch { 'not known' }
+        $times = try { $elapsed = Get-ScanElapsed; Format-StepTimes (Get-StepSeconds $elapsed) $elapsed } catch { 'not known' }
         Write-Log "Scan stopped by the user; checked files are saved for next time. Time per step so far (pauses not counted): $times. Folders chosen: $(@($script:Job.Roots) -join '; ')"
     }
     $script:Job = $null

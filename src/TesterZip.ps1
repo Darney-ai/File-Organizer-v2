@@ -487,7 +487,7 @@ function Get-OrganizerVersion {
 # an unfinished scan. A scan stopped after step 1 has its times only in the log.
 function Get-TestingStepTimes {
     $format = { param($Seconds, $Total, [string]$Source) [pscustomobject]@{ Source = $Source; Seconds = $Seconds; TotalSeconds = $Total; Text = (Format-StepTimes $Seconds $Total) } }
-    if ($script:Job) { return & $format (Get-StepSeconds) ([int](Get-ScanElapsed)) 'the scan in this session (pauses not counted)' }
+    if ($script:Job) { $elapsed = Get-ScanElapsed; return & $format (Get-StepSeconds $elapsed) (Get-WholeSeconds $elapsed) 'the scan in this session (pauses not counted)' }
     if ($script:ScanReportPath -and (Test-Path -LiteralPath $script:ScanReportPath)) {
         $match = [regex]::Match([OrganizerNameCoder]::ReadText($script:ScanReportPath), 'Time per step \(pauses not counted\): (.*?)</p>')
         if ($match.Success) { return [pscustomobject]@{ Source = 'the scan report'; Text = [Net.WebUtility]::HtmlDecode(($match.Groups[1].Value -replace '<[^>]+>', '')) } }
@@ -502,9 +502,9 @@ function Get-TestingStepTimes {
                 $start = $meta.StepStart.($order[$i]); if ($null -eq $start) { continue }
                 $end = [double]$meta.Elapsed
                 for ($j = $i + 1; $j -lt $order.Count; $j++) { if ($null -ne $meta.StepStart.($order[$j])) { $end = [double]$meta.StepStart.($order[$j]); break } }
-                $seconds[$order[$i]] = [int][Math]::Max(0, $end - [double]$start)
+                $seconds[$order[$i]] = Get-WholeSeconds ($end - [double]$start)
             }
-            return & $format ([pscustomobject]$seconds) ([int]$meta.Elapsed) 'the saved state of the unfinished scan'
+            return & $format ([pscustomobject]$seconds) (Get-WholeSeconds ([double]$meta.Elapsed)) 'the saved state of the unfinished scan'
         } catch {}
     }
     return [pscustomobject]@{ Source = $null; Text = 'not known (no scan in this session, no scan report and no saved state; see the logs)' }

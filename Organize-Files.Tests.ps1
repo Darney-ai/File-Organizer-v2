@@ -14567,6 +14567,69 @@ Read-InterruptedMove
         foreach ($link in 'Посилання', 'Посилання 2') { $linkPath = Join-Path $locRoot $link; if (Test-Path -LiteralPath $linkPath) { [IO.Directory]::Delete($linkPath) } }
         [IO.Directory]::Delete($locRoot, $true)
     }
+
+    Describe 'Step times add up: whole seconds, rounded down (S44)' {
+        # A made-up scan with no clock running: 4.9 s in all, steps 2, 3 and 4 started at 4.6, 4.7 and 4.8 s. Rounded to
+        # the nearest second, step 1 (4.6 s) would show 5 s against a total of 4 s.
+        $stSaved = @{ Job = $script:Job; StatePath = $script:ScanStatePath; ReportPath = $script:ScanReportPath }
+        $stJob = {
+            param([double]$Offset, $Starts)
+            $byStep = @{}; foreach ($key in $Starts.Keys) { $byStep[$key] = [double]$Starts[$key] }
+            @{ ElapsedOffset = $Offset; Watch = (New-Object Diagnostics.Stopwatch); StepStart = $byStep; Roots = @('X:\Chosen'); RootIndex = 0; NextTop = 0
+                DirsScanned = 0; FilesFound = 0; Stack = (New-Object 'System.Collections.Generic.Stack[object]'); OnlineOnly = 0; OnlineFolders = 0
+                CatFiles = @{}; CatDups = @{}; CatBytes = @{}; CatDupBytes = @{} }
+        }
+        $stRoot = Join-Path $runRoot 'step-times'
+        [void][IO.Directory]::CreateDirectory($stRoot)
+
+        It 'rounds each step and the total down: no step shows more than the total, and the steps add up to no more than it' {
+            try {
+                $script:Job = & $stJob 4.9 ([ordered]@{ enumerate = 0; partial = 4.6; hash = 4.7; folders = 4.8 })
+                $seconds = Get-StepSeconds
+                "$($seconds.enumerate) $($seconds.partial) $($seconds.hash) $($seconds.folders)" | Should Be '4 0 0 0'
+                Format-StepTimes $seconds (Get-ScanElapsed) | Should Be ('1 Find files 00:00:04 · 2 Same size → quick check 00:00:00 · ' +
+                    '3 Byte-for-byte check (SHA-256) 00:00:00 · 4 Compare folders 00:00:00 · total 00:00:04')
+                # Whole seconds, rounded down, never below 0: the halves [int] would round to the even number too.
+                "$(Get-WholeSeconds 4.6) $(Get-WholeSeconds 5.5) $(Get-WholeSeconds 2.5) $(Get-WholeSeconds -0.4) $(Get-WholeSeconds 59.999)" | Should Be '4 5 2 0 59'
+                Format-Hms 3599.9 | Should Be '00:59:59'
+            } finally { $script:Job = $stSaved.Job }
+        }
+        It 'counts the running step up to the time it is given, read once with the total' {
+            try {
+                $script:Job = & $stJob 4.9 ([ordered]@{ enumerate = 0; partial = 4.6; hash = 4.7; folders = 4.8 })
+                (Get-StepSeconds 10.2).folders | Should Be 5
+                (Get-StepSeconds).folders | Should Be 0
+                # The page's status: the total and the steps from one reading of the clock, both whole seconds.
+                $script:Job.Phase = 'folders'
+                $progress = Get-ScanProgress
+                "$($progress.Elapsed) $($progress.StepSeconds.enumerate)" | Should Be '4 4'
+            } finally { $script:Job = $stSaved.Job }
+        }
+        It 'rounds down the step times the testing data takes from an unfinished scan''s saved state' {
+            try {
+                # The testing data reads the saved state with the name coder, which it builds the first time it is needed.
+                Initialize-NameCoder
+                $script:Job = $null; $script:ScanReportPath = $null
+                $script:ScanStatePath = Join-Path $stRoot 'saved'
+                [void][IO.Directory]::CreateDirectory($script:ScanStatePath)
+                [IO.File]::WriteAllText((Join-Path $script:ScanStatePath 'meta.json'), '{"Elapsed":4.9,"StepStart":{"enumerate":0,"partial":4.6}}', (New-Object System.Text.UTF8Encoding($false)))
+                $times = Get-TestingStepTimes
+                $times.Source | Should Be 'the saved state of the unfinished scan'
+                $times.Text | Should Be '1 Find files 00:00:04 · 2 Same size → quick check 00:00:00 · total 00:00:04'
+                "$($times.Seconds.enumerate) $($times.TotalSeconds)" | Should Be '4 4'
+            } finally { $script:Job = $stSaved.Job; $script:ScanStatePath = $stSaved.StatePath; $script:ScanReportPath = $stSaved.ReportPath }
+        }
+        It 'saves the time of an unfinished scan as it is, not rounded, so a step that goes on never starts after it' {
+            try {
+                $script:Job = & $stJob 4.9 ([ordered]@{ enumerate = 0; partial = 4.6 })
+                $script:ScanStatePath = Join-Path $stRoot 'state'
+                Save-ScanState $false
+                $meta = [IO.File]::ReadAllText((Join-Path $script:ScanStatePath 'meta.json')) | ConvertFrom-Json
+                [double]$meta.Elapsed | Should Be 4.9
+            } finally { $script:Job = $stSaved.Job; $script:ScanStatePath = $stSaved.StatePath }
+        }
+        [IO.Directory]::Delete($stRoot, $true)
+    }
 } finally {
     if (Test-ScanRunning) { Stop-ScanJob }
     # Every letter still mapped into this run's folder: those its setup took (all its folders are in it), a cloud, photo

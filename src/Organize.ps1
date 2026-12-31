@@ -615,7 +615,7 @@ function Complete-Scan {
     $kindCounts = @{}
     foreach ($group in $script:DupGroups) { $label = "$($group.Kind) $($group.Relation)".ToLowerInvariant(); $kindCounts[$label] = [int]$kindCounts[$label] + 1 }
     $byKind = $kindCounts.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Value) $($_.Key)" }
-    Write-Log ("Scan finished in {0:N0} s: {1} files, {2} cache hits, {3} files and {4} folders unreadable, {5} names starting with a dot skipped, {10} names ending in a dot or a space left out (never opened), {11} names Windows reserves for a device left out (never opened), {8} online-only files and {9} online-only folders left out (not downloaded); duplicate groups: {6}; empty folders: {7}." -f $job.Watch.Elapsed.TotalSeconds, $job.FilesFound, $job.CacheHits, $job.HashFailed, $job.UnreadableFolders, $script:DotItems.Count, ($(if ($byKind) { $byKind -join ', ' } else { 'none' })), $script:EmptyFolders.Count, [int]$job.OnlineOnly, [int]$job.OnlineFolders, @($script:Skipped | Where-Object { $_.Reason -eq $script:TrimmedNameReason }).Count, @($script:Skipped | Where-Object { $_.Reason -eq $script:DeviceNameReason }).Count)
+    Write-Log ("Scan finished in {0:N0} s: {1} files, {2} cache hits, {3} files and {4} folders unreadable, {5} names starting with a dot skipped, {10} names ending in a dot or a space left out (never opened), {11} names Windows reserves for a device left out (never opened), {8} online-only files and {9} online-only folders left out (not downloaded); duplicate groups: {6}; empty folders: {7}." -f (Get-WholeSeconds (Get-ScanElapsed)), $job.FilesFound, $job.CacheHits, $job.HashFailed, $job.UnreadableFolders, $script:DotItems.Count, ($(if ($byKind) { $byKind -join ', ' } else { 'none' })), $script:EmptyFolders.Count, [int]$job.OnlineOnly, [int]$job.OnlineFolders, @($script:Skipped | Where-Object { $_.Reason -eq $script:TrimmedNameReason }).Count, @($script:Skipped | Where-Object { $_.Reason -eq $script:DeviceNameReason }).Count)
     try {
         $script:ScanReportPath = Save-ScanReport
         Write-Log "Scan report saved: $($script:ScanReportPath)"
@@ -630,7 +630,7 @@ function Complete-Scan {
 
 function Get-HtmlText([string]$Text) { return [Net.WebUtility]::HtmlEncode($Text) }
 function Format-Count($Value) { return '{0:N0}' -f [double]$Value }
-function Format-Hms([double]$Seconds) { $s = [long][Math]::Floor($Seconds); return '{0:00}:{1:00}:{2:00}' -f [Math]::Floor($s / 3600), ([Math]::Floor($s / 60) % 60), ($s % 60) }
+function Format-Hms([double]$Seconds) { $s = Get-WholeSeconds $Seconds; return '{0:00}:{1:00}:{2:00}' -f [Math]::Floor($s / 3600), ([Math]::Floor($s / 60) % 60), ($s % 60) }
 function Write-CsvRow([IO.StreamWriter]$Writer, [object[]]$Values) {
     $parts = New-Object 'string[]' $Values.Length
     for ($i = 0; $i -lt $Values.Length; $i++) { $parts[$i] = '"' + ([string]$Values[$i]).Replace('"', '""') + '"' }
@@ -757,16 +757,18 @@ function Get-BetweenUnitIds([switch]$Fresh) {
 function Save-ScanReport {
     $job = $script:Job
     $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
+    # One reading of the clock for the header, the steps and the total, so they all say the same whole seconds.
+    $elapsed = Get-ScanElapsed
     $sb = New-Object Text.StringBuilder
     $null = $sb.Append('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="organizer-report-format" content="2"><title>Scan report</title><style>body{font:14px/1.45 "Segoe UI",Arial,sans-serif;color:#18222d;background:#eef2f5;margin:0;padding:24px}main{max-width:1200px;margin:0 auto;background:#fff;border:1px solid #dfe5eb;border-radius:10px;padding:24px}h1{margin:0 0 4px;font-size:22px}h2{font-size:18px;margin:28px 0 8px;border-bottom:2px solid #dfe5eb;padding-bottom:4px}.muted{color:#5d6b79}table{border-collapse:collapse;width:100%;margin:8px 0}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #dfe5eb;vertical-align:top}th{background:#f5f7f9;font-size:12.5px;color:#5d6b79}.num{text-align:right;white-space:nowrap}tfoot td{font-weight:700;border-top:2px solid #b8c4cf}.path{font:12.5px Consolas,monospace;overflow-wrap:anywhere}.hot{color:#b42318;font-weight:700}details{border:1px solid #dfe5eb;border-radius:8px;padding:6px 12px;margin:8px 0}summary{cursor:pointer;font-weight:600}.group{margin:6px 0 10px;padding:6px 10px;background:#f5f7f9;border-radius:6px}.group b{font-size:12.5px}.keep{color:#1b7a45;font-size:11.5px;font-weight:700}.lock{color:#b54708;font-size:11.5px;font-weight:600}.badge{display:inline-block;font-size:11px;font-weight:700;border-radius:99px;padding:0 7px;background:#e7f0fb;color:#1662b8}.group.child{margin:6px 0 6px 24px;background:#fff;border:1px dashed #dfe5eb}</style></head><body><main>')
-    $null = $sb.Append("<h1>Scan report</h1><p class='muted'>Created $(Get-OrganizerStamp) &middot; Scanned: $(Get-HtmlText ($script:ScanRoots -join ', ')) &middot; $(Format-Count $job.FilesFound) files in $(Format-Count $job.DirsScanned) folders &middot; $(Format-Bytes $job.BytesFound) &middot; scan time $([int]((Get-ScanElapsed) / 60)) min &middot; $(Format-Count $job.CacheHits) files reused from earlier checks &middot; $(Format-Count $job.HashFailed) files and $(Format-Count $job.UnreadableFolders) folders unreadable &middot; $(Format-Count $script:DotItems.Count) names starting with a dot skipped</p>")
+    $null = $sb.Append("<h1>Scan report</h1><p class='muted'>Created $(Get-OrganizerStamp) &middot; Scanned: $(Get-HtmlText ($script:ScanRoots -join ', ')) &middot; $(Format-Count $job.FilesFound) files in $(Format-Count $job.DirsScanned) folders &middot; $(Format-Bytes $job.BytesFound) &middot; scan time $(Format-Hms $elapsed) &middot; $(Format-Count $job.CacheHits) files reused from earlier checks &middot; $(Format-Count $job.HashFailed) files and $(Format-Count $job.UnreadableFolders) folders unreadable &middot; $(Format-Count $script:DotItems.Count) names starting with a dot skipped</p>")
 
     # The folders you excluded, right after the folders scanned.
     if ($script:ScanExcluded.Count) { $null = $sb.Append("<p class='muted'>Excluded from this scan ($(Format-Count $script:ScanExcluded.Count)): not read, so nothing in them is compared, moved or removed: $(Get-HtmlText ($script:ScanExcluded -join ', '))</p>") }
-    $stepSeconds = Get-StepSeconds
+    $stepSeconds = Get-StepSeconds $elapsed
     $stepLabels = [ordered]@{ enumerate = '1 Find files'; partial = '2 Same size &rarr; quick check'; hash = '3 Byte-for-byte check (SHA-256)'; folders = '4 Compare folders' }
     $stepParts = foreach ($stepName in $stepLabels.Keys) { if ($null -ne $stepSeconds.$stepName) { "$($stepLabels[$stepName]) <b>$(Format-Hms $stepSeconds.$stepName)</b>" } }
-    $null = $sb.Append("<p class='muted'>Time per step (pauses not counted): $($stepParts -join ' &middot; ') &middot; total <b>$(Format-Hms (Get-ScanElapsed))</b></p>")
+    $null = $sb.Append("<p class='muted'>Time per step (pauses not counted): $($stepParts -join ' &middot; ') &middot; total <b>$(Format-Hms $elapsed)</b></p>")
 
     # Rows where every copy is inside a different game, program or project: listed in their own section.
     $betweenIds = Get-BetweenUnitIds
@@ -998,6 +1000,8 @@ function Get-ScanProgress {
     $categories = foreach ($category in $script:Categories) {
         [pscustomobject]@{ Name = $category; Files = [int]$job.CatFiles[$category]; Dups = [int]$job.CatDups[$category]; Bytes = [long]$job.CatBytes[$category]; DupBytes = [long]$job.CatDupBytes[$category] }
     }
+    # One reading of the clock for the total and the running step, so the step never shows more than the total.
+    $elapsed = Get-ScanElapsed
     return [pscustomobject]@{
         Phase = $job.Phase; Error = $job.Error
         FilesFound = $job.FilesFound; DirsScanned = $job.DirsScanned; BytesFound = $job.BytesFound
@@ -1008,11 +1012,11 @@ function Get-ScanProgress {
         UnreadableFiles = $job.HashFailed; UnreadableFolders = [int]$job.UnreadableFolders; DotNames = $script:DotItems.Count
         Paused = [bool]$job.Paused
         SavedAt = if ($job.SavedAt) { $job.SavedAt.ToString('HH:mm', [Globalization.CultureInfo]::InvariantCulture) } else { $null }
-        Elapsed = [int](Get-ScanElapsed)
+        Elapsed = Get-WholeSeconds $elapsed
         RestoreTotal = $job.RestoreTotal
         FoldStage = $job.FoldStage; FoldDone = $job.FoldDone; FoldTotal = $job.FoldTotal
         LiveReady = [bool](Test-LiveReady $job)
-        StepSeconds = Get-StepSeconds
+        StepSeconds = Get-StepSeconds $elapsed
         CurrentPath = $job.CurrentPath
         Categories = @($categories)
     }
