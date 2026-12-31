@@ -13428,29 +13428,19 @@ Read-InterruptedMove
             (Get-OwnTestLetters $lines '').Count | Should Be 0
         }
         It 'releases the letters its setup took when it stops for want of a free letter, and touches no other letter' {
-            # A second run of these tests, in a process of its own whose TEMP is a folder of this test, finds one or two
-            # letters free: its setup takes them and stops on "No free drive letter", and must release them before the
-            # error goes on. This test maps the other free letters itself: a letter counts as its own only once it is
-            # seen mapped into its folder. Afterwards it lets go of exactly those, and of a letter still mapped into the
-            # second run's TEMP (taken by the run this test started). It touches no other letter.
+            # A second run of these tests, in a process of its own whose TEMP is a folder of this test. Its setup needs as
+            # many letters from M to Z as this run's setup holds (13 of the 14), so it takes the free ones and stops on
+            # "No free drive letter", and must release them before the error goes on. With no letter free it would take
+            # none, and the test would prove nothing: it stops instead. This test maps no letter itself; afterwards it
+            # lets go only of a letter still mapped into the second run's TEMP (taken by the run this test started).
             $base = Join-Path $runRoot 'own-letters-stop'
-            $held = Join-Path $base 'held'
             $secondTemp = Join-Path $base 'temp'
-            foreach ($folder in $held, $secondTemp) { [void][IO.Directory]::CreateDirectory($folder) }
-            $heldLetters = New-Object 'System.Collections.Generic.List[string]'
-            $freeLetters = {
-                $used = @([IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpperInvariant() })
-                @('Z', 'Y', 'X', 'W', 'V', 'U', 'T', 'S', 'R', 'Q', 'P', 'O', 'N', 'M' | Where-Object { $used -notcontains $_ })
-            }
+            [void][IO.Directory]::CreateDirectory($secondTemp)
             try {
-                $free = @(& $freeLetters)
-                if (-not $free.Count) { throw 'No free letter to test with: every letter from M to Z is taken.' }
-                # All but the last two free letters (Get-FreeDriveLetter takes them from Z down).
-                foreach ($letter in @($free | Select-Object -First ([Math]::Max(0, $free.Count - 2)))) {
-                    [void](& subst.exe "$($letter):" $held)
-                    if ((Get-OwnTestLetters @(& subst.exe) $held) -contains $letter) { [void]$heldLetters.Add($letter) }
+                $used = @([IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpperInvariant() })
+                if (-not @('Z', 'Y', 'X', 'W', 'V', 'U', 'T', 'S', 'R', 'Q', 'P', 'O', 'N', 'M' | Where-Object { $used -notcontains $_ }).Count) {
+                    throw 'No free letter to test with: every letter from M to Z is taken.'
                 }
-                @(& $freeLetters).Count | Should BeGreaterThan 0
                 $mappedBefore = @(& subst.exe)
                 $testsFile = (Join-Path $projectRoot 'Organize-Files.Tests.ps1').Replace("'", "''")
                 $tempText = $secondTemp.Replace("'", "''")
@@ -13467,9 +13457,7 @@ Read-InterruptedMove
                 (Get-OwnTestLetters $after $secondTemp).Count | Should Be 0
                 (@($mappedBefore | Where-Object { $after -notcontains $_ }) -join '; ') | Should Be ''
             } finally {
-                $now = @(& subst.exe)
-                foreach ($letter in (Get-OwnTestLetters $now $held)) { if ($heldLetters -contains $letter) { [void](& subst.exe "$($letter):" /D) } }
-                foreach ($letter in (Get-OwnTestLetters $now $secondTemp)) { [void](& subst.exe "$($letter):" /D) }
+                foreach ($letter in (Get-OwnTestLetters @(& subst.exe) $secondTemp)) { [void](& subst.exe "$($letter):" /D) }
             }
         }
         It 'lets go of a read of partition types it gave up on, once that read has ended (B9)' {
