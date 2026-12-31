@@ -1106,7 +1106,7 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
                 'Add-ScannedFile.Size', 'Add-SkippedEntry.Skipped.Add', 'Add-TopLevelEntries.InstallRoots.Add', 'Add-TopLevelEntries.Name',
                 'Add-TopLevelEntries.Path', 'Add-TopLevelEntries.Volume', 'Complete-Group.Alias', 'Complete-Group.Badges', 'Complete-Group.Delete',
                 'Complete-Group.Freed', 'Complete-Group.LockReason', 'Complete-Group.Locked', 'Complete-Group.Note', 'Complete-Group.Tier',
-                'Get-FolderFingerprint.Size', 'Get-PhotoInfo.Modified', 'Get-PhotoInfo.Size', 'Import-ScanResults.AppUnits', 'Import-ScanResults.Delete',
+                'Get-FolderFingerprint.Size', 'Get-PhotoInfo.Modified', 'Get-PhotoInfo.Size', 'Get-VolumeFacts.Id', 'Import-ScanResults.AppUnits', 'Import-ScanResults.Delete',
                 'Import-ScanResults.Differing.Add', 'Import-ScanResults.DupGroups', 'Import-ScanResults.EmptyFolders', 'Import-ScanResults.GroupTops',
                 'Import-ScanResults.GroupTops.Add', 'Import-ScanResults.InstallRoots', 'Import-ScanResults.InstallRoots.Add', 'Import-ScanResults.KeepReason',
                 'Import-ScanResults.LockReason', 'Import-ScanResults.Locked', 'Import-ScanResults.Members.Add', 'Import-ScanResults.OnlyInB.Add',
@@ -1125,19 +1125,19 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
                 'New-PairGroup.KeepReason', 'New-PairGroup.MatchedCountA', 'New-PairGroup.Note', 'New-PairGroup.OnlyInB', 'New-PairGroup.OnlyInBBytes',
                 'New-PairGroup.OnlyInBCount', 'New-PairGroup.Pct', 'New-PairGroup.PctB', 'New-PairGroup.Size', 'New-ProbeRecord.Name', 'New-ProbeRecord.Path',
                 'New-RootRecords.Name', 'New-RootRecords.Path', 'New-RootRecords.Size', 'Read-DotItems.DotItems', 'Read-DotItems.DotItems.Add',
+                'Reset-ScanCollections.AppUnits', 'Reset-ScanCollections.DotItems', 'Reset-ScanCollections.DupGroups', 'Reset-ScanCollections.EmptyFolders',
+                'Reset-ScanCollections.GroupTops', 'Reset-ScanCollections.InstallRoots', 'Reset-ScanCollections.RootRoles', 'Reset-ScanCollections.Skipped',
                 'Save-ScanReport.Files', 'Select-PresentCopies.ChildCount', 'Select-PresentCopies.Delete', 'Select-PresentCopies.Differing',
                 'Select-PresentCopies.Keep', 'Select-PresentCopies.LockReason', 'Select-PresentCopies.Locked', 'Select-PresentCopies.Members',
                 'Select-PresentCopies.OnlyInB', 'Select-PresentCopies.ParentId', 'Set-GroupKeeper.Delete', 'Set-GroupKeeper.Keep', 'Set-GroupKeeper.KeepReason',
                 'Set-GroupKeeper.Members', 'Set-GroupKeeper.Note', 'Set-GroupKeeper.Tie', 'Set-RootRoles.GroupTops', 'Set-RootRoles.GroupTops.Add',
-                'Set-RootRoles.RootRoles', 'Set-RootRoles.RootRoles.Add', 'Start-ScanJob.AppUnits', 'Start-ScanJob.DotItems', 'Start-ScanJob.DotItems.Clear',
-                'Start-ScanJob.DupGroups', 'Start-ScanJob.EmptyFolders', 'Start-ScanJob.GroupTops', 'Start-ScanJob.InstallRoots', 'Start-ScanJob.RootRoles',
-                'Start-ScanJob.Skipped', 'Start-ScanJob.Skipped.Clear', 'Start-ScanStateRestore.InstallRoots.Add', 'Start-ScanStateRestore.Name',
+                'Set-RootRoles.RootRoles', 'Set-RootRoles.RootRoles.Add', 'Start-ScanJob.DotItems.Clear',
+                'Start-ScanJob.Skipped.Clear', 'Start-ScanStateRestore.InstallRoots.Add', 'Start-ScanStateRestore.Name',
                 'Start-ScanStateRestore.Path', 'Start-ScanStateRestore.Volume', 'Step-CopyMove.Reason', 'Stop-CopyMove.Reason', 'Update-ClusterMarks.NamesDiffer',
                 'Update-ResultsAfterRemoval.AppUnits', 'Update-ResultsAfterRemoval.Delete', 'Update-ResultsAfterRemoval.DupGroups',
                 'Update-ResultsAfterRemoval.EmptyFolders', 'Update-ResultsAfterRemoval.FileCount', 'Update-ResultsAfterRemoval.GroupTops.Remove',
                 'Update-ResultsAfterRemoval.LockReason', 'Update-ResultsAfterRemoval.Locked', 'Update-ResultsAfterRemoval.Members',
-                'Update-ResultsAfterRemoval.Size', 'Update-TopUnits.AppUnits', 'script.AppUnits', 'script.DotItems', 'script.DupGroups', 'script.EmptyFolders',
-                'script.GroupTops', 'script.InstallRoots', 'script.RootRoles', 'script.Skipped'
+                'Update-ResultsAfterRemoval.Size', 'Update-TopUnits.AppUnits'
             ) -join ', '
             (@($writers) -join ', ') | Should Be $expected
         }
@@ -13139,7 +13139,7 @@ Read-InterruptedMove
             } finally { $script:ProcessById = $null }
             ($disposed -join '|') | Should Be 'read|denied|denied'
         }
-        It 'asks Windows about a drive in one place, once a session, and for the list of volumes again at each scan start (A5)' {
+        It 'asks Windows about a drive in one place, once until a scan starts, and then again with the list of volumes (A5)' {
             # The system drive, only read: Windows lists it as a volume (a letter made with subst it does not).
             $drive = $env:SystemDrive
             $root = "$drive\"
@@ -13156,12 +13156,15 @@ Read-InterruptedMove
             $none = @([char[]]'BAHIJKL' | Where-Object { -not [IO.Directory]::Exists("$($_):\") })[0]
             Get-VolumeId "$($none):\x" | Should Be "$($none):"
             Get-ClusterBytes "$($none):\x" | Should Be 4096
-            # The list of volumes is asked again after a scan start; the drive's facts stay.
+            # The list of volumes and each drive's facts are asked again after a scan start (a stick back under the same
+            # letter may be another drive): a new record, with the same answer for the same drive.
             @(Get-VolumeList | Where-Object { $_.Name -eq $root }).Count | Should Be 1
             $script:RecycleVolumes | Should Not BeNullOrEmpty
             Clear-VolumeFacts
             $script:RecycleVolumes | Should BeNullOrEmpty
-            [object]::ReferenceEquals((Get-VolumeFacts $root 'Id'), $facts) | Should Be $true
+            $again = Get-VolumeFacts $root 'Id'
+            [object]::ReferenceEquals($again, $facts) | Should Be $false
+            $again.Id | Should Be $id
         }
         It 'releases at its start the subst letters a run that did not end cleanly left, and no other (B11)' {
             # Made-up subst lines into made-up test folders: one whose owner is this run, one whose owner is gone (a
