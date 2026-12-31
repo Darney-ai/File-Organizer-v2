@@ -180,7 +180,7 @@ Each entry has a name, a number on the right and a line under it. The entries si
 
 The heading has the **DRY RUN** badge. Under it:
 
-- **The intro.** Folders are judged as a whole and matched by their contents, never by their own names. Only the highest matching folder is listed. Projects, games, programs, labs, versions, photo sets and music albums are only ever removed whole. One copy in every group always stays. The README explains [how the copies match and which one stays](README.md#duplicates-and-how-sure-each-one-is).
+- **The intro**, in three short paragraphs: each row lists files or folders with the same contents, matched by their contents, never by their names, and when whole folders match only the highest one is listed; one copy in every row always stays (the suggested keeper is marked, the others are the extra copies you can tick), and projects, games, programs, labs, versions, photo sets and music albums are only removed whole; nothing is removed until you press the red button and confirm. The README explains [how the copies match and which one stays](README.md#duplicates-and-how-sure-each-one-is).
 - **↔ Removing duplicates and moving are separate jobs: nothing here moves anything.** It goes on with your folders not to move ("Kept in place: …" or "No folder is kept in place."), that they are still searched for duplicates, and "This scan was for duplicates only" after a scan for duplicates only, which earlier versions offered.
 - **No duplicates found. 🎉** when there are none.
 - **The amber box "Showing the N biggest of M duplicate groups (up to L per category, biggest savings first)…"**: the page lists at most L rows per category (`MaxGroupsShownPerCategory`, 1,000 by default). M is all of them. After removing the ones shown, scan again to see the next ones; the CSV next to the scan report lists them all.
@@ -390,8 +390,8 @@ The table:
 
 - **Folder**: ▸, the name, its folder, and a note for a group.
 - **Size**: the size and number of files.
-- **Best guess and reasons**: the guessed category and its score from 0 to 100, "(unclear)" when it isn't sure, and the reasons, such as "pictures files (85% of size)" or "no file type stands out".
-- **Your choice**: a button per likely category, with its score (hover for its reasons), and **⏸ Leave it where it is**. Your choice puts the item in that category; it moves when that category has a destination.
+- **Best guess and reasons**: the guessed category and "score N of 100", "(unclear)" when it isn't sure, and the reasons, such as "pictures files (85% of size)" or "no file type stands out".
+- **Your choice**: a button per likely category, with its score ("score 67"; hover for its reasons), and **⏸ Leave it where it is**. Your choice puts the item in that category; it moves when that category has a destination.
 
 "Nothing left to review. ✔" when nothing is left.
 
@@ -399,7 +399,7 @@ The table:
 
 Each category (Movies, Music, Pictures, Documents, Books, Games, Applications, Other) has a page.
 
-- **The line under the heading**: "N items · X · every folder moves as one unit": the items to sort in this category and their total size. Then **N extra copies in this category**, a link that opens Duplicates with the Category filter on this category.
+- **The line under the heading**: "N items · X · every folder moves as one unit": the items to sort in this category and their total size. Then **N extra copies in this category → show in Duplicates**, a link that opens Duplicates with the Category filter on this category. The count is of the duplicate rows of this kind wherever they sit, also in folders sorted elsewhere as a whole.
 - **Move** (category) **to**: the destination folder, or "No folder chosen — items stay where they are". **📁 Browse…** chooses it, and **Clear** takes it away.
 - **Leave this category where it is**: nothing in it moves, whatever its destination.
 - **Drive** (letter) **· X free · Y comes from other drives**: the destination drive's free space, and how much of this category would come to it from other drives (a move on the same drive is a rename, which needs no space). "· free space unknown" when it can't be read.
@@ -421,7 +421,7 @@ Each category (Movies, Music, Pictures, Documents, Books, Games, Applications, O
     - **❓ Unclear — choose a category**, with the choice buttons;
     - other reasons as they are, such as "Unticked by you" or "Category '…' stays where it is";
     - for an archive next to a folder of the same name, which goes where that folder goes: "Goes with the folder '…' next to it, once you choose for that folder", "Stays with the folder '…' next to it", or "⛔ Stays with the folder '…' next to it, which is not moved".
-- "Nothing in this category." when it is empty.
+- "Nothing in this category." when it is empty. With extra copies counted but no item to move: "No item moves into Pictures. The N extra copies counted above are files of this kind inside folders that are sorted elsewhere as a whole, or not moved; they are listed in Duplicates." and **Show them in Duplicates**.
 
 ## Not touched
 
@@ -505,7 +505,7 @@ On the results, these are at the bottom of the list on the left. On the first sc
 **Also remove the organizer from this PC** (off): ticked, Quit deletes the organizer's folder permanently, not to the Recycle Bin, so it can't be undone; the amber text under it names the folder.
 
 - Only the organizer's own files go: "These items are not the organizer’s own and stay, so the folder stays too: …" lists anything else in it.
-- It can be ticked once a verified copy of the testing data exists, or after you tick **I don’t need the testing data**. Otherwise "Removing the organizer is not offered now: …" with the reason, such as:
+- It can be ticked once a verified copy of the testing data exists, or after you tick **I don’t need the testing data (it is deleted with the organizer)**. Otherwise "Removing the organizer is not offered now: …" with the reason, such as:
   - a scan, a move or a removal runs, or a move to another drive was cut off (on a drive that is not connected now, the reason names it and points to **Forget this move**);
   - the folder is in OneDrive, is a whole drive, is (or holds) a user or Windows folder, has a link on its way, or is a git checkout;
   - a newer testing zip than the copied one is in `Reports\Testing data`.

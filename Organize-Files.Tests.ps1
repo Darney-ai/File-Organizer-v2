@@ -846,7 +846,7 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             $report | Should Not Match '&amp;middot;'
             # The page shows the same number, worded as extra copies; the progress card counts duplicate files.
             $script:Html | Should Match ([regex]::Escape("function extraCopies(n) { return num(n) + (Number(n) === 1 ? ' extra copy' : ' extra copies'); }"))
-            $script:Html | Should Match ([regex]::Escape("extraCopies(c.DupCount) + ' in this category'"))
+            $script:Html | Should Match ([regex]::Escape("extraCopies(c.DupCount) + ' in this category → show in Duplicates'"))
             $script:Html | Should Match ([regex]::Escape('<th class="num">Duplicate files</th><th class="num">Size of files</th><th class="num">Size of duplicate files</th>'))
             $script:Html | Should Not Match "plural\(c\.DupCount, 'duplicate'\)"
         }

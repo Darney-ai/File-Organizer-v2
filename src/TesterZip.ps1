@@ -1009,11 +1009,12 @@ function Copy-TestingDataToDownloads($Zip) {
 function Test-TestingCopy([string]$FolderToRemove) {
     if ([string]::IsNullOrWhiteSpace($FolderToRemove)) { return 'No folder to remove was given, so it cannot be told whether the copy is outside it.' }
     $copy = $script:TestingCopy
-    if (-not $copy -or -not $copy.Verified) { return 'No verified copy of the testing data was saved.' }
-    if (-not $script:TestingZip -or $copy.Source -ne $script:TestingZip.Path) { return 'The saved copy is of an older zip than the newest one made.' }
+    # The page shows this reason as it is. A curly apostrophe closes a single-quoted string too, so it is doubled (’’).
+    if (-not $copy -or -not $copy.Verified) { return 'No verified copy of the testing data (the zip that “🧪 Collect testing data” makes for you to send) is saved outside this folder, and removing the organizer deletes this folder with its Reports. Collect it first: a verified copy goes to your Downloads folder. If you won’’t send it, tick “I don’’t need the testing data” below.' }
+    if (-not $script:TestingZip -or $copy.Source -ne $script:TestingZip.Path) { return 'The saved copy of the testing data is of an older zip than the newest one made: collect it again to save a new copy.' }
     foreach ($pair in @(@($copy.Zip, $copy.Sha256), @($copy.Key, $copy.KeySha256))) {
-        if (-not [IO.File]::Exists([string]$pair[0])) { return "The copy is no longer there: $($pair[0])" }
-        try { if ((Get-FileSha256 ([string]$pair[0])) -ne $pair[1]) { return "The copy has changed since it was saved: $($pair[0])" } } catch { return "The copy cannot be read: $($pair[0])" }
+        if (-not [IO.File]::Exists([string]$pair[0])) { return "The copy of the testing data is no longer there: $($pair[0])" }
+        try { if ((Get-FileSha256 ([string]$pair[0])) -ne $pair[1]) { return "The copy of the testing data has changed since it was saved: $($pair[0])" } } catch { return "The copy of the testing data cannot be read: $($pair[0])" }
     }
     try {
         $realRemove = Get-CopyRealPath $FolderToRemove
@@ -1058,7 +1059,7 @@ function Get-OrganizerState($ResultsPart = $null) {
         TestingZip = $script:TestingZip; TestingCopy = $script:TestingCopy; TestingWorth = Test-TestingWorth
         SettingsNote = $script:SettingsNote; SettingsSummary = @($script:SettingsSummary.ToArray())
         SettingsWarning = @($script:UnknownSettings); SettingsAcknowledged = [bool]$script:SettingsAcknowledged
-        Settings = [pscustomobject]@{ FolderNameMode = $Settings.FolderNameMode; MatchRenamedContent = $Settings.MatchRenamedContent; MostlyDuplicatePercent = $Settings.MostlyDuplicatePercent; UseToDeleteFolder = [bool]$Settings.UseToDeleteFolder }
+        Settings = [pscustomobject]@{ FolderNameMode = $Settings.FolderNameMode; MatchRenamedContent = $Settings.MatchRenamedContent; MostlyDuplicatePercent = $Settings.MostlyDuplicatePercent; UseToDeleteFolder = [bool]$Settings.UseToDeleteFolder; ClassifySureScore = $Settings.ClassifySureScore; ClassifySureMargin = $Settings.ClassifySureMargin }
         # Step 11: the folders not to move, why the list file could not be read (then no scan or move starts), and
         # whether the results shown come from a scan for duplicates only.
         KeepInPlace = @($script:KeepInPlace); KeepInPlaceError = $script:KeepInPlaceError; KeepInPlacePath = $script:KeepInPlacePath
