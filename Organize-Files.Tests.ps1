@@ -39,26 +39,118 @@ function Test-TestRunGone([string]$RunFolder, [datetime]$Now) {
     if (-not [datetime]::TryParseExact($matches[1], 'yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$started)) { return $false }
     return ($Now - $started).TotalHours -gt 2
 }
-# The letters (without the colon) of $SubstLines (as subst.exe prints them) that lead into a test folder right in one of
-# $TempRoots whose run is gone (Test-TestRunGone).
-function Get-StaleTestLetters([string[]]$SubstLines, [string[]]$TempRoots, [datetime]$Now = (Get-Date)) {
+# Where drive letters lead, as Windows itself has it (QueryDosDevice, in Unicode). subst.exe prints the same list on the
+# console, but in the console's code page: a folder name with letters outside it (Cyrillic ones, on a PC whose user name
+# and so %TEMP% are in Cyrillic) comes out with '?' there, and would match no folder of these tests.
+if (-not ('OrganizeFilesTests.DriveLetters' -as [type])) {
+    Add-Type -Namespace OrganizeFilesTests -Name DriveLetters -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern uint QueryDosDeviceW(string deviceName, System.Text.StringBuilder targetPath, int size);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern uint GetLongPathNameW(string shortPath, System.Text.StringBuilder longPath, int size);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern uint GetShortPathNameW(string longPath, System.Text.StringBuilder shortPath, int size);
+'@
+}
+# What Windows answers for $Device (such as 'X:'): for a letter subst mapped, \??\ and the folder; nothing for a free one.
+function Get-DosDeviceTarget([string]$Device) {
+    $buffer = New-Object Text.StringBuilder 32768
+    if ([OrganizeFilesTests.DriveLetters]::QueryDosDeviceW($Device, $buffer, $buffer.Capacity) -gt 0) { return $buffer.ToString() }
+}
+# The letters from A to Z that lead to a folder, in that order, each (upper case, without the colon) with that folder. A
+# letter of a volume (\Device\...), of a network share or of nothing is not among them. $Query stands in for
+# Get-DosDeviceTarget in a test.
+function Get-TestDriveTargets([scriptblock]$Query = { param($Device) Get-DosDeviceTarget $Device }) {
+    $targets = [ordered]@{}
+    foreach ($code in 65..90) {
+        $letter = [string][char]$code
+        if ([string](& $Query "$($letter):") -match '^\\\?\?\\([A-Za-z]:[\\/].*)$') { $targets[$letter] = $matches[1] }
+    }
+    return $targets
+}
+# $Path in the one form these tests compare: the full path (GetFullPath: forward slashes as backslashes), with a short
+# (8.3) name read as its long one as far as the path exists (GetFullPath alone can leave one short when the rest of the
+# path does not exist), without a trailing backslash. Empty when $Path is not a full path with a drive letter.
+function Get-ComparablePath([string]$Path) {
+    $text = ([string]$Path).Trim()
+    if ($text -notmatch '^[A-Za-z]:[\\/]') { return '' }
+    try { $full = [IO.Path]::GetFullPath($text).TrimEnd('\') } catch { return '' }
+    $head = $full; $tail = ''
+    while ($head.Contains('\')) {
+        $buffer = New-Object Text.StringBuilder 32768
+        $length = [OrganizeFilesTests.DriveLetters]::GetLongPathNameW($head, $buffer, $buffer.Capacity)
+        if ($length -gt 0 -and $length -lt $buffer.Capacity) { return $buffer.ToString().TrimEnd('\') + $tail }
+        $cut = $head.LastIndexOf('\'); $tail = $head.Substring($cut) + $tail; $head = $head.Substring(0, $cut)
+    }
+    return $full
+}
+# The short (8.3) form Windows has for $Path, which exists; $Path itself when it has none (a volume can have them off).
+function Get-ShortFolderPath([string]$Path) {
+    $buffer = New-Object Text.StringBuilder 32768
+    if ([OrganizeFilesTests.DriveLetters]::GetShortPathNameW($Path, $buffer, $buffer.Capacity) -gt 0) { return $buffer.ToString() }
+    return $Path
+}
+# The letters (without the colon) of $Targets (as Get-TestDriveTargets gives them) that lead into a test folder right in
+# one of $TempRoots whose run is gone (Test-TestRunGone). Paths are compared as Get-ComparablePath has them.
+function Get-StaleTestLetters([Collections.IDictionary]$Targets, [string[]]$TempRoots, [datetime]$Now = (Get-Date)) {
     $stale = New-Object 'System.Collections.Generic.List[string]'
-    foreach ($line in @($SubstLines)) {
-        if ([string]$line -notmatch '^([A-Za-z]):\\: => (.+)$') { continue }
-        $letter = $matches[1].ToUpperInvariant(); $target = $matches[2].Trim()
-        foreach ($temp in @($TempRoots)) {
-            if (-not $temp) { continue }
-            $prefix = $temp.TrimEnd('\') + '\'
+    $roots = @(foreach ($temp in @($TempRoots)) { $root = Get-ComparablePath $temp; if ($root) { $root } })
+    if ($null -eq $Targets -or -not $roots.Count) { return ,$stale }
+    foreach ($entry in @($Targets.GetEnumerator())) {
+        # A folder on a drive of no temp folder is not read (see Get-OwnTestLetters).
+        $value = ([string]$entry.Value).Trim()
+        if (-not @($roots | Where-Object { $value.StartsWith($_.Substring(0, 2), [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
+        $target = Get-ComparablePath $value
+        if (-not $target) { continue }
+        foreach ($root in $roots) {
+            $prefix = $root + '\'
             if (-not $target.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
             $folder = ($target.Substring($prefix.Length) -split '\\')[0]
-            if ($folder -like 'organize-files-tests-*' -and (Test-TestRunGone ($prefix + $folder) $Now)) { [void]$stale.Add($letter) }
+            if ($folder -like 'organize-files-tests-*' -and (Test-TestRunGone ($prefix + $folder) $Now)) { [void]$stale.Add(([string]$entry.Key).ToUpperInvariant()) }
             break
         }
     }
     return ,$stale
 }
+# The letters (without the colon) of $Targets (as Get-TestDriveTargets gives them) that lead into $Folder or a folder
+# inside it, compared as Get-ComparablePath has them and by whole names: a folder whose name only starts the same way is
+# another one. None with no $Folder. This run's own letters are those into $runRoot: they are released when its setup
+# stops, and again at its end.
+function Get-OwnTestLetters([Collections.IDictionary]$Targets, [string]$Folder) {
+    $own = New-Object 'System.Collections.Generic.List[string]'
+    $root = Get-ComparablePath $Folder
+    if (-not $root -or $null -eq $Targets) { return ,$own }
+    foreach ($entry in @($Targets.GetEnumerator())) {
+        # A folder on another drive is never in $Folder: it is not read (a network drive that does not answer would hold
+        # every mapping and release up).
+        if (-not ([string]$entry.Value).Trim().StartsWith($root.Substring(0, 2), [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $target = Get-ComparablePath $entry.Value
+        if ($target -and ($target.Equals($root, [StringComparison]::OrdinalIgnoreCase) -or $target.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase))) {
+            [void]$own.Add(([string]$entry.Key).ToUpperInvariant())
+        }
+    }
+    return ,$own
+}
+# This run takes and releases its drive letters only through these two ($Letter with or without its colon; $Subst stands
+# in for subst.exe, and $Read for Get-TestDriveTargets, in a test). Add-TestLetter maps $Letter to $Target, a folder in
+# this run's folder, and stops unless Windows then has it lead there: when another program took the letter after
+# Get-FreeDriveLetter found it free, subst.exe only prints a message, and the run must neither use that program's drive
+# nor release it later. Remove-TestLetter releases $Letter only while it leads into this run's folder: a letter this run
+# never got, or let go of already and another program has taken since, is not this run's to release.
+function Add-TestLetter([string]$Letter, [string]$Target, [scriptblock]$Subst = { & subst.exe @args }, [scriptblock]$Read = { Get-TestDriveTargets }) {
+    $name = $Letter.Substring(0, 1).ToUpperInvariant()
+    [void](& $Subst "$($name):" $Target)
+    if ((Get-OwnTestLetters (& $Read) $Target) -notcontains $name) {
+        throw "Drive letter $($name): could not be mapped to $Target (another program may have taken it)."
+    }
+}
+function Remove-TestLetter([string]$Letter, [scriptblock]$Subst = { & subst.exe @args }, [scriptblock]$Read = { Get-TestDriveTargets }) {
+    if (-not $Letter) { return }
+    $name = $Letter.Substring(0, 1).ToUpperInvariant()
+    if ((Get-OwnTestLetters (& $Read) $runRoot) -contains $name) { [void](& $Subst "$($name):" /D) }
+}
 [IO.File]::WriteAllText((Join-Path $runRoot $runOwnerName), (Get-RunOwnerText))
-foreach ($staleLetter in (Get-StaleTestLetters @(& subst.exe) @($env:TEMP, [IO.Path]::GetTempPath()))) {
+foreach ($staleLetter in (Get-StaleTestLetters (Get-TestDriveTargets) @($env:TEMP, [IO.Path]::GetTempPath()))) {
     [void](& subst.exe "$($staleLetter):" /D)
     Write-Host "Released $($staleLetter): it was left mapped into the folder of a test run that did not end cleanly."
 }
@@ -120,319 +212,323 @@ New-FixtureFile 'Inside\Big\p2.dat' 2
 foreach ($k in 1..9) { New-FixtureFile "Overlap\Kyiv 2019\q$k.jpg" (10 + $k); New-FixtureFile "Overlap\Backup\q$k.jpg" (10 + $k) }
 New-FixtureFile 'Overlap\Kyiv 2019\qa.jpg' 20
 New-FixtureFile 'Overlap\Backup\qb.jpg' 21
-$fixtureLetter = Get-FreeDriveLetter
-$fixtureDrive = "$($fixtureLetter):\"
-[void](& subst.exe "$($fixtureLetter):" $fixtureRoot)
+# From here to the tests, the setup takes this run's drive letters. When anything in it stops the run (no free letter
+# left, a fixture or the organizer's copy that cannot be made or loaded), the letters it took are released before the
+# error goes on, instead of staying taken until the next run's start.
+try {
+    $fixtureLetter = Get-FreeDriveLetter
+    $fixtureDrive = "$($fixtureLetter):\"
+    Add-TestLetter $fixtureLetter $fixtureRoot
 
-# Games and programs: a game with three language packs (the same files) and a sound folder inside another, a
-# loose copy of one language pack, a second copy of the whole game, two copies of a game in a folder of
-# games, a program with two language folders, and a second game whose sound folder is whole inside the first.
-$gamesRoot = Join-Path $runRoot 'games'
-function New-GameFile([string]$Relative, [int]$Seed) {
-    $path = Join-Path $gamesRoot $Relative
-    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
-    $bytes = New-Object byte[] 4096
-    (New-Object Random $Seed).NextBytes($bytes)
-    [IO.File]::WriteAllBytes($path, $bytes)
-}
-foreach ($game in 'Games\Dragon Age Origins', 'Backup\Dragon Age Origins') {
-    New-GameFile "$game\bin_ship\DAOrigins.exe" 100; New-GameFile "$game\bin_ship\binkw32.dll" 101
-    foreach ($language in 'en-us', 'pl-pl', 'ru-ru') { foreach ($k in 1..4) { New-GameFile "$game\Addins\dao_prc_str\module\audio\vo\$language\v$k.fsb" (110 + $k) } }
-    foreach ($k in 1..4) { New-GameFile "$game\packages\core\sound\all\s$k.fsb" (120 + $k) }
-    foreach ($k in 1..3) { New-GameFile "$game\packages\core\sound\part\s$k.fsb" (120 + $k) }
-}
-foreach ($k in 1..4) { New-GameFile "Music\vo\v$k.fsb" (110 + $k) }
-foreach ($game in 'GameA', 'GameA backup') { New-GameFile "Games\Strategy\$game\GameA.exe" 200; New-GameFile "Games\Strategy\$game\engine.dll" 201; New-GameFile "Games\Strategy\$game\data1.pak" 202 }
-New-GameFile 'Programs\Tool\tool.exe' 300; New-GameFile 'Programs\Tool\tool.dll' 301; New-GameFile 'Programs\Tool\lang\en\t.txt' 302; New-GameFile 'Programs\Tool\lang\de\t.txt' 302
-New-GameFile 'Other games\GameB\bin_ship\GameB.exe' 400; New-GameFile 'Other games\GameB\bin_ship\binkw32.dll' 401
-foreach ($k in 1..2) { New-GameFile "Other games\GameB\sound\shared\s$k.fsb" (120 + $k) }
-# Old add-ins kept loose in Documents: one language pack, so the whole folder is inside the game's own.
-foreach ($k in 1..4) { New-GameFile "Documents\Old add-ins\dao_prc_str\module\audio\vo\en-us\v$k.fsb" (110 + $k) }
-# A user profile with the game's data in Documents\BioWare (two language packs with a file of their own, so
-# they are not whole inside the game, and a save), and a loose copy of a language pack.
-foreach ($language in 'en-us', 'ru-ru') { foreach ($k in 1..4) { New-GameFile "Profile\Documents\BioWare\Dragon Age\packs\$language\v$k.fsb" (110 + $k) } }
-New-GameFile 'Profile\Documents\BioWare\Dragon Age\packs\readme.txt' 601
-New-GameFile 'Profile\Documents\BioWare\Dragon Age\Characters\Hero\Hero.das' 600
-foreach ($k in 1..4) { New-GameFile "Profile\Documents\Loose vo\v$k.fsb" (110 + $k) }
-# Files over 128 KB (twice PartialHashBytes) for steps 2 and 3, in two folders that only the tests of the reading
-# order and of continuing a scan choose. Mid.bin has the size and the first and last 64 KB of Same.bin but
-# another middle: only step 3's full SHA-256 tells them apart. The note.txt files are small: step 2 reads them whole.
-function New-LargeFile([string]$Relative, [int]$EndsSeed, [int]$MiddleSeed) {
-    $path = Join-Path $gamesRoot $Relative
-    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
-    $bytes = New-Object byte[] 300000
-    (New-Object Random $EndsSeed).NextBytes($bytes)
-    $middle = New-Object byte[] 100000
-    (New-Object Random $MiddleSeed).NextBytes($middle)
-    [Array]::Copy($middle, 0, $bytes, 100000, 100000)
-    [IO.File]::WriteAllBytes($path, $bytes)
-}
-foreach ($set in 'Reading order', 'Continue') {
-    New-LargeFile "$set\b\Same.bin" 700 701; New-LargeFile "$set\A\Same.bin" 700 701; New-LargeFile "$set\c\Mid.bin" 700 702
-    New-LargeFile "$set\D\Other.bin" 710 711; New-LargeFile "$set\e\Other.bin" 710 711
-    New-GameFile "$set\b\note.txt" 720; New-GameFile "$set\D\note.txt" 720
-}
-$gamesLetter = Get-FreeDriveLetter
-$gamesDrive = "$($gamesLetter):"
-[void](& subst.exe $gamesDrive $gamesRoot)
+    # Games and programs: a game with three language packs (the same files) and a sound folder inside another, a
+    # loose copy of one language pack, a second copy of the whole game, two copies of a game in a folder of
+    # games, a program with two language folders, and a second game whose sound folder is whole inside the first.
+    $gamesRoot = Join-Path $runRoot 'games'
+    function New-GameFile([string]$Relative, [int]$Seed) {
+        $path = Join-Path $gamesRoot $Relative
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+        $bytes = New-Object byte[] 4096
+        (New-Object Random $Seed).NextBytes($bytes)
+        [IO.File]::WriteAllBytes($path, $bytes)
+    }
+    foreach ($game in 'Games\Dragon Age Origins', 'Backup\Dragon Age Origins') {
+        New-GameFile "$game\bin_ship\DAOrigins.exe" 100; New-GameFile "$game\bin_ship\binkw32.dll" 101
+        foreach ($language in 'en-us', 'pl-pl', 'ru-ru') { foreach ($k in 1..4) { New-GameFile "$game\Addins\dao_prc_str\module\audio\vo\$language\v$k.fsb" (110 + $k) } }
+        foreach ($k in 1..4) { New-GameFile "$game\packages\core\sound\all\s$k.fsb" (120 + $k) }
+        foreach ($k in 1..3) { New-GameFile "$game\packages\core\sound\part\s$k.fsb" (120 + $k) }
+    }
+    foreach ($k in 1..4) { New-GameFile "Music\vo\v$k.fsb" (110 + $k) }
+    foreach ($game in 'GameA', 'GameA backup') { New-GameFile "Games\Strategy\$game\GameA.exe" 200; New-GameFile "Games\Strategy\$game\engine.dll" 201; New-GameFile "Games\Strategy\$game\data1.pak" 202 }
+    New-GameFile 'Programs\Tool\tool.exe' 300; New-GameFile 'Programs\Tool\tool.dll' 301; New-GameFile 'Programs\Tool\lang\en\t.txt' 302; New-GameFile 'Programs\Tool\lang\de\t.txt' 302
+    New-GameFile 'Other games\GameB\bin_ship\GameB.exe' 400; New-GameFile 'Other games\GameB\bin_ship\binkw32.dll' 401
+    foreach ($k in 1..2) { New-GameFile "Other games\GameB\sound\shared\s$k.fsb" (120 + $k) }
+    # Old add-ins kept loose in Documents: one language pack, so the whole folder is inside the game's own.
+    foreach ($k in 1..4) { New-GameFile "Documents\Old add-ins\dao_prc_str\module\audio\vo\en-us\v$k.fsb" (110 + $k) }
+    # A user profile with the game's data in Documents\BioWare (two language packs with a file of their own, so
+    # they are not whole inside the game, and a save), and a loose copy of a language pack.
+    foreach ($language in 'en-us', 'ru-ru') { foreach ($k in 1..4) { New-GameFile "Profile\Documents\BioWare\Dragon Age\packs\$language\v$k.fsb" (110 + $k) } }
+    New-GameFile 'Profile\Documents\BioWare\Dragon Age\packs\readme.txt' 601
+    New-GameFile 'Profile\Documents\BioWare\Dragon Age\Characters\Hero\Hero.das' 600
+    foreach ($k in 1..4) { New-GameFile "Profile\Documents\Loose vo\v$k.fsb" (110 + $k) }
+    # Files over 128 KB (twice PartialHashBytes) for steps 2 and 3, in two folders that only the tests of the reading
+    # order and of continuing a scan choose. Mid.bin has the size and the first and last 64 KB of Same.bin but
+    # another middle: only step 3's full SHA-256 tells them apart. The note.txt files are small: step 2 reads them whole.
+    function New-LargeFile([string]$Relative, [int]$EndsSeed, [int]$MiddleSeed) {
+        $path = Join-Path $gamesRoot $Relative
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+        $bytes = New-Object byte[] 300000
+        (New-Object Random $EndsSeed).NextBytes($bytes)
+        $middle = New-Object byte[] 100000
+        (New-Object Random $MiddleSeed).NextBytes($middle)
+        [Array]::Copy($middle, 0, $bytes, 100000, 100000)
+        [IO.File]::WriteAllBytes($path, $bytes)
+    }
+    foreach ($set in 'Reading order', 'Continue') {
+        New-LargeFile "$set\b\Same.bin" 700 701; New-LargeFile "$set\A\Same.bin" 700 701; New-LargeFile "$set\c\Mid.bin" 700 702
+        New-LargeFile "$set\D\Other.bin" 710 711; New-LargeFile "$set\e\Other.bin" 710 711
+        New-GameFile "$set\b\note.txt" 720; New-GameFile "$set\D\note.txt" 720
+    }
+    $gamesLetter = Get-FreeDriveLetter
+    $gamesDrive = "$($gamesLetter):"
+    Add-TestLetter $gamesDrive $gamesRoot
 
-# What moves together (step 8). A drive with profile folders side by side, a folder of music, an archive next to
-# its folder, a disk image, two shortcuts, two empty folders (Sorted is the destination in the tests); and below
-# Holder, chosen folders of their own: a backup (one group; its .git folder and Thumbs.db are skipped by the scan
-# but move with it), a catch-all folder (sorted item by item), and an old copy with a protected folder deep inside.
-$organizeRoot = Join-Path $runRoot 'organize'
-function New-OrganizeFile([string]$Relative, [int]$Seed, [int]$Size = 4096) {
-    $path = Join-Path $organizeRoot $Relative
-    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
-    $bytes = New-Object byte[] $Size
-    (New-Object Random $Seed).NextBytes($bytes)
-    [IO.File]::WriteAllBytes($path, $bytes)
-}
-New-OrganizeFile 'Desktop\note.txt' 801; New-OrganizeFile 'Documents\letter.docx' 802; New-OrganizeFile 'Downloads\setup.exe' 803; New-OrganizeFile 'Pictures\cat.jpg' 804
-foreach ($k in 1..3) { New-OrganizeFile "Music Collection\s$k.mp3" (805 + $k) }
-New-OrganizeFile 'Lab5\Main.java' 810; New-OrganizeFile 'Lab5\Notes.txt' 811; New-OrganizeFile 'Lab5.zip' 812
-New-OrganizeFile 'Setup.iso' 813; New-OrganizeFile 'Shop.lnk' 814 100; New-OrganizeFile 'Site.url' 815 100
-foreach ($empty in '3D Objects', 'Nothing', 'Sorted') { [void][IO.Directory]::CreateDirectory((Join-Path $organizeRoot $empty)) }
-New-OrganizeFile 'Holder\Backup\docs\a.docx' 820; New-OrganizeFile 'Holder\Backup\docs\b.docx' 821; New-OrganizeFile 'Holder\Backup\photos\p1.jpg' 822; New-OrganizeFile 'Holder\Backup\tool.exe' 823
-New-OrganizeFile 'Holder\Backup\.git\objects\x' 824 1000; New-OrganizeFile 'Holder\Backup\Thumbs.db' 825 100
-New-OrganizeFile 'Holder\Unsorted\x.pdf' 826; New-OrganizeFile 'Holder\Unsorted\y.jpg' 827; New-OrganizeFile 'Holder\Unsorted\Trip\t1.jpg' 828
-New-OrganizeFile 'Holder\Old copy\stuff\AppData\cfg.txt' 829; New-OrganizeFile 'Holder\Old copy\readme.txt' 830
-$organizeLetter = Get-FreeDriveLetter
-$organizeDrive = "$($organizeLetter):"
-[void](& subst.exe $organizeDrive $organizeRoot)
+    # What moves together (step 8). A drive with profile folders side by side, a folder of music, an archive next to
+    # its folder, a disk image, two shortcuts, two empty folders (Sorted is the destination in the tests); and below
+    # Holder, chosen folders of their own: a backup (one group; its .git folder and Thumbs.db are skipped by the scan
+    # but move with it), a catch-all folder (sorted item by item), and an old copy with a protected folder deep inside.
+    $organizeRoot = Join-Path $runRoot 'organize'
+    function New-OrganizeFile([string]$Relative, [int]$Seed, [int]$Size = 4096) {
+        $path = Join-Path $organizeRoot $Relative
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+        $bytes = New-Object byte[] $Size
+        (New-Object Random $Seed).NextBytes($bytes)
+        [IO.File]::WriteAllBytes($path, $bytes)
+    }
+    New-OrganizeFile 'Desktop\note.txt' 801; New-OrganizeFile 'Documents\letter.docx' 802; New-OrganizeFile 'Downloads\setup.exe' 803; New-OrganizeFile 'Pictures\cat.jpg' 804
+    foreach ($k in 1..3) { New-OrganizeFile "Music Collection\s$k.mp3" (805 + $k) }
+    New-OrganizeFile 'Lab5\Main.java' 810; New-OrganizeFile 'Lab5\Notes.txt' 811; New-OrganizeFile 'Lab5.zip' 812
+    New-OrganizeFile 'Setup.iso' 813; New-OrganizeFile 'Shop.lnk' 814 100; New-OrganizeFile 'Site.url' 815 100
+    foreach ($empty in '3D Objects', 'Nothing', 'Sorted') { [void][IO.Directory]::CreateDirectory((Join-Path $organizeRoot $empty)) }
+    New-OrganizeFile 'Holder\Backup\docs\a.docx' 820; New-OrganizeFile 'Holder\Backup\docs\b.docx' 821; New-OrganizeFile 'Holder\Backup\photos\p1.jpg' 822; New-OrganizeFile 'Holder\Backup\tool.exe' 823
+    New-OrganizeFile 'Holder\Backup\.git\objects\x' 824 1000; New-OrganizeFile 'Holder\Backup\Thumbs.db' 825 100
+    New-OrganizeFile 'Holder\Unsorted\x.pdf' 826; New-OrganizeFile 'Holder\Unsorted\y.jpg' 827; New-OrganizeFile 'Holder\Unsorted\Trip\t1.jpg' 828
+    New-OrganizeFile 'Holder\Old copy\stuff\AppData\cfg.txt' 829; New-OrganizeFile 'Holder\Old copy\readme.txt' 830
+    $organizeLetter = Get-FreeDriveLetter
+    $organizeDrive = "$($organizeLetter):"
+    Add-TestLetter $organizeDrive $organizeRoot
 
-# Windows and its folders, wherever they are (steps 10 and 13). Nothing here is a real Windows: a folder is the
-# Windows of an installation when it holds System32\config. Two drives:
-#  - a data drive: a Unity project with an Editor\Windows folder, a loose copy of a file in it, folders with
-#    AppData, System Volume Information and .Trash-1000 deep inside, a folder that only has the name Windows, a git
-#    project, Program Files at the top, the copy of an old PC (a Windows installation inside a folder), and Sorted
-#    (the destination in the tests);
-#  - a Windows drive: Windows, the program folders, ProgramData, Recovery, a page file, two user profiles with their
-#    registry files and Default, a file and a folder right at the top. stray.jpg has the bytes of Ann's photo.jpg.
-function New-TreeFile([string]$Root, [string]$Relative, [int]$Seed, [int]$Size = 4096) {
-    $path = Join-Path $Root $Relative
-    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
-    $bytes = New-Object byte[] $Size
-    (New-Object Random $Seed).NextBytes($bytes)
-    [IO.File]::WriteAllBytes($path, $bytes)
-}
-$protectRoot = Join-Path $runRoot 'protect'
-New-TreeFile $protectRoot 'Unity proj\Library\PackageCache\pkg\Editor\Windows\Win.cs' 1001; New-TreeFile $protectRoot 'Unity proj\Assets\Main.cs' 1002
-New-TreeFile $protectRoot 'Loose\Win.cs' 1001
-New-TreeFile $protectRoot 'Has AppData\cfg\AppData\x.txt' 1003; New-TreeFile $protectRoot 'Has AppData\a.txt' 1004
-New-TreeFile $protectRoot 'Has SVI\d\System Volume Information\x.txt' 1005; New-TreeFile $protectRoot 'Has SVI\a.txt' 1006
-New-TreeFile $protectRoot 'Has Trash\d\.Trash-1000\x.txt' 1007; New-TreeFile $protectRoot 'Has Trash\a.txt' 1008
-New-TreeFile $protectRoot 'Plain\Windows\notes.txt' 1009
-New-TreeFile $protectRoot 'Git project\.git\objects\pack.bin' 1010 3000; New-TreeFile $protectRoot 'Git project\.gitignore' 1011 50
-New-TreeFile $protectRoot 'Git project\code\main.c' 1012; New-TreeFile $protectRoot 'Git project\Thumbs.db' 1013 100
-New-TreeFile $protectRoot 'Program Files\Tool\tool.exe' 1014
-New-TreeFile $protectRoot 'Old PC\Windows\System32\config\SYSTEM' 1015; New-TreeFile $protectRoot 'Old PC\Program Files\App\app.exe' 1016
-New-TreeFile $protectRoot 'Old PC\Users\Ann\NTUSER.DAT' 1017; New-TreeFile $protectRoot 'Old PC\Users\Ann\Pictures\cat.jpg' 1018
-New-TreeFile $protectRoot 'Old PC\Users\Default\NTUSER.DAT' 1019; New-TreeFile $protectRoot 'Old PC\pagefile.sys' 1020; New-TreeFile $protectRoot 'Old PC\Stuff\doc.txt' 1021
-[void][IO.Directory]::CreateDirectory((Join-Path $protectRoot 'Sorted'))
-$protectLetter = Get-FreeDriveLetter
-$protectDrive = "$($protectLetter):"
-[void](& subst.exe $protectDrive $protectRoot)
-$windowsRoot = Join-Path $runRoot 'windows-drive'
-New-TreeFile $windowsRoot 'Windows\System32\config\SYSTEM' 1101; New-TreeFile $windowsRoot 'Windows\explorer.exe' 1102
-New-TreeFile $windowsRoot 'Program Files\App\app.exe' 1103; New-TreeFile $windowsRoot 'Program Files (x86)\Old\old.exe' 1104
-New-TreeFile $windowsRoot 'ProgramData\Vendor\data.bin' 1105; New-TreeFile $windowsRoot 'Recovery\r.bin' 1106; New-TreeFile $windowsRoot 'pagefile.sys' 1107
-New-TreeFile $windowsRoot 'Users\Ann\NTUSER.DAT' 1108; New-TreeFile $windowsRoot 'Users\Ann\ntuser.dat.LOG1' 1109; New-TreeFile $windowsRoot 'Users\Ann\AppData\Local\cache.bin' 1110
-New-TreeFile $windowsRoot 'Users\Ann\Desktop\photo.jpg' 1111; New-TreeFile $windowsRoot 'Users\Ann\Downloads\setup.exe' 1112; New-TreeFile $windowsRoot 'Users\Ann\Downloads\Trip\t1.jpg' 1113
-New-TreeFile $windowsRoot 'Users\Default\NTUSER.DAT' 1114; New-TreeFile $windowsRoot 'Users\Default\Desktop\template.txt' 1115
-New-TreeFile $windowsRoot 'Users\Public\Documents\p.txt' 1116
-New-TreeFile $windowsRoot 'stray.jpg' 1111; New-TreeFile $windowsRoot 'Data\notes.txt' 1117
-$windowsLetter = Get-FreeDriveLetter
-$windowsDrive = "$($windowsLetter):"
-[void](& subst.exe $windowsDrive $windowsRoot)
+    # Windows and its folders, wherever they are (steps 10 and 13). Nothing here is a real Windows: a folder is the
+    # Windows of an installation when it holds System32\config. Two drives:
+    #  - a data drive: a Unity project with an Editor\Windows folder, a loose copy of a file in it, folders with
+    #    AppData, System Volume Information and .Trash-1000 deep inside, a folder that only has the name Windows, a git
+    #    project, Program Files at the top, the copy of an old PC (a Windows installation inside a folder), and Sorted
+    #    (the destination in the tests);
+    #  - a Windows drive: Windows, the program folders, ProgramData, Recovery, a page file, two user profiles with their
+    #    registry files and Default, a file and a folder right at the top. stray.jpg has the bytes of Ann's photo.jpg.
+    function New-TreeFile([string]$Root, [string]$Relative, [int]$Seed, [int]$Size = 4096) {
+        $path = Join-Path $Root $Relative
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+        $bytes = New-Object byte[] $Size
+        (New-Object Random $Seed).NextBytes($bytes)
+        [IO.File]::WriteAllBytes($path, $bytes)
+    }
+    $protectRoot = Join-Path $runRoot 'protect'
+    New-TreeFile $protectRoot 'Unity proj\Library\PackageCache\pkg\Editor\Windows\Win.cs' 1001; New-TreeFile $protectRoot 'Unity proj\Assets\Main.cs' 1002
+    New-TreeFile $protectRoot 'Loose\Win.cs' 1001
+    New-TreeFile $protectRoot 'Has AppData\cfg\AppData\x.txt' 1003; New-TreeFile $protectRoot 'Has AppData\a.txt' 1004
+    New-TreeFile $protectRoot 'Has SVI\d\System Volume Information\x.txt' 1005; New-TreeFile $protectRoot 'Has SVI\a.txt' 1006
+    New-TreeFile $protectRoot 'Has Trash\d\.Trash-1000\x.txt' 1007; New-TreeFile $protectRoot 'Has Trash\a.txt' 1008
+    New-TreeFile $protectRoot 'Plain\Windows\notes.txt' 1009
+    New-TreeFile $protectRoot 'Git project\.git\objects\pack.bin' 1010 3000; New-TreeFile $protectRoot 'Git project\.gitignore' 1011 50
+    New-TreeFile $protectRoot 'Git project\code\main.c' 1012; New-TreeFile $protectRoot 'Git project\Thumbs.db' 1013 100
+    New-TreeFile $protectRoot 'Program Files\Tool\tool.exe' 1014
+    New-TreeFile $protectRoot 'Old PC\Windows\System32\config\SYSTEM' 1015; New-TreeFile $protectRoot 'Old PC\Program Files\App\app.exe' 1016
+    New-TreeFile $protectRoot 'Old PC\Users\Ann\NTUSER.DAT' 1017; New-TreeFile $protectRoot 'Old PC\Users\Ann\Pictures\cat.jpg' 1018
+    New-TreeFile $protectRoot 'Old PC\Users\Default\NTUSER.DAT' 1019; New-TreeFile $protectRoot 'Old PC\pagefile.sys' 1020; New-TreeFile $protectRoot 'Old PC\Stuff\doc.txt' 1021
+    [void][IO.Directory]::CreateDirectory((Join-Path $protectRoot 'Sorted'))
+    $protectLetter = Get-FreeDriveLetter
+    $protectDrive = "$($protectLetter):"
+    Add-TestLetter $protectDrive $protectRoot
+    $windowsRoot = Join-Path $runRoot 'windows-drive'
+    New-TreeFile $windowsRoot 'Windows\System32\config\SYSTEM' 1101; New-TreeFile $windowsRoot 'Windows\explorer.exe' 1102
+    New-TreeFile $windowsRoot 'Program Files\App\app.exe' 1103; New-TreeFile $windowsRoot 'Program Files (x86)\Old\old.exe' 1104
+    New-TreeFile $windowsRoot 'ProgramData\Vendor\data.bin' 1105; New-TreeFile $windowsRoot 'Recovery\r.bin' 1106; New-TreeFile $windowsRoot 'pagefile.sys' 1107
+    New-TreeFile $windowsRoot 'Users\Ann\NTUSER.DAT' 1108; New-TreeFile $windowsRoot 'Users\Ann\ntuser.dat.LOG1' 1109; New-TreeFile $windowsRoot 'Users\Ann\AppData\Local\cache.bin' 1110
+    New-TreeFile $windowsRoot 'Users\Ann\Desktop\photo.jpg' 1111; New-TreeFile $windowsRoot 'Users\Ann\Downloads\setup.exe' 1112; New-TreeFile $windowsRoot 'Users\Ann\Downloads\Trip\t1.jpg' 1113
+    New-TreeFile $windowsRoot 'Users\Default\NTUSER.DAT' 1114; New-TreeFile $windowsRoot 'Users\Default\Desktop\template.txt' 1115
+    New-TreeFile $windowsRoot 'Users\Public\Documents\p.txt' 1116
+    New-TreeFile $windowsRoot 'stray.jpg' 1111; New-TreeFile $windowsRoot 'Data\notes.txt' 1117
+    $windowsLetter = Get-FreeDriveLetter
+    $windowsDrive = "$($windowsLetter):"
+    Add-TestLetter $windowsDrive $windowsRoot
 
-# Folders not to move (step 11). A drive with photos already sorted (Photos, kept in place), a loose copy of one of
-# them (a.jpg is in three folders, so it is one row of files), a folder that holds a kept folder (Outer\Inner), a kept
-# folder that is also a destination (Docs) and a file to move into it, an archive next to its folder, three profile
-# folders side by side, and a backup that becomes a chosen folder of its own with a kept folder inside.
-$keepRoot = Join-Path $runRoot 'keep'
-New-TreeFile $keepRoot 'Photos\2019\a.jpg' 3001; New-TreeFile $keepRoot 'Photos\2019\b.jpg' 3002
-New-TreeFile $keepRoot 'Photos\2020\a.jpg' 3001; New-TreeFile $keepRoot 'Photos\2020\c.jpg' 3003
-New-TreeFile $keepRoot 'Loose\a.jpg' 3001; New-TreeFile $keepRoot 'Loose\d.jpg' 3004
-New-TreeFile $keepRoot 'Outer\Inner\keep.txt' 3005; New-TreeFile $keepRoot 'Outer\other.txt' 3006
-New-TreeFile $keepRoot 'Docs\x.pdf' 3007; New-TreeFile $keepRoot 'letter.docx' 3008
-New-TreeFile $keepRoot 'Album\s1.mp3' 3009; New-TreeFile $keepRoot 'Album.zip' 3010
-New-TreeFile $keepRoot 'Desktop\n.txt' 3011; New-TreeFile $keepRoot 'Downloads\setup.exe' 3012; New-TreeFile $keepRoot 'Pictures\p.jpg' 3013
-New-TreeFile $keepRoot 'Backup 2018\sub\deep.txt' 3014; New-TreeFile $keepRoot 'Backup 2018\top.txt' 3015
-$keepLetter = Get-FreeDriveLetter
-$keepDrive = "$($keepLetter):"
-[void](& subst.exe $keepDrive $keepRoot)
+    # Folders not to move (step 11). A drive with photos already sorted (Photos, kept in place), a loose copy of one of
+    # them (a.jpg is in three folders, so it is one row of files), a folder that holds a kept folder (Outer\Inner), a kept
+    # folder that is also a destination (Docs) and a file to move into it, an archive next to its folder, three profile
+    # folders side by side, and a backup that becomes a chosen folder of its own with a kept folder inside.
+    $keepRoot = Join-Path $runRoot 'keep'
+    New-TreeFile $keepRoot 'Photos\2019\a.jpg' 3001; New-TreeFile $keepRoot 'Photos\2019\b.jpg' 3002
+    New-TreeFile $keepRoot 'Photos\2020\a.jpg' 3001; New-TreeFile $keepRoot 'Photos\2020\c.jpg' 3003
+    New-TreeFile $keepRoot 'Loose\a.jpg' 3001; New-TreeFile $keepRoot 'Loose\d.jpg' 3004
+    New-TreeFile $keepRoot 'Outer\Inner\keep.txt' 3005; New-TreeFile $keepRoot 'Outer\other.txt' 3006
+    New-TreeFile $keepRoot 'Docs\x.pdf' 3007; New-TreeFile $keepRoot 'letter.docx' 3008
+    New-TreeFile $keepRoot 'Album\s1.mp3' 3009; New-TreeFile $keepRoot 'Album.zip' 3010
+    New-TreeFile $keepRoot 'Desktop\n.txt' 3011; New-TreeFile $keepRoot 'Downloads\setup.exe' 3012; New-TreeFile $keepRoot 'Pictures\p.jpg' 3013
+    New-TreeFile $keepRoot 'Backup 2018\sub\deep.txt' 3014; New-TreeFile $keepRoot 'Backup 2018\top.txt' 3015
+    $keepLetter = Get-FreeDriveLetter
+    $keepDrive = "$($keepLetter):"
+    Add-TestLetter $keepDrive $keepRoot
 
-# Biggest saving first (step 14): three groups of identical files in one folder each, found small, big, middle.
-$orderRoot = Join-Path $runRoot 'order'
-foreach ($spec in @(@('a small', 5000, 4101), @('b big', 40000, 4102), @('c middle', 15000, 4103))) {
-    New-TreeFile $orderRoot "$($spec[0])\one.bin" $spec[2] $spec[1]; New-TreeFile $orderRoot "$($spec[0])\two.bin" $spec[2] $spec[1]
-}
-$orderLetter = Get-FreeDriveLetter
-$orderDrive = "$($orderLetter):"
-[void](& subst.exe $orderDrive $orderRoot)
+    # Biggest saving first (step 14): three groups of identical files in one folder each, found small, big, middle.
+    $orderRoot = Join-Path $runRoot 'order'
+    foreach ($spec in @(@('a small', 5000, 4101), @('b big', 40000, 4102), @('c middle', 15000, 4103))) {
+        New-TreeFile $orderRoot "$($spec[0])\one.bin" $spec[2] $spec[1]; New-TreeFile $orderRoot "$($spec[0])\two.bin" $spec[2] $spec[1]
+    }
+    $orderLetter = Get-FreeDriveLetter
+    $orderDrive = "$($orderLetter):"
+    Add-TestLetter $orderDrive $orderRoot
 
-# Moving to another drive (step 9): two folders reached through two drive letters, so that a move between them is a
-# move to another drive. Each test makes the items it moves.
-$moveRoot = Join-Path $runRoot 'move'
-foreach ($side in 'src', 'dst') { [void][IO.Directory]::CreateDirectory((Join-Path $moveRoot $side)) }
-$moveSrcLetter = Get-FreeDriveLetter
-$moveSrc = "$($moveSrcLetter):"
-[void](& subst.exe $moveSrc (Join-Path $moveRoot 'src'))
-$moveDstLetter = Get-FreeDriveLetter
-$moveDst = "$($moveDstLetter):"
-[void](& subst.exe $moveDst (Join-Path $moveRoot 'dst'))
+    # Moving to another drive (step 9): two folders reached through two drive letters, so that a move between them is a
+    # move to another drive. Each test makes the items it moves.
+    $moveRoot = Join-Path $runRoot 'move'
+    foreach ($side in 'src', 'dst') { [void][IO.Directory]::CreateDirectory((Join-Path $moveRoot $side)) }
+    $moveSrcLetter = Get-FreeDriveLetter
+    $moveSrc = "$($moveSrcLetter):"
+    Add-TestLetter $moveSrc (Join-Path $moveRoot 'src')
+    $moveDstLetter = Get-FreeDriveLetter
+    $moveDst = "$($moveDstLetter):"
+    Add-TestLetter $moveDst (Join-Path $moveRoot 'dst')
 
-# Testing data after steps 8 to 14: names a person could be told by, on a drive of their own. Profile folders side by
-# side, a folder kept in place with an archive next to it, a family archive with a kept folder inside and a copy of a
-# file of the kept folder, and the copy of an old PC (a Windows installation inside a folder). What moves to another
-# drive is made on the move drives by the test.
-$tdRoot = Join-Path $runRoot 'testing-private'
-New-TreeFile $tdRoot 'Desktop\Лист Олені.txt' 5001; New-TreeFile $tdRoot 'Documents\Заповіт Петренка.docx' 5002; New-TreeFile $tdRoot 'Pictures\Весілля Зоряни 2019.jpg' 5003
-New-TreeFile $tdRoot 'Документи Ярини\Рецепти бабусі.pdf' 5004; New-TreeFile $tdRoot 'Документи Ярини\Мій план.txt' 5009; New-TreeFile $tdRoot 'Документи Ярини.zip' 5005
-New-TreeFile $tdRoot 'Сімейний архів Петренків\Листи від Тараса\лист1.txt' 5006; New-TreeFile $tdRoot 'Сімейний архів Петренків\Рецепти бабусі.pdf' 5004
-New-TreeFile $tdRoot "Комп'ютер Тараса\Windows\System32\config\SYSTEM" 5007; New-TreeFile $tdRoot "Комп'ютер Тараса\Мої фото\фото1.jpg" 5008
-$tdLetter = Get-FreeDriveLetter
-$tdDrive = "$($tdLetter):"
-[void](& subst.exe $tdDrive $tdRoot)
+    # Testing data after steps 8 to 14: names a person could be told by, on a drive of their own. Profile folders side by
+    # side, a folder kept in place with an archive next to it, a family archive with a kept folder inside and a copy of a
+    # file of the kept folder, and the copy of an old PC (a Windows installation inside a folder). What moves to another
+    # drive is made on the move drives by the test.
+    $tdRoot = Join-Path $runRoot 'testing-private'
+    New-TreeFile $tdRoot 'Desktop\Лист Олені.txt' 5001; New-TreeFile $tdRoot 'Documents\Заповіт Петренка.docx' 5002; New-TreeFile $tdRoot 'Pictures\Весілля Зоряни 2019.jpg' 5003
+    New-TreeFile $tdRoot 'Документи Ярини\Рецепти бабусі.pdf' 5004; New-TreeFile $tdRoot 'Документи Ярини\Мій план.txt' 5009; New-TreeFile $tdRoot 'Документи Ярини.zip' 5005
+    New-TreeFile $tdRoot 'Сімейний архів Петренків\Листи від Тараса\лист1.txt' 5006; New-TreeFile $tdRoot 'Сімейний архів Петренків\Рецепти бабусі.pdf' 5004
+    New-TreeFile $tdRoot "Комп'ютер Тараса\Windows\System32\config\SYSTEM" 5007; New-TreeFile $tdRoot "Комп'ютер Тараса\Мої фото\фото1.jpg" 5008
+    $tdLetter = Get-FreeDriveLetter
+    $tdDrive = "$($tdLetter):"
+    Add-TestLetter $tdDrive $tdRoot
 
-# Removing (step 15): a folder of its own on a drive letter, where the Recycle Bin can take nothing. Each test makes its
-# items; what a stand-in for the Recycle Bin takes goes to _bin in it.
-$removeRoot = Join-Path $runRoot 'remove'
-[void][IO.Directory]::CreateDirectory((Join-Path $removeRoot '_bin'))
-$removeLetter = Get-FreeDriveLetter
-$removeDrive = "$($removeLetter):"
-[void](& subst.exe $removeDrive $removeRoot)
+    # Removing (step 15): a folder of its own on a drive letter, where the Recycle Bin can take nothing. Each test makes its
+    # items; what a stand-in for the Recycle Bin takes goes to _bin in it.
+    $removeRoot = Join-Path $runRoot 'remove'
+    [void][IO.Directory]::CreateDirectory((Join-Path $removeRoot '_bin'))
+    $removeLetter = Get-FreeDriveLetter
+    $removeDrive = "$($removeLetter):"
+    Add-TestLetter $removeDrive $removeRoot
 
-# Boot and recovery partitions:
-#  - a "System Reserved" drive: bootmgr (hidden and system, as on a real one), BOOTNXT, Boot\BCD, Recovery,
-#    System Volume Information, the $WINRE marker (hidden only, as on a real one), and a file and a folder of the user
-#    (Stuff, with a folder in it that holds an empty one; its a.txt has a twin on the other drive, in Twin);
-#  - a drive of folders: the copy of a boot partition inside a backup, folders that hold only one sign and a file (the
-#    $WINRE marker, EFI\Microsoft\Boot\BCD, Recovery\WindowsRE\Winre.wim), one that only has the names (Boot, EFI and
-#    Recovery without those files, bootmgr.txt), a chosen folder twice in different case, chosen folders that hold
-#    nothing the scan reads (only a .git, only an AppData), and a copied PC that also holds bootmgr, with stray boot
-#    signs in its Users and Users\Ann (a nearer root that must not take away the profile rules).
-$bootRoot = Join-Path $runRoot 'boot-drive'
-New-TreeFile $bootRoot 'bootmgr' 1201; New-TreeFile $bootRoot 'BOOTNXT' 1202 10; New-TreeFile $bootRoot 'Boot\BCD' 1203; New-TreeFile $bootRoot 'Boot\en-US\bootmgr.exe.mui' 1204
-New-TreeFile $bootRoot 'Recovery\WindowsRE\Winre.wim' 1205; New-TreeFile $bootRoot 'System Volume Information\tracking.log' 1206
-New-TreeFile $bootRoot '$WINRE_BACKUP_PARTITION.MARKER' 1207 0; New-TreeFile $bootRoot 'notes.txt' 1208; New-TreeFile $bootRoot 'Stuff\a.txt' 1209
-New-TreeFile $bootRoot 'Stuff\Deep\d.bin' 1236
-[IO.File]::SetAttributes((Join-Path $bootRoot 'bootmgr'), [IO.FileAttributes]'Hidden, System')
-[IO.File]::SetAttributes((Join-Path $bootRoot '$WINRE_BACKUP_PARTITION.MARKER'), [IO.FileAttributes]::Hidden)
-$bootLetter = Get-FreeDriveLetter
-$bootDrive = "$($bootLetter):"
-[void](& subst.exe $bootDrive $bootRoot)
-$bootCopyRoot = Join-Path $runRoot 'boot-copies'
-New-TreeFile $bootCopyRoot 'Backup\SysRes\bootmgr' 1211; New-TreeFile $bootCopyRoot 'Backup\SysRes\Boot\BCD' 1212; New-TreeFile $bootCopyRoot 'Backup\SysRes\Stuff\s.txt' 1213; New-TreeFile $bootCopyRoot 'Backup\b.txt' 1214
-New-TreeFile $bootCopyRoot 'Marker only\$WINRE_BACKUP_PARTITION.MARKER' 1215 100; New-TreeFile $bootCopyRoot 'Marker only\m.txt' 1216
-New-TreeFile $bootCopyRoot 'EFI only\EFI\Microsoft\Boot\BCD' 1222; New-TreeFile $bootCopyRoot 'EFI only\e.txt' 1223
-New-TreeFile $bootCopyRoot 'Recovery only\Recovery\WindowsRE\Winre.wim' 1224; New-TreeFile $bootCopyRoot 'Recovery only\r.txt' 1225
-New-TreeFile $bootCopyRoot 'Names only\Boot\readme.txt' 1217; New-TreeFile $bootCopyRoot 'Names only\bootmgr.txt' 1218
-New-TreeFile $bootCopyRoot 'Names only\EFI\Microsoft\Boot\notes.txt' 1226; New-TreeFile $bootCopyRoot 'Names only\Recovery\WindowsRE\info.txt' 1227
-New-TreeFile $bootCopyRoot 'Case\c1.bin' 1219; New-TreeFile $bootCopyRoot 'Case\c2.bin' 1219
-New-TreeFile $bootCopyRoot 'Only git\.git\objects\p.bin' 1220 3000; New-TreeFile $bootCopyRoot 'Only AppData\AppData\x.txt' 1221
-New-TreeFile $bootCopyRoot 'PC copy\Windows\System32\config\SYSTEM' 1228; New-TreeFile $bootCopyRoot 'PC copy\bootmgr' 1229; New-TreeFile $bootCopyRoot 'PC copy\Data\d.txt' 1230
-New-TreeFile $bootCopyRoot 'PC copy\Users\$WINRE stray.txt' 1231; New-TreeFile $bootCopyRoot 'PC copy\Users\Default\NTUSER.DAT' 1232
-New-TreeFile $bootCopyRoot 'PC copy\Users\Ann\NTUSER.DAT' 1233; New-TreeFile $bootCopyRoot 'PC copy\Users\Ann\bootmgr' 1234; New-TreeFile $bootCopyRoot 'PC copy\Users\Ann\Pictures\p.jpg' 1235
-New-TreeFile $bootCopyRoot 'Twin\a.txt' 1209
-[void][IO.Directory]::CreateDirectory((Join-Path $bootRoot 'Stuff\Deep\Empty')); [void][IO.Directory]::CreateDirectory((Join-Path $bootCopyRoot 'Twin\Empty'))
-$bootCopyLetter = Get-FreeDriveLetter
-$bootCopyDrive = "$($bootCopyLetter):"
-[void](& subst.exe $bootCopyDrive $bootCopyRoot)
+    # Boot and recovery partitions:
+    #  - a "System Reserved" drive: bootmgr (hidden and system, as on a real one), BOOTNXT, Boot\BCD, Recovery,
+    #    System Volume Information, the $WINRE marker (hidden only, as on a real one), and a file and a folder of the user
+    #    (Stuff, with a folder in it that holds an empty one; its a.txt has a twin on the other drive, in Twin);
+    #  - a drive of folders: the copy of a boot partition inside a backup, folders that hold only one sign and a file (the
+    #    $WINRE marker, EFI\Microsoft\Boot\BCD, Recovery\WindowsRE\Winre.wim), one that only has the names (Boot, EFI and
+    #    Recovery without those files, bootmgr.txt), a chosen folder twice in different case, chosen folders that hold
+    #    nothing the scan reads (only a .git, only an AppData), and a copied PC that also holds bootmgr, with stray boot
+    #    signs in its Users and Users\Ann (a nearer root that must not take away the profile rules).
+    $bootRoot = Join-Path $runRoot 'boot-drive'
+    New-TreeFile $bootRoot 'bootmgr' 1201; New-TreeFile $bootRoot 'BOOTNXT' 1202 10; New-TreeFile $bootRoot 'Boot\BCD' 1203; New-TreeFile $bootRoot 'Boot\en-US\bootmgr.exe.mui' 1204
+    New-TreeFile $bootRoot 'Recovery\WindowsRE\Winre.wim' 1205; New-TreeFile $bootRoot 'System Volume Information\tracking.log' 1206
+    New-TreeFile $bootRoot '$WINRE_BACKUP_PARTITION.MARKER' 1207 0; New-TreeFile $bootRoot 'notes.txt' 1208; New-TreeFile $bootRoot 'Stuff\a.txt' 1209
+    New-TreeFile $bootRoot 'Stuff\Deep\d.bin' 1236
+    [IO.File]::SetAttributes((Join-Path $bootRoot 'bootmgr'), [IO.FileAttributes]'Hidden, System')
+    [IO.File]::SetAttributes((Join-Path $bootRoot '$WINRE_BACKUP_PARTITION.MARKER'), [IO.FileAttributes]::Hidden)
+    $bootLetter = Get-FreeDriveLetter
+    $bootDrive = "$($bootLetter):"
+    Add-TestLetter $bootDrive $bootRoot
+    $bootCopyRoot = Join-Path $runRoot 'boot-copies'
+    New-TreeFile $bootCopyRoot 'Backup\SysRes\bootmgr' 1211; New-TreeFile $bootCopyRoot 'Backup\SysRes\Boot\BCD' 1212; New-TreeFile $bootCopyRoot 'Backup\SysRes\Stuff\s.txt' 1213; New-TreeFile $bootCopyRoot 'Backup\b.txt' 1214
+    New-TreeFile $bootCopyRoot 'Marker only\$WINRE_BACKUP_PARTITION.MARKER' 1215 100; New-TreeFile $bootCopyRoot 'Marker only\m.txt' 1216
+    New-TreeFile $bootCopyRoot 'EFI only\EFI\Microsoft\Boot\BCD' 1222; New-TreeFile $bootCopyRoot 'EFI only\e.txt' 1223
+    New-TreeFile $bootCopyRoot 'Recovery only\Recovery\WindowsRE\Winre.wim' 1224; New-TreeFile $bootCopyRoot 'Recovery only\r.txt' 1225
+    New-TreeFile $bootCopyRoot 'Names only\Boot\readme.txt' 1217; New-TreeFile $bootCopyRoot 'Names only\bootmgr.txt' 1218
+    New-TreeFile $bootCopyRoot 'Names only\EFI\Microsoft\Boot\notes.txt' 1226; New-TreeFile $bootCopyRoot 'Names only\Recovery\WindowsRE\info.txt' 1227
+    New-TreeFile $bootCopyRoot 'Case\c1.bin' 1219; New-TreeFile $bootCopyRoot 'Case\c2.bin' 1219
+    New-TreeFile $bootCopyRoot 'Only git\.git\objects\p.bin' 1220 3000; New-TreeFile $bootCopyRoot 'Only AppData\AppData\x.txt' 1221
+    New-TreeFile $bootCopyRoot 'PC copy\Windows\System32\config\SYSTEM' 1228; New-TreeFile $bootCopyRoot 'PC copy\bootmgr' 1229; New-TreeFile $bootCopyRoot 'PC copy\Data\d.txt' 1230
+    New-TreeFile $bootCopyRoot 'PC copy\Users\$WINRE stray.txt' 1231; New-TreeFile $bootCopyRoot 'PC copy\Users\Default\NTUSER.DAT' 1232
+    New-TreeFile $bootCopyRoot 'PC copy\Users\Ann\NTUSER.DAT' 1233; New-TreeFile $bootCopyRoot 'PC copy\Users\Ann\bootmgr' 1234; New-TreeFile $bootCopyRoot 'PC copy\Users\Ann\Pictures\p.jpg' 1235
+    New-TreeFile $bootCopyRoot 'Twin\a.txt' 1209
+    [void][IO.Directory]::CreateDirectory((Join-Path $bootRoot 'Stuff\Deep\Empty')); [void][IO.Directory]::CreateDirectory((Join-Path $bootCopyRoot 'Twin\Empty'))
+    $bootCopyLetter = Get-FreeDriveLetter
+    $bootCopyDrive = "$($bootCopyLetter):"
+    Add-TestLetter $bootCopyDrive $bootCopyRoot
 
-# OneDrive and the other cloud providers: a sync root of its own on a drive letter, named as a work OneDrive is. The tests
-# stand in for what Windows says about its items (Describe 'OneDrive and other cloud providers'): every item in it carries
-# the cloud tag, and a name with "(online)" is online-only. The real junction in it stays a link; what it points to is
-# outside every chosen folder, with a twin in "Мої документи" that would make a group if the junction were followed.
-# Notes and a photo only in the sync root keep its folders from being found whole inside "Мої документи".
-$cloudRoot = Join-Path $runRoot 'cloud'
-$cloudSyncName = 'OneDrive - Компанія Остапа'
-New-TreeFile $cloudRoot "$cloudSyncName\Документи\Звіт Остапа.pdf" 6001; New-TreeFile $cloudRoot "$cloudSyncName\Документи\Кошторис (online).xlsx" 6002
-New-TreeFile $cloudRoot "$cloudSyncName\Архів (online)\старе.txt" 6003; New-TreeFile $cloudRoot "$cloudSyncName\Документи\Нотатки.txt" 6006
-New-TreeFile $cloudRoot "$cloudSyncName\Фото\море.jpg" 6004
-New-TreeFile $cloudRoot 'Мої документи\Звіт Остапа.pdf' 6001; New-TreeFile $cloudRoot 'Мої документи\Кошторис.xlsx' 6002; New-TreeFile $cloudRoot 'Мої документи\за посиланням.txt' 6005
-$cloudTarget = Join-Path $runRoot 'cloud-target'
-New-TreeFile $cloudTarget 'за посиланням.txt' 6005
-[void](New-Item -ItemType Junction -Path (Join-Path $cloudRoot "$cloudSyncName\Посилання") -Target $cloudTarget)
-# Its drive letter is taken only while that Describe runs: the other drives of the fixture hold every letter from M to Z
-# but one, which the tests that take a letter of their own need.
-$script:CloudTestDrive = $null
-# The photo review's drive letter, also taken only while its Describe runs.
-$script:PhotoTestDrive = $null
-# The music albums' drive letter (S18), the same way.
-$script:AlbumTestDrive = $null
+    # OneDrive and the other cloud providers: a sync root of its own on a drive letter, named as a work OneDrive is. The tests
+    # stand in for what Windows says about its items (Describe 'OneDrive and other cloud providers'): every item in it carries
+    # the cloud tag, and a name with "(online)" is online-only. The real junction in it stays a link; what it points to is
+    # outside every chosen folder, with a twin in "Мої документи" that would make a group if the junction were followed.
+    # Notes and a photo only in the sync root keep its folders from being found whole inside "Мої документи".
+    $cloudRoot = Join-Path $runRoot 'cloud'
+    $cloudSyncName = 'OneDrive - Компанія Остапа'
+    New-TreeFile $cloudRoot "$cloudSyncName\Документи\Звіт Остапа.pdf" 6001; New-TreeFile $cloudRoot "$cloudSyncName\Документи\Кошторис (online).xlsx" 6002
+    New-TreeFile $cloudRoot "$cloudSyncName\Архів (online)\старе.txt" 6003; New-TreeFile $cloudRoot "$cloudSyncName\Документи\Нотатки.txt" 6006
+    New-TreeFile $cloudRoot "$cloudSyncName\Фото\море.jpg" 6004
+    New-TreeFile $cloudRoot 'Мої документи\Звіт Остапа.pdf' 6001; New-TreeFile $cloudRoot 'Мої документи\Кошторис.xlsx' 6002; New-TreeFile $cloudRoot 'Мої документи\за посиланням.txt' 6005
+    $cloudTarget = Join-Path $runRoot 'cloud-target'
+    New-TreeFile $cloudTarget 'за посиланням.txt' 6005
+    [void](New-Item -ItemType Junction -Path (Join-Path $cloudRoot "$cloudSyncName\Посилання") -Target $cloudTarget)
+    # Its drive letter is taken only while that Describe runs, as are the photo review's and the music albums' (S18):
+    # the other drives of the fixture hold every letter from M to Z but one, which the tests that take a letter of their
+    # own need.
 
-. (Join-Path $copyRoot 'Organize-Files.ps1') -TestMode
-# Step 20: the tests stand in for Windows' list of partitions, so that no test depends on this PC's partitions. The
-# step 20 tests give their own lists, and one reads the real list (read-only).
-$realPartitionTypeReader = $script:PartitionTypeReader
-$script:PartitionTypeReader = { @() }
-# The copy of the testing zip in the Downloads folder: no test asks this PC where that is. The tests of the copy give their own
-# folder. A test that starts a separate organizer process (Invoke-SettingsCase) must stand in for Get-DownloadsFolder itself.
-function Get-DownloadsFolder { return $null }
-# Prevent sleep: the tests stand in for Windows' call too, so no test changes this PC's power state. Each call is
-# recorded instead (ES_CONTINUOUS | ES_SYSTEM_REQUIRED to keep the PC awake, ES_CONTINUOUS alone to let go).
-$script:PowerCalls = New-Object 'System.Collections.Generic.List[uint32]'
-$script:ExecutionStateCall = { param([uint32]$Flags) [void]$script:PowerCalls.Add($Flags) }
-# The cloud sync roots: the tests stand in for the registry, so no test reads this PC's (they name the user's SID and
-# account ID), and the OneDrive folders the environment names are left out while the tests run.
-$script:SyncRootRegistry = { @() }
-$savedOneDriveVariables = @{}
-foreach ($oneDriveVariable in 'OneDrive', 'OneDriveConsumer', 'OneDriveCommercial') {
-    $savedOneDriveVariables[$oneDriveVariable] = [Environment]::GetEnvironmentVariable($oneDriveVariable)
-    [Environment]::SetEnvironmentVariable($oneDriveVariable, $null)
-}
+    . (Join-Path $copyRoot 'Organize-Files.ps1') -TestMode
+    # Step 20: the tests stand in for Windows' list of partitions, so that no test depends on this PC's partitions. The
+    # step 20 tests give their own lists, and one reads the real list (read-only).
+    $realPartitionTypeReader = $script:PartitionTypeReader
+    $script:PartitionTypeReader = { @() }
+    # The copy of the testing zip in the Downloads folder: no test asks this PC where that is. The tests of the copy give their own
+    # folder. A test that starts a separate organizer process (Invoke-SettingsCase) must stand in for Get-DownloadsFolder itself.
+    function Get-DownloadsFolder { return $null }
+    # Prevent sleep: the tests stand in for Windows' call too, so no test changes this PC's power state. Each call is
+    # recorded instead (ES_CONTINUOUS | ES_SYSTEM_REQUIRED to keep the PC awake, ES_CONTINUOUS alone to let go).
+    $script:PowerCalls = New-Object 'System.Collections.Generic.List[uint32]'
+    $script:ExecutionStateCall = { param([uint32]$Flags) [void]$script:PowerCalls.Add($Flags) }
+    # The cloud sync roots: the tests stand in for the registry, so no test reads this PC's (they name the user's SID and
+    # account ID), and the OneDrive folders the environment names are left out while the tests run.
+    $script:SyncRootRegistry = { @() }
+    $savedOneDriveVariables = @{}
+    foreach ($oneDriveVariable in 'OneDrive', 'OneDriveConsumer', 'OneDriveCommercial') {
+        $savedOneDriveVariables[$oneDriveVariable] = [Environment]::GetEnvironmentVariable($oneDriveVariable)
+        [Environment]::SetEnvironmentVariable($oneDriveVariable, $null)
+    }
 
-function Invoke-TestScan([string[]]$Paths) {
-    Start-ScanJob $Paths $false
-    $slices = 0
-    while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
-    if (Test-ScanRunning) { throw 'The test scan did not finish.' }
-}
-function Get-ErrorText([scriptblock]$Action) {
-    try { & $Action; return '' } catch { return $_.Exception.Message }
-}
-# The paths of a step 2 or step 3 list, below the chosen folder, joined with commas.
-function Get-RelativeQueue($List, [string]$Under) {
-    return (@($List | ForEach-Object { $_.Path.Substring($Under.Length + 1) }) -join ',')
-}
-# The text of every entry of a zip, read as UTF-8, by entry name.
-function Read-ZipTexts([string]$Path) {
-    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-    $texts = [ordered]@{}
-    $zip = [IO.Compression.ZipFile]::OpenRead($Path)
-    try {
-        foreach ($entry in $zip.Entries) {
-            $reader = New-Object IO.StreamReader($entry.Open(), [Text.Encoding]::UTF8)
-            try { $texts[$entry.FullName] = $reader.ReadToEnd() } finally { $reader.Dispose() }
-        }
-    } finally { $zip.Dispose() }
-    return $texts
-}
-# Where any of the names turns up in the zip: in the raw text, HTML-decoded, URL-decoded and JSON-unescaped. A name
-# counts as a whole word (not inside a longer one); a name of one or two letters counts after a backslash (in a path).
-# With -WhereNamed (for names that are also words the organizer writes itself, such as "note"), a name counts only
-# where it stands as a name: after a backslash, as a whole field of a table, or with an extension (note.txt).
-function Find-NamesInZip($Texts, [string[]]$Names, [switch]$AnyCase, [switch]$WhereNamed) {
-    $hits = New-Object 'System.Collections.Generic.List[string]'
-    $options = if ($AnyCase) { [Text.RegularExpressions.RegexOptions]'IgnoreCase, Multiline' } else { [Text.RegularExpressions.RegexOptions]::Multiline }
-    foreach ($entryName in $Texts.Keys) {
-        $raw = $Texts[$entryName]
-        $unescaped = [regex]::Replace($raw, '\\u([0-9a-fA-F]{4})', { param($m) [string][char][Convert]::ToInt32($m.Groups[1].Value, 16) }).Replace('\\', '\')
-        $forms = @($raw, [Net.WebUtility]::HtmlDecode($raw), [Net.WebUtility]::UrlDecode($raw), $unescaped)
-        foreach ($name in $Names) {
-            $escaped = [regex]::Escape($name)
-            $pattern = if ($name.Length -le 2) { '\\' + $escaped + '(?=[\\."\t,;]|$)' }
-            elseif ($WhereNamed) { '\\' + $escaped + '(?![\p{L}\p{N}])|(?<=^|[\t\n])' + $escaped + '(?=[\t\r\n]|$)|(?<![\p{L}\p{N}])' + $escaped + '\.[\p{L}\p{N}]{1,10}(?![\p{L}\p{N}])' }
-            else { '(?<![\p{L}\p{N}])' + $escaped + '(?![\p{L}\p{N}])' }
-            foreach ($form in $forms) {
-                $found = [regex]::Match($form, $pattern, $options)
-                if ($found.Success) { $from = [Math]::Max(0, $found.Index - 40); [void]$hits.Add("$entryName '$name': ..." + $form.Substring($from, [Math]::Min(100, $form.Length - $from)) + '...'); break }
+    function Invoke-TestScan([string[]]$Paths) {
+        Start-ScanJob $Paths $false
+        $slices = 0
+        while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
+        if (Test-ScanRunning) { throw 'The test scan did not finish.' }
+    }
+    function Get-ErrorText([scriptblock]$Action) {
+        try { & $Action; return '' } catch { return $_.Exception.Message }
+    }
+    # The paths of a step 2 or step 3 list, below the chosen folder, joined with commas.
+    function Get-RelativeQueue($List, [string]$Under) {
+        return (@($List | ForEach-Object { $_.Path.Substring($Under.Length + 1) }) -join ',')
+    }
+    # The text of every entry of a zip, read as UTF-8, by entry name.
+    function Read-ZipTexts([string]$Path) {
+        Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+        $texts = [ordered]@{}
+        $zip = [IO.Compression.ZipFile]::OpenRead($Path)
+        try {
+            foreach ($entry in $zip.Entries) {
+                $reader = New-Object IO.StreamReader($entry.Open(), [Text.Encoding]::UTF8)
+                try { $texts[$entry.FullName] = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            }
+        } finally { $zip.Dispose() }
+        return $texts
+    }
+    # Where any of the names turns up in the zip: in the raw text, HTML-decoded, URL-decoded and JSON-unescaped. A name
+    # counts as a whole word (not inside a longer one); a name of one or two letters counts after a backslash (in a path).
+    # With -WhereNamed (for names that are also words the organizer writes itself, such as "note"), a name counts only
+    # where it stands as a name: after a backslash, as a whole field of a table, or with an extension (note.txt).
+    function Find-NamesInZip($Texts, [string[]]$Names, [switch]$AnyCase, [switch]$WhereNamed) {
+        $hits = New-Object 'System.Collections.Generic.List[string]'
+        $options = if ($AnyCase) { [Text.RegularExpressions.RegexOptions]'IgnoreCase, Multiline' } else { [Text.RegularExpressions.RegexOptions]::Multiline }
+        foreach ($entryName in $Texts.Keys) {
+            $raw = $Texts[$entryName]
+            $unescaped = [regex]::Replace($raw, '\\u([0-9a-fA-F]{4})', { param($m) [string][char][Convert]::ToInt32($m.Groups[1].Value, 16) }).Replace('\\', '\')
+            $forms = @($raw, [Net.WebUtility]::HtmlDecode($raw), [Net.WebUtility]::UrlDecode($raw), $unescaped)
+            foreach ($name in $Names) {
+                $escaped = [regex]::Escape($name)
+                $pattern = if ($name.Length -le 2) { '\\' + $escaped + '(?=[\\."\t,;]|$)' }
+                elseif ($WhereNamed) { '\\' + $escaped + '(?![\p{L}\p{N}])|(?<=^|[\t\n])' + $escaped + '(?=[\t\r\n]|$)|(?<![\p{L}\p{N}])' + $escaped + '\.[\p{L}\p{N}]{1,10}(?![\p{L}\p{N}])' }
+                else { '(?<![\p{L}\p{N}])' + $escaped + '(?![\p{L}\p{N}])' }
+                foreach ($form in $forms) {
+                    $found = [regex]::Match($form, $pattern, $options)
+                    if ($found.Success) { $from = [Math]::Max(0, $found.Index - 40); [void]$hits.Add("$entryName '$name': ..." + $form.Substring($from, [Math]::Min(100, $form.Length - $from)) + '...'); break }
+                }
             }
         }
+        return , $hits.ToArray()
     }
-    return , $hits.ToArray()
+} catch {
+    foreach ($ownLetter in (Get-OwnTestLetters (Get-TestDriveTargets) $runRoot)) { Remove-TestLetter $ownLetter }
+    throw
 }
 
 try {
@@ -665,7 +761,7 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             $bytes = New-Object byte[] 4096
             (New-Object Random 1919).NextBytes($bytes)
             foreach ($name in 'Копия DSC00332.JPG', 'DSC00332.JPG') { [IO.File]::WriteAllBytes("$copyNames\Фото\$name", $bytes) }
-            [void](& subst.exe "$($copyLetter):" $copyNames)
+            Add-TestLetter $copyLetter $copyNames
             try {
                 Invoke-TestScan @("$($copyLetter):\")
                 $group = @($script:DupGroups | Where-Object { $_.Kind -eq 'files' -and @($_.Members | Where-Object { $_.Name -eq 'DSC00332.JPG' }).Count })
@@ -674,7 +770,7 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
                 $group[0].KeepReason | Should Match '^better described by its name or drive'
             } finally {
                 if (Test-ScanRunning) { Stop-ScanJob }
-                [void](& subst.exe "$($copyLetter):" /D)
+                Remove-TestLetter $copyLetter
             }
         }
     }
@@ -758,7 +854,7 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             (New-Object Random 3940).NextBytes($bytes); [IO.File]::WriteAllBytes("$place\11\a.dat", $bytes)
             (New-Object Random 3941).NextBytes($bytes); [IO.File]::WriteAllBytes("$place\22\33\44\b.dat", $bytes)
             [IO.File]::SetLastWriteTimeUtc("$place\11\p.dat", [DateTime]::UtcNow.AddDays(-2))
-            [void](& subst.exe "$($letter):" $place)
+            Add-TestLetter $letter $place
             try {
                 (Get-PathScore "$($letter):\11\p.dat" $false) | Should Be (Get-PathScore "$($letter):\22\33\44\p.dat" $false)
                 Invoke-TestScan @("$($letter):\")
@@ -768,7 +864,7 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
                     Should Be "$($letter):\11\p.dat > $($letter):\22\33\44\p.dat | TIE: names score the same; closer to the top of its drive"
             } finally {
                 if (Test-ScanRunning) { Stop-ScanJob }
-                [void](& subst.exe "$($letter):" /D)
+                Remove-TestLetter $letter
             }
         }
     }
@@ -5416,8 +5512,7 @@ Initialize-NameCoder
         New-TreeFile $albumRoot "$player\Brackets\folder.jpg" 9407 1024; New-TreeFile $albumRoot "$player\Brackets\(01) a.mp3" 9408 8192; New-TreeFile $albumRoot "$player\Brackets\[02] b.mp3" 9409 8192
         # Its drive letter is taken only while this Describe runs (as for the photo review's).
         $albumDrive = "$(Get-FreeDriveLetter):"
-        [void](& subst.exe $albumDrive $albumRoot)
-        $script:AlbumTestDrive = $albumDrive
+        Add-TestLetter $albumDrive $albumRoot
         $Settings.MostlyDuplicatePercent = 100
         $endless = "$albumDrive\Albums\Nightwish\2015 - Endless"
         $paranormal = "$albumDrive\Albums\Alice\2017 - Paranormal (Deluxe Version)"
@@ -5698,8 +5793,7 @@ Initialize-NameCoder
                 (Get-OutermostUnit "$endless\CD 2").Path | Should Be $endless
             } finally { Remove-ScanState }
         }
-        [void](& subst.exe $albumDrive /d)
-        $script:AlbumTestDrive = $null
+        Remove-TestLetter $albumDrive
         if (Test-Path -LiteralPath $laptopLink) { [IO.Directory]::Delete($laptopLink) }
     }
     Describe 'Real-path lookup missing: a warning when the organizer starts, and nothing removed or moved (step 17)' {
@@ -6451,7 +6545,7 @@ Restore-OrganizerConsole $quiet
             $letter22 = Get-FreeDriveLetter
             $root22 = Join-Path $runRoot 'drive22'
             [void][IO.Directory]::CreateDirectory($root22)
-            [void](& subst.exe "$($letter22):" $root22)
+            Add-TestLetter $letter22 $root22
             try {
                 $drive22 = "$($letter22):\"
                 New-ZipAt "$($drive22)Top.zip" @('t.fb2'); New-ZipAt "$($drive22)Fiction\a.zip" @('a.fb2')
@@ -6465,7 +6559,7 @@ Restore-OrganizerConsole $quiet
                 [IO.File]::ReadAllText($script:LogPath) | Should Match ([regex]::Escape('Zips recognised by name: 0, by look inside: 2 (Books 2, Documents 0). Looked inside 2 zips'))
             } finally {
                 if (Test-ScanRunning) { Stop-ScanJob }
-                [void](& subst.exe "$($letter22):" /D)
+                Remove-TestLetter $letter22
             }
         }
         It 'holds its place when paused during the zip pass, finishes when continued, and a stopped scan is left unfinished' {
@@ -9534,8 +9628,7 @@ Read-InterruptedMove
     # junction and the Offline attribute of the first test are real. Nothing of this PC's own sync roots is read.
     Describe 'OneDrive and other cloud providers: synced copies are compared, never moved or removed; online-only items are never opened' {
         $cloudDrive = "$(Get-FreeDriveLetter):"
-        [void](& subst.exe $cloudDrive $cloudRoot)
-        $script:CloudTestDrive = $cloudDrive
+        Add-TestLetter $cloudDrive $cloudRoot
         $syncRoot = "$cloudDrive\$cloudSyncName"
         $outside = "$cloudDrive\Мої документи"
         $dropboxRoot = "$cloudDrive\Пари\В\Dropbox"
@@ -10483,8 +10576,7 @@ Read-InterruptedMove
                 if (Test-Path -LiteralPath $base) { Remove-Item -LiteralPath $base -Recurse -Force }
             }
         }
-        [void](& subst.exe $cloudDrive /d)
-        $script:CloudTestDrive = $null
+        Remove-TestLetter $cloudDrive
     }
     Describe 'Settings file read again when a scan starts' {
         It 'uses a changed, valid file from that scan on' {
@@ -11771,8 +11863,7 @@ Read-InterruptedMove
         foreach ($set in 'Весілля Зоряни 2019', 'Родина Остапа 2020') { Write-TestPhoto "$set\Спільне.jpg" $shared; foreach ($k in 1..3) { New-TreeFile $photoRoot "$set\Кадр $k.jpg" ($seed++) } }
         # Its drive letter is taken only while this Describe runs (as for the cloud providers').
         $photoDrive = "$(Get-FreeDriveLetter):"
-        [void](& subst.exe $photoDrive $photoRoot)
-        $script:PhotoTestDrive = $photoDrive
+        Add-TestLetter $photoDrive $photoRoot
         $photoTable = { (Get-ApiResponse '/api/photos' 'GET' '').Body | ConvertFrom-Json }
         $copyOf = { param([string]$Path) foreach ($row in @((& $photoTable).Groups)) { foreach ($member in @($row.Members)) { if ($member.Path -eq $Path) { return $member } } } }
 
@@ -12272,8 +12363,7 @@ Read-InterruptedMove
             & $listed $again | Should Be $before
             ($before.Split("`n").Count) | Should Be 5
         }
-        [void](& subst.exe $photoDrive /d)
-        $script:PhotoTestDrive = $null
+        Remove-TestLetter $photoDrive
     }
     Describe 'The registry keys the protected-roots reading opens are closed right away' {
         $uninstallPaths = @(
@@ -13364,9 +13454,10 @@ Read-InterruptedMove
             $again.Id | Should Be $id
         }
         It 'releases at its start the subst letters a run that did not end cleanly left, and no other (B11)' {
-            # Made-up subst lines into made-up test folders: one whose owner is this run, one whose owner is gone (a
+            # Made-up drive targets into made-up test folders: one whose owner is this run, one whose owner is gone (a
             # process ID with another start), two with no owner (made 10 minutes and 3 hours ago), one with no owner
-            # and no time in its name, one more letter of the gone one, and other places.
+            # and no time in its name, three more letters of the gone one (by its short 8.3 name, in upper case, and with
+            # forward slashes), and other places. %TEMP% is given with a trailing backslash, and by its short name.
             $temp = Join-Path $runRoot 'b11-temp'
             $now = Get-Date
             $young = 'organize-files-tests-' + $now.AddMinutes(-10).ToString('yyyyMMdd-HHmmss') + '-aaaaaa'
@@ -13374,19 +13465,144 @@ Read-InterruptedMove
             foreach ($name in 'organize-files-tests-live', 'organize-files-tests-gone', $young, $old, 'organize-files-tests-none') { [void][IO.Directory]::CreateDirectory((Join-Path $temp $name)) }
             [IO.File]::WriteAllText((Join-Path $temp "organize-files-tests-live\$runOwnerName"), (Get-RunOwnerText))
             [IO.File]::WriteAllText((Join-Path $temp "organize-files-tests-gone\$runOwnerName"), "$PID 1")
-            $lines = @(
-                "P:\: => $temp\organize-files-tests-live\fixture",
-                "Q:\: => $temp\organize-files-tests-gone\fixture",
-                "r:\: => $temp\$young\fixture",
-                "S:\: => $temp\$old\move\src",
-                "T:\: => $temp\organize-files-tests-none",
-                "V:\: => $($temp.ToUpperInvariant())\organize-files-tests-gone\move\src",
-                "W:\: => $temp\other-folder\organize-files-tests-x",
-                "X:\: => C:\Data",
-                'not a subst line')
-            ((Get-StaleTestLetters $lines @('', "$temp\") $now).ToArray() -join '|') | Should Be 'Q|S|V'
+            $targets = [ordered]@{
+                P = "$temp\organize-files-tests-live\fixture"
+                Q = "$temp\organize-files-tests-gone\fixture"
+                r = "$temp\$young\fixture"
+                S = "$temp\$old\move\src"
+                T = "$temp\organize-files-tests-none"
+                U = "$(Get-ShortFolderPath "$temp\organize-files-tests-gone")\fixture"
+                V = "$($temp.ToUpperInvariant())\organize-files-tests-gone\move\src"
+                W = "$temp\other-folder\organize-files-tests-x"
+                X = 'C:\Data'
+                Y = "$($temp.Replace('\', '/'))/organize-files-tests-gone/fixture/"
+            }
+            ((Get-StaleTestLetters $targets @('', "$temp\", (Get-ShortFolderPath $temp)) $now).ToArray() -join '|') | Should Be 'Q|S|U|V|Y'
             # This run's own folder is owned by this run.
             Test-RunOwnerLive $runRoot | Should Be $true
+        }
+        It 'knows its own letters: those into its folder or a folder in it, by whole names, and no other' {
+            $parent = Join-Path $runRoot 'own-letters-names'
+            $own = Join-Path $parent 'organize-files-tests-20261230-221051-78d9cd'
+            [void][IO.Directory]::CreateDirectory("$own\fixture")
+            # Windows' made-up answers: folders subst mapped (\??\ and the folder), among them this one by its short (8.3)
+            # name and with forward slashes; a volume, a network share, and nothing for the other letters.
+            $answers = @{
+                'C:' = '\Device\HarddiskVolume3'
+                'M:' = "\??\$own"
+                'N:' = "\??\$own\fixture"
+                'O:' = "\??\$($own.ToUpperInvariant())\move\src"
+                'P:' = "\??\$parent\organize-files-tests-20261230-215402-781071\fixture"
+                'Q:' = "\??\$($own)x\fixture"
+                'R:' = "\??\$parent"
+                'S:' = '\??\C:\Data'
+                'T:' = "\??\$($own.Replace('\', '/'))/fixture/"
+                'U:' = "\??\$(Get-ShortFolderPath "$own\fixture")"
+                'Y:' = '\??\UNC\server\share\folder'
+                'Z:' = '\Device\LanmanRedirector\;Z:0000000000012345\server\share'
+            }
+            $targets = Get-TestDriveTargets { param($Device) $answers[$Device] }
+            (@($targets.Keys) -join '|') | Should BeExactly 'M|N|O|P|Q|R|S|T|U'
+            foreach ($folder in $own, "$own\", $own.Replace('\', '/'), (Get-ShortFolderPath $own)) {
+                ((Get-OwnTestLetters $targets $folder).ToArray() -join '|') | Should BeExactly 'M|N|O|T|U'
+            }
+            (Get-OwnTestLetters $targets '').Count | Should Be 0
+        }
+        It 'releases the letters its setup took when it stops for want of a free letter, and touches no other letter' {
+            # A second run of these tests, in a process of its own whose TEMP is a folder of this test. Its setup needs as
+            # many letters from M to Z as this run's setup holds (13 of the 14), so it takes the free ones and stops on
+            # "No free drive letter", and must release them before the error goes on. With no letter free it would take
+            # none, and the test would prove nothing: it stops instead. This test maps no letter itself; afterwards it
+            # lets go only of a letter still mapped into the second run's TEMP (taken by the run this test started).
+            $base = Join-Path $runRoot 'own-letters-stop'
+            $secondTemp = Join-Path $base 'temp'
+            [void][IO.Directory]::CreateDirectory($secondTemp)
+            try {
+                $used = @([IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpperInvariant() })
+                if (-not @('Z', 'Y', 'X', 'W', 'V', 'U', 'T', 'S', 'R', 'Q', 'P', 'O', 'N', 'M' | Where-Object { $used -notcontains $_ }).Count) {
+                    throw 'No free letter to test with: every letter from M to Z is taken.'
+                }
+                $mappedBefore = Get-TestDriveTargets
+                $testsFile = (Join-Path $projectRoot 'Organize-Files.Tests.ps1').Replace("'", "''")
+                $tempText = $secondTemp.Replace("'", "''")
+                $command = "`$env:TEMP = '$tempText'; `$env:TMP = '$tempText'; Import-Module Pester -RequiredVersion 3.4.0; Invoke-Pester -Script '$testsFile' -TestName 'no test has this name'"
+                $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+                $out = Join-Path $base 'second-run.txt'
+                $second = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded" -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError (Join-Path $base 'second-run.err.txt')
+                if (-not $second.WaitForExit(300000)) { $second.Kill(); throw 'The second run did not end within 5 minutes.' }
+                [IO.File]::ReadAllText($out) | Should Match 'No free drive letter for the test fixture\.'
+                $secondRun = @(Get-ChildItem -LiteralPath $secondTemp -Directory -Filter 'organize-files-tests-*')
+                $secondRun.Count | Should Be 1
+                # It took a letter before it stopped: its setup makes the games fixture only after taking the first one.
+                # Had another program taken the free letter first, it would have taken none, and proved nothing.
+                Test-Path -LiteralPath (Join-Path $secondRun[0].FullName 'games') -PathType Container | Should Be $true
+                # No letter is left mapped into the second run's folder, and every letter mapped before it started still
+                # is, the same way.
+                $after = Get-TestDriveTargets
+                (Get-OwnTestLetters $after $secondTemp).Count | Should Be 0
+                (@($mappedBefore.Keys | Where-Object { $after[$_] -ne $mappedBefore[$_] } | ForEach-Object { "$($_): $($mappedBefore[$_])" }) -join '; ') | Should Be ''
+            } finally {
+                foreach ($letter in (Get-OwnTestLetters (Get-TestDriveTargets) $secondTemp)) { Remove-TestLetter $letter }
+            }
+        }
+        It 'maps a drive letter only if it then leads into its folder, and releases one only while it leads into its run''s' {
+            # Made-up targets: M into this run's folder, N into another folder whose name only starts the same way, O into
+            # another program's folder; P leads nowhere. The stand-in for subst.exe notes every call (a mapping or a
+            # release) without making it; the one for Get-TestDriveTargets gives these targets.
+            $made = New-Object 'System.Collections.Generic.List[string]'
+            $madeUp = [ordered]@{ M = "$runRoot\fixture"; N = "$($runRoot)x\fixture"; O = 'C:\Data' }
+            $standIn = { [void]$made.Add($args -join ' ') }
+            $read = { $madeUp }
+            foreach ($letter in 'M:', 'm', 'N:', 'O', 'P:', '') { Remove-TestLetter $letter $standIn $read }
+            ($made.ToArray() -join '|') | Should BeExactly 'M: /D|M: /D'
+            $made.Clear()
+            { Add-TestLetter 'M' "$runRoot\fixture" $standIn $read } | Should Not Throw
+            { Add-TestLetter 'O:' "$runRoot\games" $standIn $read } | Should Throw 'Drive letter O: could not be mapped'
+            { Add-TestLetter 'p' "$runRoot\games" $standIn $read } | Should Throw 'Drive letter P: could not be mapped'
+            # Each was tried, and none released: a letter that did not map into this run's folder is not this run's.
+            ($made.ToArray() -join '|') | Should BeExactly "M: $runRoot\fixture|O: $runRoot\games|P: $runRoot\games"
+        }
+        It 'reads a letter into a folder named in Cyrillic as Windows has it, and maps and releases it through the helpers' {
+            # On a PC whose user name is in Cyrillic, %TEMP% and so every folder of these tests has Cyrillic letters, which
+            # subst.exe's console list may show as '?'. This folder in this run's folder stands in for that.
+            $folder = Join-Path $runRoot 'Диск теки з літерами ґ є ї'
+            [void][IO.Directory]::CreateDirectory($folder)
+            $letter = Get-FreeDriveLetter
+            Add-TestLetter $letter $folder
+            try {
+                # The same folder (subst.exe may store the path in its own form, such as the drive letter's case), and its
+                # Cyrillic name letter for letter.
+                $target = [string](Get-TestDriveTargets)[$letter]
+                Get-ComparablePath $target | Should Be (Get-ComparablePath $folder)
+                [IO.Path]::GetFileName($target.TrimEnd('\')) | Should BeExactly 'Диск теки з літерами ґ є ї'
+                (Get-OwnTestLetters (Get-TestDriveTargets) $runRoot) -contains $letter | Should Be $true
+                [IO.File]::WriteAllText("$($letter):\мітка.txt", 'ґ')
+                [IO.File]::Exists((Join-Path $folder 'мітка.txt')) | Should Be $true
+            } finally {
+                Remove-TestLetter $letter
+            }
+            (Get-TestDriveTargets).Contains($letter) | Should Be $false
+        }
+        It 'takes and releases the drive letters of a run only through Add-TestLetter and Remove-TestLetter' {
+            # Any other call of subst.exe with arguments (a mapping or a release by letter alone) would take or release a
+            # letter without checking where it leads. The start-of-run cleanup is the one exception: it releases letters
+            # into the folder of a run that is gone (Get-StaleTestLetters).
+            $tokens = $null; $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $projectRoot 'Organize-Files.Tests.ps1'), [ref]$tokens, [ref]$errors)
+            @($errors).Count | Should Be 0
+            $calls = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and [string]$node.GetCommandName() -match '^subst(\.exe)?$' }, $true))
+            # At least the two helpers' calls and the start-of-run cleanup's.
+            $calls.Count | Should BeGreaterThan 2
+            $outside = foreach ($call in $calls) {
+                if ($call.CommandElements.Count -lt 2) { continue }
+                $allowed = $false
+                for ($node = $call.Parent; $node -and -not $allowed; $node = $node.Parent) {
+                    $allowed = ($node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and @('Add-TestLetter', 'Remove-TestLetter') -contains $node.Name) -or
+                        ($node -is [System.Management.Automation.Language.ForEachStatementAst] -and $node.Condition.Extent.Text -match '^\(?Get-StaleTestLetters\b')
+                }
+                if (-not $allowed) { "line $($call.Extent.StartLineNumber): $($call.Extent.Text)" }
+            }
+            (@($outside) -join '; ') | Should Be ''
         }
         It 'lets go of a read of partition types it gave up on, once that read has ended (B9)' {
             $saved = @{ Reader = $script:PartitionTypeReader; GiveUp = $script:PartitionTypeWaitMs.GiveUp }
@@ -14117,21 +14333,9 @@ Read-InterruptedMove
     }
 } finally {
     if (Test-ScanRunning) { Stop-ScanJob }
-    [void](& subst.exe "$($fixtureLetter):" /d)
-    [void](& subst.exe $gamesDrive /d)
-    [void](& subst.exe $organizeDrive /d)
-    [void](& subst.exe $protectDrive /d)
-    [void](& subst.exe $windowsDrive /d)
-    [void](& subst.exe $keepDrive /d)
-    [void](& subst.exe $orderDrive /d)
-    [void](& subst.exe $moveSrc /d)
-    [void](& subst.exe $moveDst /d)
-    [void](& subst.exe $tdDrive /d)
-    [void](& subst.exe $removeDrive /d)
-    [void](& subst.exe $bootDrive /d)
-    [void](& subst.exe $bootCopyDrive /d)
-    if ($script:CloudTestDrive) { [void](& subst.exe $script:CloudTestDrive /d) }
-    if ($script:PhotoTestDrive) { [void](& subst.exe $script:PhotoTestDrive /d) }
-    if ($script:AlbumTestDrive) { [void](& subst.exe $script:AlbumTestDrive /d) }
+    # Every letter still mapped into this run's folder: those its setup took (all its folders are in it), a cloud, photo
+    # or album letter a Describe did not get to release, and any a test took for itself and did not get to release. A
+    # letter that no longer leads there (this run let go of it, and another program has taken it since) stays as it is.
+    foreach ($ownLetter in (Get-OwnTestLetters (Get-TestDriveTargets) $runRoot)) { Remove-TestLetter $ownLetter }
     foreach ($oneDriveVariable in $savedOneDriveVariables.Keys) { [Environment]::SetEnvironmentVariable($oneDriveVariable, $savedOneDriveVariables[$oneDriveVariable]) }
 }
