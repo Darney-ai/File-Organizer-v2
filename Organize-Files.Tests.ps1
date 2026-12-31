@@ -14768,6 +14768,36 @@ Read-InterruptedMove
             [IO.Directory]::Delete($ewFolder, $true)
         }
         [IO.Directory]::Delete($ewRoot, $true)
+        # The remover also runs on its own (remove.ps1: its file plus one line, src\Removal.ps1) without Settings.ps1, so it
+        # keeps Windows' own message: its refusal is still written and shown, not lost to a function that does not exist there.
+        It 'leaves Windows'' message in the remover that runs on its own, so its refusal is still written and shown' {
+            $erRoot = Join-Path $runRoot ('s43-remover-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            $erFolder = Join-Path $erRoot 'File-Organizer-v2-main'
+            $erTmp = Join-Path $erRoot 'tmp'
+            [void][IO.Directory]::CreateDirectory($erFolder); [void][IO.Directory]::CreateDirectory($erTmp)
+            [IO.File]::WriteAllText((Join-Path $erFolder 'Organize-Files.ps1'), 'stays')
+            $erResult = Join-Path $erRoot 'result.json'; $erMessage = Join-Path $erRoot 'message.txt'
+            # A mutex name Windows refuses (a backslash past the first): whether the organizer started again cannot be checked.
+            $erMutex = 'Foo\Bar\Baz'
+            $erCreated = $false
+            $erWindows = try { [void](New-Object System.Threading.Mutex($false, $erMutex, [ref]$erCreated)); '' } catch { $erInner = $_.Exception; while ($erInner.InnerException) { $erInner = $erInner.InnerException }; $erInner.Message }
+            $erWindows | Should Not BeNullOrEmpty
+            try {
+                $erInfo = Start-OrganizerRemoval $true @{ Folder = $erFolder; WaitPids = @(); TempRoot = $erTmp; MessageFile = $erMessage; ResultFile = $erResult; MutexName = $erMutex; Retries = 3; RetryDelayMs = 200; TimeoutSeconds = 30 }
+                try { Wait-Process -Id $erInfo.ProcessId -Timeout 90 -ErrorAction Stop } catch {}
+                for ($wait = 0; $wait -lt 100 -and [IO.Directory]::Exists($erInfo.Work); $wait++) { Start-Sleep -Milliseconds 200 }
+                $erExpected = "The organizer was not removed: whether it was started again from this folder could not be checked ($erWindows). Nothing was changed."
+                [IO.File]::Exists($erResult) | Should Be $true
+                $erOutcome = [IO.File]::ReadAllText($erResult) | ConvertFrom-Json
+                $erOutcome.Outcome | Should Be 'refused'
+                $erOutcome.Text | Should BeExactly $erExpected
+                [IO.File]::ReadAllText($erMessage) | Should BeExactly $erExpected
+                [IO.File]::ReadAllText((Join-Path $erFolder 'Organize-Files.ps1')) | Should Be 'stays'
+                [IO.Directory]::Exists($erInfo.Work) | Should Be $false
+            } finally {
+                try { [IO.Directory]::Delete($erRoot, $true) } catch {}
+            }
+        }
     }
 
     Describe 'Item sizes in the scan report: what the scan read, and the rest (S45)' {
