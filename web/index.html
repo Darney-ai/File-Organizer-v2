@@ -71,6 +71,8 @@ tr.marked td{background:var(--red-soft)}tr.marked td.name-cell .nm{text-decorati
 .group-row.child-row td{background:#f9fbfc;font-weight:500;padding-left:34px;border-top:1px dashed var(--line)}
 tr.child-member td.name-cell{padding-left:34px}
 .path{font:12.5px Consolas,monospace;color:#3d5063;overflow-wrap:anywhere}
+.path .loc{color:#1d5fa8;cursor:pointer;text-decoration:underline dotted;text-underline-offset:2px}.path .loc:hover{text-decoration-style:solid}
+.path .loc:focus-visible{outline:2px solid #1d5fa8;outline-offset:1px;border-radius:2px}
 .twisty{border:0;background:none;padding:0 4px;width:22px;font-size:12px;color:var(--muted)}.twisty-space{display:inline-block;width:22px}
 .tree-row td{background:#fafbfc;padding:4px 9px 8px}
 .tree{margin-left:14px;border-left:1px dashed #cbd5df;padding-left:6px}
@@ -975,6 +977,47 @@ function appendGroup(tbody, g, child) {
   tbody.append(title);
   for (const m of g.Members) tbody.append(memberRow(g, m, child));
 }
+/* ---------- a Location in File Explorer ---------- */
+// A row's Location: a click on it, or Enter or Space once Tab has reached it, opens File Explorer in that folder with
+// the row's file or folder selected, as Windows' "Open file location" does. The page names the row ({ kind, id, n })
+// with the scan and the results version it shows, and a check of the row's path (rowCheck), never a path: the organizer
+// finds the path in its own results (an older version still shows the row when the check is its path's).
+// The path stays text that can be selected and copied. A click opens it once the time for a double-click has passed
+// (Windows' 500 ms), and only when no text in the cell is selected then: a double or triple click (a word or the whole
+// path selected) opens nothing, nor does a click with Shift (a selection made longer), nor a drag that selects. A held
+// key opens it once.
+// tag: the cell's own element ('td' in a table's Location column, 'div' under a name).
+function locationCell(text, ask, folder, tag = 'td') {
+  if (!text || !ask) return h(tag, { class: 'path', text: text || '' });
+  const cell = h(tag, { class: 'path' });
+  let waiting = null;
+  const click = e => {
+    clearTimeout(waiting); waiting = null;
+    if (e.shiftKey || (e.detail || 1) > 1) return;
+    waiting = setTimeout(function locationClick() { waiting = null; if (!selectedIn(cell)) openLocation(ask, text); }, 500);
+  };
+  cell.append(h('span', { class: 'loc', role: 'button', tabindex: '0', title: folder === true ? 'Open folder location' : folder === false ? 'Open file location' : 'Open file or folder location', text,
+    onclick: click, onkeydown: e => { if (e.key !== 'Enter' && e.key !== ' ') return; e.preventDefault(); if (!e.repeat && !e.isComposing) openLocation(ask, text); } }));
+  return cell;
+}
+// Whether text in the cell is selected (where the selection starts or ends).
+function selectedIn(cell) {
+  const sel = typeof window.getSelection === 'function' ? window.getSelection() : null;
+  return !!(sel && !sel.isCollapsed && String(sel) && (cell.contains(sel.anchorNode) || cell.contains(sel.focusNode)));
+}
+// ask: { kind, id, n, path }; the path stays on the page.
+function rowCheck(path) { let h = 0x811c9dc5; for (let i = 0; i < path.length; i++) h = Math.imul(h ^ path.charCodeAt(i), 0x01000193) >>> 0; return h.toString(16); }
+async function openLocation(ask, text) {
+  try {
+    const r = await api('/api/open-location', 'POST', { scan: state.ScanId, rv: state.ResultsVersion, kind: ask.kind, id: ask.id, n: ask.n, check: rowCheck(String(ask.path || '')) });
+    if (r && r.Error) notify('⚠ ' + r.Error, 'error');
+    else notify('Shown in File Explorer: ' + ((r && r.Name) || text));
+  } catch (e) {
+    // An older list (409): the organizer's words, and the list read again on the page shown.
+    if (e.status === 409) notify('⚠ Not shown in File Explorer: ' + e.message, 'error', { text: 'Show the list as it is now', onclick: () => backToList(String(view || '').startsWith('cat:') ? view.slice(4) : null, true) });
+    else notify('⚠ Not shown in File Explorer: ' + e.message, 'error');
+  }
+}
 function memberRow(g, m, child) {
   const checked = !m.Locked && !!dupChecks.get(key(g, m));
   const row = h('tr', { class: (checked ? 'marked' : '') + (child ? ' child-member' : '') });
@@ -1004,7 +1047,7 @@ function memberRow(g, m, child) {
   const tier = memberTier(g, m);
   const tierCell = tier ? h('td', { class: 'tier-cell', title: 'Tier ' + tier + ': ' + TIER_HELP[tier] }, h('span', { class: 'badge ' + (tier === 'R' ? 'warn' : tier === 'A' ? 'keep' : 'lock'), text: TIER_WORD[tier] }))
     : h('td', { class: 'tier-cell muted', title: 'Not removable here, so no tier' }, '—');
-  row.append(cell, tierCell, nameCell, h('td', { class: 'path', text: m.Location }), h('td', { class: 'nowrap', text: ICON[m.Category] + ' ' + m.Category }), h('td', { class: 'num', text: bytes(m.Size) + (g.Kind !== 'files' ? ' · ' + plural(m.FileCount, 'file') : '') }), h('td', { class: 'nowrap', text: m.Modified }));
+  row.append(cell, tierCell, nameCell, locationCell(m.Location, { kind: 'copy', id: g.Id, n: g.Members.indexOf(m), path: m.Path }, g.Kind !== 'files'), h('td', { class: 'nowrap', text: ICON[m.Category] + ' ' + m.Category }), h('td', { class: 'num', text: bytes(m.Size) + (g.Kind !== 'files' ? ' · ' + plural(m.FileCount, 'file') : '') }), h('td', { class: 'nowrap', text: m.Modified }));
   return row;
 }
 async function exportSelected() {
@@ -1331,7 +1374,7 @@ function renderAsk() {
   for (const i of pageSlice('ask', items, pageSize)) {
     const row = h('tr');
     // A disk image (.iso, .img) is a file that is asked too: no folder listing for it.
-    row.append(h('td', { class: 'name-cell' }, i.IsDirectory ? expander(row, () => treeNode(i.Path), 4) : h('span', { class: 'twisty-space' }), h('span', { text: (i.IsDirectory ? '📁 ' : '') + i.Name }), h('div', { class: 'path', text: i.Location }), i.GroupNote ? h('div', { class: 'muted small', text: i.GroupNote }) : null),
+    row.append(h('td', { class: 'name-cell' }, i.IsDirectory ? expander(row, () => treeNode(i.Path), 4) : h('span', { class: 'twisty-space' }), h('span', { text: (i.IsDirectory ? '📁 ' : '') + i.Name }), locationCell(i.Location, { kind: 'item', id: i.Id, path: i.Path }, !!i.IsDirectory, 'div'), i.GroupNote ? h('div', { class: 'muted small', text: i.GroupNote }) : null),
       h('td', { class: 'num', text: bytes(i.Size) + ' · ' + plural(i.FileCount, 'file') }), detectedCell(i), h('td', null, choiceButtons(i)));
     tbody.append(row);
   }
@@ -1400,7 +1443,7 @@ function renderCategory(name) {
     const status = h('td', { class: 'status-' + i.Status + ' small' }, statusText(i));
     if (i.Status === 'ask') status.append(choiceButtons(i));
     if (i.Status === 'stay' && i.Reason !== 'This scan was for duplicates only') status.append(h('div', { class: 'muted small', text: i.Reason }));
-    row.append(h('td', { class: 'check-cell' }, cb), nameCell, h('td', { class: 'path', text: i.Location }), h('td', { class: 'num', text: bytes(i.Size) }), detectedCell(i), h('td', null, select), status);
+    row.append(h('td', { class: 'check-cell' }, cb), nameCell, locationCell(i.Location, { kind: 'item', id: i.Id, path: i.Path }, !!i.IsDirectory), h('td', { class: 'num', text: bytes(i.Size) }), detectedCell(i), h('td', null, select), status);
     tbody.append(row);
   }
   move.append(h('div', { class: 'table-wrap' }, h('table', { id: 'moveTable' },
@@ -1412,13 +1455,13 @@ function renderCategory(name) {
 function renderSkipped() {
   const host = $('content'); host.replaceChildren();
   host.append(h('div', { class: 'view-head' }, h('h2', { text: '⏭️ Not touched' }), h('p', { class: 'muted', text: 'These items are never moved, for the reason shown: protected Windows folders, running programs, installed apps, files in use, links.' })));
-  const rows = state.Skipped.map(s => ({ Name: s.Name, Path: s.Path, Reason: s.Reason })).concat(state.Items.filter(i => i.Status === 'blocked' || i.Status === 'stay').map(i => ({ Name: i.Name, Path: i.Path, Reason: (i.Status === 'stay' ? '📌 ' : '') + i.Reason })));
+  const rows = state.Skipped.map((s, n) => ({ Name: s.Name, Path: s.Path, Reason: s.Reason, Ask: { kind: 'skipped', n, path: s.Path } })).concat(state.Items.filter(i => i.Status === 'blocked' || i.Status === 'stay').map(i => ({ Name: i.Name, Path: i.Path, Reason: (i.Status === 'stay' ? '📌 ' : '') + i.Reason, Ask: { kind: 'item', id: i.Id, path: i.Path }, Folder: !!i.IsDirectory })));
   if (!rows.length) { host.append(h('div', { class: 'empty', text: 'Nothing was left out.' })); return; }
   const pages = { sizes: true, noun: 'items', label: 'Pages of items not touched' };
   const top = pager('skipped', rows.length, pageSize, renderSkipped, pages);
   if (top) host.append(top);
   host.append(h('div', { class: 'table-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', { text: 'Name' }), h('th', { text: 'Location' }), h('th', { text: 'Why' }))),
-    h('tbody', null, ...pageSlice('skipped', rows, pageSize).map(r => h('tr', null, h('td', { class: 'name-cell', text: r.Name }), h('td', { class: 'path', text: r.Path }), h('td', { class: 'small', text: r.Reason })))))));
+    h('tbody', null, ...pageSlice('skipped', rows, pageSize).map(r => h('tr', null, h('td', { class: 'name-cell', text: r.Name }), locationCell(r.Path, r.Ask, r.Folder), h('td', { class: 'small', text: r.Reason })))))));
   if (top) host.append(pager('skipped', rows.length, pageSize, renderSkipped, Object.assign({ bottom: true }, pages)));
 }
 
@@ -1440,7 +1483,7 @@ function renderDots() {
     const nameCell = h('td', { class: 'name-cell' });
     if (d.IsFolder) nameCell.append(expander(row, () => treeNode(d.Path), 4), h('span', { text: '📁 ' + d.Name }));
     else nameCell.append(h('span', { class: 'twisty-space' }), h('span', { text: '📄 ' + d.Name }));
-    row.append(nameCell, h('td', { class: 'path', text: d.Location }), h('td', { class: 'nowrap', text: d.IsFolder ? 'folder' : 'file' }), h('td', { class: 'num', text: d.Size === null || d.Size === undefined ? '' : bytes(d.Size) }));
+    row.append(nameCell, locationCell(d.Location, { kind: 'dot', n: items.indexOf(d), path: d.Path }, !!d.IsFolder), h('td', { class: 'nowrap', text: d.IsFolder ? 'folder' : 'file' }), h('td', { class: 'num', text: d.Size === null || d.Size === undefined ? '' : bytes(d.Size) }));
     tbody.append(row);
   }
   host.append(h('div', { class: 'table-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', { text: 'Name' }), h('th', { text: 'Location' }), h('th', { text: 'Type' }), h('th', { class: 'num', text: 'Size' }))), tbody)));

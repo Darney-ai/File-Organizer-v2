@@ -3321,11 +3321,11 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             }
             # Every POST route, so that a new one is noticed here and classified.
             (@($routes) -join ', ') | Should Be ('/api/apply, /api/apply-pause, /api/apply-resume, /api/apply-stop, /api/browse, /api/dedupe, /api/export-selection, /api/forget-move, /api/keep-in-place, ' +
-                '/api/list, /api/live-dups, /api/onedrive-ack, /api/open-folder, /api/photo-dedupe, /api/photo-open, /api/photo-prevent-sleep, /api/photo-remove-empty, /api/photo-ticks, /api/prevent-sleep, /api/quit, /api/removal-check, /api/remove-empty, /api/review, /api/save-scan, /api/scan, /api/scan-cancel, ' +
+                '/api/list, /api/live-dups, /api/onedrive-ack, /api/open-folder, /api/open-location, /api/photo-dedupe, /api/photo-open, /api/photo-prevent-sleep, /api/photo-remove-empty, /api/photo-ticks, /api/prevent-sleep, /api/quit, /api/removal-check, /api/remove-empty, /api/review, /api/save-scan, /api/scan, /api/scan-cancel, ' +
                 '/api/scan-pause, /api/settings-ack, /api/testing-data, /api/ticks, /api/update, /api/validate')
             $readOnly = New-Object 'System.Collections.Generic.SortedSet[string]' ([StringComparer]::Ordinal)
             foreach ($route in $script:ReadOnlyRoutes) { [void]$readOnly.Add($route) }
-            (@($readOnly) -join ', ') | Should Be ('/api/browse, /api/export-selection, /api/keep-in-place, /api/list, /api/live-dups, /api/onedrive-ack, /api/open-folder, /api/photo-open, /api/photo-ticks, /api/quit, /api/removal-check, /api/review, ' +
+            (@($readOnly) -join ', ') | Should Be ('/api/browse, /api/export-selection, /api/keep-in-place, /api/list, /api/live-dups, /api/onedrive-ack, /api/open-folder, /api/open-location, /api/photo-open, /api/photo-ticks, /api/quit, /api/removal-check, /api/review, ' +
                 '/api/save-scan, /api/settings-ack, /api/testing-data, /api/ticks, /api/update, /api/validate')
             $readOnly.IsSubsetOf($routes) | Should Be $true
             (@($routes | Where-Object { -not $readOnly.Contains($_) }) -join ', ') | Should Be '/api/apply, /api/apply-pause, /api/apply-resume, /api/apply-stop, /api/dedupe, /api/forget-move, /api/photo-dedupe, /api/photo-prevent-sleep, /api/photo-remove-empty, /api/prevent-sleep, /api/remove-empty, /api/scan, /api/scan-cancel, /api/scan-pause'
@@ -14114,6 +14114,226 @@ Read-InterruptedMove
         foreach ($kxLeft in @($script:KeepExceptPath, ($script:KeepExceptPath + '.bak'))) { if (Test-Path -LiteralPath $kxLeft -PathType Leaf) { [IO.File]::Delete($kxLeft) } }
         $script:KeepInPlaceStamp = $null; Sync-KeepInPlace
         [IO.Directory]::Delete($kxBase, $true)
+    }
+    Describe 'A row''s Location opens File Explorer with the file or folder selected, and nothing else' {
+        # Made-up items in a folder of their own: a copy's file (a comma and spaces in its names) and folder, an item, an
+        # item not touched, a name starting with a dot. The rows stand in for a scan's (Get-ResultsPart, TopById), so
+        # no drive letter is needed; File Explorer is the ShellRunner stand-in, which notes whether the item was held.
+        $locRoot = Join-Path $runRoot 'location'
+        $locFile = Join-Path $locRoot 'Літо, 2024 копії\IMG 1.jpg'
+        $locFolder = Join-Path $locRoot 'Альбом'
+        $locItem = Join-Path $locRoot 'Різне'
+        $locSkipped = Join-Path $locRoot 'Зайнятий файл.txt'
+        $locDot = Join-Path $locRoot '.налаштування'
+        foreach ($folder in [IO.Path]::GetDirectoryName($locFile), $locFolder, $locItem, $locDot, (Join-Path $locFolder 'Всередині')) { [void][IO.Directory]::CreateDirectory($folder) }
+        foreach ($file in $locFile, $locSkipped, (Join-Path $locFolder 'Всередині\IMG 2.jpg')) { [IO.File]::WriteAllBytes($file, [byte[]](1, 2, 3)) }
+        $locPart = [pscustomobject]@{ Fields = @{
+                Duplicates = @([pscustomobject]@{ Id = 'g7'; Members = @([pscustomobject]@{ Path = $locFile }, [pscustomobject]@{ Path = $locFolder }) })
+                Skipped = @([pscustomobject]@{ Path = (Join-Path $locRoot 'Інше.txt') }, [pscustomobject]@{ Path = $locSkipped })
+                DotItems = @([pscustomobject]@{ Path = $locDot })
+            } }
+        $locSaved = @{ Scanned = $script:Scanned; ScanId = $script:ScanId; Version = $script:ResultsVersion; TopById = $script:TopById }
+        # What the page sends, and the reply as it reads it: the body, with the status.
+        $locAsk = { param($Kind, $Id, $N, $Scan = 'scan-loc', $Rv = 41) [pscustomobject]@{ scan = $Scan; rv = $Rv; kind = $Kind; id = $Id; n = $N } }
+        $locOpen = { param($Payload) $reply = Invoke-LocationOpen $Payload; $body = $reply.Body | ConvertFrom-Json; $body | Add-Member -NotePropertyName Status -NotePropertyValue $reply.Status -PassThru }
+        $locSet = {
+            $script:Scanned = $true; $script:ScanId = 'scan-loc'; $script:ResultsVersion = 41
+            $script:TopById = @{ t3 = [pscustomobject]@{ Id = 't3'; Path = $locItem } }
+            $script:LocShown = New-Object 'System.Collections.Generic.List[string]'
+            # File Explorer: what it was asked to show, and whether the folder it opens was held then (it cannot be renamed,
+            # so it cannot be swapped for a link). A rename that went through is undone at once.
+            $script:ShellRunner = {
+                param($How, $Path)
+                $state = 'held'
+                $folder = [IO.Path]::GetDirectoryName($Path)
+                try { [IO.Directory]::Move($folder, "$folder.moved"); [IO.Directory]::Move("$folder.moved", $folder); $state = 'movable' } catch {}
+                [void]$script:LocShown.Add("$How $Path $state")
+            }
+        }
+        $locReset = {
+            $script:Scanned = $locSaved.Scanned; $script:ScanId = $locSaved.ScanId; $script:ResultsVersion = $locSaved.Version; $script:TopById = $locSaved.TopById
+            $script:ShellRunner = $null; $script:DedupeJob = $null
+        }
+        It 'shows the row the page names, selected in its folder, held until File Explorer was asked; a path the page sends is never used' {
+            function Get-ResultsPart { $locPart }
+            & $locSet
+            try {
+                $replies = foreach ($ask in @((& $locAsk 'copy' 'g7' 0), (& $locAsk 'copy' 'g7' 1), (& $locAsk 'item' 't3' $null), (& $locAsk 'skipped' $null 1), (& $locAsk 'dot' $null 0))) {
+                    # A path in the request is not read: the row is found in the organizer's own results.
+                    $ask | Add-Member -NotePropertyName path -NotePropertyValue $locSkipped
+                    $reply = & $locOpen $ask
+                    "$($reply.Status) $($reply.ok) $($reply.Name)"
+                }
+                (@($replies) -join '|') | Should Be '200 True IMG 1.jpg|200 True Альбом|200 True Різне|200 True Зайнятий файл.txt|200 True .налаштування'
+                (@($script:LocShown) -join '|') | Should Be "folder $locFile held|folder $locFolder held|folder $locItem held|folder $locSkipped held|folder $locDot held"
+                # Let go of once File Explorer was asked: the folders can be renamed again.
+                foreach ($locDir in [IO.Path]::GetDirectoryName($locFile), $locRoot) { [IO.Directory]::Move($locDir, "$locDir.moved"); [IO.Directory]::Move("$locDir.moved", $locDir) }
+                # Through the page's route: read-only, so the version the page sent is still the one there is.
+                $routed = Get-ApiResponse '/api/open-location' 'POST' '{"scan":"scan-loc","rv":41,"kind":"copy","id":"g7","n":0}'
+                "$($routed.Status) $(($routed.Body | ConvertFrom-Json).ok) $($script:ResultsVersion)" | Should Be '200 True 41'
+                # What File Explorer is asked: the folder the item is in, with it selected, quoted for the comma and spaces.
+                Get-ExplorerSelectArgument $locFile | Should BeExactly "/select,`"$locFile`""
+                $log = if ([IO.File]::Exists($script:LogPath)) { [IO.File]::ReadAllText($script:LogPath) } else { '' }
+                foreach ($line in "Location: shown in File Explorer: $locFile", "Location: shown in File Explorer: $locFolder", "Location: shown in File Explorer: $locDot") { "$line $($log.Contains($line))" | Should Be "$line True" }
+                # Windows could not be asked: said and logged, and the folder is let go of all the same.
+                $script:ShellRunner = { param($How, $Path) throw 'stand-in: File Explorer could not start' }
+                (& $locOpen (& $locAsk 'copy' 'g7' 0)).Error | Should Be 'Not shown in File Explorer: stand-in: File Explorer could not start.'
+                foreach ($locDir in [IO.Path]::GetDirectoryName($locFile), $locRoot) { [IO.Directory]::Move($locDir, "$locDir.moved"); [IO.Directory]::Move("$locDir.moved", $locDir) }
+                [IO.File]::ReadAllText($script:LogPath).Contains("Location: not shown in File Explorer (stand-in: File Explorer could not start): $locFile") | Should Be $true
+            } finally { & $locReset }
+        }
+        It 'tells an older or busy page so, and shows nothing for a row there is not' {
+            function Get-ResultsPart { $locPart }
+            & $locSet
+            try {
+                $answers = foreach ($ask in @((& $locAsk 'copy' 'g7' 0 'scan-old'), (& $locAsk 'copy' 'g7' 0 'scan-loc' 40), (& $locAsk 'copy' 'g8' 0), (& $locAsk 'copy' 'g7' 2),
+                        (& $locAsk 'copy' 'g7' -1), (& $locAsk 'item' 't9' $null), (& $locAsk 'skipped' $null 2), (& $locAsk 'dot' $null 'x'), (& $locAsk 'file' 'g7' 0), (& $locAsk 'Copy' 'g7' 0))) {
+                    $reply = & $locOpen $ask
+                    "$($reply.Status) $($reply.Stale) $($reply.Error)"
+                }
+                (@($answers) -join '|') | Should Be ((@('409 True The results changed since this page was loaded: reload it.') * 2 + @('404  Not found') * 8) -join '|')
+                # A removal running: nothing is shown, and the page is told why.
+                $script:DedupeJob = [pscustomobject]@{ Phase = 'running' }
+                $busy = & $locOpen (& $locAsk 'copy' 'g7' 0)
+                "$($busy.Status) $($busy.Busy) $($busy.Error)" | Should Be '503 True Duplicates are being removed: File Explorer can show it when that finishes.'
+                $script:DedupeJob = $null
+                $script:Scanned = $false
+                (& $locOpen (& $locAsk 'copy' 'g7' 0)).Status | Should Be 409
+                # The state the page reads carries the version it sends.
+                (Get-StateJson | ConvertFrom-Json).ResultsVersion | Should Be 41
+                $script:Scanned = $true
+                $script:LocShown.Count | Should Be 0
+                $log = if ([IO.File]::Exists($script:LogPath)) { [IO.File]::ReadAllText($script:LogPath) } else { '' }
+                foreach ($line in 'Location: not shown in File Explorer (The results changed since this page was loaded: reload it): a row of an older or busy page',
+                    'Location: not shown in File Explorer (Duplicates are being removed: File Explorer can show it when that finishes): a row of an older or busy page',
+                    'Location: not shown in File Explorer (Not found): a row the results do not hold') { "$line $($log.Contains($line))" | Should Be "$line True" }
+                # An older version (Prevent sleep, for one, raises it and changes no row): the row is shown when the check
+                # sent is that of its path, the one the page shows; another row's check, a row there is not, or no check is
+                # for the page to reload. The check is the page's rowCheck, the same for the same path.
+                $older = foreach ($case in @(@(0, $locFile), @(1, $locFile), @(0, $null))) {
+                    $ask = & $locAsk 'copy' 'g7' $case[0] 'scan-loc' 40
+                    if ($case[1]) { $ask | Add-Member -NotePropertyName check -NotePropertyValue (Get-LocationCheck $case[1]) }
+                    "$((& $locOpen $ask).Status)"
+                }
+                $gone = & $locAsk 'copy' 'g8' 0 'scan-loc' 40
+                $gone | Add-Member -NotePropertyName check -NotePropertyValue (Get-LocationCheck $locFile)
+                "$(@($older) -join ' ') $((& $locOpen $gone).Status)" | Should Be '200 409 409 409'
+                (@($script:LocShown) -join '|') | Should Be "folder $locFile held"
+                (@('', 'a', 'Z:\Фото з відпустки\IMG 1.jpg', 'D:\', "C:\Літо, 2024 копії\$([char]::ConvertFromUtf32(0x1F600)) фото.jpg") | ForEach-Object { Get-LocationCheck $_ }) -join ' ' | Should Be '811c9dc5 e40c292c 2da367e 25a05475 d9810c3f'
+            } finally { & $locReset }
+        }
+        It 'never asks File Explorer for an item that is gone, on a drive not connected, a link, through a link, too long, with a name Windows changes or a whole drive; shows an online-only one or one in use' {
+            $junction = Join-Path $locRoot 'Посилання'
+            [void](New-Item -ItemType Junction -Path $junction -Target $locFolder)
+            $gone = Join-Path $locRoot 'Переміщене.jpg'
+            $free = Get-FreeDriveLetter
+            $long = Join-Path $locRoot ('д' * (259 - $locRoot.Length))
+            $cases = [ordered]@{
+                $gone = 'it is no longer there: it was moved, renamed or removed since the scan'
+                "$($free):\Фото\IMG 3.jpg" = "its drive ($($free):) is not connected"
+                $junction = 'it is a link or junction, which is never followed'
+                (Join-Path $junction 'Всередині\IMG 2.jpg') = "the way to it leads through a link or junction ($junction), which is never followed"
+                $long = "its path is $($long.Length) characters, longer than File Explorer can show (259)"
+                (Join-Path $locRoot 'Кінець. \IMG 4.jpg') = 'a name in its path ends in a dot or a space, which Windows drops, so File Explorer could show another file or folder in its place'
+                [IO.Path]::GetPathRoot($locRoot) = "it is a whole drive ($([IO.Path]::GetPathRoot($locRoot))), which File Explorer cannot select in a folder: open it from This PC"
+            }
+            $rows = @(foreach ($path in $cases.Keys) { [pscustomobject]@{ Path = $path } })
+            $part = [pscustomobject]@{ Fields = @{ Duplicates = @([pscustomobject]@{ Id = 'g9'; Members = $rows }); Skipped = @(); DotItems = @() } }
+            function Get-ResultsPart { $part }
+            & $locSet
+            try {
+                $long.Length | Should Be 260
+                $answers = for ($n = 0; $n -lt $rows.Count; $n++) { (& $locOpen (& $locAsk 'copy' 'g9' $n)).Error }
+                (@($answers) -join '|') | Should Be ((@($cases.Values) | ForEach-Object { "Not shown in File Explorer: $_." }) -join '|')
+                $script:LocShown.Count | Should Be 0
+                # Without the real-path lookup, nothing is shown.
+                $script:PhysicalLookupError = 'stand-in'
+                function Get-ResultsPart { $locPart }
+                (& $locOpen (& $locAsk 'copy' 'g7' 0)).Error | Should Be 'Not shown in File Explorer: the real-path lookup is not available.'
+                $script:PhysicalLookupError = $null
+                # Online-only (kept in the cloud): shown, held without being downloaded.
+                [IO.File]::SetAttributes($locFile, [IO.FileAttributes]::Offline)
+                Get-PathKind $locFile | Should Be 'online'
+                (& $locOpen (& $locAsk 'copy' 'g7' 0)).ok | Should Be $true
+                # In use by another program that shares nothing: shown all the same, as the item itself is not opened.
+                $inUse = [IO.File]::Open($locSkipped, 'Open', 'Read', 'None')
+                try { (& $locOpen (& $locAsk 'skipped' $null 1)).ok | Should Be $true } finally { $inUse.Dispose() }
+                (@($script:LocShown) -join '|') | Should Be "folder $locFile held|folder $locSkipped held"
+            } finally {
+                [IO.File]::SetAttributes($locFile, [IO.FileAttributes]::Normal)
+                $script:PhysicalLookupError = $null
+                # The junction is removed on its own, never with what it points to.
+                if (Test-Path -LiteralPath $junction) { [IO.Directory]::Delete($junction) }
+                & $locReset
+            }
+        }
+        It 'holds the folder File Explorer opens only when the path leads to it, so neither it nor a folder on the way can be renamed, and lets go of it on every way out' {
+            $why = $null
+            $held = [OrganizerPhysical]::HoldExact($locFolder, [ref]$why)
+            try {
+                $held | Should Not BeNullOrEmpty
+                # A rename that went through is undone at once, so a failing check leaves the folders as they were.
+                Get-ErrorText { [IO.Directory]::Move($locFolder, "$locFolder.moved"); [IO.Directory]::Move("$locFolder.moved", $locFolder) } | Should Not BeNullOrEmpty
+                # Not the folders on the way either.
+                Get-ErrorText { [IO.Directory]::Move($locRoot, "$locRoot.moved"); [IO.Directory]::Move("$locRoot.moved", $locRoot) } | Should Not BeNullOrEmpty
+            } finally { $held.Dispose() }
+            [IO.Directory]::Move($locFolder, "$locFolder.moved"); [IO.Directory]::Move("$locFolder.moved", $locFolder)
+            $junction = Join-Path $locRoot 'Посилання 2'
+            [void](New-Item -ItemType Junction -Path $junction -Target $locFolder)
+            try {
+                $why = $null
+                [OrganizerPhysical]::HoldExact((Join-Path $junction 'Всередині'), [ref]$why) | Should BeNullOrEmpty
+                $why | Should Be "the path leads elsewhere on disk now ($(Join-Path $locFolder 'Всередині')), through a link or junction"
+                # Refused, and let go of at once: what it led to can be renamed.
+                [IO.Directory]::Move((Join-Path $locFolder 'Всередині'), (Join-Path $locFolder 'Всередині 2')); [IO.Directory]::Move((Join-Path $locFolder 'Всередині 2'), (Join-Path $locFolder 'Всередині'))
+            } finally { if (Test-Path -LiteralPath $junction) { [IO.Directory]::Delete($junction) } }
+            $why = $null
+            [OrganizerPhysical]::HoldExact((Join-Path $locRoot 'Немає'), [ref]$why) | Should BeNullOrEmpty
+            $why | Should Match '^it could not be opened \('
+        }
+        It 'opens the Reports folder, a folder in it and the testing copy''s folder, and nothing else, as before the one File Explorer start' {
+            $saved = @{ Report = $script:ReportFolder; Copy = $script:TestingCopy }
+            $reports = Join-Path $locRoot 'Звіти'
+            $inside = Join-Path $reports 'Сканування 1'
+            $copy = Join-Path $locRoot 'Копія даних'
+            foreach ($folder in $reports, $inside, $copy) { [void][IO.Directory]::CreateDirectory($folder) }
+            $script:ReportOpened = New-Object 'System.Collections.Generic.List[string]'
+            # Before the one start it called Start-Process itself; now it asks through Invoke-ShellStart. Either way only
+            # what would be opened is noted here, and no File Explorer opens.
+            function Start-Process { param($FilePath, $ArgumentList) [void]$script:ReportOpened.Add("browse $(([string]$ArgumentList).Trim('"'))") }
+            $script:ShellRunner = { param($How, $Path) [void]$script:ReportOpened.Add("$How $Path") }
+            try {
+                $script:ReportFolder = $reports
+                $script:TestingCopy = [pscustomobject]@{ Verified = $true; Folder = $copy }
+                "$((Open-ReportFolder '').Path)|$((Open-ReportFolder $inside).Path)|$((Open-ReportFolder $copy).Path)" | Should Be "$reports|$inside|$copy"
+                Get-ErrorText { Open-ReportFolder $locRoot } | Should Be "Only the Reports folder ($reports), the folders inside it and the folder of the copy of the testing data can be opened from the page."
+                Get-ErrorText { Open-ReportFolder (Join-Path $reports 'Немає') } | Should Be "The folder is no longer there: $(Join-Path $reports 'Немає')"
+                $script:TestingCopy = [pscustomobject]@{ Verified = $false; Folder = $copy }
+                Get-ErrorText { Open-ReportFolder $copy } | Should Match '^Only the Reports folder'
+                $routed = Get-ApiResponse '/api/open-folder' 'POST' (ConvertTo-Json @{ path = $inside } -Compress)
+                "$($routed.Status) $(($routed.Body | ConvertFrom-Json).Path)" | Should Be "200 $inside"
+                (@($script:ReportOpened) -join '|') | Should Be "browse $reports|browse $inside|browse $copy|browse $inside"
+            } finally { $script:ReportFolder = $saved.Report; $script:TestingCopy = $saved.Copy; $script:ShellRunner = $null }
+        }
+        It 'starts File Explorer for a report folder as Start-Process did: explorer.exe, the folder in quotes, through Windows'' shell' {
+            $saved = $script:ReportFolder
+            $reports = Join-Path $locRoot 'Звіти'
+            [void][IO.Directory]::CreateDirectory($reports)
+            # One level lower than the It above: what Process.Start would be given (the stand-in starts nothing).
+            $script:LocStarted = New-Object 'System.Collections.Generic.List[object]'
+            $script:ShellRunner = $null
+            $script:ProcessStarter = { param($Info) [void]$script:LocStarted.Add($Info); $null }
+            try {
+                $script:ReportFolder = $reports
+                (Open-ReportFolder '').Path | Should Be $reports
+                $script:LocStarted.Count | Should Be 1
+                $info = $script:LocStarted[0]
+                "$($info.FileName)|$($info.Arguments)|$($info.UseShellExecute)|$($info.Verb)" | Should BeExactly "$(Join-Path ([Environment]::GetFolderPath('Windows')) 'explorer.exe')|`"$reports`"|True|"
+            } finally { $script:ReportFolder = $saved; $script:ProcessStarter = $null; $script:LocStarted = $null }
+        }
+        # The links are removed one by one, never with what they point to, before the folder goes.
+        foreach ($link in 'Посилання', 'Посилання 2') { $linkPath = Join-Path $locRoot $link; if (Test-Path -LiteralPath $linkPath) { [IO.Directory]::Delete($linkPath) } }
+        [IO.Directory]::Delete($locRoot, $true)
     }
 } finally {
     if (Test-ScanRunning) { Stop-ScanJob }

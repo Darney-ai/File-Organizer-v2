@@ -125,8 +125,9 @@ function Read-JsonBody([string]$Body) {
 #   review, export-selection, save-scan, testing-data: they read the results and write files of their own;
 #   live-dups: reads the files of a scan under way (its own list, not the results);
 #   ticks, photo-ticks: the ticks of the duplicates list, which the page held alone before the photo review (no row changes);
-#   photo-open: shows a photo in File Explorer or opens it in the photo app.
-$script:ReadOnlyRoutes = @('/api/browse', '/api/export-selection', '/api/keep-in-place', '/api/list', '/api/live-dups', '/api/onedrive-ack', '/api/open-folder', '/api/photo-open', '/api/photo-ticks', '/api/quit', '/api/removal-check', '/api/review', '/api/save-scan', '/api/settings-ack', '/api/testing-data', '/api/ticks', '/api/update', '/api/validate')
+#   photo-open: shows a photo in File Explorer or opens it in the photo app;
+#   open-location: shows a row's file or folder in File Explorer, found in the results by the row the page names.
+$script:ReadOnlyRoutes = @('/api/browse', '/api/export-selection', '/api/keep-in-place', '/api/list', '/api/live-dups', '/api/onedrive-ack', '/api/open-folder', '/api/open-location', '/api/photo-open', '/api/photo-ticks', '/api/quit', '/api/removal-check', '/api/review', '/api/save-scan', '/api/settings-ack', '/api/testing-data', '/api/ticks', '/api/update', '/api/validate')
 # Whether "Got it" was pressed under the OneDrive warning in this run (/api/onedrive-ack); never saved.
 $script:OneDriveAcknowledged = $false
 
@@ -251,6 +252,7 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
         # case ignored.
         { $_ -eq '/api/ticks' -or $_ -eq '/api/photo-ticks' } { return New-JsonResponse (Set-Ticks $payload) }
         '/api/photo-open' { return (Invoke-PhotoOpen $payload) }
+        '/api/open-location' { return (Invoke-LocationOpen $payload) }
         '/api/testing-data' {
             # The zip is made first; its copy in the Downloads folder is a second step that cannot fail the first.
             $zip = New-TestingDataZip $payload.browser

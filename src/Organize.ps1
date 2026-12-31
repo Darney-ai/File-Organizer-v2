@@ -1553,6 +1553,161 @@ function Save-ScanCopy {
     return [pscustomobject]@{ Path = $target; Files = $saved.Count; Bytes = [long](($saved | Measure-Object Length -Sum).Sum) }
 }
 
+# ---------------------------------------------------------------- File Explorer and apps
+# What the page asks Windows to show or open, in one place: the Reports folder (Open-ReportFolder), a photo in File
+# Explorer or in its app (Invoke-PhotoOpen) and a row's Location (Invoke-LocationOpen). $How: 'folder' (File Explorer
+# in the folder the item is in, with the item selected), 'browse' (File Explorer in that folder) or 'app' (the item with
+# the "open" verb: the app set for it runs). The tests stand in for Windows with $script:ShellRunner ($How and the
+# path) or with $script:ProcessStarter (what would be started), both set in src\Photos.ps1.
+
+# File Explorer's argument to open the folder an item is in, with the item selected.
+function Get-ExplorerSelectArgument([string]$Path) { return '/select,"' + $Path + '"' }
+
+# What Windows is asked to start, through ShellExecute, which hands the new process none of the organizer's handles
+# (such as its server's socket). Not Start-Process -FilePath, which reads [ ] as a pattern.
+function Get-ShellStartInfo([string]$How, [string]$Path) {
+    $explorer = Join-Path ([Environment]::GetFolderPath('Windows')) 'explorer.exe'
+    if ($How -eq 'folder') { $start = New-Object Diagnostics.ProcessStartInfo $explorer, (Get-ExplorerSelectArgument $Path) }
+    elseif ($How -eq 'browse') { $start = New-Object Diagnostics.ProcessStartInfo $explorer, ('"' + $Path + '"') }
+    else {
+        $start = New-Object Diagnostics.ProcessStartInfo $Path
+        $start.Verb = 'open'
+    }
+    $start.UseShellExecute = $true
+    return $start
+}
+
+# Starts it and lets go of the process object at once: the organizer does not wait for File Explorer or the app, and
+# keeps no handle to them. (Windows may hand the item to a window or an app already running and give no process back.)
+function Start-ShellProcess([Diagnostics.ProcessStartInfo]$StartInfo) {
+    $process = $null
+    if ($script:ProcessStarter) { $process = & $script:ProcessStarter $StartInfo } else { $process = [Diagnostics.Process]::Start($StartInfo) }
+    if ($process) { $process.Dispose() }
+}
+
+# Asks Windows to show or open it ($How as above), or the tests' stand-in.
+function Invoke-ShellStart([string]$How, [string]$Path) {
+    if ($script:ShellRunner) { & $script:ShellRunner $How $Path }
+    else { Start-ShellProcess (Get-ShellStartInfo $How $Path) }
+}
+
+# ---------------------------------------------------------------- a row's Location in File Explorer
+# POST /api/open-location { scan, rv, kind, id, n }: File Explorer opens the folder a row's file or folder is in, with
+# it selected, as Windows' "Open file location" does. The page names the row, never a path: kind 'copy' (a copy of a
+# Duplicates row: the row's Id and the copy's place in it), 'item' (an item, by its Id), 'skipped' and 'dot' (the
+# place in the list of what is not touched, and in the names starting with a dot), with the scan and the results
+# version the page shows (ResultsVersion in the state), and a check of the row's path (Get-LocationCheck). The path
+# comes from the organizer's own results. As the photo review's 'folder' action, it only shows: nothing is read,
+# downloaded, moved or changed. Logged, shown or not.
+# The whole reply: 503 while files are scanned, moved or removed (an item held open could stop a move's rename), 409
+# for a page older than the results whose row is not the one it shows, 404 for a row there is not, else 200 with
+# { ok, Name } or { Error }.
+# File Explorer selects an item only by a path of at most MAX_PATH (260 with its closing null) characters.
+$script:ExplorerMaxPath = 259
+
+# Why a Location waits now, or $null.
+function Get-LocationBusyReason {
+    switch (Get-RunningWork) {
+        'scan' { return 'A scan is running: File Explorer can show it when the scan finishes.' }
+        'removal' { return 'Duplicates are being removed: File Explorer can show it when that finishes.' }
+        'move' { return 'Files are being moved: File Explorer can show it when that finishes.' }
+    }
+    return $null
+}
+
+# A short check of a row's path: FNV-1a over its UTF-16 code units, in hex, the same as the page's rowCheck. With it a
+# page whose results version is older is still shown the row it names when that row's path is the one it shows: some
+# requests raise the version without changing a row (Prevent sleep, on either page). It is never read as a path.
+function Get-LocationCheck([string]$Text) {
+    [long]$hash = 2166136261
+    foreach ($char in $Text.ToCharArray()) { $hash = (($hash -bxor [long][int]$char) * 16777619L) -band 4294967295L }
+    return $hash.ToString('x')
+}
+
+# The path of the row a request names, or a reply that says why there is none.
+function Find-LocationPath($Payload) {
+    $busy = Get-LocationBusyReason
+    if ($busy) { return @{ Path = $null; Reply = (New-JsonResponse ([pscustomobject]@{ Error = $busy; Busy = $true }) 503) } }
+    $stale = @{ Path = $null; Reply = (New-JsonResponse ([pscustomobject]@{ Error = 'The results changed since this page was loaded: reload it.'; Stale = $true }) 409) }
+    if (-not $script:Scanned -or [string]$Payload.scan -cne [string]$script:ScanId) { return $stale }
+    $current = [string]$Payload.rv -ceq [string]$script:ResultsVersion
+    $n = -1
+    if (-not [int]::TryParse([string]$Payload.n, [ref]$n)) { $n = -1 }
+    $path = $null
+    switch -CaseSensitive ([string]$Payload.kind) {
+        'copy' {
+            $row = $null
+            foreach ($page in @((Get-ResultsPart).Fields.Duplicates)) { if ($page -and [string]$page.Id -ceq [string]$Payload.id) { $row = $page; break } }
+            $members = if ($row) { @($row.Members) } else { @() }
+            if ($n -ge 0 -and $n -lt $members.Count) { $path = [string]$members[$n].Path }
+        }
+        'item' { $top = if ($Payload.id) { $script:TopById[[string]$Payload.id] } else { $null }; if ($top) { $path = [string]$top.Path } }
+        'skipped' { $list = @((Get-ResultsPart).Fields.Skipped); if ($n -ge 0 -and $n -lt $list.Count) { $path = [string]$list[$n].Path } }
+        'dot' { $list = @((Get-ResultsPart).Fields.DotItems); if ($n -ge 0 -and $n -lt $list.Count) { $path = [string]$list[$n].Path } }
+    }
+    # An older page: only the row it shows, by the check of its path; anything else is for it to reload.
+    if (-not $current -and (-not $path -or [string]$Payload.check -cne (Get-LocationCheck $path))) { return $stale }
+    if (-not $path) { return @{ Path = $null; Reply = (New-JsonResponse ([pscustomobject]@{ Error = 'Not found' }) 404) } }
+    return @{ Path = $path; Reply = $null }
+}
+
+# Why a Location may not be shown now, or $null: a name Windows would change in its path, a path longer than File
+# Explorer can select, a drive that is not connected, a whole drive or network share (File Explorer selects an item in
+# a folder), a link or junction (the item, or one on the way to it), an item that is no longer there, or no real-path
+# lookup. File Explorer is asked only when there is none, so it never falls
+# back to another folder (such as Documents) for an item it cannot find. Online-only items are shown: nothing of them is
+# read or downloaded.
+function Get-LocationRefusal([string]$Path) {
+    # First, before anything is read: File Explorer could show the file or folder Windows opens in its place.
+    if (Test-LeftOutPath $Path) { return "$(Get-LeftOutWhy $Path 'a name in its path' 'File Explorer could show another file or folder in its place')" }
+    if ($Path.Length -gt $script:ExplorerMaxPath) { return "its path is $($Path.Length) characters, longer than File Explorer can show ($($script:ExplorerMaxPath))" }
+    $root = Get-VolumeRoot $Path
+    if (-not $root -or -not [IO.Directory]::Exists($root)) { return "its drive ($(([string]$root).TrimEnd('\'))) is not connected" }
+    if (-not [IO.Path]::GetDirectoryName($Path.TrimEnd('\'))) { return "it is a whole drive ($Path), which File Explorer cannot select in a folder: open it from This PC" }
+    if ((Get-PathKind $Path) -eq 'link') { return 'it is a link or junction, which is never followed' }
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $link = Get-LinkOnTheWay $root $Path $seen
+    if ($link) { return "the way to it leads through a link or junction ($link), which is never followed" }
+    if (-not [IO.File]::Exists($Path) -and -not [IO.Directory]::Exists($Path)) { return 'it is no longer there: it was moved, renamed or removed since the scan' }
+    if ($script:PhysicalLookupError) { return 'the real-path lookup is not available' }
+    return $null
+}
+
+function Invoke-LocationOpen($Payload) {
+    $found = Find-LocationPath $Payload
+    if ($found.Reply) {
+        $why = [string](ConvertFrom-Json $found.Reply.Body).Error
+        $what = if ($found.Reply.Status -eq 404) { 'a row the results do not hold' } else { 'a row of an older or busy page' }
+        Write-Log "Location: not shown in File Explorer ($($why.TrimEnd('.'))): $what"
+        return $found.Reply
+    }
+    $path = $found.Path
+    $name = [IO.Path]::GetFileName($path.TrimEnd('\'))
+    if (-not $name) { $name = $path }
+    $held = $null
+    try {
+        $refusal = Get-LocationRefusal $path
+        if ($refusal) { throw $refusal }
+        # The folder File Explorer opens is held open, without letting it be renamed
+        # or deleted, until Windows has been asked, and only when the handle leads to that folder itself: neither it nor a
+        # folder on the way can be swapped for a link in that time. The item is only selected in it: it is not opened, so
+        # one in use or online-only is shown all the same, and a link put in its place would be selected, never followed.
+        $folder = [IO.Path]::GetDirectoryName($path.TrimEnd('\'))
+        $why = $null
+        $held = [OrganizerPhysical]::HoldExact($folder, [ref]$why)
+        if (-not $held) { throw $why }
+        Invoke-ShellStart 'folder' $path
+        Write-Log "Location: shown in File Explorer: $path"
+        return (New-JsonResponse ([pscustomobject]@{ ok = $true; Name = $name }))
+    } catch {
+        $why = [string]$_.Exception.Message
+        Write-Log "Location: not shown in File Explorer ($why): $path"
+        return (New-JsonResponse ([pscustomobject]@{ Error = "Not shown in File Explorer: $why." }))
+    } finally {
+        if ($held) { $held.Dispose() }
+    }
+}
+
 # Opens a folder in File Explorer: only the Reports folder or a folder inside it, and the one folder the verified copy
 # of the testing data was saved in.
 function Open-ReportFolder([string]$Path) {
@@ -1563,7 +1718,7 @@ function Open-ReportFolder([string]$Path) {
         throw "Only the Reports folder ($root), the folders inside it and the folder of the copy of the testing data can be opened from the page."
     }
     if (-not (Test-Path -LiteralPath $folder -PathType Container)) { throw "The folder is no longer there: $folder" }
-    Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $folder + '"')
+    Invoke-ShellStart 'browse' $folder
     return [pscustomobject]@{ ok = $true; Path = $folder }
 }
 

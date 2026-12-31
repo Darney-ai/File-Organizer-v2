@@ -63,7 +63,7 @@ $script:ReviewTabs = New-Object 'System.Collections.Generic.Dictionary[string,da
 # The Duplicates tab sent /close and nothing has come from it since.
 $script:MainClosed = $false
 # Seams for the tests, $null here: PhotoOpener gets a path and returns an open stream (or throws with the reason);
-# ShellRunner gets 'folder' or 'app' and the path, and stands in for File Explorer and the photo app.
+# ShellRunner gets 'folder', 'browse' or 'app' and the path, and stands in for File Explorer and the apps (Invoke-ShellStart).
 $script:PhotoOpener = $null
 $script:ShellRunner = $null
 # ProcessStarter gets the ProcessStartInfo and returns what stands for the process started (or $null).
@@ -503,31 +503,6 @@ function Get-PhotoAssociation([string]$Extension, [bool]$AppId) {
     return [OrganizerPhysical]::Association($Extension, $AppId)
 }
 
-# File Explorer's argument to open the folder with the photo selected.
-function Get-ExplorerSelectArgument([string]$Path) { return '/select,"' + $Path + '"' }
-
-# What Windows is asked to start: File Explorer with the photo selected, or the photo itself with the "open" verb (the
-# app set for it runs; not Start-Process -FilePath, which reads [ ] as a pattern). Both through ShellExecute, which
-# hands the new process none of the organizer's handles (such as its server's socket).
-function Get-PhotoStartInfo([string]$How, [string]$Path) {
-    if ($How -eq 'folder') {
-        $start = New-Object Diagnostics.ProcessStartInfo (Join-Path ([Environment]::GetFolderPath('Windows')) 'explorer.exe'), (Get-ExplorerSelectArgument $Path)
-    } else {
-        $start = New-Object Diagnostics.ProcessStartInfo $Path
-        $start.Verb = 'open'
-    }
-    $start.UseShellExecute = $true
-    return $start
-}
-
-# Starts it and lets go of the process object at once: the organizer does not wait for File Explorer or the app, and
-# keeps no handle to them. (Windows may hand the photo to an app already running and give no process back.)
-function Start-PhotoProcess([Diagnostics.ProcessStartInfo]$StartInfo) {
-    $process = $null
-    if ($script:ProcessStarter) { $process = & $script:ProcessStarter $StartInfo } else { $process = [Diagnostics.Process]::Start($StartInfo) }
-    if ($process) { $process.Dispose() }
-}
-
 # POST /api/photo-open { rv, pid, how: 'folder' | 'app' }: File Explorer with the photo selected, or the app Windows has
 # for its kind of file. Windows runs that app with the photo; the photo itself is never run (it has a photo extension,
 # which is not one of the kinds Windows runs, and the app set for it must not be the file itself). Logged, refused or not.
@@ -567,8 +542,8 @@ function Invoke-PhotoOpen($Payload) {
             $held = [OrganizerPhysical]::OpenReadExact($path, $true, [ref]$why)
             if (-not $held) { throw $why }
         }
-        if ($script:ShellRunner) { & $script:ShellRunner $how $path }
-        else { Start-PhotoProcess (Get-PhotoStartInfo $how $path) }
+        # File Explorer with the photo selected, or the app set for it (src\Organize.ps1, File Explorer and apps).
+        Invoke-ShellStart $how $path
         Write-Log "Photo review: $done`: $path"
         return (New-JsonResponse ([pscustomobject]@{ ok = $true }))
     } catch {
