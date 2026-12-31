@@ -256,6 +256,7 @@ Columns: **Remove**, **Tier**, **Name**, **Location**, **Category**, **Size**, *
 - **📁 “A” overlaps: P% of it is in “B” · … · Q% of the other is in it · never removed automatically**: two folders partly the same.
 - **📁 “A” has the same files, arranged differently, as “B”**: the same files in other subfolders.
 - **📁 “A” is fully inside “B”**: every file of A is also in B. "· the other has N more files; Q% of it is in this one" says how much of B is in A.
+  - **To keep A instead of B:** only the folder inside (A) can be removed here; B always stays. To keep A, move B's extra files into A yourself in File Explorer, into the same subfolders, then scan again. B then holds nothing that A lacks, so the row turns around ("“B” is fully inside “A”") and offers B for removal.
 - **, as far as the scan read** after the names (and **is inside** for **is fully inside**): the scan didn't read all of a folder in this row: it holds a name starting with a dot, a link or junction, an online-only item, a name ending in a dot or a space or one Windows reserves for a device, a folder you excluded, or one you chose to scan on its own. The row compares only what was read. That folder is 🔒 ("… so this folder was not fully compared") and stays; the keep reason says "holds every file of '…' that the scan read". Visual compare and the scan report use the same words.
 - **· TIE: either copy is fine** at the end: the copies are equally good.
 
