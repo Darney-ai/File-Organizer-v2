@@ -8,10 +8,12 @@ const LEFT_OUT = /remove|move selected|apply|start moving|confirm|delete|quit|sh
 
 // Clicks every button of a view, one after the other, each from a fresh page, and notes what went wrong.
 // A view with many rows has the same kind of button in every row: the first few different ones stand for them.
+// A row's Location (.loc, a button by its role, named by its path) opens File Explorer: never clicked here either.
 const MAX_BUTTONS = 14;
 async function sweep(page, problems, { prepare, scope, label, keep = [] }) {
   await prepare();
-  const names = [...new Set((await scope().getByRole('button').allInnerTexts()).map(t => t.trim()).filter(t => t && !LEFT_OUT.test(t)))].slice(0, MAX_BUTTONS);
+  const locations = new Set((await scope().locator('.loc').allInnerTexts()).map(t => t.trim()));
+  const names = [...new Set((await scope().getByRole('button').allInnerTexts()).map(t => t.trim()).filter(t => t && !LEFT_OUT.test(t) && !locations.has(t)))].slice(0, MAX_BUTTONS);
   expect(names.length, label + ' has buttons').toBeGreaterThan(0);
   for (const name of names) {
     // A click can change what the page offers (answering a question removes it from "Needs your choice"): then this view is done.

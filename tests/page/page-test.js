@@ -91,6 +91,11 @@ const sandbox = {
     else if (route === '/api/forget-move') { sandbox.__forgot = (sandbox.__forgot || 0) + 1; body = sandbox.__t.getState(); body.MoveNote = null; body.MoveNoteScanId = null; body.MoveKeptDrives = []; }
     else if (route === '/api/removal-check') { const p = JSON.parse(opts.body); (sandbox.__removalChecks = sandbox.__removalChecks || []).push(p);
       body = sandbox.__offerFor ? sandbox.__offerFor(p) : { Available: false, Reasons: ['No verified copy of the testing data (the zip that “🧪 Collect testing data” makes for you to send) is saved outside this folder, and removing the organizer deletes this folder with its Reports. Collect it first: a verified copy goes to your Downloads folder. If you won’t send it, tick “I don’t need the testing data” below.'], Folder: 'C:\\org', Unknown: [], NeedsNoData: true, Real: 'C:\\org' }; }
+    // A row's Location (2.0-beta.21): each request recorded, answered by the check's own function (__status: refused).
+    else if (route === '/api/open-location') { const p = JSON.parse(opts.body); (sandbox.__locCalls = sandbox.__locCalls || []).push(p);
+      const b = sandbox.__locReply ? sandbox.__locReply(p) : { ok: true, Name: 'x' };
+      if (b && b.__status) return { ok: false, status: b.__status, json: async () => b.body, text: async () => '' };
+      body = b; }
     else if (route === '/api/quit') {
       const p = opts && opts.body ? JSON.parse(opts.body) : {}; sandbox.__quitPayload = p;
       // The organizer refuses Quit with the removal (409) when it cannot start the remover: it stays open.
@@ -1508,7 +1513,7 @@ setTimeout(async () => {
       const second = count(); more().dispatch('click', { target: more() });
       const third = count();
       ok('folder listing: every entry, 500 at a time', first === 500 && second === 1000 && third === 1234 && !more(), `${first} -> ${second} -> ${third}`);
-      testersBar().then(walkthroughWords).then(excludedTree).then(notFullyReadRows).then(syncedRows).then(oneDriveAndIcon).then(ticksShared).then(rowsBox).then(dialogKeys).then(sleepAndQuit).then(() => { const s = El.strayKids; ok('no "null" text: nothing in these checks gave an element null or undefined as a child (a browser shows it as text)', s.length === 0, s.length ? s.length + ' times, into: ' + [...new Set(s)].join(', ') : ''); }).then(() => console.log('END  page-test.js: the last check ran')).catch(e => console.log('FAIL  exception: ' + e.stack));
+      testersBar().then(walkthroughWords).then(excludedTree).then(notFullyReadRows).then(syncedRows).then(oneDriveAndIcon).then(ticksShared).then(rowsBox).then(locationRows).then(dialogKeys).then(sleepAndQuit).then(() => { const s = El.strayKids; ok('no "null" text: nothing in these checks gave an element null or undefined as a child (a browser shows it as text)', s.length === 0, s.length ? s.length + ' times, into: ' + [...new Set(s)].join(', ') : ''); }).then(() => console.log('END  page-test.js: the last check ran')).catch(e => console.log('FAIL  exception: ' + e.stack));
     });
   } catch (e) { console.log('FAIL  exception: ' + e.stack); }
 }, 50);
@@ -2006,6 +2011,134 @@ async function oneDriveAndIcon() {
 // ---------- Ticks held by the organizer, shared with the photo review tab (Visual compare) ----------
 // The box for copies removed in Visual compare (RowsSeq): shown when a ping has a larger number than the list shown
 // came with, never after this tab's own removal; its button reads the list again and leaves the page shown as it was.
+// ---------- A row's Location (2.0-beta.21): a click, Enter or Space shows its file or folder in File Explorer ----------
+// The page names the row (kind, id, n) with the scan and the results version it shows, never a path. The path stays text
+// that can be selected: a click that ends a selection made in it opens nothing.
+async function locationRows() {
+  const settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
+  const ev = s => t.ev(s), st = t.getState(), content = byId.content, notice = byId.notice;
+  const keep = { view: ev('view'), filter: ev('dupFilter'), rv: st.ResultsVersion, dots: st.DotItems, dotSum: st.DotSummary, skipped: st.Skipped, sel: sandbox.window.getSelection, size: ev('pageSize') };
+  const locs = () => content.querySelectorAll('span.loc');
+  const KEYS = ['scan', 'rv', 'kind', 'id', 'n', 'check'];
+  // Only the row's name and the check of its path (the same as the organizer's, for its own tests): no other field, and
+  // no value that could be a path.
+  const named = (p, path) => Object.keys(p).every(k => KEYS.includes(k)) && !Object.values(p).some(v => /[\\/:]/.test(String(v))) && String(p.scan) === String(st.ScanId) && p.rv === 41
+    && p.check === ev('rowCheck')(String(path));
+  // A click opens once the time for a double-click has passed: the timer it sets, run now.
+  const locTimers = () => [...sandbox.__timeouts.entries()].filter(([, x]) => x.f.name === 'locationClick');
+  const runLoc = () => { for (const [id, x] of locTimers()) { sandbox.__timeouts.delete(id); x.f(); } };
+  const tap = async (s, e) => { if (e) s.dispatch('click', e); else s.click(); runLoc(); await settle(); };
+  const looks = (s, title) => s.attrs.role === 'button' && s.attrs.tabindex === '0' && s.attrs.title === title && s.parent && s.parent.className === 'path';
+  let selection = null;
+  sandbox.window.getSelection = () => selection || { isCollapsed: true, anchorNode: null, toString: () => '' };
+  st.ResultsVersion = 41;
+  sandbox.__locCalls = []; sandbox.__locReply = p => ({ ok: true, Name: 'IMG 1.jpg' });
+  try {
+    // Duplicates: each copy's Location, on its own row; the request names that row's copy (the group and its place in it).
+    ev('view = "dups"; dupFilter = "All"; listPages.clear(); renderView()');
+    const dupLocs = locs(), dupBad = [];
+    for (const s of dupLocs) {
+      sandbox.__locCalls = []; await tap(s);
+      const p = sandbox.__locCalls[0], g = p && st.Duplicates.find(x => x.Id === p.id), m = g && g.Members[p.n];
+      if (!(sandbox.__locCalls.length === 1 && p.kind === 'copy' && m && named(p, m.Path) && m.Location === s.textContent && looks(s, g.Kind === 'files' ? 'Open file location' : 'Open folder location'))) dupBad.push(s.textContent + ' ' + JSON.stringify(p));
+    }
+    const kinds = new Set(dupLocs.map(s => s.attrs.title));
+    ok('Location: every copy on the Duplicates page opens its own row\'s copy, named by the group and its place in it, never by a path; Windows\' words for a file or a folder',
+      dupLocs.length > 10 && dupBad.length === 0 && kinds.has('Open file location') && kinds.has('Open folder location'), dupLocs.length + ' shown; ' + dupBad.slice(0, 3).join(' | '));
+    ok('Location: the notice names what File Explorer shows', !notice.hidden && notice.textContent === 'Shown in File Explorer: IMG 1.jpg', notice.textContent);
+    // The keys: Enter and Space open it (the page does not scroll); a held key opens it once; other keys nothing.
+    const one = dupLocs[0];
+    const press = async (key, more = {}) => { let stopped = false; sandbox.__locCalls = []; one.dispatch('keydown', Object.assign({ key, preventDefault() { stopped = true; } }, more)); await settle(); return sandbox.__locCalls.length + (stopped ? '+' : '-'); };
+    const keys = [await press('Enter'), await press(' '), await press('Enter', { repeat: true }), await press('a'), await press('Tab')];
+    ok('Location: reached with Tab, opened with Enter or Space, once for a held key; other keys open nothing', keys.join() === '1+,1+,0+,0-,0-', keys.join());
+    // A selection: one that ends inside the cell (the path being selected to copy) opens nothing; one elsewhere, or none, opens it.
+    const cell = one.parent;
+    const clicks = [];
+    for (const sel of [{ isCollapsed: false, anchorNode: one, toString: () => 'Z:\\' }, { isCollapsed: false, anchorNode: cell, toString: () => 'Z' },
+      { isCollapsed: false, anchorNode: byId.notice, toString: () => 'other' }, { isCollapsed: true, anchorNode: one, toString: () => '' }]) {
+      selection = sel; sandbox.__locCalls = []; await tap(one); clicks.push(sandbox.__locCalls.length);
+    }
+    selection = null;
+    // A click waits for the time of a double-click (500 ms); a second or third click in that time (a word or the whole
+    // path selected), a click with Shift (a selection made longer), or a selection made by then, opens nothing.
+    sandbox.__locCalls = []; one.click(); await settle();
+    const waits = sandbox.__locCalls.length === 0 && locTimers().length === 1 && locTimers()[0][1].ms === 500;
+    runLoc(); await settle(); const thenOpens = sandbox.__locCalls.length;
+    const twice = [];
+    for (const more of [[{ detail: 2 }], [{ detail: 2 }, { detail: 3 }]]) {
+      sandbox.__locCalls = []; one.dispatch('click', { detail: 1 }); for (const e of more) one.dispatch('click', e);
+      twice.push(locTimers().length); runLoc(); await settle(); twice.push(sandbox.__locCalls.length);
+    }
+    sandbox.__locCalls = []; await tap(one, { detail: 1, shiftKey: true }); const shifted = sandbox.__locCalls.length;
+    sandbox.__locCalls = []; one.click(); selection = { isCollapsed: false, anchorNode: byId.notice, focusNode: one, toString: () => 'IMG' }; runLoc(); await settle(); selection = null;
+    const selectedBy = sandbox.__locCalls.length;
+    ok('Location: a click opens after the time of a double-click; a double or triple click, Shift, or a selection made by then opens nothing',
+      waits && thenOpens === 1 && twice.join() === '0,0,0,0' && shifted === 0 && selectedBy === 0, [waits, thenOpens, twice.join(), shifted, selectedBy].join(' '));
+    ok('Location: the path stays selectable: a click that ends a selection made in it opens nothing; a selection elsewhere does not stop it', clicks.join() === '0,0,1,1', clicks.join());
+    // Its replies: a refusal in the organizer's words; an older list (409) with the button that reads the list again; busy (503); the organizer gone.
+    const said = async (reply, net) => { sandbox.__locReply = () => reply; if (net) sandbox.__locReply = () => { throw new TypeError('Failed to fetch'); }; await tap(one); return notice.textContent; };
+    const refused = await said({ Error: 'Not shown in File Explorer: it is no longer there: it was moved, renamed or removed since the scan.' });
+    const refusedKind = notice.className;
+    const stale = await said({ __status: 409, body: { Error: 'The results changed since this page was loaded: reload it.', Stale: true } });
+    const button = notice.children.find(c => c.tagName === 'BUTTON');
+    const busy = await said({ __status: 503, body: { Error: 'Duplicates are being removed: File Explorer can show it when that finishes.', Busy: true } });
+    const gone = await said(null, true);
+    ok('Location: what the organizer says is shown: a refusal, an older list (with its button), busy, and no answer',
+      refused === '⚠ Not shown in File Explorer: it is no longer there: it was moved, renamed or removed since the scan.' && /error/.test(refusedKind)
+      && stale === '⚠ Not shown in File Explorer: The results changed since this page was loaded: reload it. Show the list as it is now' && !!button && button.textContent === 'Show the list as it is now'
+      && busy === '⚠ Not shown in File Explorer: Duplicates are being removed: File Explorer can show it when that finishes.'
+      && gone === '⚠ Not shown in File Explorer: Failed to fetch', [refused, stale, busy, gone].join(' / '));
+    const fresh = Object.assign({}, st);
+    sandbox.__stateReply = fresh; sandbox.__locReply = () => ({ __status: 409, body: { Error: 'The results changed since this page was loaded: reload it.', Stale: true } });
+    await tap(one);
+    const again = notice.children.find(c => c.tagName === 'BUTTON'); if (again) again.click(); await settle();
+    sandbox.__stateReply = null;
+    ok('Location: the button of an older list reads the list again and keeps the page shown', !!again && t.getState() === fresh && ev('view') === 'dups', ev('view'));
+    sandbox.__locReply = p => ({ ok: true, Name: 'IMG 1.jpg' });
+    const st2 = t.getState(); st2.ResultsVersion = 41;
+    // The move table and Needs review: the item, by its id; Not touched: the scan's own list by its place, the items by id;
+    // the names starting with a dot by their place in the whole list (on any page of it).
+    const asks = async (view) => { ev('view = ' + JSON.stringify(view) + '; listPages.clear(); renderView()'); const out = [];
+      for (const s of locs()) { sandbox.__locCalls = []; await tap(s); out.push({ s, p: sandbox.__locCalls[0], n: sandbox.__locCalls.length }); } return out; };
+    const items = st2.Items, byItem = new Map(items.map(i => [i.Id, i]));
+    const itemOk = (r, text) => r.n === 1 && r.p.kind === 'item' && byItem.has(r.p.id) && named(r.p, byItem.get(r.p.id).Path) && text(byItem.get(r.p.id)) === r.s.textContent && looks(r.s, byItem.get(r.p.id).IsDirectory ? 'Open folder location' : 'Open file location');
+    // A category page shows its copies too (named as on the Duplicates page) above its move table.
+    const onCat = await asks('cat:Documents'), moved = onCat.filter(r => r.p && r.p.kind === 'item'), copies = onCat.filter(r => r.p && r.p.kind === 'copy');
+    const copyOk = r => { const g = st2.Duplicates.find(x => x.Id === r.p.id), m = g && g.Members[r.p.n]; return r.n === 1 && !!m && named(r.p, m.Path) && m.Location === r.s.textContent; };
+    const review = await asks('ask');
+    ok('Location: the move table and Needs review name the item by its id (a category page\'s copies as on the Duplicates page)', moved.length === items.filter(i => i.Category === 'Documents').length && moved.length > 0
+      && moved.every(r => itemOk(r, i => i.Location)) && copies.length + moved.length === onCat.length && copies.every(copyOk)
+      && review.length === items.filter(i => i.Status === 'ask').length && review.length > 0 && review.every(r => itemOk(r, i => i.Location)) && review[0].s.parent.tagName === 'DIV', moved.length + ' ' + review.length);
+    st2.Skipped = [{ Name: 'T06 link', Path: 'Z:\\T06 link', Reason: 'Link or junction (not followed)' }, { Name: 'Busy.txt', Path: 'Z:\\Docs\\Busy.txt', Reason: 'File is in use' }];
+    const blocked = items[0], wasStatus = blocked.Status; blocked.Status = 'blocked';
+    const notTouched = items.filter(i => i.Status === 'blocked' || i.Status === 'stay');
+    const skipped = await asks('skipped');
+    blocked.Status = wasStatus;
+    const rest = skipped.slice(2), mine = rest.find(r => r.p.id === blocked.Id);
+    ok('Location: Not touched names the scan\'s own entries by their place (a file or a folder: it does not say which) and the items by their id',
+      skipped.length === 2 + notTouched.length && rest.every(r => itemOk(r, i => i.Path)) && !!mine && skipped[0].p.kind === 'skipped' && skipped[0].p.n === 0 && skipped[1].p.n === 1 && named(skipped[1].p, 'Z:\\Docs\\Busy.txt') && skipped[1].s.textContent === 'Z:\\Docs\\Busy.txt'
+      && looks(skipped[1].s, 'Open file or folder location') && mine.s.textContent === blocked.Path,
+      skipped.map(r => JSON.stringify(r.p) + ' ' + r.s.attrs.title).join(' | '));
+    st2.DotItems = Array.from({ length: 60 }, (_, k) => ({ Name: '.d' + k, Path: 'Z:\\w\\.d' + k, Location: 'Z:\\w', IsFolder: k % 2 === 0, Size: 1 }));
+    st2.DotSummary = { Total: 60, Folders: 30, Files: 30, Shown: 60 };
+    ev('view = "dots"; listPages.clear(); listPages.set("dots", 1); pageSize = 50; renderView()');
+    const second = locs(); sandbox.__locCalls = []; if (second[0]) await tap(second[0]);
+    const dp = sandbox.__locCalls[0];
+    ok('Location: a name starting with a dot is named by its place in the whole list, on any page', second.length === 10 && dp && dp.kind === 'dot' && dp.n === 50 && named(dp, 'Z:\\w\\.d50')
+      && looks(second[0], 'Open folder location') && looks(second[1], 'Open file location'), second.length + ' ' + JSON.stringify(dp));
+    // The check of a path is the organizer's: Get-LocationCheck gives these same values (its Pester test), so an older
+    // page is still shown the row it names.
+    const samples = ['', 'a', 'Z:\\Фото з відпустки\\IMG 1.jpg', 'D:\\', 'C:\\Літо, 2024 копії\\😀 фото.jpg'].map(s => ev('rowCheck')(s)).join(' ');
+    ok('Location: the check of a path is the organizer\'s, for the same paths', samples === '811c9dc5 e40c292c 2da367e 25a05475 d9810c3f', samples);
+    // No Location without a row to name: a plain path cell, as before.
+    const plain = ev('locationCell')('Z:\\x', null, true);
+    ok('Location: with no row to name, the cell is plain text, as before', plain.className === 'path' && plain.textContent === 'Z:\\x' && plain.children.length === 0, JSON.stringify(plain.attrs));
+  } finally {
+    st.ResultsVersion = keep.rv; sandbox.window.getSelection = keep.sel; sandbox.__locReply = null; selection = null;
+    const now = t.getState(); now.DotItems = keep.dots; now.DotSummary = keep.dotSum; now.Skipped = keep.skipped; now.ResultsVersion = keep.rv;
+    ev('pageSize = ' + keep.size + '; dupFilter = ' + JSON.stringify(keep.filter) + '; view = ' + JSON.stringify(keep.view) + '; listPages.clear(); renderNav(); renderView()');
+  }
+}
 async function rowsBox() {
   const settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
   const ev = s => t.ev(s), st = t.getState(), box = document.getElementById('rowsBox');

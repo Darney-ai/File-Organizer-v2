@@ -210,6 +210,36 @@ public static class OrganizerPhysical {
         }
         return new System.IO.FileStream(handle, System.IO.FileAccess.Read, 65536);
     }
+    // A Location shown in File Explorer: the folder it opens, held open until Windows has been asked, only when that
+    // handle leads to the path given (as OpenReadExact checks it), so what File Explorer shows is what the results name.
+    // FILE_LIST_DIRECTORY (FILE_READ_DATA for a file) and FILE_READ_ATTRIBUTES: a handle with attribute access alone
+    // takes no part in sharing, so it would stop no rename. FILE_FLAG_BACKUP_SEMANTICS opens a folder, and
+    // FILE_FLAG_OPEN_NO_RECALL downloads nothing. Opened without FILE_SHARE_DELETE: while it is held it cannot be renamed
+    // or deleted, nor the folders it is in renamed. null, with the reason in 'why', when it is refused or cannot be
+    // opened. The handle is closed on every way out but the one that returns it, a throw included.
+    public static SafeFileHandle HoldExact(string path, out string why) {
+        why = null;
+        SafeFileHandle handle = CreateFileW(LongPath(path), 0x81, 3, IntPtr.Zero, 3, 0x02000000 | 0x00100000, IntPtr.Zero);
+        int error = Marshal.GetLastWin32Error();
+        bool kept = false;
+        try {
+            if (handle.IsInvalid) {
+                why = "it could not be opened (" + new System.ComponentModel.Win32Exception(error).Message.TrimEnd('.') + ")";
+                return null;
+            }
+            string real = FinalPath(handle);
+            if (real == null) { why = "where it really is on disk could not be read"; return null; }
+            string expected = WithoutSubst(path);
+            if (!string.Equals(real.TrimEnd('\\'), expected.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) {
+                why = "the path leads elsewhere on disk now (" + real + "), through a link or junction";
+                return null;
+            }
+            kept = true;
+            return handle;
+        } finally {
+            if (!kept) handle.Dispose();
+        }
+    }
     static string FinalPath(SafeFileHandle handle) {
         StringBuilder buffer = new StringBuilder(1024);
         uint length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, 0);

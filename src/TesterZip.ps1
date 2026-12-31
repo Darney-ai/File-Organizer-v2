@@ -1065,6 +1065,8 @@ function Get-OrganizerState($ResultsPart = $null) {
         # How many removals brought the list up to date or could not (Invoke-ResultsUpdate), as the pings say it: the
         # Duplicates tab compares the two to tell that copies were removed in Visual compare since its list was read.
         RowsSeq = $script:RowsSeq
+        # The results version: a Location the page asks File Explorer to show names it, so an older page is told to reload.
+        ResultsVersion = $script:ResultsVersion
         Report = @($script:OpLog.ToArray()); ReportPath = $script:LastReportPath; CsvPath = $script:LastCsvPath; LogPath = $script:LogPath; ScanReportPath = $script:ScanReportPath
         SavedScanPath = $script:SavedScanPath; ReportFolder = $script:ReportFolder
         Unfinished = Get-UnfinishedScan
