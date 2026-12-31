@@ -1292,7 +1292,8 @@ async function dialogKeys() {
   // The stop box of an earlier check is put away meanwhile (a check below shows it on purpose).
   const fatalWas = { hidden: byId.fatalBox.hidden, text: byId.fatalBox.textContent }; byId.fatalBox.hidden = true;
   const opener = byId.quitBtn;
-  const open = () => ev("openModal('Two steps', [h('input', { type: 'checkbox', id: 'dlgOff', disabled: true }), h('label', null, h('input', { type: 'checkbox', id: 'dlgTick' }), ' A tick')], [{ label: 'Cancel' }, { label: 'Next', cls: 'primary', action: () => openModal('Second step', [h('p', { text: 'The second.' })], [{ label: 'Back' }]) }])");
+  // A dialog with its Cancel marked for Escape, and a next step with a Back that is not (as the progress and Done have none).
+  const open = () => ev("openModal('Two steps', [h('input', { type: 'checkbox', id: 'dlgOff', disabled: true }), h('label', null, h('input', { type: 'checkbox', id: 'dlgTick' }), ' A tick')], [{ label: 'Cancel', cancel: true }, { label: 'Next', cls: 'primary', action: () => openModal('Second step', [h('p', { text: 'The second.' })], [{ label: 'Back' }]) }])");
   try {
     opener.focus(); open();
     const h2 = box.querySelectorAll('h2')[0], tick = box.querySelectorAll('input').find(i => i.attrs.id === 'dlgTick');
@@ -1345,6 +1346,41 @@ async function dialogKeys() {
     const back1 = byId.folderModal.hidden === true && byId.folderModal.style.zIndex === '' && at() === box && modal.hidden === false;
     button('Cancel').click(); await settle();
     ok('dialogs: the folder chooser opened over one shows on top, holds the keyboard, and closing each gives the focus back in turn', top && held && back1 && at() === opener, [top, held, back1, at() && at().id].join(' '));
+    // Escape presses the Cancel, Back or Close of the dialog on top. The real dialogs, every request recorded.
+    const ownFetch = sandbox.fetch, sent = [];
+    sandbox.fetch = async (url, opts) => {
+      const route = url.replace(/^.*?(\/api\/[\w-]+)$/, '$1'); sent.push(route);
+      if (route === '/api/review') { const b = { Moves: [{ From: 'D:\\a.txt', To: 'D:\\Sorted\\a.txt', Size: 1 }], Staying: 2 }; return { ok: true, status: 200, json: async () => b, text: async () => JSON.stringify(b) }; }
+      return ownFetch(url, opts);
+    };
+    const escapes = [];
+    try {
+      for (const [name, show, title] of [['testing data', () => ev('confirmTestingData()'), '🧪 Collect testing data'], ['moves', () => ev('review()'), 'Final summary: move 1 item?'], ['Quit', () => byId.quitBtn.click(), 'Quit']]) {
+        byId.quitBtn.focus(); await show(); await settle();
+        const shown = modal.hidden === false && box.querySelectorAll('h2')[0].textContent === title;
+        sent.length = 0;
+        const pressed = key('Escape'); await settle();
+        escapes.push(name + ': ' + [shown, pressed, modal.hidden, at() === byId.quitBtn].join(',') + ', sent ' + (sent.join('+') || 'none'));
+      }
+    } finally { sandbox.fetch = ownFetch; }
+    ok('Escape: Cancel in Collect testing data, Back in the moves\' Final summary, Cancel in Quit: each closes, the focus goes back, and nothing is sent to the organizer', escapes.length === 3 && escapes.every(s => /: true,true,true,true, sent none$/.test(s)), escapes.join(' | '));
+    opener.focus(); open(); ev('openBrowser({ kind: "keep" }, "C:\\\\")'); await settle();
+    const chooser = byId.folderModal.hidden === false && at() === byId.browserBox;
+    const esc1 = key('Escape') && byId.folderModal.hidden === true && modal.hidden === false && at() === box;
+    const esc2 = key('Escape') && modal.hidden === true && at() === opener;
+    ok('Escape: the folder chooser closes with it; opened over a dialog, only the chooser, and the next Escape closes the dialog', chooser && esc1 && esc2, [chooser, esc1, esc2].join(' '));
+    opener.focus(); open();
+    const leftAlone = !key('Escape', { isComposing: true }) && !key('Escape', { keyCode: 229 }) && !key('Escape', { repeat: true }) && modal.hidden === false;
+    button('Next').click(); await settle();
+    const noCancel = !key('Escape') && modal.hidden === false && box.querySelectorAll('h2')[0].textContent === 'Second step';
+    button('Back').click(); await settle();
+    const marks = servedPage(process.env.PAGE_FILE).match(/\{ label: '[^']*', cancel: true \}/g) || [], allMarks = servedPage(process.env.PAGE_FILE).match(/cancel: true/g) || [];
+    const onlyThese = JSON.stringify(marks.map(m => m.match(/'([^']*)'/)[1])) === JSON.stringify(['Cancel', 'Cancel', 'Back', 'Cancel']) && allMarks.length === 4;
+    ok('Escape: only Cancel or Back is pressed (a dialog with neither, as the progress and Done, stays), and not while an input method composes or as a held key repeats', leftAlone && noCancel && onlyThese, [leftAlone, noCancel, marks.join(' ')].join(' '));
+    opener.focus(); open(); ev('showFatal("A stand-in stop.")');
+    const underStop = key('Escape') && modal.hidden === true;
+    byId.fatalBox.hidden = true; byId.fatalBox.textContent = '';
+    ok('Escape: while the stop box shows, it still closes the dialog, out of the way', underStop, String(underStop));
   } catch (e) { ok('dialogs: exception', false, e.stack); }
   finally { El.prototype.focus = ownFocus; delete document.activeElement; modal.hidden = true; byId.folderModal.hidden = true; byId.fatalBox.hidden = fatalWas.hidden; byId.fatalBox.textContent = fatalWas.text; }
 }

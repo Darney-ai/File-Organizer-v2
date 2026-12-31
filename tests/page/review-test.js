@@ -613,12 +613,27 @@ async function dialogChecks() {
     const redNow = all(byId.summary, 'button').find(b => b.id === 'recycleBtn'); byId.recycleBtn = redNow;
     all(modalBox, 'button').find(b => b.textContent === 'Cancel').click(); await settle();
     ok('Final summary here too: it takes the focus on its box, and Cancel gives it back to the red button (as the tab draws it now)', opened && modal.hidden === true && at() === redNow && (red === redNow || !red.isConnected) && /<div id="modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle">/.test(pageText), opened + ' ' + (at() && at().id));
+    // Escape presses its Cancel: nothing is sent to the organizer.
+    redNow.focus(); redNow.click(); await settle();
+    const redThen = all(byId.summary, 'button').find(b => b.id === 'recycleBtn'); byId.recycleBtn = redThen;
+    const shownAgain = modal.hidden === false && /^Final summary/.test(all(modalBox, 'h2')[0].textContent), before = calls.length;
+    const pressed = key('Escape'); await settle();
+    ok('Final summary: Escape presses Cancel: it closes, the focus goes back to the red button, and nothing is sent to the organizer', shownAgain && pressed && modal.hidden === true && at() === redThen && calls.length === before, [shownAgain, pressed, modal.hidden, at() && at().id, calls.length - before].join(' '));
+    // A Final summary that opens over the large view (a photo clicked while the red button's sync was on its way).
+    thumb.focus(); thumb.click(); await settle();
+    ev('RV_PAGE.confirm()'); await settle();
+    const over = viewer.hidden === false && modal.hidden === false && modal.style.zIndex === '21';
+    const esc1 = key('Escape') && modal.hidden === true && viewer.hidden === false && at() === viewer;
+    const esc2 = key('Escape') && viewer.hidden === true;
+    ok('a Final summary over the large view: one Escape closes the summary only, the next the large view', over && esc1 && esc2, [over, esc1, esc2].join(' '));
     // The organizer gone: nothing in a dialog can act any more, and the large view keeps no hold on the keyboard.
     thumb.focus(); thumb.click(); await settle();
     ev('showGone()');
     thumb.focus(); const stays = at() === thumb;
     bar[7].focus(); const free = !key('Tab');
     ok('the gone box: once it shows, the large view keeps no hold: focus on the page behind stays, a Tab is not turned', byIdNow('goneBox').hidden === false && stays && free, stays + ' ' + free);
+    const goneEscape = key('Escape') && viewer.hidden === true;
+    ok('the gone box: Escape still closes the large view, as before', goneEscape, String(goneEscape));
   } catch (e) { ok('dialogs: exception', false, e.stack); }
   finally { El.prototype.focus = ownFocus; delete document.activeElement; }
 }

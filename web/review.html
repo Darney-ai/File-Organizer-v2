@@ -553,7 +553,7 @@ function openViewer(g, m) {
     for (const y of (folderPhotos.get(x.Id) || { photos: [] }).photos) viewerList.push({ g: x, m: y, src });
   }
   viewerAt = viewerList.findIndex(v => v.m === m); viewerFull = false;
-  openDialog($('viewer'), $('viewer')); showViewer();
+  openDialog($('viewer'), $('viewer'), closeViewer); showViewer();
 }
 function closeViewer() { closeDialog($('viewer')); $('viewerStage').replaceChildren(); }
 // A photo of a folder row: the mark of each folder of the row, the one it is in first.
@@ -612,11 +612,12 @@ $('vFull').addEventListener('click', () => { viewerFull = !viewerFull; showViewe
 $('vClose').addEventListener('click', closeViewer);
 $('vFolder').addEventListener('click', () => { const v = viewerList[viewerAt]; if (v) openPhoto(v.m, 'folder'); });
 $('vApp').addEventListener('click', () => { const v = viewerList[viewerAt]; if (v) openPhoto(v.m, 'app'); });
+// The large view's keys: the arrows go through the photos, Page Up and Page Down through the groups. Escape presses its
+// ✕ Close, as in any dialog (common.js).
 document.addEventListener('keydown', e => {
   if ($('viewer').hidden) return;
   const k = e.key;
-  if (k === 'Escape') closeViewer();
-  else if (k === 'ArrowRight') stepViewer(1);
+  if (k === 'ArrowRight') stepViewer(1);
   else if (k === 'ArrowLeft') stepViewer(-1);
   else if (k === 'PageDown') stepGroup(1);
   else if (k === 'PageUp') stepGroup(-1);

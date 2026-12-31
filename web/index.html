@@ -603,7 +603,7 @@ function confirmTestingData() {
     h('p', { class: 'amber-box', text: '🔒 The names of your folders and files are replaced by codes (N1, N2…), your user name by USER and your computer name by COMPUTER, in every file of the zip. Names from the organizer’s own lists (Desktop, Downloads, Games, bin…), sizes, dates and the organizer’s messages stay readable.' }),
     h('p', { class: 'muted small', text: 'The key that turns the codes back into names is saved next to the zip, not in it. Keep it and do not send it: when we go through the results together, you can tell us what a code stands for. Nothing is sent anywhere; you send the zip yourself. The list of every file read (the hash cache) is left out.' }),
     h('p', { class: 'muted small', text: 'A verified copy of the zip and of the key (the key holds the real names) is also saved in your Downloads folder, in a folder named “File Organizer testing data”. If that folder is inside a OneDrive folder this PC names, OneDrive uploads the copy, key included, to your own OneDrive account; if it is the Desktop or inside it, this page says so after the copy is made.' })
-  ], [{ label: 'Cancel' }, { label: '🧪 Collect', cls: 'primary', action: collectTestingData }]);
+  ], [{ label: 'Cancel', cancel: true }, { label: '🧪 Collect', cls: 'primary', action: collectTestingData }]);
 }
 async function collectTestingData() {
   collecting = true; refreshTesting();
@@ -1532,7 +1532,7 @@ async function review() {
       r.SpaceProblem ? h('div', { class: 'amber-box', text: '⚠ A destination drive looks too full. Moving will pause there and ask you, instead of skipping.' }) : null,
       r.OtherDrive ? h('p', { id: 'otherDriveNote', class: 'small', text: (r.OtherDrive === 1 ? '1 item goes' : num(r.OtherDrive) + ' items go') + ' to another drive: every file is copied and the copy is read back and checked (size and SHA-256) before the original goes to the Recycle Bin. That takes longer than a move on the same drive; you can pause or stop at any time, and nothing is left half done.' }) : null,
       h('div', { class: 'modal-list' }, ...r.Moves.map(m => h('div', { class: 'path', text: (m.IsDirectory ? '📁 ' : '') + m.From + '  →  ' + m.To + '  (' + bytes(m.Size) + ')' + (m.OtherDrive ? '  · another drive' : '') })))],
-      [{ label: 'Back' }, { label: 'Confirm: move now', cls: 'primary', action: apply }]);
+      [{ label: 'Back', cancel: true }, { label: 'Confirm: move now', cls: 'primary', action: apply }]);
   } catch (e) { notify(e.message, 'error'); }
 }
 async function apply() {
@@ -1552,7 +1552,7 @@ function openBrowser(target, start) {
   $('addSelected').hidden = !multi; $('selCount').hidden = !multi; $('clearSelected').hidden = !multi; $('selPanel').hidden = !multi;
   $('chooseCurrent').textContent = multi ? 'Tick the open folder' : 'Choose this folder';
   $('chooseCurrent').className = multi ? '' : 'primary';
-  $('browserError').hidden = true; openDialog($('folderModal'), $('browserBox')); loadBrowser(start || state.Desktop);
+  $('browserError').hidden = true; openDialog($('folderModal'), $('browserBox'), closeBrowser); loadBrowser(start || state.Desktop);
 }
 // The folder chooser goes (Close, a click beside it, or a choice made), and the focus goes back to what opened it.
 function closeBrowser() { closeDialog($('folderModal')); }
@@ -1757,7 +1757,7 @@ async function askQuit() {
   removeBox.addEventListener('change', sync);
   noDataBox.addEventListener('change', refresh);
   openModal('Quit', [h('p', { text: work }), h('label', { class: 'small' }, removeBox, ' Also remove the organizer from this PC'), what, reasons, kept, noDataRow],
-    [{ label: 'Cancel' }, { label: 'Quit', cls: 'primary', action: () => doQuit(removeBox.checked, noDataBox.checked) }]);
+    [{ label: 'Cancel', cancel: true }, { label: 'Quit', cls: 'primary', action: () => doQuit(removeBox.checked, noDataBox.checked) }]);
   quitButton = $('modalBox').querySelector('.modal-actions button.primary');
   await refresh();
 }

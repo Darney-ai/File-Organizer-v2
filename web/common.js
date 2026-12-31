@@ -3,10 +3,10 @@
 // security policy (scripts inside the page only) stays as it is. The first helpers need nothing of a page; the requests,
 // the notices and the stop box use what both pages have: base, closed, $, noticeTimer, #notice and #fatalBox. The
 // Prevent sleep switch uses lastSleep and the page's route, SLEEP_ROUTE. The dialogs keep the keyboard inside the one on
-// top (openDialog, closeDialog; openModal for #modal), and stand down while #fatalBox or #goneBox shows. The last
-// section, removing ticked copies (the red button's Final summary, the removal, its progress and Done boxes), works for
-// the page it is given as a removal page object and uses #modal and #modalBox: the Duplicates page's is DUP_PAGE, the
-// photo review's RV_PAGE.
+// top (openDialog, closeDialog; openModal for #modal), Escape presses its Cancel, Back or Close, and they stand down
+// while #fatalBox or #goneBox shows. The last section, removing ticked copies (the red button's Final summary, the
+// removal, its progress and Done boxes), works for the page it is given as a removal page object and uses #modal and
+// #modalBox: the Duplicates page's is DUP_PAGE, the photo review's RV_PAGE.
 function h(tag, props, ...kids) {
   const el = document.createElement(tag);
   if (props) for (const [k, v] of Object.entries(props)) {
@@ -108,9 +108,9 @@ function sleepSwitch() {
 // outside it is brought back; and when it closes, the focus goes back to its opener, or to the control with the same id
 // when the page drew that again. A dialog opened over another shows on top of it, and each goes back in turn. While the
 // stop box or the gone box shows (the organizer stopped, or no longer runs), nothing in a dialog can act any more, and
-// the dialogs keep no hold on the keyboard.
+// the dialogs keep no hold on the keyboard. Escape presses the Cancel, Back or Close of the one on top (its cancel).
 const dialogs = [];
-function openDialog(el, box) {
+function openDialog(el, box, cancel) {
   let d = dialogs.find(x => x.el === el);
   // Hidden, but not by its own button for its next step (stepDialog): it starts afresh, from what has the focus now.
   if (d && el.hidden && !d.step) { dialogs.splice(dialogs.indexOf(d), 1); d = null; }
@@ -118,7 +118,7 @@ function openDialog(el, box) {
   else if (el.hidden) { dialogs.splice(dialogs.indexOf(d), 1); dialogs.push(d); }
   d.step = false;
   if (el.hidden) { const under = dialogs.filter(x => x !== d && !x.el.hidden && x.el.isConnected).length; el.style.zIndex = under ? String(20 + under) : ''; }
-  d.box = box; box.setAttribute('tabindex', '-1');
+  d.box = box; d.cancel = cancel || null; box.setAttribute('tabindex', '-1');
   el.hidden = false; box.focus();
 }
 // A dialog's button hides it while its action runs: the action may show its next step (openDialog again, with the
@@ -136,10 +136,14 @@ function closeDialog(el) {
   const back = usable(d.opener) ? d.opener : d.openerId && usable($(d.openerId)) ? $(d.openerId) : null;
   if (back) back.focus();
 }
-function topDialog() {
-  if (['fatalBox', 'goneBox'].some(id => { const b = $(id); return b && !b.hidden && b.textContent; })) return null;
+// The newest dialog that shows; topDialog: the same, unless the stop box or the gone box shows.
+function shownDialog() {
   for (let i = dialogs.length - 1; i >= 0; i--) if (!dialogs[i].el.hidden && dialogs[i].el.isConnected) return dialogs[i];
   return null;
+}
+function topDialog() {
+  if (['fatalBox', 'goneBox'].some(id => { const b = $(id); return b && !b.hidden && b.textContent; })) return null;
+  return shownDialog();
 }
 // The controls of a dialog that Tab reaches, in order: shown, not disabled, not taken out of the order (tabindex -1).
 function tabStops(root) {
@@ -167,16 +171,30 @@ document.addEventListener('keydown', e => {
   else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
 });
 document.addEventListener('focusin', e => { const d = topDialog(); if (d && !d.el.contains(e.target)) d.box.focus(); });
+// Escape: the same as a click on the Cancel, Back or Close of the dialog on top, so that one closes and nothing else
+// happens. One with none (the progress, Done) stays. It works while the stop box or the gone box shows too, to get the
+// dialog out of the way; not while an input method is composing, and not again as a held key repeats.
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229 || e.repeat) return;
+  const d = shownDialog(); if (!d || !d.cancel) return;
+  e.preventDefault(); d.cancel();
+});
 // #modal: its title, its parts, its buttons. A button closes it, then its action runs; the focus goes back to what
-// opened it once the action is done, unless the action showed it again (its next step: the progress, Done).
+// opened it once the action is done, unless the action showed it again (its next step: the progress, Done). The button
+// marked cancel (Cancel, Back) is the one Escape presses.
 function openModal(title, body, buttons) {
   const m = $('modal');
-  setKids($('modalBox'), h('h2', { id: 'modalTitle', text: title }), ...body.filter(Boolean),
-    buttons.length ? h('div', { class: 'modal-actions' }, ...buttons.map(b => h('button', { type: 'button', class: b.cls || '', text: b.label, onclick: async () => {
+  let cancel = null;
+  const els = buttons.map(b => {
+    const el = h('button', { type: 'button', class: b.cls || '', text: b.label, onclick: async () => {
       stepDialog(m);
       try { if (b.action) await b.action(); } finally { if (m.hidden || !m.isConnected) closeDialog(m); }
-    } }))) : null);
-  openDialog(m, $('modalBox'));
+    } });
+    if (b.cancel) cancel = el;
+    return el;
+  });
+  setKids($('modalBox'), h('h2', { id: 'modalTitle', text: title }), ...body.filter(Boolean), els.length ? h('div', { class: 'modal-actions' }, ...els) : null);
+  openDialog(m, $('modalBox'), cancel && (() => cancel.click()));
 }
 function closeModal() { const m = $('modal'); if (m) closeDialog(m); }
 
@@ -264,7 +282,7 @@ async function confirmRemoval(rp, changed) {
     lost ? h('div', { class: 'amber-box', text: '⚠ ' + bytes(lost) + ' of files that exist only in the selected “mostly duplicate” folders will go to the Recycle Bin with them.' }) : null,
     hidden ? h('p', { class: 'muted small', text: num(hidden) + ' more ticked ' + (hidden === 1 ? 'copy is' : 'copies are') + ' ' + rp.hiddenPlace() + ', and ' + (hidden === 1 ? 'is' : 'are') + ' not removed now.' }) : null,
     other ? h('p', { class: 'muted small', text: num(other) + ' more ticked ' + (other === 1 ? 'copy is' : 'copies are') + ' in rows this tab does not show (' + rp.otherTab + '), and ' + (other === 1 ? 'is' : 'are') + ' not removed now.' }) : null, list],
-    [{ label: 'Cancel' }, { label: 'Confirm: move to Recycle Bin', cls: 'danger-solid', action: async () => {
+    [{ label: 'Cancel', cancel: true }, { label: 'Confirm: move to Recycle Bin', cls: 'danger-solid', action: async () => {
       await rp.sync(true);
       // Checked against the page the summary was for, also when another page opened since Confirm was pressed.
       if (selectionText(rp.selectionOf(page)) !== shownText) {
