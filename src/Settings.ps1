@@ -630,6 +630,26 @@ class DirRec {
     [string]$GameHint
 }
 
+# One item of the list: a file or folder right in a chosen folder. The scan makes it (Add-TopLevelEntries); saved
+# results (Import-ScanResults) and saved step 1 progress (Start-ScanStateRestore) make it again. The fields have no
+# type, so each keeps the value it is given, as the [pscustomobject] before it did, and their order is the order of its
+# JSON. A group item (New-GroupTop) is not one: it has Kind and Members too.
+class TopRec {
+    $Id
+    $Path
+    $Name
+    $IsDirectory
+    $Size
+    $MoveSize
+    $FileCount
+    $Root
+    $RootLength
+    $UnsafeReason
+    $Stats
+    $Class
+    $Modified
+}
+
 # The collections of one scan's results and their caches, made empty: when the organizer starts (below) and when a
 # scan starts (Start-ScanJob, which then adds the running programs and installed apps to LockRootSet). Saved results
 # that are loaded fill them from what was saved instead (Import-ScanResults).

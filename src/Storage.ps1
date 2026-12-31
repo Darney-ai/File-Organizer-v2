@@ -1444,7 +1444,7 @@ function Import-ScanResults {
             if (-not (Test-LeftOutPath ([string]$saved.Path)) -and -not (Test-Path -LiteralPath ([string]$saved.Path))) { continue }
             $class = $saved.Class
             if ($class) { $class.Reasons = @($class.Reasons); $class.Choices = @($class.Choices) }
-            $top = [pscustomobject]@{
+            $top = [TopRec]@{
                 Id = [string]$saved.Id; Path = [string]$saved.Path; Name = [string]$saved.Name; IsDirectory = [bool]$saved.IsDirectory
                 Size = [long]$saved.Size; MoveSize = [long]$saved.MoveSize; FileCount = [int]$saved.FileCount; Root = [string]$saved.Root
                 RootLength = [int]$saved.RootLength; UnsafeReason = $saved.UnsafeReason; Stats = (New-TopStats); Class = $class; Modified = [string]$saved.Modified
@@ -1580,7 +1580,7 @@ function Start-ScanStateRestore {
                 foreach ($categoryEntry in $property.Value.PSObject.Properties) { $stats.CategoryBytes[$categoryEntry.Name] = [long]$categoryEntry.Value }
             } else { $stats[$property.Name] = $property.Value }
         }
-        $top = [pscustomobject]@{
+        $top = [TopRec]@{
             Id = [string]$saved.Id; Path = [string]$saved.Path; Name = [string]$saved.Name; IsDirectory = [bool]$saved.IsDirectory
             Size = [long]$saved.Size; MoveSize = [long]$saved.MoveSize; FileCount = [int]$saved.FileCount; Root = [string]$saved.Root
             RootLength = [int]$saved.RootLength; UnsafeReason = $saved.UnsafeReason; Stats = $stats; Class = $null; Modified = [string]$saved.Modified

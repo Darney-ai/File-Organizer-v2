@@ -510,7 +510,7 @@ function Add-TopLevelEntries([string]$Root) {
         }
         if (-not $blocked) { $blocked = $stay }
         $job.NextTop += 1
-        $top = [pscustomobject]@{
+        $top = [TopRec]@{
             Id = 't' + $job.NextTop; Path = $path; Name = $entry.Name; IsDirectory = $isDirectory
             Size = [long]0; MoveSize = [long]0; FileCount = 0; Root = $Root; RootLength = $rootLength
             UnsafeReason = $blocked; Stats = (New-TopStats); Class = $null
