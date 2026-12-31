@@ -514,7 +514,7 @@ function Add-TopLevelEntries([string]$Root) {
             Id = 't' + $job.NextTop; Path = $path; Name = $entry.Name; IsDirectory = $isDirectory
             Size = [long]0; MoveSize = [long]0; FileCount = 0; Root = $Root; RootLength = $rootLength
             UnsafeReason = $blocked; Stats = (New-TopStats); Class = $null
-            Modified = (Format-FileTime $entry.LastWriteTimeUtc.Ticks)
+            Modified = (Format-FileTime $entry.LastWriteTimeUtc.Ticks); Unscanned = (New-UnscannedParts)
         }
         [void]$script:Tops.Add($top)
         $script:TopById[$top.Id] = $top
@@ -535,8 +535,8 @@ function Add-ScannedFile([IO.FileInfo]$Info, $Top, $DirRecord, [int]$RootLength)
     $job = $script:Job
     $name = $Info.Name
     $size = [long]$Info.Length
+    if ($script:JunkSet.Contains($name)) { Add-UnscannedBytes $Top 'Junk' $size; return }
     $Top.MoveSize += $size
-    if ($script:JunkSet.Contains($name)) { return }
     $extension = $Info.Extension.ToLowerInvariant()
     $category = $script:ExtensionCategory[$extension]
     if ($extension -eq '.zip') { $zipCategory = Get-ZipNameCategory $name; if ($zipCategory) { $category = $zipCategory } }
@@ -676,9 +676,9 @@ function Invoke-EnumerateStep {
         if ($installRoot -and ($child.Attributes -band [IO.FileAttributes]::Hidden) -and ($child.Attributes -band [IO.FileAttributes]::System)) {
             if ($isDirectory) {
                 $measured = Measure-SkippedFolder $child.FullName
-                $top.MoveSize += $measured.Bytes
+                Add-UnscannedBytes $top 'Windows' $measured.Bytes
                 if ($measured.Problem -and -not $top.UnsafeReason) { $top.UnsafeReason = $measured.Problem }
-            } else { $top.MoveSize += [long]$child.Length }
+            } else { Add-UnscannedBytes $top 'Windows' ([long]$child.Length) }
             continue
         }
         if ($isDirectory) {
@@ -695,9 +695,9 @@ function Invoke-EnumerateStep {
                 # Not looked into. A folder that holds one is never removed as a duplicate (it was not fully
                 # compared), and on the Windows drive the item that holds one is never moved either. Its size counts:
                 # the move check compares the whole folder's size, dot folders included.
-                Add-DotItem $child $frame.Dir
                 $measured = Measure-SkippedFolder $child.FullName
-                $top.MoveSize += $measured.Bytes
+                Add-DotItem $child $frame.Dir $measured.Bytes
+                Add-UnscannedBytes $top 'Dot' $measured.Bytes
                 if ($measured.Problem -and -not $top.UnsafeReason) { $top.UnsafeReason = $measured.Problem }
                 if ((Test-SystemDotFolder $child.FullName $child.Name) -and -not $top.UnsafeReason) { $top.UnsafeReason = "Holds a dot folder that was not scanned: $($child.FullName)" }
                 continue
@@ -715,9 +715,9 @@ function Invoke-EnumerateStep {
             $job.Stack.Push(@{ Path = $child.FullName; Top = $top; Dir = $record; Install = $installRoot })
         } elseif ($installRoot -and (Get-ScanSkip $frame.Path $child.Name $false $context)) {
             # A registry file of a user profile, or a system file of a copied Windows: not scanned, its size counts.
-            $top.MoveSize += [long]$child.Length
+            Add-UnscannedBytes $top 'Windows' ([long]$child.Length)
         } elseif (Test-DotName $child.Name) {
-            $top.MoveSize += [long]$child.Length
+            Add-UnscannedBytes $top 'Dot' ([long]$child.Length)
             Add-DotItem $child $frame.Dir
         } else {
             Add-ScannedFile $child $top $frame.Dir $top.RootLength

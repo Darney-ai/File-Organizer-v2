@@ -14768,6 +14768,131 @@ Read-InterruptedMove
         }
         [IO.Directory]::Delete($ewRoot, $true)
     }
+
+    Describe 'Item sizes in the scan report: what the scan read, and the rest (S45)' {
+        # The rows gave the size a move takes, which counts what the scan does not read (names starting with a dot,
+        # Windows' own files, Thumbs.db): more than the files found. Rows now show what the scan read; a note gives the
+        # rest, by kind.
+        $usFolder = Join-Path $fixtureRoot 'S45'
+        $usDownloads = "$($fixtureLetter):\S45\Downloads"
+        $usNewFolder = "$($fixtureLetter):\S45\New folder"
+        $usFile = {
+            param([string]$Relative, [long]$Size, [switch]$HiddenSystem)
+            $path = Join-Path $usFolder $Relative
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+            $stream = [IO.File]::Create($path); try { $stream.SetLength($Size) } finally { $stream.Dispose() }
+            if ($HiddenSystem) { [IO.File]::SetAttributes($path, [IO.FileAttributes]'Hidden, System') }
+        }
+        # Two catch-all folders, sorted item by item: Art holds a picture, a dot file, a dot folder and a Thumbs.db; a copied
+        # PC holds Windows' own hidden system file; a dot folder sits right in a chosen folder.
+        & $usFile 'Downloads\Art\Picture.jpg' 3MB
+        & $usFile 'Downloads\Art\.big' 2MB
+        & $usFile 'Downloads\Art\.cache\data.bin' 1.5MB
+        & $usFile 'Downloads\Art\Thumbs.db' 10KB
+        & $usFile 'Downloads\Notes.txt' 1KB
+        & $usFile 'Downloads\.top\cache.bin' 1.25MB
+        & $usFile 'New folder\Old PC\Windows\System32\config\SYSTEM' 4KB
+        & $usFile 'New folder\Old PC\hiberfil.sys' 1258291 -HiddenSystem
+        # A row of the "Where files were found" section: its size and its note, by the item's path.
+        $usRow = {
+            param([string]$Report, [string]$Path)
+            $row = [regex]::Match($Report, "<tr><td title='$([regex]::Escape((Get-HtmlText $Path)))'>[^<]*</td><td class='path'>[^<]*</td><td class='num'>[^<]*</td><td class='num'>([^<]*)</td><td class='muted'>([^<]*)</td></tr>")
+            if (-not $row.Success) { return "no row for $Path" }
+            return "$($row.Groups[1].Value)|$([Net.WebUtility]::HtmlDecode($row.Groups[2].Value))"
+        }
+        $usArtNote = "+ $(Format-Bytes (3.5MB + 10KB)) not scanned (names starting with a dot)"
+
+        It 'shows the size the scan read, notes the rest by kind, and the rows add up to the summary' {
+            Invoke-TestScan @($usDownloads, $usNewFolder)
+            $art = @($script:Tops | Where-Object { $_.Path -eq "$usDownloads\Art" })[0]
+            $pc = @($script:Tops | Where-Object { $_.Path -eq "$usNewFolder\Old PC" })[0]
+            # The parts by kind; the size a move takes is the same as before, and the move check finds it.
+            "$($art.Size) $($art.MoveSize) $($art.Unscanned.Dot) $($art.Unscanned.Windows) $($art.Unscanned.Junk)" | Should Be "$(3MB) $(6.5MB + 10KB) $(3.5MB) 0 $(10KB)"
+            Get-FolderSize $art.Path | Should Be $art.MoveSize
+            "$($pc.Size) $($pc.MoveSize) $($pc.Unscanned.Windows)" | Should Be '0 1258291 1258291'
+            $report = [IO.File]::ReadAllText($script:ScanReportPath)
+            $report | Should Match ([regex]::Escape('Size is what the scan read. A note gives what else an item holds that the scan did not read; a move takes that along.'))
+            & $usRow $report $art.Path | Should BeExactly "$(Format-Bytes 3MB)|$usArtNote"
+            # The note comes first, the reason the item stays after it.
+            & $usRow $report $pc.Path | Should BeExactly "$(Format-Bytes 0)|+ $(Format-Bytes 1258291) not scanned (Windows' own system files) · $($pc.UnsafeReason)"
+            & $usRow $report "$usDownloads\Notes.txt" | Should Match ('^' + [regex]::Escape("$(Format-Bytes 1KB)|") + '(?!.*not scanned)')
+            # Each drive's line: the size read, and the rest.
+            $art.Class.Category | Should Not Be @($script:Tops | Where-Object { $_.Path -eq "$usDownloads\Notes.txt" })[0].Class.Category
+            $art.Class.Category | Should Not Be $pc.Class.Category
+            $report | Should Match ([regex]::Escape("<summary>$($art.Class.Category) &mdash; 1 items &middot; $($fixtureLetter):\ 1 items ($(Format-Bytes 3MB); + $(Format-Bytes (3.5MB + 10KB)) not scanned)</summary>"))
+            # The rows add up to the summary's "Size of files".
+            [long](@($script:Tops) | Measure-Object Size -Sum).Sum | Should Be $script:Job.BytesFound
+            $report | Should Match ([regex]::Escape("<tfoot><tr><td>Total</td><td class='num'>$(Format-Count $script:Job.FilesFound)</td><td class='num'>$(Format-Bytes $script:Job.BytesFound)</td>"))
+            # The page keeps the size a move takes.
+            @((Get-OrganizerState).Categories | Where-Object { $_.Name -eq $art.Class.Category })[0].TotalSize | Should Be $art.MoveSize
+        }
+        It 'notes the rest from 1 MB, names the kinds biggest first, and the rest of a chosen folder measured whole as other' {
+            $item = {
+                param([long]$Size, [long]$MoveSize, $Dot, [long]$Windows = 0, [long]$Junk = 0)
+                [pscustomobject]@{ Size = $Size; MoveSize = $MoveSize; Unscanned = $(if ($null -ne $Dot) { @{ Dot = [long]$Dot; Windows = $Windows; Junk = $Junk } }) }
+            }
+            $words = $script:UnscannedKindWords
+            # A Thumbs.db alone, and just under 1 MB in all: no note.
+            Get-UnscannedNote (& $item 5MB (5MB + 20KB) 0 0 20KB) | Should BeExactly ''
+            Get-UnscannedNote (& $item 5MB (6MB - 1) 0 0 (1MB - 1)) | Should BeExactly ''
+            Get-UnscannedNote (& $item 5MB 6MB 0 0 1MB) | Should BeExactly "+ $(Format-Bytes 1MB) not scanned ($($words.Junk))"
+            # Biggest first; a kind under 1 MB is not named, unless it is the biggest; of the same size, dot names first.
+            Get-UnscannedNote (& $item 1MB 6MB 1.5MB 3MB 0.5MB) | Should BeExactly "+ $(Format-Bytes 5MB) not scanned ($($words.Windows); $($words.Dot))"
+            Get-UnscannedNote (& $item 1MB 2.1MB 0.6MB 0 0.5MB) | Should BeExactly "+ $(Format-Bytes 1.1MB) not scanned ($($words.Dot))"
+            Get-UnscannedNote (& $item 1MB 5MB 2MB 2MB) | Should BeExactly "+ $(Format-Bytes 4MB) not scanned ($($words.Dot); $($words.Windows))"
+            # A chosen folder measured whole holds more than its items: the rest is other.
+            Get-UnscannedNote (& $item 10MB 15MB 2MB) | Should BeExactly "+ $(Format-Bytes 5MB) not scanned ($($words.Other); $($words.Dot))"
+            # Saved by an earlier version, which did not count the kinds: all of it is other.
+            Get-UnscannedNote (& $item 1MB 4MB $null) | Should BeExactly "+ $(Format-Bytes 3MB) not scanned ($($words.Other))"
+            # Smaller since the listing: never negative, and never more than the gap.
+            Get-UnscannedNote (& $item 10MB 9MB 3MB) | Should BeExactly ''
+            Get-UnscannedNote (& $item 10MB 12MB 3MB) | Should BeExactly "+ $(Format-Bytes 2MB) not scanned ($($words.Dot))"
+        }
+        It 'lists the biggest names starting with a dot first, folders with the size the scan measured' {
+            $report = [IO.File]::ReadAllText($script:ScanReportPath)
+            $dots = $report.Substring($report.IndexOf('<h2>Names starting with a dot (skipped)</h2>'))
+            $dots | Should Match ([regex]::Escape('Biggest first. A folder right in a chosen folder is not measured, so it has no size here.'))
+            $rows = @([regex]::Matches($dots, "<tr><td class='path'>([^<]*)</td><td>(?:folder|file)</td><td class='num'>([^<]*)</td></tr>") | ForEach-Object { "$($_.Groups[1].Value)=$($_.Groups[2].Value)" })
+            $rows -join '|' | Should BeExactly "$usDownloads\Art\.big=$(Format-Bytes 2MB)|$usDownloads\Art\.cache=$(Format-Bytes 1.5MB)|$usDownloads\.top="
+            @($script:DotItems | Where-Object { $_.Name -eq '.cache' })[0].Size | Should Be 1.5MB
+        }
+        It 'keeps the parts in saved results and saved step 1 progress; progress saved without them names the rest other' {
+            Invoke-TestScan @($usDownloads, $usNewFolder)
+            $parts = { $art = @($script:Tops | Where-Object { $_.Path -eq "$usDownloads\Art" })[0]; "$($art.Unscanned.Dot) $($art.Unscanned.Windows) $($art.Unscanned.Junk)" }
+            $groupNote = { Get-UnscannedNote @($script:GroupTops | Where-Object { $_.Path -eq $usDownloads })[0] }
+            # A catch-all folder can be switched to move as one: measured whole, it holds .top too, which belongs to no item.
+            $groupWords = "+ $(Format-Bytes (4.75MB + 10KB)) not scanned (names starting with a dot; other files the scan does not read)"
+            & $groupNote | Should BeExactly $groupWords
+            Save-ScanResults
+            Import-ScanResults
+            & $parts | Should Be "$(3.5MB) 0 $(10KB)"
+            & $groupNote | Should BeExactly $groupWords
+            try {
+                Save-ScanState $false
+                $resume = {
+                    Start-ScanJob @($usDownloads, $usNewFolder) $true
+                    $slices = 0
+                    while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
+                    "$($script:Job.Phase) $($script:Job.Error)" | Should Be 'done '
+                }
+                & $resume
+                & $parts | Should Be "$(3.5MB) 0 $(10KB)"
+                & $usRow ([IO.File]::ReadAllText($script:ScanReportPath)) "$usDownloads\Art" | Should BeExactly "$(Format-Bytes 3MB)|$usArtNote"
+                # Progress saved by an earlier version has no parts: the item still notes the rest, as other.
+                Save-ScanState $false
+                $metaFile = Join-Path $script:ScanStatePath 'meta.json'
+                $meta = [IO.File]::ReadAllText($metaFile)
+                $stripped = [regex]::Replace($meta, ',"Unscanned":\{[^{}]*\}', '')
+                ($meta.Length - $stripped.Length) | Should BeGreaterThan 0
+                $stripped | Should Not Match 'Unscanned'
+                [IO.File]::WriteAllText($metaFile, $stripped, (New-Object System.Text.UTF8Encoding($false)))
+                & $resume
+                & $parts | Should Be '0 0 0'
+                & $usRow ([IO.File]::ReadAllText($script:ScanReportPath)) "$usDownloads\Art" | Should BeExactly "$(Format-Bytes 3MB)|+ $(Format-Bytes (3.5MB + 10KB)) not scanned (other files the scan does not read)"
+            } finally { Remove-ScanState }
+        }
+        [IO.Directory]::Delete($usFolder, $true)
+    }
 } finally {
     if (Test-ScanRunning) { Stop-ScanJob }
     # Every letter still mapped into this run's folder: those its setup took (all its folders are in it), a cloud, photo

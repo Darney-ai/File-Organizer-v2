@@ -648,11 +648,13 @@ function Test-SystemDotFolder([string]$Path, [string]$Name) {
 # tool and program data: they are never scanned, compared, moved or removed, and are listed separately.
 # Junk files such as .DS_Store are simply ignored, as everywhere else.
 function Test-DotName([string]$Name) { return ($Name.StartsWith('.') -and -not $script:JunkSet.Contains($Name)) }
-function Add-DotItem($Info, $ParentRecord) {
+# A folder's size is the one the scan measured (Invoke-EnumerateStep), or none: a folder right in a chosen folder is not
+# measured.
+function Add-DotItem($Info, $ParentRecord, $FolderSize = $null) {
     $isFolder = $Info -is [IO.DirectoryInfo]
     [void]$script:DotItems.Add([pscustomobject]@{
         Name = $Info.Name; Path = $Info.FullName; Location = [IO.Path]::GetDirectoryName($Info.FullName); IsFolder = $isFolder
-        Size = $(if ($isFolder) { $null } else { [long]$Info.Length })
+        Size = $(if (-not $isFolder) { [long]$Info.Length } elseif ($null -ne $FolderSize) { [long]$FolderSize } else { $null })
     })
     if ($ParentRecord) { $ParentRecord.Dots = $(if ($ParentRecord.Dots) { $ParentRecord.Dots + '|' + $Info.Name } else { $Info.Name }) }
 }
@@ -735,6 +737,21 @@ class TopRec {
     $Stats
     $Class
     $Modified
+    # What it holds that the scan does not read, in bytes by kind (New-UnscannedParts): MoveSize is Size plus these.
+    # The scan report notes them (Get-UnscannedNote).
+    $Unscanned
+}
+
+# The kinds of what an item holds that the scan does not read: names starting with a dot (Dot), Windows' own files in a
+# copied Windows installation (Windows), and junk files such as Thumbs.db (Junk, JunkFiles).
+function New-UnscannedParts { return @{ Dot = [long]0; Windows = [long]0; Junk = [long]0 } }
+
+# Bytes an item holds that the scan does not read: the move takes them along, so they count in the size a move takes
+# (MoveSize), and by kind in Unscanned.
+function Add-UnscannedBytes($Top, [string]$Kind, [long]$Bytes) {
+    $Top.MoveSize += $Bytes
+    if ($null -eq $Top.Unscanned) { $Top.Unscanned = New-UnscannedParts }
+    $Top.Unscanned[$Kind] += $Bytes
 }
 
 # The collections of one scan's results and their caches, made empty: when the organizer starts (below) and when a

@@ -238,10 +238,12 @@ function New-GroupTop([string]$Id, [string]$Kind, [string]$Path, [string]$Name, 
     if ($Unit) { $units.Self = $Unit.Kind; $units.SelfReason = $Unit.Reason }
     $partReason = if ($Unit) { Get-UnitPartReason $Unit $Path } else { $null }
     [long]$size = 0; [long]$moveSize = 0; $fileCount = 0; $blocked = $null; $modified = ''
+    $unscanned = New-UnscannedParts
     $ids = New-Object 'System.Collections.Generic.List[string]'
     foreach ($member in @($Members)) {
         [void]$ids.Add([string]$member.Id)
         $size += [long]$member.Size; $moveSize += [long]$member.MoveSize; $fileCount += [int]$member.FileCount
+        if ($member.Unscanned) { foreach ($kind in @($unscanned.Keys)) { $unscanned[$kind] += [long]$member.Unscanned[$kind] } }
         if ([string]::CompareOrdinal([string]$member.Modified, $modified) -gt 0) { $modified = [string]$member.Modified }
         if (-not $blocked -and $member.UnsafeReason -and $member.UnsafeReason -ne $partReason) { $blocked = "Holds an item that is never moved, $($member.Name): $($member.UnsafeReason)" }
         $memberStats = $member.Stats
@@ -256,6 +258,8 @@ function New-GroupTop([string]$Id, [string]$Kind, [string]$Path, [string]$Name, 
     $group = [pscustomobject]@{
         Id = $Id; Kind = $Kind; Path = $Path; Name = $Name; IsDirectory = $true; Size = $size; MoveSize = $moveSize; FileCount = $fileCount
         Root = $Path; RootLength = $Path.TrimEnd('\').Length; UnsafeReason = $blocked; Stats = $stats; Class = $null; Modified = $modified; Members = $ids.ToArray()
+        # Its items' parts. A chosen folder measured whole (Set-RootRoles) can hold more: the scan report names the rest.
+        Unscanned = $unscanned
     }
     if (-not $script:TopUnits) { $script:TopUnits = @{} }
     $script:TopUnits[$Id] = $units
@@ -753,6 +757,31 @@ function Get-BetweenUnitIds([switch]$Fresh) {
     return , $ids
 }
 
+# What an item holds that the scan did not read, as its note in the scan report: "+ 3.5 MB not scanned (names starting
+# with a dot)". The amount is all a move takes beyond the size the scan read (MoveSize - Size); none under 1 MB, as
+# nearly every picture folder holds a Thumbs.db or desktop.ini of a few KB. Named biggest first: each kind of at least
+# 1 MB, and the biggest one always. What the kinds the scan counted (TopRec.Unscanned) do not cover is "other": for a
+# chosen folder that moves as one, what sits right in it outside its items (Set-RootRoles measures it whole); for an
+# item saved by an earlier version, which did not count the kinds, all of it.
+$script:UnscannedKindWords = [ordered]@{
+    Dot = 'names starting with a dot'
+    Windows = "Windows' own system files"
+    Junk = 'files such as Thumbs.db and desktop.ini (JunkFiles)'
+    Other = 'other files the scan does not read'
+}
+function Get-UnscannedBytes($Top) { return [Math]::Max([long]0, [long]$Top.MoveSize - [long]$Top.Size) }
+function Get-UnscannedNote($Top) {
+    [long]$gap = Get-UnscannedBytes $Top
+    if ($gap -lt 1MB) { return '' }
+    $bytes = @{}; [long]$known = 0
+    foreach ($kind in 'Dot', 'Windows', 'Junk') { $bytes[$kind] = $(if ($Top.Unscanned) { [long]$Top.Unscanned[$kind] } else { [long]0 }); $known += $bytes[$kind] }
+    $bytes.Other = [Math]::Max([long]0, $gap - $known)
+    # Biggest first; of the same size, in the order above.
+    $kinds = @(@($script:UnscannedKindWords.Keys) | Where-Object { $bytes[$_] -gt 0 } | Sort-Object @{ Expression = { $bytes[$_] }; Descending = $true }, @{ Expression = { @($script:UnscannedKindWords.Keys).IndexOf($_) } })
+    $named = @(for ($i = 0; $i -lt $kinds.Count; $i++) { if ($i -eq 0 -or $bytes[$kinds[$i]] -ge 1MB) { $script:UnscannedKindWords[$kinds[$i]] } })
+    return "+ $(Format-Bytes $gap) not scanned ($($named -join '; '))"
+}
+
 # Writes Reports\Scan-Report-<date>.html (summary, where files are, every duplicate group, empty and
 # skipped folders) and a CSV of every duplicate copy. Read-only: it only describes the scan.
 function Save-ScanReport {
@@ -801,16 +830,22 @@ function Save-ScanReport {
         '<li>While a scan runs, the progress card on the page counts duplicate files one by one, before folders are compared, so its numbers are bigger.</li></ul>')
 
     # Where each category was found
-    $null = $sb.Append('<h2>Where files were found, by category</h2><p class="muted">Top-level items of the scanned folders, biggest first. A folder counts as one unit.</p>')
+    $null = $sb.Append('<h2>Where files were found, by category</h2><p class="muted">Top-level items of the scanned folders, biggest first. A folder counts as one unit. Size is what the scan read. A note gives what else an item holds that the scan did not read; a move takes that along.</p>')
     foreach ($category in $script:Categories) {
-        $inCategory = @($script:Tops | Where-Object { $_.Class.Category -eq $category } | Sort-Object MoveSize -Descending)
+        $inCategory = @($script:Tops | Where-Object { $_.Class.Category -eq $category } | Sort-Object Size -Descending)
         if (-not $inCategory.Count) { continue }
-        $byDrive = $inCategory | Group-Object { [IO.Path]::GetPathRoot($_.Path) } | ForEach-Object { '{0} {1} items ({2})' -f $_.Name, (Format-Count $_.Count), (Format-Bytes (($_.Group | Measure-Object MoveSize -Sum).Sum)) }
+        $byDrive = $inCategory | Group-Object { [IO.Path]::GetPathRoot($_.Path) } | ForEach-Object {
+            [long]$read = 0; [long]$notRead = 0
+            foreach ($top in $_.Group) { $read += [long]$top.Size; $notRead += Get-UnscannedBytes $top }
+            '{0} {1} items ({2}{3})' -f $_.Name, (Format-Count $_.Count), (Format-Bytes $read), $(if ($notRead -ge 1MB) { "; + $(Format-Bytes $notRead) not scanned" })
+        }
         $null = $sb.Append("<details><summary>$category &mdash; $(Format-Count $inCategory.Count) items &middot; $(@($byDrive | ForEach-Object { Get-HtmlText $_ }) -join ' &middot; ')</summary><table><thead><tr><th>Name</th><th>Location</th><th class='num'>Files</th><th class='num'>Size</th><th>Note</th></tr></thead><tbody>")
         foreach ($top in $inCategory) {
             $note = if ($top.UnsafeReason) { $top.UnsafeReason } elseif (-not $top.Class.Sure) { "unclear type (score $($top.Class.Score))" } else { '' }
+            # What it holds that the scan did not read comes first.
+            $note = @((Get-UnscannedNote $top), $note | Where-Object { $_ }) -join ' · '
             # The full path in the title of the name: the testing data learns the name from it (a name here stands without its folder).
-            $null = $sb.Append("<tr><td title='$(Get-HtmlText $top.Path)'>$(if ($top.IsDirectory) { '&#128193; ' })$(Get-HtmlText $top.Name)</td><td class='path'>$(Get-HtmlText ([IO.Path]::GetDirectoryName($top.Path)))</td><td class='num'>$(Format-Count $top.FileCount)</td><td class='num'>$(Format-Bytes $top.MoveSize)</td><td class='muted'>$(Get-HtmlText $note)</td></tr>")
+            $null = $sb.Append("<tr><td title='$(Get-HtmlText $top.Path)'>$(if ($top.IsDirectory) { '&#128193; ' })$(Get-HtmlText $top.Name)</td><td class='path'>$(Get-HtmlText ([IO.Path]::GetDirectoryName($top.Path)))</td><td class='num'>$(Format-Count $top.FileCount)</td><td class='num'>$(Format-Bytes $top.Size)</td><td class='muted'>$(Get-HtmlText $note)</td></tr>")
         }
         $null = $sb.Append('</tbody></table></details>')
     }
@@ -947,9 +982,10 @@ function Save-ScanReport {
     }
     if ($script:DotItems.Count) {
         $dotFolders = @($script:DotItems | Where-Object IsFolder).Count
-        $null = $sb.Append("<h2>Names starting with a dot (skipped)</h2><p class='muted'>Folders and files such as .git, .idea or .gitignore hold tool and program data. They are never scanned, compared, moved or removed, and a folder that holds one is never removed as a duplicate.</p><details><summary>$(Format-Count $dotFolders) folders, $(Format-Count ($script:DotItems.Count - $dotFolders)) files</summary><table><thead><tr><th>Path</th><th>Type</th><th class='num'>Size</th></tr></thead><tbody>")
+        $null = $sb.Append("<h2>Names starting with a dot (skipped)</h2><p class='muted'>Folders and files such as .git, .idea or .gitignore hold tool and program data. They are never scanned, compared, moved or removed, and a folder that holds one is never removed as a duplicate. Biggest first. A folder right in a chosen folder is not measured, so it has no size here.</p><details><summary>$(Format-Count $dotFolders) folders, $(Format-Count ($script:DotItems.Count - $dotFolders)) files</summary><table><thead><tr><th>Path</th><th>Type</th><th class='num'>Size</th></tr></thead><tbody>")
         $listed = 0
-        foreach ($item in @($script:DotItems | Sort-Object @{ Expression = { -not $_.IsFolder } }, Path)) {
+        # Biggest first; then those with no size (a folder right in a chosen folder), folders first, by path.
+        foreach ($item in @($script:DotItems | Sort-Object @{ Expression = { $null -eq $_.Size } }, @{ Expression = { [long]$_.Size }; Descending = $true }, @{ Expression = { -not $_.IsFolder } }, Path)) {
             if ($listed -ge 20000) { $null = $sb.Append("<tr><td colspan='3' class='muted'>&hellip;and $(Format-Count ($script:DotItems.Count - $listed)) more</td></tr>"); break }
             $null = $sb.Append("<tr><td class='path'>$(Get-HtmlText $item.Path)</td><td>$(if ($item.IsFolder) { 'folder' } else { 'file' })</td><td class='num'>$(if ($null -ne $item.Size) { Format-Bytes $item.Size })</td></tr>")
             $listed++

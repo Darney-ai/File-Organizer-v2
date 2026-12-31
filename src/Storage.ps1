@@ -1160,7 +1160,7 @@ function Save-ScanState([bool]$Complete) {
         $tops = foreach ($top in $script:Tops) {
             [pscustomobject]@{
                 Id = $top.Id; Path = $top.Path; Name = $top.Name; IsDirectory = $top.IsDirectory; Size = $top.Size; MoveSize = $top.MoveSize
-                FileCount = $top.FileCount; Root = $top.Root; RootLength = $top.RootLength; UnsafeReason = $top.UnsafeReason; Modified = $top.Modified; Stats = $top.Stats
+                FileCount = $top.FileCount; Root = $top.Root; RootLength = $top.RootLength; UnsafeReason = $top.UnsafeReason; Modified = $top.Modified; Stats = $top.Stats; Unscanned = $top.Unscanned
             }
         }
         # Version 4 (Test-SavedFormat): names Windows reserves for a device left out too; 3: names ending in a dot or a
@@ -1223,6 +1223,14 @@ function Read-DotItems([string]$Path) {
     }
 }
 
+# What a saved item holds that the scan did not read, by kind (TopRec.Unscanned). Saved by an earlier version, which did
+# not count the kinds: none, so the scan report names all of it "other files the scan does not read" (Get-UnscannedNote).
+function ConvertFrom-SavedUnscanned($Saved) {
+    $parts = New-UnscannedParts
+    if ($null -ne $Saved) { foreach ($kind in @($parts.Keys)) { $value = $Saved.$kind; if ($null -ne $value) { $parts[$kind] = [long]$value } } }
+    return $parts
+}
+
 function Join-Tsv([object[]]$Values) {
     $parts = New-Object 'string[]' $Values.Length
     for ($i = 0; $i -lt $Values.Length; $i++) { $parts[$i] = ([string]$Values[$i]).Replace("`t", ' ').Replace("`r", ' ').Replace("`n", ' ') }
@@ -1263,7 +1271,7 @@ function Save-ScanResults {
         $tops = foreach ($top in $script:Tops) {
             [pscustomobject]@{
                 Id = $top.Id; Path = $top.Path; Name = $top.Name; IsDirectory = $top.IsDirectory; Size = $top.Size; MoveSize = $top.MoveSize
-                FileCount = $top.FileCount; Root = $top.Root; RootLength = $top.RootLength; UnsafeReason = $top.UnsafeReason; Modified = $top.Modified; Class = $top.Class
+                FileCount = $top.FileCount; Root = $top.Root; RootLength = $top.RootLength; UnsafeReason = $top.UnsafeReason; Modified = $top.Modified; Class = $top.Class; Unscanned = $top.Unscanned
             }
         }
         # The role of each chosen folder and the group items (results saved before have neither).
@@ -1271,7 +1279,7 @@ function Save-ScanResults {
         foreach ($group in $script:GroupTops) {
             [void]$groups.Add([pscustomobject]@{
                 Id = $group.Id; Kind = $group.Kind; Path = $group.Path; Name = $group.Name; IsDirectory = $true; Size = $group.Size; MoveSize = $group.MoveSize
-                FileCount = $group.FileCount; Root = $group.Root; RootLength = $group.RootLength; UnsafeReason = $group.UnsafeReason; Modified = $group.Modified; Class = $group.Class
+                FileCount = $group.FileCount; Root = $group.Root; RootLength = $group.RootLength; UnsafeReason = $group.UnsafeReason; Modified = $group.Modified; Class = $group.Class; Unscanned = $group.Unscanned
                 Members = @($group.Members)
             })
         }
@@ -1468,7 +1476,7 @@ function Import-ScanResults {
             $top = [TopRec]@{
                 Id = [string]$saved.Id; Path = [string]$saved.Path; Name = [string]$saved.Name; IsDirectory = [bool]$saved.IsDirectory
                 Size = [long]$saved.Size; MoveSize = [long]$saved.MoveSize; FileCount = [int]$saved.FileCount; Root = [string]$saved.Root
-                RootLength = [int]$saved.RootLength; UnsafeReason = $saved.UnsafeReason; Stats = (New-TopStats); Class = $class; Modified = [string]$saved.Modified
+                RootLength = [int]$saved.RootLength; UnsafeReason = $saved.UnsafeReason; Stats = (New-TopStats); Class = $class; Modified = [string]$saved.Modified; Unscanned = (ConvertFrom-SavedUnscanned $saved.Unscanned)
             }
             # Its own path holds such a name: blocked, so it is never moved nor a name looked up for it at the destination.
             if (Test-LeftOutPath $top.Path) { $top.UnsafeReason = "Its path holds $(Get-LeftOutWhat $top.Path) (not compared): $($top.Path)" }
@@ -1508,7 +1516,7 @@ function Import-ScanResults {
                 $group = [pscustomobject]@{
                     Id = [string]$saved.Id; Kind = [string]$saved.Kind; Path = [string]$saved.Path; Name = [string]$saved.Name; IsDirectory = $true
                     Size = [long]$saved.Size; MoveSize = [long]$saved.MoveSize; FileCount = [int]$saved.FileCount; Root = [string]$saved.Root
-                    RootLength = [int]$saved.RootLength; UnsafeReason = $saved.UnsafeReason; Stats = (New-TopStats); Class = $class; Modified = [string]$saved.Modified
+                    RootLength = [int]$saved.RootLength; UnsafeReason = $saved.UnsafeReason; Stats = (New-TopStats); Class = $class; Modified = [string]$saved.Modified; Unscanned = (ConvertFrom-SavedUnscanned $saved.Unscanned)
                     Members = [string[]]$members
                 }
                 if (Test-LeftOutPath $group.Path) { $group.UnsafeReason = "Its path holds $(Get-LeftOutWhat $group.Path) (not compared): $($group.Path)" }
@@ -1604,7 +1612,7 @@ function Start-ScanStateRestore {
         $top = [TopRec]@{
             Id = [string]$saved.Id; Path = [string]$saved.Path; Name = [string]$saved.Name; IsDirectory = [bool]$saved.IsDirectory
             Size = [long]$saved.Size; MoveSize = [long]$saved.MoveSize; FileCount = [int]$saved.FileCount; Root = [string]$saved.Root
-            RootLength = [int]$saved.RootLength; UnsafeReason = $saved.UnsafeReason; Stats = $stats; Class = $null; Modified = [string]$saved.Modified
+            RootLength = [int]$saved.RootLength; UnsafeReason = $saved.UnsafeReason; Stats = $stats; Class = $null; Modified = [string]$saved.Modified; Unscanned = (ConvertFrom-SavedUnscanned $saved.Unscanned)
         }
         [void]$script:Tops.Add($top)
         $script:TopById[$top.Id] = $top
