@@ -104,9 +104,9 @@ When you send the archive, a few words help:
 
 - **In the archive:**
   - the logs of the organizer's ten most recent sessions, and the report and the list of duplicates of every scan in them;
-  - the saved results of the last scan, and the folders chosen for it;
+  - the saved results of the last scan, and the folders chosen and excluded for it;
   - the saved state of an unfinished scan;
-  - your **Folders not to move** list;
+  - your **Folders not to move** list, with its exceptions;
   - the lists of what was removed, moved or exported in the sessions whose logs it holds, and the record of a move to another drive that is under way or was cut off;
   - its settings;
   - facts about your computer: the Windows, PowerShell and .NET versions, language and time zone, processor and memory, the drives involved (type, model, bus, media type such as SSD, size and free space), and your browser and window size.
@@ -157,6 +157,18 @@ When you send the archive, a few words help:
 - **If you moved or removed anything,** those items are in the Windows Recycle Bin. A folder named `_to_delete` may also be on a drive. Delete these yourself when you no longer need them.
 
 ## 8. New in this version
+
+**Next version:**
+
+- **Folders can be left out of a scan.** In the folder chooser, open a ticked drive or folder and untick a folder in it: it is excluded from the scan. The scan doesn't read it at all, so nothing in it is compared, moved or removed, however big it is. Tick it again to include it.
+  - The chooser works as a tree: what is in a ticked folder is ticked with it, a box with a dash is partly ticked, and hovering over a box says what a click does. A folder ticked inside an excluded one is scanned as a folder of its own, but nothing in it is moved or removed: a game or program in the excluded folder above it can't be recognised.
+  - Under a ticked Windows drive, a **Sort** box on each folder sorts what is in it by category; the rest of that drive is only searched for duplicates, as before.
+  - The list of what to scan shows **· N excluded ▾** on such an entry, and so do the chooser's list, the progress line, the question before a scan of Windows, **Continue unfinished scan** and the Duplicates page. **Not touched** lists each excluded folder.
+  - The item that holds an excluded folder never moves, the folder that holds one is never removed as a whole, and nothing in it is removed, empty folders included, unless you chose it to scan: a game's files may sit in the part that wasn't read.
+  - Results and unfinished scans of earlier versions load with nothing excluded. An earlier version doesn't know the list: its **Scan again** of results made by this one, and its **Continue unfinished scan** of a scan this one started, read the excluded folders too.
+- **A folder the scan didn't read fully is never called whole.** A folder that holds something the scan doesn't read (a folder you excluded, a name starting with a dot, a link, an online-only item, a name Windows would change) still makes its Duplicates row with the folder that holds every file it read, locked as before, now in true words: **“A” is inside “B”, as far as the scan read** instead of **fully inside**, **Identical folders, as far as the scan read**, the keep reason **holds every file of '…' that the scan read**, and **… so this folder was not fully compared** on its 🔒. Visual compare and the scan report say the same. What is matched and ticked doesn't change.
+- **Exceptions in your folders not to move.** Open a kept folder in the chooser and untick a folder in it: what is in that folder may be moved again (marked **may be moved**). The exceptions are saved in `Data\keep-in-place-except.json`, next to the list, with the list they were made for: an exception counts only while the kept folder it was made in is still the nearest one above it. An earlier version doesn't read that file, so it keeps the whole folder.
+- **The chooser opens on the drives.** Choosing folders to scan or not to move opens on **This PC**, with the drives only. It no longer opens on the Desktop, which looked chosen while nothing was. **⬆ Up** from a drive goes back to the drives. The button names the open folder, such as **Tick “Desktop”**, and is greyed out when that folder is included already.
 
 **2.0-beta.20:**
 

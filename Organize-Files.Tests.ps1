@@ -1978,6 +1978,9 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             (@($browse.Folders | ForEach-Object { $_.Name }) -join ',') | Should Be 'Data,Users'
             [bool]@($browse.Drives | Where-Object { $_.Root -eq "$windowsDrive\" })[0].HoldsWindows | Should Be $true
             [bool]@($browse.Drives | Where-Object { $_.Root -eq "$protectDrive\" })[0].HoldsWindows | Should Be $false
+            # The open folder is the root of an installation (S36: the chooser's "Sort" box under it), here the drive
+            # and the copy of a PC in a folder; a folder in one is not, nor is a drive without one.
+            "$($browse.InstallRoot)|$((Get-BrowseState "$protectDrive\Old PC").InstallRoot)|$((Get-BrowseState "$windowsDrive\Users").InstallRoot)|$((Get-BrowseState "$protectDrive\").InstallRoot)" | Should BeExactly 'True|True|False|False'
             (@((Get-BrowseState "$windowsDrive\Users").Folders | ForEach-Object { $_.Name }) -join ',') | Should Be 'Ann,Public'
             (@((Get-BrowseState "$windowsDrive\Users\Ann").Folders | ForEach-Object { $_.Name }) -join ',') | Should Be 'Desktop,Downloads'
             (@((Get-BrowseState "$protectDrive\").Folders | ForEach-Object { $_.Name }) -join ',') | Should Be 'Git project,Has AppData,Has SVI,Has Trash,Loose,Old PC,Plain,Sorted,Unity proj'
@@ -5679,10 +5682,11 @@ Initialize-NameCoder
             Invoke-TestScan @("$albumDrive\")
             try {
                 Save-ScanState $false
-                # Saved now: ten columns, the ninth a name ending in a dot or a space (none here), the tenth the count.
+                # Saved now: eleven columns, the ninth a name ending in a dot or a space (none here), the tenth the count,
+                # the eleventh a folder you excluded from the scan (none here).
                 $dirsFile = Join-Path $script:ScanStatePath 'dirs.tsv'
                 $saved = @(@([IO.File]::ReadAllLines($dirsFile) | Where-Object { $_.StartsWith("$laptop2`t") })[0].Split("`t"))
-                "$($saved.Count) [$($saved[8])] $($saved[9])" | Should Be '10 [] 1'
+                "$($saved.Count) [$($saved[8])] $($saved[9]) [$($saved[10])]" | Should Be '11 [] 1 []'
                 # The builds before (2.0-beta.15 to 17) wrote nine columns, with no count of unlisted folders.
                 $nine = @([IO.File]::ReadAllLines($dirsFile) | ForEach-Object { (@($_.Split("`t"))[0..8]) -join "`t" })
                 [IO.File]::WriteAllLines($dirsFile, $nine, (New-Object System.Text.UTF8Encoding($false)))
@@ -13595,6 +13599,519 @@ Read-InterruptedMove
                 Sync-PreventSleep
             }
         }
+    }
+
+    Describe 'Folders excluded from the scan: never read, compared, moved or removed (S36)' {
+        # In the chooser a folder inside a ticked folder can be unticked: it is excluded. Here: Steam right in the chosen
+        # folder, the bin folder of a game two levels down, Media with Media\Saves ticked inside it (a chosen folder of its
+        # own), a folder whose name appears nowhere else (for the testing data), and one that is not there.
+        $exBase = "$moveSrc\Excl"
+        $exSaves = "$exBase\Media\Saves"
+        $exSecret = "$exBase\Holder\Only\Секретна тека Остапа"
+        $exList = @("$exBase\Steam", "$exBase\Games\Witcher\bin", "$exBase\Media", $exSecret, "$exBase\Gone")
+        $exFile = { param([string]$Relative, [string]$Text) $path = Join-Path $exBase $Relative; [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)); [IO.File]::WriteAllText($path, ($Text * 100)) }
+        & $exFile 'Keep\a.jpg' 'alpha'; & $exFile 'Photos\a.jpg' 'alpha'
+        & $exFile 'Steam\g.dat' 'gamma'; & $exFile 'Keep\g.dat' 'gamma'
+        & $exFile 'Games\Witcher\bin\w.exe' 'witch'; & $exFile 'Games\Witcher\data\d.dat' 'delta'; & $exFile 'Keep\d.dat' 'delta'
+        & $exFile 'Media\Other\o.dat' 'omega'; & $exFile 'Keep\o.dat' 'omega'
+        # The copies of what is in the folders chosen inside excluded ones go in Copies, with a file of its own: Keep holds
+        # every file of Photos (an "inside" row), and the files of a folder that holds a whole other one are not compared
+        # again, so a copy in Keep would never be listed.
+        & $exFile 'Media\Saves\s.jpg' 'sigma'; & $exFile 'Copies\s.jpg' 'sigma'; & $exFile 'Copies\only.txt' 'unique'
+        & $exFile 'Holder\Only\Секретна тека Остапа\e.dat' 'epsil'
+        $exScan = { param($Roots, $Excluded, [bool]$Resume = $false)
+            Start-ScanJob $Roots $Resume $Excluded
+            $slices = 0
+            while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
+            if (Test-ScanRunning) { throw 'The test scan did not finish.' }
+        }
+        $exGroupOf = { param([string]$Path) @($script:DupGroups | Where-Object { @($_.Members | Where-Object { $_.Path -eq $Path }).Count })[0] }
+
+        It 'reads nothing in an excluded folder, at the first level or deeper, and lists each under Not touched' {
+            & $exScan @($exBase, $exSaves) $exList
+            # The folder ticked inside an excluded one stays a chosen folder of its own.
+            (@($script:ScanRoots) -join '|') | Should Be "$exBase|$exSaves"
+            # A probe of the disk (a game above a chosen folder, a disc's folders of covers) reads none of them either,
+            # however deep; the folder chosen inside one it reads.
+            Read-ProbeFolder "$exBase\Steam" | Should BeNullOrEmpty
+            Read-ProbeFolder "$exBase\Media\Other" | Should BeNullOrEmpty
+            @((Read-ProbeFolder $exSaves).Files | ForEach-Object { $_.Name }) -join '|' | Should Be 's.jpg'
+            (@($script:ScanExcluded) -join '|') | Should Be ($exList -join '|')
+            # No file, folder or item in them; the chosen folder inside Media is read.
+            (@($script:Files | Where-Object { Test-InExcluded $_.Path } | ForEach-Object { $_.Path }) -join '|') | Should Be ''
+            @($script:Files | Where-Object { $_.Path -eq "$exSaves\s.jpg" }).Count | Should Be 1
+            foreach ($folder in @("$exBase\Steam", "$exBase\Games\Witcher\bin", "$exBase\Media", "$exBase\Media\Other", $exSecret)) { "$folder $($script:Dirs.ContainsKey($folder))" | Should Be "$folder False" }
+            (@($script:Tops | Where-Object { $_.Root -eq $exBase } | ForEach-Object { $_.Name } | Sort-Object) -join '|') | Should Be 'Copies|Games|Holder|Keep|Photos'
+            # Each one under "Not touched", once; the one not there says so.
+            $listed = @($script:Skipped | Where-Object { $_.Reason -like 'Excluded from this scan*' } | ForEach-Object { "$($_.Path): $($_.Reason)" })
+            ($listed -join '|') | Should Be ((@($exList | Select-Object -First 4 | ForEach-Object { "$($_): $($script:ExcludedReason)" }) + @("$exBase\Gone: $($script:ExcludedGoneReason)")) -join '|')
+            $log = [IO.File]::ReadAllText($script:LogPath)
+            $log | Should Match ([regex]::Escape("Excluded from this scan: `"$exBase\Steam`", `"$exBase\Games\Witcher\bin`", `"$exBase\Media`", `"$exSecret`", `"$exBase\Gone`" (not found)"))
+            # Copies in them are not seen: Keep\g.dat and Keep\o.dat have no group.
+            "$([bool](& $exGroupOf "$exBase\Keep\g.dat")) $([bool](& $exGroupOf "$exBase\Keep\o.dat"))" | Should Be 'False False'
+            # A copy in the chosen folder inside Media is compared.
+            (@((& $exGroupOf "$exSaves\s.jpg").Members | ForEach-Object { $_.Path } | Sort-Object) -join '|') | Should Be "$exBase\Copies\s.jpg|$exSaves\s.jpg"
+        }
+        It 'never moves an item that holds an excluded folder, nor a chosen folder whole that holds one' {
+            $script:TopById[@($script:Tops | Where-Object { $_.Path -eq "$exBase\Games" })[0].Id].UnsafeReason | Should Be "Holds $exBase\Games\Witcher\bin, which you excluded from the scan"
+            @($script:Tops | Where-Object { $_.Path -eq "$exBase\Holder" })[0].UnsafeReason | Should Be "Holds $exSecret, which you excluded from the scan"
+            # Excl is a folder of its own, so it moves as one group: the group stays, for the item in it that holds one.
+            $plan = @{}
+            foreach ($entry in (Get-Plan)) { $plan[$entry.Top.Path] = $entry }
+            "$($plan[$exBase].Status) $($plan[$exBase].Reason)" | Should Be "blocked Holds an item that is never moved, Games: Holds $exBase\Games\Witcher\bin, which you excluded from the scan"
+            # Sorted item by item (as you can switch it): each item that holds one stays.
+            $script:RoleOverrides = @{ $exBase = 'container' }
+            try {
+                $plan = @{}
+                foreach ($entry in (Get-Plan)) { $plan[$entry.Top.Path] = $entry }
+                "$($plan["$exBase\Games"].Status) $($plan["$exBase\Holder"].Status)" | Should Be 'blocked blocked'
+            } finally { $script:RoleOverrides = @{} }
+            Get-GroupFolderBlock $exBase @() | Should Be "Holds $exBase\Steam, which you excluded from the scan"
+            Get-GroupFolderBlock "$exBase\Keep" @() | Should BeNullOrEmpty
+        }
+        It 'claims no folder that holds one whole: its row says what the scan read; lists none as empty, and removes nothing in it' {
+            $script:Dirs["$exBase\Games\Witcher"].Excluded | Should Be "$exBase\Games\Witcher\bin"
+            $gamesBlock = "holds $exBase\Games\Witcher\bin, which you excluded from the scan, so this folder was not fully compared"
+            Get-SubtreeBlock $script:Dirs["$exBase\Games"] | Should Be $gamesBlock
+            # Holder\Only holds nothing but the excluded folder: not empty, nor is Holder.
+            (@($script:EmptyFolders | Where-Object { $_.Path -like "$exBase\*" } | ForEach-Object { $_.Path }) -join '|') | Should Be ''
+            # Witcher's .exe was not read, so Witcher may not be known for a game: nothing in it is removed.
+            (@($script:ExcludedHolders.Keys) | Sort-Object) -join '|' | Should Be "$exBase\Games\Witcher|$exBase\Holder\Only"
+            # Keep holds every file of Games that the scan read: the row stays, with words that claim only those (the
+            # page says "as far as the scan read"); Games is locked, Keep keeps the files, and nothing is ticked.
+            $row = & $exGroupOf "$exBase\Games"
+            "$($row.Kind) $($row.Relation) $($row.NotFullyRead)" | Should Be 'contained INSIDE 1'
+            $row.KeepReason | Should BeExactly "holds every file of 'Games' that the scan read"
+            (@($row.Members | ForEach-Object { "$($_.Path.Substring($exBase.Length + 1))|$($_.Role)|$([bool]$_.Locked)|$([bool]$_.Delete)|$($_.LockReason)" }) -join "`n") | Should BeExactly "Games|inside|True|False|$gamesBlock`nKeep|container|True|False|keeps the files of the other folder, so it always stays"
+            # A folder read whole keeps the words it had: Keep holds every file of Photos too.
+            $photosRow = & $exGroupOf "$exBase\Photos"
+            "$($photosRow.NotFullyRead) $($photosRow.KeepReason)" | Should BeExactly "0 holds every file of 'Photos'"
+            # The page gets the flag, and results read back keep it.
+            @((Get-ResultsPart).Fields.Duplicates | Where-Object { $_.Id -eq $row.Id })[0].NotFullyRead | Should Be 1
+            Import-ScanResults
+            $again = & $exGroupOf "$exBase\Games"
+            "$($again.NotFullyRead) $($again.KeepReason)" | Should BeExactly "1 holds every file of 'Games' that the scan read"
+            # With a file of their own in Witcher's data and in Photos, no folder is wholly in Keep, so the copies make rows of
+            # files: the one in Witcher (which holds the excluded bin) is locked; right in the chosen folder nothing is locked
+            # for it. And a folder whose dot folder was not read (as a phone keeps thumbnails), wholly in another: the same
+            # words, also in Visual compare (the row is filed under Pictures).
+            & $exFile 'Games\Witcher\data\own.txt' 'golf'; & $exFile 'Photos\own.txt' 'papa'
+            & $exFile 'Shots\Trip\p1.jpg' 'pone'; & $exFile 'Shots\Trip\.thumbnails\t1.jpg' 'tone'; & $exFile 'Shots\Picks\p1.jpg' 'pone'; & $exFile 'Shots\Picks\own.jpg' 'pown'
+            try {
+                & $exScan @($exBase, $exSaves) $exList
+                $witcher = @((& $exGroupOf "$exBase\Keep\d.dat").Members | Where-Object { $_.Path -eq "$exBase\Games\Witcher\data\d.dat" })[0]
+                "$($witcher.Locked) $($witcher.Delete)" | Should Be 'True False'
+                $witcher.LockReason | Should Be "inside $exBase\Games\Witcher, which holds $exBase\Games\Witcher\bin, a folder you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed"
+                (@((& $exGroupOf "$exBase\Keep\a.jpg").Members | ForEach-Object { [bool]$_.Locked }) -join '|') | Should Be 'False|False'
+                $trip = & $exGroupOf "$exBase\Shots\Trip"
+                "$($trip.Relation) $($trip.NotFullyRead) $($trip.KeepReason)" | Should BeExactly "INSIDE 1 holds every file of 'Trip' that the scan read"
+                @($trip.Members | Where-Object { $_.Role -eq 'inside' })[0].LockReason | Should BeExactly "holds '.thumbnails' in $exBase\Shots\Trip: names starting with a dot are not scanned, so this folder was not fully compared"
+                @((Get-PhotoTable).Groups | Where-Object { $_.Id -eq $trip.Id })[0].NotFullyRead | Should Be 1
+                # The scan report says the same.
+                [IO.File]::ReadAllText($script:ScanReportPath) | Should Match ([regex]::Escape('Folder inside another, as far as the scan read (100% of the 1 files it read)'))
+                # Witcher, which holds the excluded bin itself, wholly in Keep (Games is not): its lock says so in the same
+                # words. Identical folders: the row counts a folder the scan did not read fully (On1\G); in Off, P\G leaves
+                # its row (P is matched as a whole), and the row of what stays counts none.
+                [IO.File]::Delete("$exBase\Games\Witcher\data\own.txt"); & $exFile 'Games\own.txt' 'hotel'
+                & $exFile 'Twin\On1\G\x.jpg' 'xray'; & $exFile 'Twin\On1\G\y.jpg' 'yank'; & $exFile 'Twin\On1\G\.cache\z.jpg' 'zulu'; & $exFile 'Twin\On1\o1.txt' 'oone'
+                & $exFile 'Twin\On2\G\x.jpg' 'xray'; & $exFile 'Twin\On2\G\y.jpg' 'yank'; & $exFile 'Twin\On2\o2.txt' 'otwo'
+                & $exFile 'Twin\Off\P\G\k.jpg' 'kilo'; & $exFile 'Twin\Off\P\G\l.jpg' 'lima'; & $exFile 'Twin\Off\P\G\.thumbs\t.jpg' 'tdot'; & $exFile 'Twin\Off\P\c.txt' 'cnov'; & $exFile 'Twin\Off\P\d.txt' 'dnov'
+                & $exFile 'Twin\Off\Q\G\k.jpg' 'kilo'; & $exFile 'Twin\Off\Q\G\l.jpg' 'lima'; & $exFile 'Twin\Off\Q\q.txt' 'qown'
+                & $exFile 'Twin\Off\T\G\k.jpg' 'kilo'; & $exFile 'Twin\Off\T\G\l.jpg' 'lima'; & $exFile 'Twin\Off\T\t.txt' 'town'
+                & $exFile 'Twin\Off\S\c.txt' 'cnov'; & $exFile 'Twin\Off\S\d.txt' 'dnov'
+                & $exScan @($exBase, $exSaves) $exList
+                $witcherRow = & $exGroupOf "$exBase\Games\Witcher"
+                "$($witcherRow.Relation) $($witcherRow.NotFullyRead) $($witcherRow.KeepReason)" | Should BeExactly "INSIDE 1 holds every file of 'Witcher' that the scan read"
+                @($witcherRow.Members | Where-Object { $_.Role -eq 'inside' })[0].LockReason | Should BeExactly "holds $exBase\Games\Witcher\bin, which you excluded from the scan, so this folder was not fully compared"
+                $on = & $exGroupOf "$exBase\Twin\On1\G"
+                "$($on.Kind) $($on.Relation) $($on.NotFullyRead)" | Should Be 'folders IDENTICAL 1'
+                $off = & $exGroupOf "$exBase\Twin\Off\Q\G"
+                "$($off.Kind) $($off.Relation) $($off.NotFullyRead) $((@($off.Members | ForEach-Object { $_.Path.Substring($exBase.Length + 1) }) | Sort-Object) -join '|')" | Should Be 'folders IDENTICAL 0 Twin\Off\Q\G|Twin\Off\T\G'
+                $pageRows = @((Get-ResultsPart).Fields.Duplicates)
+                (@($on, $off) | ForEach-Object { $id = $_.Id; [string]@($pageRows | Where-Object { $_.Id -eq $id })[0].NotFullyRead }) -join ' ' | Should Be '1 0'
+                $report = [IO.File]::ReadAllText($script:ScanReportPath)
+                ([regex]::Matches($report, 'Identical folders, as far as the scan read &middot;')).Count | Should Be 1
+                ([regex]::Matches($report, 'Identical folders &middot;')).Count | Should Be 1
+                # A folder that holds one you chose to scan on its own: the same words, ending the same way.
+                [void]$script:NestedParents.Add("$exBase\Twin\On2")
+                try { Get-SubtreeBlock $script:Dirs["$exBase\Twin\On2"] | Should BeExactly "holds a folder you chose to scan on its own in $exBase\Twin\On2, so this folder was not fully compared" }
+                finally { [void]$script:NestedParents.Remove("$exBase\Twin\On2") }
+            } finally {
+                [IO.File]::Delete("$exBase\Games\Witcher\data\own.txt"); [IO.File]::Delete("$exBase\Photos\own.txt"); [IO.File]::Delete("$exBase\Games\own.txt")
+                [IO.Directory]::Delete("$exBase\Shots", $true)
+                if ([IO.Directory]::Exists("$exBase\Twin")) { [IO.Directory]::Delete("$exBase\Twin", $true) }
+                # The results the next Its read back.
+                & $exScan @($exBase, $exSaves) $exList
+            }
+        }
+        It 'keeps the results'' excluded folders when they are read back, and none from results saved before' {
+            Import-ScanResults
+            (@($script:ScanExcluded) -join '|') | Should Be ($exList -join '|')
+            (@((Get-OrganizerState).ScanExcluded) -join '|') | Should Be ($exList -join '|')
+            (@($script:ExcludedHolders.Keys) | Sort-Object) -join '|' | Should Be "$exBase\Games\Witcher|$exBase\Holder\Only"
+            (Get-LockReason "$exBase\Games\Witcher\data\d.dat" $false) | Should Match 'a folder you excluded from the scan'
+            $metaFile = Join-Path $script:ResultsPath 'meta.json'
+            $kept = [IO.File]::ReadAllText($metaFile)
+            try {
+                $meta = ConvertFrom-Json $kept
+                $meta.PSObject.Properties.Remove('ScanExcluded')
+                [IO.File]::WriteAllText($metaFile, (ConvertTo-Json -InputObject $meta -Depth 12 -Compress))
+                Import-ScanResults
+                "$($script:ScanExcluded.Count) $($script:ExcludedHolders.Count)" | Should Be '0 0'
+                # (Witcher may now be known for a program from the disk, with a lock of its own: not this one.)
+                [string](Get-LockReason "$exBase\Games\Witcher\data\d.dat" $false) | Should Not Match 'excluded'
+            } finally { [IO.File]::WriteAllText($metaFile, $kept); Import-ScanResults }
+        }
+        It 'keeps the hash cache entries of an excluded folder, and drops those of files gone from the scanned part' {
+            $lines = @([IO.File]::ReadAllLines($script:HashCachePath))
+            $lines += @("$exBase\Steam\g.dat`t500`t1`tP`tH", "$exBase\Vanished.dat`t500`t1`tP`tH")
+            [IO.File]::WriteAllLines($script:HashCachePath, [string[]]$lines, (New-Object System.Text.UTF8Encoding($false)))
+            & $exScan @($exBase, $exSaves) $exList
+            $paths = @([IO.File]::ReadAllLines($script:HashCachePath) | ForEach-Object { $_.Split("`t")[0] })
+            "$(@($paths | Where-Object { $_ -eq "$exBase\Steam\g.dat" }).Count) $(@($paths | Where-Object { $_ -eq "$exBase\Vanished.dat" }).Count) $(@($paths | Where-Object { $_ -eq "$exSaves\s.jpg" }).Count)" | Should Be '1 0 1'
+        }
+        It 'continues a scan with the excluded folders it started with, and starts step 1 again with another list' {
+            & $exScan @($exBase, $exSaves) $exList
+            try {
+                Save-ScanState $false
+                ((Read-LastScanExcluded) -join '|') | Should Be ($exList -join '|')
+                # The page sends none: the saved list is used, and the saved progress (this resume's own lines of the log).
+                $logStart = [IO.File]::ReadAllText($script:LogPath).Length
+                & $exScan @($exBase, $exSaves) @() $true
+                (@($script:ScanExcluded) -join '|') | Should Be ($exList -join '|')
+                $resumed = [IO.File]::ReadAllText($script:LogPath).Substring($logStart)
+                $resumed | Should Match 'Continued scan: loaded'
+                $resumed | Should Not Match 'step 1 starts again'
+                (@($script:Files | Where-Object { Test-InExcluded $_.Path }).Count) | Should Be 0
+                # last-scan.json changed by hand to another list (Steam taken out; Media stays, so the chosen folders are
+                # the same): the folders still to look through were found with the first one, so step 1 starts again with
+                # the new one.
+                Save-ScanState $false
+                $record = ConvertFrom-Json ([IO.File]::ReadAllText($script:LastScanPath))
+                $record.Excluded = @($exList | Where-Object { $_ -ne "$exBase\Steam" })
+                [IO.File]::WriteAllText($script:LastScanPath, (ConvertTo-Json -InputObject $record -Compress))
+                $logStart = [IO.File]::ReadAllText($script:LogPath).Length
+                & $exScan @($exBase, $exSaves) @() $true
+                [IO.File]::ReadAllText($script:LogPath).Substring($logStart) | Should Match 'Saved step 1 progress was made with other excluded folders, so step 1 starts again'
+                (@($script:ScanRoots) -join '|') | Should Be "$exBase|$exSaves"
+                @($script:Files | Where-Object { $_.Path -eq "$exBase\Steam\g.dat" }).Count | Should Be 1
+                # Saved by a version without the list: none.
+                [IO.File]::WriteAllText($script:LastScanPath, '{"Roots":["Z:\\Old"],"Started":"2026-12-29 10:00","Completed":false}')
+                $older = Read-LastScanExcluded
+                "$($null -ne $older) $(@($older).Count)" | Should Be 'True 0'
+            } finally { Remove-ScanState }
+        }
+        It 'checks the list it is sent: drops what is no exclusion, refuses a file or a name Windows would change' {
+            & $exScan @($exBase) @("$exBase\Steam", "$exBase\steam\", "$exBase\Steam\Deeper", $exBase, "$moveSrc\Elsewhere")
+            (@($script:ScanExcluded) -join '|') | Should Be "$exBase\Steam"
+            $log = [IO.File]::ReadAllText($script:LogPath)
+            $log | Should Match ([regex]::Escape("Excluded folder dropped: it is inside $exBase\Steam, which is excluded too: $exBase\Steam\Deeper"))
+            $log | Should Match ([regex]::Escape("Excluded folder dropped: it is a folder you chose to scan: $exBase"))
+            $log | Should Match ([regex]::Escape("Excluded folder dropped: it is not inside a folder you chose to scan: $moveSrc\Elsewhere"))
+            # Refused before anything changes: the results shown stay.
+            $before = $script:ScanId
+            (Get-ErrorText { Start-ScanJob @($exBase) $false @("$exBase\Keep\a.jpg") }) | Should Be "Excluded folder '$exBase\Keep\a.jpg' is a file, not a folder."
+            (Get-ErrorText { Start-ScanJob @($exBase) $false @("$exBase\Keep.") }) | Should Match 'ends in a dot or a space'
+            (Get-ErrorText { Start-ScanJob @($exBase) $false @("$exBase\CON") }) | Should Match 'reserves for a device'
+            "$($script:ScanId) $(Test-ScanRunning)" | Should Be "$before False"
+            # Through the page's request: "excluded" next to "paths".
+            $reply = Get-ApiResponse '/api/scan' 'POST' (ConvertTo-Json -Compress ([pscustomobject]@{ paths = @($exBase); excluded = @("$exBase\Media"); resume = $false }))
+            (@((ConvertFrom-Json $reply.Body).ScanExcluded) -join '|') | Should Be "$exBase\Media"
+            $slices = 0
+            while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
+            @($script:Files | Where-Object { $_.Path -like "$exBase\Media\*" }).Count | Should Be 0
+        }
+        It 'opens the chooser on the drives: lists only the drives, reads no folder, and offers nothing to choose' {
+            $desktop = $script:Desktop
+            try {
+                # A Desktop that is not there stops a folder view; the drives view does not look at it, nor at any folder.
+                $script:Desktop = "$moveSrc\No such Desktop"
+                $view = Get-BrowseState '' 'drives'
+                "$($view.AtDrives)|$($view.CurrentPath)|$($view.Parent)|$($view.CanChoose)|$(@($view.Folders).Count)|$($view.ListingError)" | Should BeExactly 'True|||False|0|'
+                [bool]@($view.Drives | Where-Object { $_.Root -eq "$windowsDrive\" })[0].HoldsWindows | Should Be $true
+                (Get-ErrorText { Get-BrowseState '' }) | Should Not BeNullOrEmpty
+                $page = (Get-ApiResponse '/api/browse' 'POST' '{"view":"drives"}').Body | ConvertFrom-Json
+                "$($page.AtDrives)|$($page.CanChoose)|$(@($page.Folders).Count)" | Should Be 'True|False|0'
+            } finally { $script:Desktop = $desktop }
+            # A folder view says it is one, with the drives as before.
+            $folderView = Get-BrowseState "$windowsDrive\"
+            "$($folderView.AtDrives)|$([bool]@($folderView.Drives | Where-Object { $_.Root -eq "$windowsDrive\" })[0].HoldsWindows)" | Should Be 'False|True'
+        }
+        It 'reads nothing in an excluded folder for a folder chosen inside it, which stays where it is and keeps its files' {
+            # Kit\Thing would be a game if it were read; Saves in it is chosen on its own, with a copy of t.sav in Tango (a folder no row takes in: here
+            # Media is read, and Media\Saves is wholly inside Copies).
+            $thing = "$exBase\Kit\Thing"; $thingSaves = "$thing\Saves"
+            & $exFile 'Kit\Thing\steam_api.dll' 'steam'; & $exFile 'Kit\Thing\Thing.exe' 'thing'; & $exFile 'Kit\Thing\Saves\t.sav' 'tango'; & $exFile 'Tango\t.sav' 'tango'; & $exFile 'Tango\own.txt' 'oscar'
+            # Empty folders: in the chosen folder inside Thing, in Witcher (which holds its excluded bin), and one elsewhere.
+            $emptyHere = @("$thingSaves\emptydir", "$exBase\Games\Witcher\emptylogs", "$exBase\Photos\emptyok")
+            foreach ($folder in $emptyHere) { [void][IO.Directory]::CreateDirectory($folder) }
+            try {
+                & $exScan @($exBase, $thingSaves) @($thing, "$exBase\Games\Witcher\bin")
+                (@($script:ScanRoots) -join '|') | Should Be "$exBase|$thingSaves"
+                Get-UnitOfFolder $thing | Should BeNullOrEmpty
+                $role = Get-ChosenFolderRole $thingSaves
+                "$($role.Role)|$($role.CanSwitch)|$($role.Excluded)" | Should Be "group|False|$thing"
+                @($script:GroupTops | Where-Object { $_.Path -eq $thingSaves })[0].UnsafeReason | Should Be (Get-ExcludedAboveReason $thing)
+                @($script:Tops | Where-Object { $_.Path -eq "$thingSaves\t.sav" })[0].UnsafeReason | Should Be "Inside $thing, which you excluded from the scan: a game or program there can't be recognised, so it stays where it is"
+                [IO.File]::ReadAllText($script:LogPath) | Should Match ([regex]::Escape("The chosen folder $thingSaves is inside $thing, which you excluded from the scan: it is searched for duplicates, but nothing in it is moved or removed."))
+                # Its copy is compared, and locked.
+                $member = @((& $exGroupOf "$thingSaves\t.sav").Members | Where-Object { $_.Path -eq "$thingSaves\t.sav" })[0]
+                "$($member.Locked) $($member.Delete)" | Should Be 'True False'
+                $member.LockReason | Should Be "inside $thing, which you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed"
+                # The copy that stays, when it holds an excluded folder: its live listing leaves that folder out, as the
+                # scan did; a folder to be removed that holds one stops.
+                (@((Get-LiveSnapshot "$exBase\Games\Witcher" $true).Keys) -join '|') | Should Be 'data\d.dat'
+                (Get-ErrorText { Get-LiveSnapshot "$exBase\Games\Witcher" $false }) | Should Be "Holds $exBase\Games\Witcher\bin, which you excluded from the scan, so it is not read"
+                # Nothing in them is removed, empty folders included: not listed, and refused with the reason of the lock.
+                (@($script:EmptyFolders | Where-Object { $_.Path -like "$exBase\*" } | ForEach-Object { $_.Path }) -join '|') | Should Be "$exBase\Photos\emptyok"
+                [IO.File]::ReadAllText($script:LogPath) | Should Match ([regex]::Escape('Empty folders inside a folder you excluded from the scan, or inside one that holds it, are not listed: 2.'))
+                Get-EmptyFolderBlock "$thingSaves\emptydir" | Should Be $member.LockReason
+                Get-EmptyFolderBlock "$exBase\Games\Witcher\emptylogs" | Should Be "inside $exBase\Games\Witcher, which holds $exBase\Games\Witcher\bin, a folder you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed"
+                Get-EmptyFolderBlock "$exBase\Photos\emptyok" | Should BeNullOrEmpty
+            } finally {
+                foreach ($folder in $emptyHere) { if ([IO.Directory]::Exists($folder)) { [IO.Directory]::Delete($folder) } }
+                [IO.Directory]::Delete("$exBase\Tango", $true)
+                [IO.Directory]::Delete("$exBase\Kit", $true)
+            }
+        }
+        It 'reads no excluded folder below a dot folder or deeper below an emptied one, and moves or removes nothing that holds one' {
+            # Old\Sub\Cache is excluded and holds only junk: Old is empty but for it once its copy of dup.txt goes.
+            # Proj\.cache\big is excluded inside a dot folder, which the scan only measures.
+            & $exFile 'Old\dup.txt' 'oscar'; & $exFile 'Keep\dup.txt' 'oscar'; & $exFile 'Old\Sub\Cache\Thumbs.db' 'thumb'
+            & $exFile 'Proj\a.txt' 'papa'; & $exFile 'Proj\.cache\big\secret.txt' 'secret'
+            try {
+                & $exScan @($exBase) @("$exBase\Old\Sub\Cache", "$exBase\Proj\.cache\big")
+                # The excluded folder in the dot folder is not measured, and the item that holds it never moves; the move
+                # check right before moving stops at it too.
+                $proj = @($script:Tops | Where-Object { $_.Path -eq "$exBase\Proj" })[0]
+                "$($proj.UnsafeReason) / $($proj.MoveSize)" | Should Be "Holds $exBase\Proj\.cache\big, which you excluded from the scan / 400"
+                (Get-ErrorText { Get-FolderSize "$exBase\Proj" }) | Should Be "Holds $exBase\Proj\.cache\big, which you excluded from the scan"
+                # Old is inside Keep (its one file is there too), but it is never removed as a whole: it holds the excluded
+                # folder. Once its copy of dup.txt goes, Old is not offered as left empty, and is refused as an empty folder.
+                $oldRow = @((& $exGroupOf "$exBase\Old").Members | Where-Object { $_.Path -eq "$exBase\Old" })[0]
+                $oldRow | Should Not BeNullOrEmpty
+                "$([bool]$oldRow.Locked) $($oldRow.LockReason)" | Should Be "True holds $exBase\Old\Sub\Cache, which you excluded from the scan, so this folder was not fully compared"
+                [IO.File]::Delete("$exBase\Old\dup.txt")
+                @(Get-FoldersEmptiedBy @("$exBase\Old\dup.txt")).Count | Should Be 0
+                Test-FolderHasNothing "$exBase\Old" | Should Be $false
+                Get-EmptyFolderBlock "$exBase\Old" | Should Be "a folder that holds $exBase\Old\Sub\Cache, which you excluded from the scan"
+                Get-EmptyFolderBlock "$exBase\Old\Sub" | Should Be "inside $exBase\Old\Sub, which holds $exBase\Old\Sub\Cache, a folder you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed"
+            } finally {
+                if ([IO.File]::Exists("$exBase\Keep\dup.txt")) { [IO.File]::Delete("$exBase\Keep\dup.txt") }
+                foreach ($folder in "$exBase\Old", "$exBase\Proj") { if ([IO.Directory]::Exists($folder)) { [IO.Directory]::Delete($folder, $true) } }
+            }
+        }
+        It 'never moves an item that holds an excluded folder not there at the scan, nor lists one that came back' {
+            # Back\X and Back2\.cache\Y (inside a dot folder) are excluded but not there: exclusions go by path, so the
+            # items that hold them are blocked all the same, and a move to another drive stops at one that came back.
+            & $exFile 'Back\a.txt' 'alpha'; & $exFile 'Back2\b.txt' 'bravo'; & $exFile 'Back2\.cache\c.txt' 'charl'
+            try {
+                & $exScan @($exBase) @("$exBase\Back\X", "$exBase\Back2\.cache\Y")
+                foreach ($name in 'Back\X', 'Back2\.cache\Y') {
+                    $top = @($script:Tops | Where-Object { $_.Path -eq "$exBase\$(($name -split '\\')[0])" })[0]
+                    $top.UnsafeReason | Should Be "Holds $exBase\$name, which you excluded from the scan"
+                    [void][IO.Directory]::CreateDirectory("$exBase\$name"); [IO.File]::WriteAllText("$exBase\$name\private.txt", '')
+                    $listing = New-CopyListing $top.Path $true
+                    (Get-ErrorText { Step-CopyListing $listing $top.Path ([Diagnostics.Stopwatch]::StartNew()) 60000 }) | Should Be "Holds $exBase\$name, which you excluded from the scan"
+                    @($listing.Files | Where-Object { $_.Rel -like '*private.txt' }).Count | Should Be 0
+                }
+            } finally {
+                foreach ($folder in "$exBase\Back", "$exBase\Back2") { if ([IO.Directory]::Exists($folder)) { [IO.Directory]::Delete($folder, $true) } }
+            }
+        }
+        It 'allows a destination in an excluded folder, and says the next scan won''t see what is moved there' {
+            & $exScan @($exBase, $exSaves) $exList
+            # In the excluded Steam, Steam itself, in the folder chosen inside the excluded Media (the next scan reads it),
+            # and in a folder that is scanned.
+            $dest = [ordered]@{ Pictures = "$exBase\Steam\Shots"; Books = "$exBase\Steam"; Documents = "$exSaves\Docs"; Music = "$exBase\Keep" }
+            foreach ($folder in $dest.Values) { [void][IO.Directory]::CreateDirectory($folder) }
+            try {
+                Set-OrganizerPlan ([pscustomobject]@{ categories = @(foreach ($name in $dest.Keys) { [pscustomobject]@{ name = $name; destination = $dest[$name]; skip = $false } }) })
+                $byName = @{}; foreach ($category in @((Get-OrganizerState).Categories)) { $byName[$category.Name] = $category }
+                (@($dest.Keys | ForEach-Object { "$_ $($byName[$_].Destination -eq $dest[$_]) $($byName[$_].DestinationExcluded)" }) -join ', ') | Should Be 'Pictures True True, Books True True, Documents True False, Music True False'
+                $byName['Movies'].DestinationExcluded | Should Be $false
+            } finally {
+                Set-OrganizerPlan ([pscustomobject]@{ categories = @(foreach ($name in $dest.Keys) { [pscustomobject]@{ name = $name; destination = ''; skip = $false } }) })
+                foreach ($folder in "$exBase\Steam\Shots", "$exSaves\Docs") { if ([IO.Directory]::Exists($folder)) { [IO.Directory]::Delete($folder) } }
+            }
+        }
+        It 'shows an excluded folder in the results tree as excluded, and never lists it' {
+            & $exScan @($exBase, $exSaves) $exList
+            $listing = Get-FolderListing $exBase
+            (@($listing.Dirs | Where-Object { $_.Name -in 'Steam', 'Media', 'Keep' } | ForEach-Object { "$($_.Name) $($_.Excluded)" }) -join ', ') | Should Be 'Keep False, Media True, Steam True'
+            Get-ErrorText { Get-FolderListing "$exBase\Steam" } | Should Be 'Excluded from this scan: not listed.'
+            Get-ErrorText { Get-FolderListing "$exBase\Media\Other" } | Should Be 'Excluded from this scan: not listed.'
+            # The folder chosen inside an excluded one is read, and listed.
+            (@((Get-FolderListing $exSaves).Files | ForEach-Object { $_.Name }) -join ',') | Should Be 's.jpg'
+        }
+        It 'codes an excluded folder''s name in the testing data, though nothing in it was read' {
+            & $exScan @($exBase, $exSaves) $exList
+            $texts = Read-ZipTexts (New-TestingDataZip $null).Path
+            (Find-NamesInZip $texts @('Секретна тека Остапа')) -join "`n" | Should BeNullOrEmpty
+            # The list is in the zip's info, coded.
+            (($texts.Values -join "`n") -match '"FoldersExcluded"') | Should Be $true
+        }
+        if (Test-ScanRunning) { Stop-ScanJob }
+        Remove-ScanState
+        [IO.Directory]::Delete($exBase, $true)
+    }
+    Describe 'Folders not to move with exceptions: the deepest listed folder decides (S36)' {
+        # Photos is kept; "To sort" in it is an exception (what is in it may be moved); Best in that is kept again. A copy
+        # of a.jpg sits in each part and in Loose, a copy of b.jpg in Best and in Loose. One more exception has a name
+        # found nowhere else (for the testing data); it need not exist.
+        $kxBase = "$moveSrc\KeepEx"
+        $kxSort = "$kxBase\Photos\To sort"
+        $kxSecret = "$kxBase\Photos\Тека Ярини"
+        $kxFile = { param([string]$Relative, [string]$Text) $path = Join-Path $kxBase $Relative; [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)); [IO.File]::WriteAllText($path, ($Text * 100)) }
+        & $kxFile 'Photos\2019\a.jpg' 'alpha'; & $kxFile 'Photos\To sort\a.jpg' 'alpha'; & $kxFile 'Loose\a.jpg' 'alpha'
+        & $kxFile 'Photos\To sort\Best\b.jpg' 'bravo'; & $kxFile 'Loose\b.jpg' 'bravo'; & $kxFile 'Photos\To sort\x.txt' 'xray'
+        $kxBefore = @($script:KeepInPlace)
+        $kxSet = { param([string[]]$Folders, [string[]]$Except)
+            Sync-KeepInPlace
+            [void](Set-KeepInPlace ([pscustomobject]@{ folders = @($Folders); base = @($script:KeepInPlace); except = @($Except); baseExcept = @($script:KeepExcept) }))
+        }
+        $kxScan = { param($Roots)
+            Start-ScanJob $Roots $false
+            $slices = 0
+            while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
+            if (Test-ScanRunning) { throw 'The test scan did not finish.' }
+        }
+        $kxMember = { param([string]$Path) foreach ($group in $script:DupGroups) { foreach ($member in $group.Members) { if ($member.Path -eq $Path) { return $member } } } }
+        $kxItem = { param([string]$Path) @((Get-OrganizerState).Items | Where-Object { $_.Path -eq $Path -and $_.Kind -ne 'profiles' })[0] }
+
+        It 'saves the exceptions in a file of their own, as strictly as the list, and the route gives and takes them' {
+            Test-Path -LiteralPath $script:KeepExceptPath | Should Be $false
+            & $kxSet @("$kxBase\Photos", "$kxSort\Best") @($kxSort, "$kxSort\Best\Raw", "$kxBase\Loose")
+            (@($script:KeepExcept) -join '|') | Should Be "$kxSort|$kxSort\Best\Raw"
+            (@((Read-KeepExceptFile $script:KeepExceptPath).Folders) -join '|') | Should Be "$kxSort|$kxSort\Best\Raw"
+            # The list file is as an older organizer reads it: only "Folders", and its note names the other file.
+            $listText = [IO.File]::ReadAllText($script:KeepInPlacePath)
+            $listText | Should Not Match '"Except"'
+            $listText | Should Match 'keep-in-place-except\.json'
+            [IO.File]::ReadAllText($script:LogPath) | Should Match ([regex]::Escape("Exception dropped: it is not inside a folder not to move: $kxBase\Loose"))
+            [IO.File]::ReadAllText($script:LogPath) | Should Match ([regex]::Escape("Now: `"$kxBase\Photos`" (except `"$kxSort`"), `"$kxSort\Best`" (except `"$kxSort\Best\Raw`")"))
+            $got = (Get-ApiResponse '/api/keep-in-place' 'GET' $null).Body | ConvertFrom-Json
+            (@($got.Except) -join '|') | Should Be "$kxSort|$kxSort\Best\Raw"
+            (@((Get-OrganizerState).KeepExcept) -join '|') | Should Be "$kxSort|$kxSort\Best\Raw"
+            # Through the route, as the page sends it: a page that loaded other exceptions is refused.
+            $body = ConvertTo-Json -Compress ([pscustomobject]@{ folders = @($script:KeepInPlace); base = @($script:KeepInPlace); except = @($kxSort); baseExcept = @($kxSort) })
+            (Get-ErrorText { Get-ApiResponse '/api/keep-in-place' 'POST' $body }) | Should Be 'The list changed since this page loaded. Reload the page.'
+            $body = ConvertTo-Json -Compress ([pscustomobject]@{ folders = @($script:KeepInPlace); base = @($script:KeepInPlace); except = @($kxSort, $kxSecret); baseExcept = @($script:KeepExcept) })
+            [void](Get-ApiResponse '/api/keep-in-place' 'POST' $body)
+            (@($script:KeepExcept) -join '|') | Should Be "$kxSort|$kxSecret"
+        }
+        It 'moves what is in an exception, keeps what is kept again inside it, and never moves an item that holds a kept folder' {
+            & $kxScan @($kxSort, "$kxBase\Loose")
+            "$((& $kxItem "$kxSort\a.jpg").Status -ne 'stay') $((& $kxItem "$kxSort\x.txt").Status -ne 'stay')" | Should Be 'True True'
+            (& $kxItem "$kxSort\Best").Reason | Should Be "You chose not to move $kxSort\Best"
+            & $kxScan @($kxBase)
+            # KeepEx is a folder of its own, so it moves as one group: the group stays, as it holds Photos.
+            (& $kxItem $kxBase).Reason | Should Be "Holds $kxBase\Photos, which you chose not to move"
+            # Sorted item by item (as you can switch it): Photos stays.
+            $script:RoleOverrides = @{ $kxBase = 'container' }
+            try { (& $kxItem "$kxBase\Photos").Reason | Should Be "You chose not to move $kxBase\Photos" } finally { $script:RoleOverrides = @{} }
+            & $kxScan @("$kxBase\Photos")
+            (& $kxItem "$kxBase\Photos\2019").Reason | Should Be "You chose not to move $kxBase\Photos"
+            # "To sort" is an exception, but holds Best, which is kept.
+            (& $kxItem $kxSort).Reason | Should Be "Holds $kxSort\Best, which you chose not to move"
+        }
+        It 'prefers a kept copy as the keeper, never one in an exception, and ticks a copy in an exception like any other' {
+            # A file of its own in Loose, 2019 and Best: otherwise Loose and 2019 are each wholly inside "To sort", which makes
+            # two folder rows, and the copies in a folder that holds a whole other one are not compared on their own.
+            & $kxFile 'Loose\l.txt' 'lima'; & $kxFile 'Photos\2019\n.txt' 'novem'; & $kxFile 'Photos\To sort\Best\r.txt' 'romeo'
+            & $kxScan @($kxBase)
+            "$((& $kxMember "$kxBase\Photos\2019\a.jpg").KeptIn)|$((& $kxMember "$kxSort\a.jpg").KeptIn)|$((& $kxMember "$kxBase\Loose\a.jpg").KeptIn)" | Should Be "$kxBase\Photos||"
+            "$((& $kxMember "$kxSort\Best\b.jpg").KeptIn)|$((& $kxMember "$kxBase\Loose\b.jpg").KeptIn)" | Should Be "$kxSort\Best|"
+            # The kept copy stays; the copy in the exception is ticked for removal like the loose one.
+            "$((& $kxMember "$kxBase\Photos\2019\a.jpg").Delete)|$((& $kxMember "$kxSort\a.jpg").Delete)|$((& $kxMember "$kxBase\Loose\a.jpg").Delete)" | Should Be 'False|True|True'
+            (& $kxMember "$kxSort\Best\b.jpg").Delete | Should Be $false
+            [IO.File]::ReadAllText($script:LogPath) | Should Match ([regex]::Escape("Folders not to move for this scan's keeper choice: `"$kxBase\Photos`" (except `"$kxSort`", `"$kxSecret`"), `"$kxSort\Best`""))
+        }
+        It 'keeps the scan''s exceptions with its results and its saved progress; results saved before have none' {
+            Import-ScanResults
+            (@($script:ScanKeepExcept) -join '|') | Should Be "$kxSort|$kxSecret"
+            (Get-KeptInFolder "$kxSort\a.jpg" $false) | Should Be ''
+            # A change to the list counts from the next scan: the results keep what their scan started with.
+            & $kxSet @($script:KeepInPlace) @()
+            Import-ScanResults
+            (@($script:ScanKeepExcept) -join '|') | Should Be "$kxSort|$kxSecret"
+            $metaFile = Join-Path $script:ResultsPath 'meta.json'
+            $kept = [IO.File]::ReadAllText($metaFile)
+            try {
+                $meta = ConvertFrom-Json $kept
+                $meta.PSObject.Properties.Remove('KeepExcept')
+                [IO.File]::WriteAllText($metaFile, (ConvertTo-Json -InputObject $meta -Depth 12 -Compress))
+                Import-ScanResults
+                @($script:ScanKeepExcept).Count | Should Be 0
+                # Then the copy in the former exception counts as kept again: the safe side.
+                (Get-KeptInFolder "$kxSort\a.jpg" $false) | Should Be "$kxBase\Photos"
+            } finally { [IO.File]::WriteAllText($metaFile, $kept); Import-ScanResults }
+            # Continued: the exceptions saved with step 1's progress, whatever the list is now.
+            & $kxSet @($script:KeepInPlace) @($kxSort)
+            & $kxScan @($kxBase)
+            try {
+                Save-ScanState $false
+                & $kxSet @($script:KeepInPlace) @()
+                $logStart = [IO.File]::ReadAllText($script:LogPath).Length
+                Start-ScanJob @($kxBase) $true
+                $slices = 0
+                while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
+                [IO.File]::ReadAllText($script:LogPath).Substring($logStart) | Should Match 'Continued scan: loaded'
+                (@($script:ScanKeepExcept) -join '|') | Should Be $kxSort
+            } finally { Remove-ScanState }
+        }
+        It 'codes an exception''s name in the testing data, and its file goes with the data and with Save scan' {
+            & $kxSet @($script:KeepInPlace) @($kxSort, $kxSecret)
+            & $kxScan @($kxBase)
+            $zip = New-TestingDataZip $null
+            $texts = Read-ZipTexts $zip.Path
+            (Find-NamesInZip $texts @('Тека Ярини')) -join "`n" | Should BeNullOrEmpty
+            @($texts.Keys | Where-Object { $_ -eq 'data/keep-in-place-except.json' }).Count | Should Be 1
+            $copy = Save-ScanCopy
+            [IO.File]::ReadAllText((Join-Path $copy.Path 'keep-in-place-except.json')) | Should Be ([IO.File]::ReadAllText($script:KeepExceptPath))
+            (Get-Content -LiteralPath (Join-Path $copy.Path 'README.txt') -Raw) | Should Match 'keep-in-place-except\.json\s+the exceptions to the folders not to move'
+        }
+        It 'uses an exception only in the folder of the list it was made in, whatever changed the list' {
+            $kxTop = { param([string]$Path) [pscustomobject]@{ Kind = 'file'; Path = $Path; IsDirectory = $false; Members = @() } }
+            & $kxSet @("$kxBase\Photos") @($kxSort)
+            $saved = [OrganizerJson]::Parse([IO.File]::ReadAllText($script:KeepExceptPath))
+            "$(@($saved['Except']) -join '|') / $(@($saved['Within']) -join '|')" | Should Be "$kxSort / $kxBase\Photos"
+            [string](& { Get-KeepInPlaceReason (& $kxTop "$kxSort\x.txt") }) | Should Be ''
+            # A hand edit, or an older organizer, writes only the list: Photos off, KeepEx (above it) on. The exception was
+            # made in Photos, so it is not used under KeepEx: what is in it stays.
+            $logStart = [IO.File]::ReadAllText($script:LogPath).Length
+            [IO.File]::WriteAllText($script:KeepInPlacePath, ('{ "Folders": ["' + $kxBase.Replace('\', '\\') + '"] }'), (New-Object System.Text.UTF8Encoding($false)))
+            Sync-KeepInPlace
+            "$(@($script:KeepInPlace) -join '|') / $(@($script:KeepExcept).Count) / $($script:KeepInPlaceError)" | Should Be "$kxBase / 0 / "
+            Get-KeepInPlaceReason (& $kxTop "$kxSort\x.txt") | Should Be "You chose not to move $kxBase"
+            [IO.File]::ReadAllText($script:LogPath).Substring($logStart) | Should Match ([regex]::Escape("Exception not used: it was made in $kxBase\Photos, and the nearest folder not to move above it is now $($kxBase): $kxSort"))
+            # A page from before the exceptions sends none: a folder added elsewhere keeps the exception; Photos taken off
+            # for KeepEx drops it, and the file is written with the list it is now for.
+            & $kxSet @("$kxBase\Photos") @($kxSort)
+            [void](Set-KeepInPlace ([pscustomobject]@{ folders = @("$kxBase\Photos", "$kxBase\Loose"); base = @($script:KeepInPlace) }))
+            (@($script:KeepExcept) -join '|') | Should Be $kxSort
+            [void](Set-KeepInPlace ([pscustomobject]@{ folders = @($kxBase); base = @($script:KeepInPlace) }))
+            "$(@($script:KeepInPlace) -join '|') / $(@($script:KeepExcept).Count)" | Should Be "$kxBase / 0"
+            $saved = [OrganizerJson]::Parse([IO.File]::ReadAllText($script:KeepExceptPath))
+            "$(@($saved['Except']).Count) / $(@($saved['Within']) -join '|')" | Should Be "0 / $kxBase"
+            # A file written by hand without "Within": the exceptions as written. A broken "Within" stops, as a broken list does.
+            [IO.File]::WriteAllText($script:KeepExceptPath, ('{ "Except": ["' + $kxSort.Replace('\', '\\') + '"] }'), (New-Object System.Text.UTF8Encoding($false)))
+            Sync-KeepInPlace
+            (@($script:KeepExcept) -join '|') | Should Be $kxSort
+            [IO.File]::WriteAllText($script:KeepExceptPath, '{ "Except": [], "Within": ["Photos"] }', (New-Object System.Text.UTF8Encoding($false)))
+            Sync-KeepInPlace
+            $script:KeepInPlaceError | Should Match 'item 1 of "Within" must be a full path'
+            [IO.File]::WriteAllText($script:KeepExceptPath, '{ "Except": [], "Within": [] }', (New-Object System.Text.UTF8Encoding($false)))
+            Sync-KeepInPlace
+            $script:KeepInPlaceError | Should BeNullOrEmpty
+        }
+        if (Test-ScanRunning) { Stop-ScanJob }
+        Remove-ScanState
+        # The list as it was, without exceptions; the exceptions file and its copy go (an organizer that never had one).
+        & $kxSet $kxBefore @()
+        foreach ($kxLeft in @($script:KeepExceptPath, ($script:KeepExceptPath + '.bak'))) { if (Test-Path -LiteralPath $kxLeft -PathType Leaf) { [IO.File]::Delete($kxLeft) } }
+        $script:KeepInPlaceStamp = $null; Sync-KeepInPlace
+        [IO.Directory]::Delete($kxBase, $true)
     }
 } finally {
     if (Test-ScanRunning) { Stop-ScanJob }

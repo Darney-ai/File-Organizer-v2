@@ -13,7 +13,7 @@ function Get-RunningWork {
     return 'none'
 }
 
-function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false) {
+function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false, [string[]]$Excluded = @()) {
     if (Test-ScanRunning) { throw 'A scan is already running.' }
     if (Test-ApplyRunning) { throw 'Wait until moving or removing has finished.' }
     Sync-SettingsFile
@@ -33,10 +33,16 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false) {
         if ($seen.Add($resolved)) { [void]$roots.Add($resolved) }
     }
     if ($roots.Count -eq 0) { throw 'Choose at least one folder or drive to scan.' }
+    # The folders you excluded from the scan. A continued scan keeps the list it started with (saved on the server),
+    # whatever the page sends: the folders still to look through were found with it.
+    if ($Resume) { $savedExcluded = Read-LastScanExcluded; if ($null -ne $savedExcluded) { $Excluded = @($savedExcluded) } }
+    $excludedList = Resolve-ScanExcluded $Excluded $roots.ToArray()
     # A folder inside another chosen folder is already covered by it, except inside a chosen Windows installation
     # (C:\ as a whole): nothing right in one is moved, so a folder chosen inside it (Desktop, Downloads) stays a
-    # chosen folder of its own and is sorted as before. The walk of the installation skips it (read once).
-    $finalRoots = @($roots | Where-Object { $candidate = $_; -not @($roots | Where-Object { $_ -ne $candidate -and (Test-Under $candidate $_) -and -not (Test-InstallRoot $_) }).Count })
+    # chosen folder of its own and is sorted as before. The walk of the installation skips it (read once). And except
+    # when a folder you excluded lies between them (D:\ chosen, D:\Games excluded, D:\Games\Saves chosen): the outer
+    # walk never reaches it, so it is a chosen folder of its own.
+    $finalRoots = @($roots | Where-Object { $candidate = $_; -not @($roots | Where-Object { $_ -ne $candidate -and (Test-Under $candidate $_) -and -not (Test-InstallRoot $_) -and -not (Test-ExcludedBetween $candidate $_ $excludedList) }).Count })
     $script:NestedRoots = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     $script:NestedParents = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     foreach ($candidate in $finalRoots) {
@@ -51,6 +57,7 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false) {
     # scan is never for duplicates only: only earlier versions offered that ("Only look for duplicates in this scan"),
     # and one of their scans stays one when it is continued (Start-ScanStateRestore) or its results are read back.
     $script:ScanKeepFolders = @($script:KeepInPlace)
+    $script:ScanKeepExcept = @($script:KeepExcept)
     $script:ScanDuplicatesOnly = $false
 
     $script:ScanId++
@@ -62,6 +69,7 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false) {
     Remove-ScanResults
     $script:ReviewedSignature = $null
     $script:ScanRoots = @($finalRoots)
+    Set-ScanExcluded $excludedList
     $script:BootMounts = $null
     $script:ProtectedRoots = $protected
     # The old results and their caches go, as when the organizer starts (Settings.ps1).
@@ -127,15 +135,22 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false) {
             # Started again: the folders not to move as they are now, and a scan like any new one, never for duplicates
             # only (the saved progress may have set that before it failed).
             $script:ScanKeepFolders = @($script:KeepInPlace)
+            $script:ScanKeepExcept = @($script:KeepExcept)
             $script:ScanDuplicatesOnly = $false
         }
     } else {
         Remove-ScanState
     }
+    # Each folder you excluded is listed under "Not touched" once (a continued scan has them from its saved list),
+    # also one that is not there now: the list keeps it, and it is excluded again should it come back.
+    if (-not $restored) {
+        foreach ($folder in $script:ScanExcluded) { Add-SkippedEntry ([IO.Path]::GetFileName($folder)) $folder $(if ([IO.Directory]::Exists($folder)) { $script:ExcludedReason } else { $script:ExcludedGoneReason }) }
+    }
     Save-LastScan $false
     $script:ScanThisRun = $true
     Write-Log "Scan started: $($finalRoots -join '; ') (FolderNameMode=$($Settings.FolderNameMode), MatchRenamedContent=$($Settings.MatchRenamedContent), MostlyDuplicatePercent=$($Settings.MostlyDuplicatePercent), $($script:HashCache.Count) hashes in the cache)"
-    Write-Log "Folders not to move for this scan's keeper choice: $(Format-KeepList $script:ScanKeepFolders)$(if ($script:ScanDuplicatesOnly) { '. This scan is for duplicates only: nothing from it is moved.' })"
+    if ($script:ScanExcluded.Count) { Write-Log "Excluded from this scan: $(@($script:ScanExcluded | ForEach-Object { '"' + $_ + '"' + $(if (-not [IO.Directory]::Exists($_)) { ' (not found)' }) }) -join ', ')" }
+    Write-Log "Folders not to move for this scan's keeper choice: $(Format-KeepList $script:ScanKeepFolders $script:ScanKeepExcept)$(if ($script:ScanDuplicatesOnly) { '. This scan is for duplicates only: nothing from it is moved.' })"
     # The sync roots for this scan: those Windows lists, and those a continued scan had found by their cloud tags.
     Update-SyncRoots $false
 }
@@ -189,6 +204,111 @@ function Close-HashStream {
 
 function Add-SkippedEntry([string]$Name, [string]$Path, [string]$Reason) {
     [void]$script:Skipped.Add([pscustomobject]@{ Name = $Name; Path = $Path; Reason = $Reason })
+}
+
+# ---------------------------------------------------------------- folders you excluded from the scan
+# In the chooser, a folder inside a ticked folder or drive can be unticked: it is excluded from the scan. It is never
+# listed, opened or measured, so nothing in it is compared, moved or removed. The folder that holds it was not fully
+# compared (DirRec.Excluded), the item that holds it is never moved, and nothing in the folder that holds it is removed
+# (Get-LockReason: what marks a game or program may be in the part that was not read), unless that is a chosen folder.
+# A folder chosen inside an excluded one is scanned, but the folders above it in the excluded one are never read, so a
+# game or program there can't be recognised: it is searched for duplicates, and nothing in it is moved or removed.
+# Exclusions go by path: one that is not there is kept on the list, and is excluded again should it come back.
+$script:ExcludedReason = 'Excluded from this scan: not read, so nothing in it is compared, moved or removed'
+$script:ExcludedGoneReason = 'Excluded from this scan (not found when the scan started)'
+# Why a chosen folder inside a folder you excluded, and what is in it, stays where it is.
+function Get-ExcludedAboveReason([string]$Folder) { return "Inside $Folder, which you excluded from the scan: a game or program there can't be recognised, so it stays where it is" }
+
+# The deepest folder of $Folders at or above $Path (both normalized), or $null.
+function Get-DeepestOver([string]$Path, $Folders) {
+    $best = $null
+    foreach ($folder in @($Folders)) {
+        if (-not $folder -or -not (Test-Under $Path ([string]$folder))) { continue }
+        if (-not $best -or ([string]$folder).TrimEnd('\').Length -gt $best.TrimEnd('\').Length) { $best = [string]$folder }
+    }
+    return $best
+}
+
+# The folders you excluded, as the scan uses them. Each is checked like a chosen folder's path: never a name ending in a
+# dot or a space, nor one Windows reserves for a device (Windows could open another folder in its place), never a file.
+# One equal to a chosen folder, or inside none, is dropped with a log line (the page never sends one); so is one inside
+# another excluded folder with no chosen folder between them (it is covered). One that is not there is kept.
+function Resolve-ScanExcluded($Excluded, [string[]]$Roots) {
+    $kept = New-Object 'System.Collections.Generic.List[string]'
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($raw in @($Excluded)) {
+        $text = [string]$raw
+        if ([string]::IsNullOrWhiteSpace($text)) { continue }
+        if (Test-LeftOutPath $text) { throw "Excluded folder '$text': $(Get-LeftOutWhy $text 'a name in its path' 'another folder could be excluded in its place')." }
+        try { $path = Normalize-Path $text } catch { throw "Excluded folder '$text' is not a valid path." }
+        if (Test-LeftOutPath $path) { throw "Excluded folder '$text' leads to '$path': $(Get-LeftOutWhy $path 'a name in it' 'another folder could be excluded in its place')." }
+        if ([IO.File]::Exists($path)) { throw "Excluded folder '$text' is a file, not a folder." }
+        if (@($Roots | Where-Object { $path.Equals($_, [StringComparison]::OrdinalIgnoreCase) }).Count) { Write-Log "Excluded folder dropped: it is a folder you chose to scan: $path"; continue }
+        if (-not @($Roots | Where-Object { Test-Under $path $_ }).Count) { Write-Log "Excluded folder dropped: it is not inside a folder you chose to scan: $path"; continue }
+        if ($seen.Add($path)) { [void]$kept.Add($path) }
+    }
+    $final = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($folder in $kept) {
+        $cover = $null
+        foreach ($other in $kept) {
+            if ($other.Equals($folder, [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Under $folder $other)) { continue }
+            # A folder chosen inside the outer one, with this one inside it, makes this one an exclusion of its own.
+            if (-not (Test-ExcludedBetween $folder $other $Roots)) { $cover = $other; break }
+        }
+        if ($cover) { Write-Log "Excluded folder dropped: it is inside $cover, which is excluded too: $folder"; continue }
+        [void]$final.Add($folder)
+    }
+    return , $final.ToArray()
+}
+
+# True when one of $Folders lies between $Inner and $Outer: inside $Outer (not $Outer itself), with $Inner inside it.
+function Test-ExcludedBetween([string]$Inner, [string]$Outer, $Folders) {
+    foreach ($folder in @($Folders)) {
+        if (-not $folder -or $folder.Equals($Outer, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ((Test-Under $Inner $folder) -and (Test-Under $folder $Outer)) { return $true }
+    }
+    return $false
+}
+
+# The excluded folders of the scan behind the results (a new scan, a continued one, results read back): the list, the set
+# the walk checks, and the folders that hold one, inside a chosen folder (never a chosen folder itself). $script:ScanRoots
+# must be set first.
+function Set-ScanExcluded($Excluded) {
+    $script:ScanExcluded = @(@($Excluded) | Where-Object { $_ } | ForEach-Object { [string]$_ })
+    $script:ScanExcludedSet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $script:ExcludedHolders = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($folder in $script:ScanExcluded) {
+        [void]$script:ScanExcludedSet.Add($folder)
+        $holder = [IO.Path]::GetDirectoryName($folder.TrimEnd('\'))
+        if (-not $holder -or $script:ExcludedHolders.ContainsKey($holder)) { continue }
+        if (@($script:ScanRoots | Where-Object { $holder.Equals(([string]$_).TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase) -or $holder.Equals([string]$_, [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
+        $script:ExcludedHolders[$holder] = $folder
+    }
+}
+
+# A top-level item that holds a folder you excluded is never moved, whether the folder was there when the scan started
+# or not (exclusions go by path): one that comes back would go along unread. The walk blocks the item when it meets the
+# folder; this covers the folders it never met. Run when step 1 ends (Start-PartialPhase), on a new or a continued scan.
+function Set-ExcludedTopBlocks {
+    if (-not $script:ScanExcluded.Count) { return }
+    foreach ($top in $script:Tops) {
+        if ($top.UnsafeReason -or -not $top.IsDirectory) { continue }
+        foreach ($folder in $script:ScanExcluded) {
+            if (-not $folder.TrimEnd('\').Equals(([string]$top.Path).TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase) -and (Test-Under $folder $top.Path)) {
+                $top.UnsafeReason = "Holds $folder, which you excluded from the scan"
+                break
+            }
+        }
+    }
+}
+
+# True when $Path lies in a folder you excluded and no chosen folder inside that one holds it: the scan did not read it.
+function Test-InExcluded([string]$Path) {
+    if (-not $script:ScanExcluded.Count) { return $false }
+    $excluded = Get-DeepestOver $Path $script:ScanExcluded
+    if (-not $excluded) { return $false }
+    $root = Get-DeepestOver $Path $script:ScanRoots
+    return -not ($root -and $root.TrimEnd('\').Length -gt $excluded.TrimEnd('\').Length)
 }
 
 # Online-only items (OneDrive's Files On-Demand and the like) are never opened, so nothing is downloaded: they are left
@@ -343,6 +463,8 @@ function Add-TopLevelEntries([string]$Root) {
         $path = $entry.FullName
         $isDirectory = $entry -is [IO.DirectoryInfo]
         $kind = if ($kinds.Count) { $kinds[$entry.Name] } else { $null }
+        # A folder you excluded is no item of this scan: never listed, opened or measured ("Not touched" lists it).
+        if ($isDirectory -and $script:ScanExcludedSet.Count -and $script:ScanExcludedSet.Contains($path)) { continue }
         if ($kind -eq 'link') { Add-SkippedEntry $entry.Name $path 'Link or junction (not followed)'; continue }
         if (($entry.Attributes -band [IO.FileAttributes]::Hidden) -and ($entry.Attributes -band [IO.FileAttributes]::System)) { continue }
         # A name Windows would trim, or one it reserves for a device, is never opened: it is not an item of this scan
@@ -512,6 +634,13 @@ function Invoke-EnumerateStep {
     $onlineHere = 0; $foldersHere = 0
     foreach ($child in $children) {
         if ($child -is [IO.DirectoryInfo]) { $foldersHere++ }
+        # A folder you excluded: never listed, opened or measured. This folder was not fully compared, so it is never
+        # removed as a duplicate nor taken for empty, and the item that holds it is never moved.
+        if (($child -is [IO.DirectoryInfo]) -and $script:ScanExcludedSet.Count -and $script:ScanExcludedSet.Contains($child.FullName)) {
+            if (-not $frame.Dir.Excluded) { $frame.Dir.Excluded = $child.FullName }
+            if (-not $top.UnsafeReason) { $top.UnsafeReason = "Holds $($child.FullName), which you excluded from the scan" }
+            continue
+        }
         $kind = if ($kinds.Count) { $kinds[$child.Name] } else { $null }
         if ($kind -eq 'link') {
             if (-not $top.UnsafeReason) { $top.UnsafeReason = "Contains a link or junction: $($child.FullName)" }
@@ -627,6 +756,7 @@ function Get-SortedByPath($Files) {
 # Step 2: a quick hash of the start and end of every file that shares its size with another file.
 function Start-PartialPhase {
     $job = $script:Job
+    Set-ExcludedTopBlocks
     $queue = New-Object 'System.Collections.Generic.List[object]'
     foreach ($entry in $job.SizeMap.GetEnumerator()) {
         if ($entry.Value.Count -ge 2) { foreach ($file in $entry.Value) { [void]$queue.Add($file) } }

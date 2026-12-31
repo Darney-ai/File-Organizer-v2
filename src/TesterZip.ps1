@@ -302,18 +302,22 @@ function New-NameCoder {
             }
         }
     }
-    # The list of folders not to move, its copy from before the last change and a write that did not finish:
+    # The list of folders not to move and its exceptions, each with its copy from before the last change and a write
+    # that did not finish:
     # their paths are learned, and every other word in them that is not the organizer's (a note, a name it does not
     # know) is hidden. A broken file is read for its strings all the same. The organizer's own note in it ("…with each \
     # written \\") stays as it is: its backslashes are not paths.
     $coder.AddProtected($script:KeepInPlaceAbout)
     # As it stands in a file that is not valid JSON, where each line is coded as it is written: escaped.
     $coder.AddProtected($script:KeepInPlaceAbout.Replace('\', '\\').Replace('"', '\"'))
-    foreach ($keepFile in @($script:KeepInPlacePath, ($script:KeepInPlacePath + '.bak'), ($script:KeepInPlacePath + '.tmp'))) {
+    $coder.AddProtected($script:KeepExceptAbout)
+    $coder.AddProtected($script:KeepExceptAbout.Replace('\', '\\').Replace('"', '\"'))
+    foreach ($keepFile in @($script:KeepInPlacePath, ($script:KeepInPlacePath + '.bak'), ($script:KeepInPlacePath + '.tmp'), $script:KeepExceptPath, ($script:KeepExceptPath + '.bak'), ($script:KeepExceptPath + '.tmp'))) {
         if (-not (Test-Path -LiteralPath $keepFile -PathType Leaf)) { continue }
         try {
             foreach ($word in [OrganizerNameCoder]::JsonStrings([OrganizerNameCoder]::ReadText($keepFile))) {
-                if ($word -eq $script:KeepInPlaceAbout -or $word -match '^[A-Za-z]:?$' -or $coder.IsPlainReadable($word)) { continue }
+                # The names the organizer writes in these files are its own words: hidden, they would be hidden in every text.
+                if ($word -eq $script:KeepInPlaceAbout -or $word -eq $script:KeepExceptAbout -or $word -in @('_about', 'Folders', 'Except', 'Within') -or $word -match '^[A-Za-z]:?$' -or $coder.IsPlainReadable($word)) { continue }
                 if ($word -match '^([A-Za-z]:\\|\\\\)') { $coder.LearnPath($word); continue }
                 [void]$coder.AddForced($word, $null)
             }
@@ -325,13 +329,15 @@ function New-NameCoder {
 # Names the organizer holds in memory: learned first, so a name is known wherever it turns up in the files.
 function Add-KnownNames($Coder) {
     foreach ($path in @($script:ScanRoots) + @($script:OrganizerFiles) + @($script:ReportFolder, $script:LogPath, $script:SettingsPath, $script:ResultsPath,
-            $script:HashCachePath, $script:ScanReportPath, $script:SavedScanPath, $script:AppScript, $env:USERPROFILE, $env:TEMP, $script:KeepInPlacePath,
+            $script:HashCachePath, $script:ScanReportPath, $script:SavedScanPath, $script:AppScript, $env:USERPROFILE, $env:TEMP, $script:KeepInPlacePath, $script:KeepExceptPath,
             $script:MoveJournalPath, $script:LastScanPath, $script:ScanStatePath)) {
         if ($path) { $Coder.LearnPath([string]$path) }
     }
-    # The folders not to move (now and when the scan started), the Windows installations met, the chosen folders' roles and
-    # group items, and a move under way: its items, and the original, the copy and the folder it copies into.
-    foreach ($list in @($script:KeepInPlace, $script:ScanKeepFolders, $script:InstallRoots, $script:RoleOverrides.Keys)) {
+    # The folders not to move and their exceptions (now and when the scan started), the Windows installations met, the
+    # chosen folders' roles and group items, and a move under way: its items, and the original, the copy and the folder
+    # it copies into. The folders you excluded (from the results shown, and from an unfinished scan): their names are
+    # coded wherever they turn up (the log, the report, the saved scan and progress), though nothing in them was read.
+    foreach ($list in @($script:KeepInPlace, $script:ScanKeepFolders, $script:KeepExcept, $script:ScanKeepExcept, $script:ScanExcluded, (Read-LastScanExcluded), $script:InstallRoots, $script:RoleOverrides.Keys)) {
         if ($null -eq $list) { continue }
         foreach ($path in $list) { if ($path) { $Coder.LearnPath([string]$path) } }
     }
@@ -636,6 +642,9 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
     & $add $script:KeepInPlacePath 'data/keep-in-place.json' 'json' 'the folders not to move'
     & $add ($script:KeepInPlacePath + '.bak') 'data/keep-in-place.json.bak' 'json' 'the folders not to move, before the list last changed'
     & $add ($script:KeepInPlacePath + '.tmp') 'data/keep-in-place.json.tmp' 'json' 'a change of that list whose saving did not finish'
+    & $add $script:KeepExceptPath 'data/keep-in-place-except.json' 'json' 'the exceptions to the folders not to move (S36)'
+    & $add ($script:KeepExceptPath + '.bak') 'data/keep-in-place-except.json.bak' 'json' 'those exceptions, before they last changed'
+    & $add ($script:KeepExceptPath + '.tmp') 'data/keep-in-place-except.json.tmp' 'json' 'a change of those exceptions whose saving did not finish'
     & $add $script:MoveJournalPath 'data/moving.json' 'json' 'a move to another drive under way (or cut off by a crash)'
     # A record set aside as damaged (Read-InterruptedMove), kept for a look: one cut short, with only JSON outside its
     # strings, has its strings coded as JSON, the last one too, cut off as it is; one with anything else (stray bytes, as
@@ -695,20 +704,20 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
     # settings since) is hidden in every file.
     foreach ($source in @($sources | Where-Object { $_.Kind -eq 'text' })) { try { $coder.LearnLog($source.Path) } catch {} }
     foreach ($source in @($sources | Sort-Object { @{ table = 0; json = 1; html = 2; text = 3 }[$_.Kind] })) { try { $coder.LearnFile($source.Path, $source.Kind) } catch {} }
-    $roots = @($script:ScanRoots)
-    if (-not $roots.Count) { $unfinished = Get-UnfinishedScan; if ($unfinished) { $roots = @($unfinished.Roots) } }
+    $roots = @($script:ScanRoots); $excludedList = @($script:ScanExcluded)
+    if (-not $roots.Count) { $unfinished = Get-UnfinishedScan; if ($unfinished) { $roots = @($unfinished.Roots); $excludedList = @($unfinished.Excluded) } }
     $steps = Get-TestingStepTimes
     $info = [ordered]@{
         Collected = $Now.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
         Organizer = Get-OrganizerVersion
-        Scan = [ordered]@{ Status = Get-TestingScanStatus; Finished = $script:ScanFinished; FoldersChosen = @($roots); StepTimes = $steps; Progress = Get-ScanProgress; Unfinished = Get-UnfinishedScan; Summary = $(if ($script:Scanned) { (Get-OrganizerState).DupSummary } else { $null }) }
+        Scan = [ordered]@{ Status = Get-TestingScanStatus; Finished = $script:ScanFinished; FoldersChosen = @($roots); FoldersExcluded = @($excludedList); StepTimes = $steps; Progress = Get-ScanProgress; Unfinished = Get-UnfinishedScan; Summary = $(if ($script:Scanned) { (Get-OrganizerState).DupSummary } else { $null }) }
         Settings = [ordered]@{ Origin = $script:SettingsOrigin; Note = $script:SettingsNote; UnknownNames = @($script:UnknownSettings | ForEach-Object { $_.Name }); Acknowledged = [bool]$script:SettingsAcknowledged }
         # What the page shows besides the results: why saved results were not loaded, a move to another drive that was
         # cut off, the folders not to move (or why their file could not be read), a scan for duplicates only, and moving
         # or removing under way or done, and the Prevent sleep switch.
         State = [ordered]@{
             ResultsNote = $script:ResultsNote; MoveNote = $script:MoveNote
-            KeepInPlace = @($script:KeepInPlace); KeepInPlaceError = $script:KeepInPlaceError; DuplicatesOnly = [bool]$script:ScanDuplicatesOnly
+            KeepInPlace = @($script:KeepInPlace); KeepExcept = @($script:KeepExcept); KeepInPlaceError = $script:KeepInPlaceError; DuplicatesOnly = [bool]$script:ScanDuplicatesOnly
             Moving = Get-ApplyStatus; Removing = Get-DedupeStatus; PreventSleep = Get-PreventSleepState; PhysicalLookupError = $script:PhysicalLookupError
         }
         System = Get-TestingEnvironment
@@ -785,7 +794,7 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
                 "  Computer: $($system.Computer.Processors) processors, $(Format-Bytes $system.Computer.MemoryBytes) memory ($(Format-Bytes $system.Computer.FreeMemoryBytes) free); the organizer uses $(Format-Bytes $system.OrganizerProcess.MemoryBytes) (peak $(Format-Bytes $system.OrganizerProcess.PeakMemoryBytes)); administrator: $($system.Computer.Administrator)"
                 "  Browser: $browserText"
                 "  Scan: $($coder.Code($info.Scan.Status))$(if ($script:ScanDuplicatesOnly) { ' (for duplicates only)' })"
-                "  Folders not to move: $(@($script:KeepInPlace).Count)$(if ($script:KeepInPlaceError) { "; the list file could not be read: $($coder.Code($script:KeepInPlaceError))" })"
+                "  Folders not to move: $(@($script:KeepInPlace).Count)$(if (@($script:KeepExcept).Count) { " (exceptions in them: $(@($script:KeepExcept).Count))" })$(if ($script:KeepInPlaceError) { "; the list file could not be read: $($coder.Code($script:KeepInPlaceError))" })"
             ) + $(if ($script:ResultsNote) { @("  Saved results: $($coder.Code($script:ResultsNote))") } else { @() }) + $(if ($script:MoveNote) { @("  $(if ($script:MoveUnderWay) { 'Move under way in another window' } else { 'Move cut off' }): $($coder.Code($script:MoveNote))") } else { @() }) + $(if ($script:PhysicalLookupError) { @("  Real-path lookup is not available: $($coder.Code($script:PhysicalLookupError))") } else { @() }) + @(
                 "  Folders chosen ($($roots.Count)):"
             ) + @($roots | ForEach-Object { "    $($coder.Code([string]$_))" }) + @(
@@ -1049,7 +1058,7 @@ function Get-OrganizerState($ResultsPart = $null) {
         # The version, in the page's header.
         Version = $script:OrganizerVersion
         ScanId = $script:ScanId; Scanned = [bool]$script:Scanned; Finished = [bool]$script:Finished; ScanFinished = $script:ScanFinished
-        ScanRoots = @($script:ScanRoots); Desktop = $script:Desktop; ResultsNote = $script:ResultsNote; MoveNote = $script:MoveNote; MoveNoteScanId = $script:MoveNoteScanId
+        ScanRoots = @($script:ScanRoots); ScanExcluded = @($script:ScanExcluded); Desktop = $script:Desktop; ResultsNote = $script:ResultsNote; MoveNote = $script:MoveNote; MoveNoteScanId = $script:MoveNoteScanId
         MoveKeptDrives = @($script:MoveKeptDrives | Where-Object { $_ })
         Progress = Get-ScanProgress; Apply = Get-ApplyStatus; PreventSleep = Get-PreventSleepState
         # How many removals brought the list up to date or could not (Invoke-ResultsUpdate), as the pings say it: the
@@ -1064,7 +1073,7 @@ function Get-OrganizerState($ResultsPart = $null) {
         Settings = [pscustomobject]@{ FolderNameMode = $Settings.FolderNameMode; MatchRenamedContent = $Settings.MatchRenamedContent; MostlyDuplicatePercent = $Settings.MostlyDuplicatePercent; UseToDeleteFolder = [bool]$Settings.UseToDeleteFolder }
         # The folders not to move, why the list file could not be read (then no scan or move starts), and
         # whether the results shown come from a scan for duplicates only.
-        KeepInPlace = @($script:KeepInPlace); KeepInPlaceError = $script:KeepInPlaceError; KeepInPlacePath = $script:KeepInPlacePath
+        KeepInPlace = @($script:KeepInPlace); KeepExcept = @($script:KeepExcept); KeepInPlaceError = $script:KeepInPlaceError; KeepInPlacePath = $script:KeepInPlacePath
         DuplicatesOnly = [bool]$script:ScanDuplicatesOnly
         # Why the real-path lookup is missing (then nothing is removed or moved), or $null.
         PhysicalLookupError = $script:PhysicalLookupError
@@ -1154,6 +1163,9 @@ function Get-OrganizerState($ResultsPart = $null) {
         $stat = $categoryStats[$category]
         [pscustomobject]@{
             Name = $category; Destination = $destination; DestinationDrive = $drive; Skipped = [bool]$script:CategorySkipped[$category]
+            # A destination in a folder you excluded from the scan is allowed (you exclude what is already sorted); the page
+            # says that the next scan with this list won't see what is moved there.
+            DestinationExcluded = [bool]($destination -and (Test-InExcluded $destination))
             ItemCount = $stat.ItemCount; TotalSize = $stat.TotalSize; MoveCount = $stat.MoveCount; Required = $stat.Required
             DupCount = [int]$dupByCategory[$category].Copies
             Free = if ($info) { $info.Free } else { $null }

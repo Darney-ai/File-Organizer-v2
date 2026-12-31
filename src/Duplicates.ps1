@@ -401,6 +401,10 @@ function New-RootRecords {
         # A link in it (to a file too), as the scan notes one in the folders below it (Links): no music album.
         $listing = Read-ProbeFolder $record.Path
         if ($listing -and $listing.Link) { $record.Links = $listing.Link }
+        # A folder you excluded right in it (counted above among those the scan does not list).
+        foreach ($folder in $script:ScanExcluded) {
+            if ([string]::Equals([IO.Path]::GetDirectoryName($folder.TrimEnd('\')), $record.Path.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase) -or [string]::Equals([IO.Path]::GetDirectoryName($folder.TrimEnd('\')), $record.Path, [StringComparison]::OrdinalIgnoreCase)) { $record.Excluded = $folder; break }
+        }
     }
     return , $records
 }
@@ -443,6 +447,9 @@ function Read-ProbeFolder([string]$Dir, $InWindows = $null) {
     # listed, it would list the folder or device Windows opens in its place. Such a folder is not read, and such a name
     # in it is left out, as the scan leaves it out.
     if (Test-LeftOutPath $Dir) { return $null }
+    # A folder you excluded from the scan, and everything in it (a folder chosen inside it aside), is never read: taken as
+    # one that could not be read. So no probe lists it, however deep (the folders of covers of a disc too).
+    if (Test-InExcluded $Dir) { return $null }
     try { $entries = ([IO.DirectoryInfo]$Dir).GetFileSystemInfos() } catch { return $null }
     if ($null -eq $InWindows) { $InWindows = [bool](Get-InstallRootOf $Dir) }
     $kinds = Get-ListingKinds $Dir $entries
@@ -525,6 +532,7 @@ function New-ProbeRecord([string]$Dir) {
     $binProgram = $null
     foreach ($sub in $listing.Folders) {
         [void]$record.Subdirs.Add($sub.FullName)
+        # A folder you excluded from the scan is never read (Read-ProbeFolder): taken as one that could not be read.
         $inner = Read-ProbeFolder $sub.FullName $inWindows
         $isDisc = $script:DiscFolderRegex.IsMatch($sub.Name)
         $subExe = 0; $subDll = 0; $subHint = $null; $subExeName = $null; [long]$subMusic = 0; [long]$subBytes = 0
@@ -581,6 +589,9 @@ function Get-UnitOfFolder([string]$Dir) {
         ([IO.Path]::GetFileName($parent) -eq 'Users') -or [bool](Get-ProfileFolderReason $trimmed)
     # The folders the scan never takes for a unit (generic and library names, folders of games or programs, game data):
     # skipped before anything is read from the disk.
+    # A folder you excluded from the scan, or one inside it, is never read: what it is stays unknown, and a chosen folder
+    # inside it stays where it is for that (Get-ChosenFolderRole).
+    if (-not $skip -and (Test-InExcluded $trimmed)) { $skip = $true }
     if (-not $skip) {
         $leaf = [IO.Path]::GetFileName($trimmed)
         $skip = (Test-GenericFolderName $leaf) -or $script:LibraryNameRegex.IsMatch($leaf) -or
@@ -718,12 +729,29 @@ function Test-InsideLockRoot([string]$Path) {
     return $false
 }
 
+# Inside a folder that holds a folder you excluded (a chosen folder aside): what marks a game or program (its .exe and .dll
+# files, steam_api.dll...) may be in the part that was not read, so nothing in that folder is removed. The same inside a
+# folder you excluded (in a folder chosen inside it): the folders above were not read. $Folder itself, then every folder
+# above it; $null when none. Items (Get-LockRule) and empty folders (Get-EmptyFolderBlock, the list of empty folders)
+# both go by it.
+function Get-ExcludedNearReason([string]$Folder) {
+    if (-not $script:ScanExcludedSet.Count -or -not $Folder) { return $null }
+    $probe = $Folder.TrimEnd('\')
+    while ($probe) {
+        if ($script:ExcludedHolders.ContainsKey($probe)) { return "inside $probe, which holds $($script:ExcludedHolders[$probe]), a folder you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed" }
+        if ($script:ScanExcludedSet.Contains($probe)) { return "inside $probe, which you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed" }
+        $probe = [IO.Path]::GetDirectoryName($probe)
+    }
+    return $null
+}
+
 # Why an item can never be suggested or ticked for removal on its own, or $null: the rule that holds it (Kind) and the
 # words for it (Reason). The kinds: 'never-name' (a name never removed), 'protected-name' (a protected Windows name),
 # 'boot' (a boot or recovery partition), 'user-folder' (a Windows user folder, or one that holds one), 'program' (in or
-# holding a running program or installed app), 'unit' (inside a game, program, project, photo set or music album: only
-# the whole can go) and 'sync' (in or holding a cloud provider's sync root). A copy on a boot or recovery partition
-# stays; its twins elsewhere can go.
+# holding a running program or installed app), 'excluded' (the folder that holds a folder you excluded from the scan,
+# or anything inside either: Get-ExcludedNearReason), 'unit' (inside a game, program, project, photo set or music
+# album: only the whole can go) and 'sync' (in or holding a cloud provider's sync root). A copy on a boot or recovery
+# partition stays; its twins elsewhere can go.
 function Get-LockRule([string]$Path, [bool]$IsFolder, [bool]$WithSync = $true) {
     $parts = $Path.Split('\')
     $last = if ($IsFolder) { $parts.Length - 1 } else { $parts.Length - 2 }
@@ -750,6 +778,12 @@ function Get-LockRule([string]$Path, [bool]$IsFolder, [bool]$WithSync = $true) {
         $prefix = $Path.TrimEnd('\') + '\'
         foreach ($lockRoot in $script:LockRootSet) { if ($lockRoot.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return [pscustomobject]@{ Kind = 'program'; Reason = "holds a running program or installed app ($lockRoot): never removed" } } }
     }
+    # A folder that itself holds one you excluded was not fully compared, and says so in the words every such folder
+    # ends with (Get-SubtreeBlock); an item in it is inside it (Get-ExcludedNearReason).
+    $ownPath = if ($IsFolder) { $Path.TrimEnd('\') } else { '' }
+    if ($ownPath -and $script:ExcludedHolders.ContainsKey($ownPath)) { return [pscustomobject]@{ Kind = 'excluded'; Reason = "holds $($script:ExcludedHolders[$ownPath]), which you excluded from the scan, so this folder was not fully compared" } }
+    $excluded = Get-ExcludedNearReason $(if ($IsFolder) { $Path } else { [IO.Path]::GetDirectoryName($Path) })
+    if ($excluded) { return [pscustomobject]@{ Kind = 'excluded'; Reason = $excluded } }
     $unit = if ($IsFolder) { Get-EnclosingUnit $Path $false } else { Get-EnclosingUnit ([IO.Path]::GetDirectoryName($Path)) $true }
     if ($unit) { return [pscustomobject]@{ Kind = 'unit'; Reason = "inside the $($unit.Reason) at $($unit.Path): only the whole $(Get-UnitWord $unit.Kind) can be removed" } }
     # In a cloud provider's sync root (OneDrive and the like), or a folder that holds one: compared, never removed. The
@@ -785,9 +819,11 @@ function Get-ReviewReason([string]$Path, [bool]$IsFolder, $Files) {
     return Get-PaperNote $Path $Files
 }
 
-# Something below a folder that stops it from being removed as a whole: a folder that is never removed, or names
-# starting with a dot, links, online-only items, or names ending in a dot or a space or reserved by Windows for a
-# device, which are not scanned, so the folder was not fully compared.
+# Something below a folder that stops it from being removed as a whole: a folder that is never removed, or what the
+# scan did not read (names starting with a dot, links, online-only items, names ending in a dot or a space or reserved
+# by Windows for a device, a folder you excluded or chose to scan on its own), so the folder was not fully compared.
+# Every such reason ends with the same words, and the inside row such a folder makes claims only what was read
+# (HasDots, Invoke-FolderStep).
 function Get-SubtreeBlock($DirRecord) {
     $pending = New-Object 'System.Collections.Generic.Stack[object]'
     $pending.Push($DirRecord)
@@ -796,11 +832,12 @@ function Get-SubtreeBlock($DirRecord) {
         if ($record -ne $DirRecord -and $script:NeverRemoveSet.Contains($record.Name)) { return "holds '$($record.Name)' ($($record.Path)), which is never removed" }
         # A folder that only has a protected name (Unity's Editor\Windows) is scanned, but nothing with one is removed.
         if ($record -ne $DirRecord -and (Test-ProtectedFolderName $record.Name)) { return "holds a folder named '$($record.Name)' ($($record.Path)), and nothing in a folder with that name is removed" }
-        if ($script:NestedParents.Contains($record.Path)) { return "holds a folder you chose to scan on its own, so this folder was not compared as a whole: $($record.Path)" }
+        if ($script:NestedParents.Contains($record.Path)) { return "holds a folder you chose to scan on its own in $($record.Path), so this folder was not fully compared" }
         if ($record.Dots) { return "holds '$($record.Dots.Split('|')[0])' in $($record.Path): names starting with a dot are not scanned, so this folder was not fully compared" }
         if ($record.Links) { return "holds a link or junction ($($record.Links)) that is not followed, so this folder was not fully compared" }
         if ($record.Online) { return "holds an online-only item ($($record.Online)) that is not downloaded, so this folder was not fully compared" }
         if ($record.Trimmed) { return "holds $(Get-LeftOutWhat $record.Trimmed) ($($record.Trimmed)), which is never opened, so this folder was not fully compared" }
+        if ($record.Excluded) { return "holds $($record.Excluded), which you excluded from the scan, so this folder was not fully compared" }
         foreach ($sub in $record.Subdirs) { $pending.Push($script:Dirs[$sub]) }
     }
     return $null
@@ -928,6 +965,10 @@ function New-DupGroup([string]$Kind, [string]$Relation, $Members) {
         Differing = @(); DifferingCount = 0; DifferingBytes = [long]0; Matches = $null
         OnlyInB = @(); OnlyInBCount = 0; OnlyInBBytes = [long]0; CountA = 0; MatchedCountA = 0; Tie = $false; Note = $null
         KeepReason = ''; Alias = $null; Badges = @(); Freed = [long]0; Parent = $null; ParentId = ''; ChildCount = 0
+        # How many of the row's folders the scan did not read fully (HasDots) where the row's words would claim them
+        # whole: the page, Visual compare and the scan report then say "as far as the scan read". Matching and ticking
+        # do not look at it.
+        NotFullyRead = 0
     }
 }
 
@@ -1019,8 +1060,9 @@ function Get-FolderFingerprint($record, $hashCount) {
     Update-ProgramFacts $record
     [long]$size = 0; $count = 0; [long]$shared = 0; $complete = $true
     # Something below was not scanned (a name starting with a dot, a link that is not followed, an online-only item, a
-    # name ending in a dot or a space or reserved by Windows for a device).
-    $hasDots = [bool]$record.Dots -or [bool]$record.Links -or [bool]$record.Online -or [bool]$record.Trimmed
+    # name ending in a dot or a space or reserved by Windows for a device, a folder you excluded, a folder you chose to
+    # scan on its own: then this one is not empty, even with nothing else in it).
+    $hasDots = [bool]$record.Dots -or [bool]$record.Links -or [bool]$record.Online -or [bool]$record.Trimmed -or [bool]$record.Excluded -or $script:NestedParents.Contains([string]$record.Path)
     $named = New-Object 'System.Collections.Generic.List[string]'
     $content = New-Object 'System.Collections.Generic.List[string]'
     foreach ($file in $record.Files) {
@@ -1322,17 +1364,20 @@ function Step-FolderFingerprint($f, $job, [Diagnostics.Stopwatch]$Watch, [int]$M
 
     # Empty folders: nothing inside at all (not even names starting with a dot). Reported separately,
     # never as duplicates. Only the outermost one of a chain. Not on a boot or recovery partition, where
-    # nothing is removed, and not inside a game, program, project or other unit.
-    $emptyInUnits = 0
+    # nothing is removed, not inside a game, program, project or other unit, and not inside a folder you excluded or
+    # one that holds it, where a game may not be recognised.
+    $emptyInUnits = 0; $emptyNearExcluded = 0
     $empty = foreach ($record in $script:Dirs.Values) {
         if ($record.Count -ne 0 -or $record.HasDots) { continue }
         if (Get-BootPartitionOf $record.Path) { continue }
         if ($record.Parent) { $parentRecord = $script:Dirs[$record.Parent]; if ($parentRecord -and $parentRecord.Count -eq 0 -and -not $parentRecord.HasDots) { continue } }
         if ((Get-EnclosingUnit $record.Path $false) -or (Test-InsideLockRoot $record.Path)) { $emptyInUnits++; continue }
+        if (Get-ExcludedNearReason $record.Path) { $emptyNearExcluded++; continue }
         [pscustomobject]@{ Path = $record.Path; Name = $record.Name; Location = [IO.Path]::GetDirectoryName($record.Path) }
     }
     $script:EmptyFolders = @($empty | Sort-Object Path)
     if ($emptyInUnits) { Write-Log "Empty folders inside games, programs and other units are not listed: $emptyInUnits." }
+    if ($emptyNearExcluded) { Write-Log "Empty folders inside a folder you excluded from the scan, or inside one that holds it, are not listed: $emptyNearExcluded." }
 
     # Matching folders, whatever their own names or drives: the same files (and, unless renamed content
     # is matched too, the same names inside). Biggest first; with equal sizes the outer folder first.
@@ -1383,6 +1428,7 @@ function Step-FolderClusters($f, $job, [Diagnostics.Stopwatch]$Watch, [int]$Mill
         $sameNames = @($members | Where-Object { $_.Fp -ne $members[0].Fp }).Count -eq 0
         $group = New-DupGroup 'folders' $(if ($sameNames) { 'IDENTICAL' } else { 'SAME_CONTENT' }) $memberObjects
         $group.Fingerprint = $members[0].Cp; $group.Size = $members[0].Size; $group.FileCount = $members[0].Count
+        $group.NotFullyRead = @($members | Where-Object { $_.HasDots }).Count
         # Same content under different names inside: shown, never ticked for you.
         Set-GroupKeeper $group $sameNames
         Update-ClusterMarks $group
@@ -1549,7 +1595,10 @@ function Step-FolderContained($f, $job, [Diagnostics.Stopwatch]$Watch, [int]$Mil
         $group.Matches = $matchList
         $group.OnlyInB = @($onlyOther | Sort-Object Path); $group.OnlyInBCount = $onlyOtherCount; $group.OnlyInBBytes = $onlyOtherBytes
         $group.CountA = $countA; $group.MatchedCountA = $matchedA
-        $group.KeepReason = if ($deletable) { "holds every file of '$($A.Name)'" } else { $script:OverlapKeepReason }
+        # A folder the scan did not read fully (HasDots) still makes its row, locked (Get-SubtreeBlock): the words
+        # claim only the files the scan read.
+        $group.NotFullyRead = if ($relation -eq 'SAME_FILES') { [int][bool]$A.HasDots + [int][bool]$B.HasDots } elseif ($deletable) { [int][bool]$A.HasDots } else { 0 }
+        $group.KeepReason = if (-not $deletable) { $script:OverlapKeepReason } elseif ($A.HasDots) { "holds every file of '$($A.Name)' that the scan read" } else { "holds every file of '$($A.Name)'" }
         # The duplicate files of an overlap are listed under it, not as rows of their own.
         if (-not $deletable) { $f.OverlapByA[$A.Path] = $group }
         [void]$f.Groups.Add($group)
@@ -1580,6 +1629,8 @@ function Step-FolderRollup($f, $job, [Diagnostics.Stopwatch]$Watch, [int]$Millis
             $group.Members = @(); continue
         }
         $group.Members = $kept
+        # A folder the scan did not read fully may be one that left: the row's words count those that stay.
+        $group.NotFullyRead = @($kept | Where-Object { $keptRecord = $script:Dirs[[string]$_.Path]; $keptRecord -and $keptRecord.HasDots }).Count
         Set-GroupKeeper $group ($group.Relation -eq 'IDENTICAL')
         Update-ClusterMarks $group
     }
@@ -1768,7 +1819,7 @@ function Step-FolderKeepers($f, $job, [Diagnostics.Stopwatch]$Watch, [int]$Milli
             $group.Category = @($childBytes[$group.Id].GetEnumerator() | Sort-Object Value -Descending)[0].Key
         }
     }
-    if ($f.HiddenInB) { Write-Log "$($f.HiddenInB) duplicate files sit inside a folder that holds another whole folder (an 'inside' or 'same files' row) and are not compared or listed on their own: nothing inside a matched folder is compared again." }
+    if ($f.HiddenInB) { Write-Log "$($f.HiddenInB) duplicate files sit inside a folder that holds every file the scan read of another folder (an 'inside' or 'same files' row) and are not compared or listed on their own: nothing inside a matched folder is compared again." }
     if ($f.LockedOnly) { Write-Log "$($f.LockedOnly) duplicate groups were not listed because no copy can be removed on its own: every copy sits inside a matched folder, inside a project, game, program, lab, version, photo set or music album, or is never removed." }
     if ($f.SameUnit) { Write-Log "$($f.SameUnit) matches were not listed because every copy sits inside one and the same game, program, project, photo set or music album (its language packs, shared sounds, the cover of each disc and the like): what is inside one is never compared with itself. Whole games, programs, projects, photo sets and music albums are still compared with each other." }
     $script:DupGroups = $f.Ordered

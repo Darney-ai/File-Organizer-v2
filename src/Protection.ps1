@@ -437,6 +437,9 @@ function Measure-SkippedFolder([string]$Path) {
             $children = ([IO.DirectoryInfo]$folder).GetFileSystemInfos()
             $kinds = Get-ListingKinds $folder $children
             foreach ($child in $children) {
+                # A folder you excluded from the scan (inside a dot folder, say) is never read: the item that holds it
+                # never moves, as when the scan meets one.
+                if (($child -is [IO.DirectoryInfo]) -and $script:ScanExcludedSet.Count -and $script:ScanExcludedSet.Contains($child.FullName)) { return [pscustomobject]@{ Bytes = $total; Problem = "Holds $($child.FullName), which you excluded from the scan" } }
                 if ($kinds.Count -and $kinds.ContainsKey($child.Name)) { return [pscustomobject]@{ Bytes = $total; Problem = (Get-KindStop $kinds[$child.Name] $child.FullName) } }
                 # A name ending in a dot or a space, or one Windows reserves for a device, is never opened
                 # (Test-LeftOutName): listed, a folder with one would list the folder or device Windows opens in its place.

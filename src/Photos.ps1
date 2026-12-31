@@ -184,7 +184,7 @@ function Get-PhotoTable {
             [void]$groups.Add([pscustomobject]@{
                     Id = [string]$page.Id; Kind = [string]$page.Kind; Relation = $page.Relation; Category = $page.Category; Size = $page.Size; FileCount = $page.FileCount
                     Tie = [bool]$page.Tie; Between = [bool]$page.Between; ParentId = [string]$page.ParentId; SyncNote = $page.SyncNote; Note = $page.Note; Full = [bool]$page.Full
-                    DifferingCount = [int]$page.DifferingCount; DifferingBytes = [long]$page.DifferingBytes; OnlyInBCount = [int]$page.OnlyInBCount
+                    DifferingCount = [int]$page.DifferingCount; DifferingBytes = [long]$page.DifferingBytes; OnlyInBCount = [int]$page.OnlyInBCount; NotFullyRead = [int]$page.NotFullyRead
                     PhotoCount = $folders[[string]$page.Id].Count; OtherCount = $others; Source = $files.Source; Members = @($out)
                 })
             continue

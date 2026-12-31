@@ -300,6 +300,16 @@ async function folderChecks() {
       && c.className === 'group folder' && c.textContent.includes('📁 “Sea picks” is fully inside “Sea”') && c.textContent.includes('A INSIDE B') && c.textContent.includes('5 photos · 488 KB')
       && all(s, 'img').length === 0 && all(c, 'img').length === 0 && listCalls().length === 0 && foldOf('g2').textContent === '▸ Show the photos' && foldOf('g2').getAttribute('aria-expanded') === 'false', s.textContent.slice(0, 160)];
   });
+  await check('folders: a folder the scan did not read fully is never called whole: "as far as the scan read", and "inside" for "fully inside"; without it, the words as before', async () => {
+    const m = (name, role) => ({ Name: name, Role: role, Path: 'Z:\\' + name });
+    const rows = [{ Kind: 'folders', Relation: 'IDENTICAL', Members: [m('Trip', 'copy'), m('Trip (2)', 'copy')] }, { Kind: 'folders', Relation: 'SAME_CONTENT', Members: [m('Trip', 'copy'), m('Trip (2)', 'copy')] },
+      { Kind: 'contained', Relation: 'INSIDE', Members: [m('Sea picks', 'inside'), m('Sea', 'container')] }, { Kind: 'contained', Relation: 'SAME_FILES', Members: [m('Sea picks', 'inside'), m('Sea', 'container')] }];
+    const off = rows.map(g => ev('folderTitle')(g)).join(' / ');
+    rows.forEach(g => { g.NotFullyRead = 1; });
+    const on = rows.map(g => ev('folderTitle')(g)).join(' / ');
+    return [off === '📁 Identical folders: “Trip” = “Trip (2)” / 📁 Same content, different inner names: “Trip” ≈ “Trip (2)” / 📁 “Sea picks” is fully inside “Sea” / 📁 “Sea picks” has the same files, arranged differently, as “Sea”'
+      && on === '📁 Identical folders, as far as the scan read: “Trip” = “Trip (2)” / 📁 Same content, different inner names, as far as the scan read: “Trip” ≈ “Trip (2)” / 📁 “Sea picks” is inside “Sea”, as far as the scan read / 📁 “Sea picks” has the same files, arranged differently, as “Sea”, as far as the scan read', off + ' || ' + on];
+  });
   await check('folders: each folder of the row on its line with its mark; a box for each one that can go, none for the one that keeps the files; Keep this one only for identical folders', async () => {
     const two = rowsOf('g2'), three = rowsOf('g3');
     return [two.length === 3 && two.map(rowMark).join(',') === 'KEEP,REMOVE,REMOVE' && two.map(d => all(d, 'input')[0].checked).join(',') === 'false,true,true' && two.every(d => all(d, 'button').some(b => b.textContent === 'Keep this one'))

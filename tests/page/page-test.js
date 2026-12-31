@@ -65,11 +65,16 @@ const sandbox = {
     else if (route === '/api/export-selection') { const p = JSON.parse(opts.body); body = { Path: 'Reports\\x.csv', Name: 'x.csv', Count: p.groups.length }; sandbox.__exported = p; }
     else if (route === '/api/save-scan') { sandbox.__saved = (sandbox.__saved || 0) + 1; body = { Path: 'C:\\org\\Reports\\Baselines\\Scan-20261220-2332', Files: 12, Bytes: 15728640 }; }
     else if (route === '/api/open-folder') { sandbox.__opened = JSON.parse(opts.body).path; body = { ok: true, Path: sandbox.__opened }; }
-    else if (route === '/api/browse') { const p = JSON.parse(opts.body).path; body = { CurrentPath: p || 'C:\\', Parent: null, CanChoose: true, ListingError: null,
-      Drives: [{ Root: 'C:\\', Label: '', Free: 1073741824, CanScan: !!sandbox.__cCanScan, HoldsWindows: true }, { Root: 'D:\\', Label: 'Data', Free: 1073741824, CanScan: true, HoldsWindows: false }],
-      Folders: [{ Name: 'Users', Path: 'C:\\Users' }, { Name: 'Photos', Path: 'C:\\Photos' }] }; }
+    else if (route === '/api/browse') {
+      // Every request is recorded; the drives view ("view": "drives") has the drives only, no folder open.
+      const b = JSON.parse(opts.body); (sandbox.__browsed = sandbox.__browsed || []).push(b);
+      const listing = p => sandbox.__browse ? sandbox.__browse(p) : { CurrentPath: p || 'C:\\', Parent: null, CanChoose: true, ListingError: null,
+        Drives: [{ Root: 'C:\\', Label: '', Free: 1073741824, CanScan: !!sandbox.__cCanScan, HoldsWindows: true }, { Root: 'D:\\', Label: 'Data', Free: 1073741824, CanScan: true, HoldsWindows: false }],
+        Folders: [{ Name: 'Users', Path: 'C:\\Users' }, { Name: 'Photos', Path: 'C:\\Photos' }] };
+      body = b.view === 'drives' ? Object.assign(listing('C:\\'), { CurrentPath: '', Parent: null, CanChoose: false, AtDrives: true, InstallRoot: false, Folders: [] }) : listing(b.path);
+    }
     else if (route === '/api/validate') { const p = JSON.parse(opts.body); (sandbox.__validated = sandbox.__validated || []).push(p); body = { Results: p.paths.map(x => ({ Input: x, Path: x, Error: null, HoldsWindows: /^C:\\$/.test(x) })) }; }
-    else if (route === '/api/keep-in-place') { const p = JSON.parse(opts.body); sandbox.__keepBase = p.base; if (sandbox.__keepStale || (sandbox.__serverKeep && JSON.stringify(p.base) !== JSON.stringify(sandbox.__serverKeep))) return { ok: false, status: 400, json: async () => ({ Error: 'The list changed since this page loaded. Reload the page.' }) }; sandbox.__keepPosted = p.folders; body = Object.assign({}, sandbox.__t.getState(), { KeepInPlace: p.folders }); }
+    else if (route === '/api/keep-in-place') { const p = JSON.parse(opts.body); sandbox.__keepBase = p.base; sandbox.__keepExcept = p.except; sandbox.__keepBaseExcept = p.baseExcept; if (sandbox.__keepStale || (sandbox.__serverKeep && JSON.stringify(p.base) !== JSON.stringify(sandbox.__serverKeep))) return { ok: false, status: 400, json: async () => ({ Error: 'The list changed since this page loaded. Reload the page.' }) }; sandbox.__keepPosted = p.folders; body = Object.assign({}, sandbox.__t.getState(), { KeepInPlace: p.folders, KeepExcept: p.except || [] }); }
     else if (route === '/api/live-dups') body = sandbox.__live;
     // A removal of duplicates: what the organizer says when it is done (set by the check).
     else if (route === '/api/dedupe') { sandbox.__dedupePayload = JSON.parse(opts.body); body = sandbox.__dedupe || {}; }
@@ -77,6 +82,7 @@ const sandbox = {
     else if (route === '/api/scan') { sandbox.__scanPayload = JSON.parse(opts.body); body = sandbox.__t.getState(); }
     // "Got it" under the OneDrive warning: the organizer remembers it for this run and answers with the state.
     else if (route === '/api/onedrive-ack') { if (sandbox.__oneDriveAckFail) throw new TypeError('Failed to fetch'); sandbox.__oneDriveAcks = (sandbox.__oneDriveAcks || 0) + 1; body = sandbox.__t.getState(); body.AppOneDriveSeen = true; }
+    else if (route === '/api/list' && sandbox.__listReply) body = sandbox.__listReply;
     else if (route === '/api/list') body = { Dirs: [], Files: Array.from({ length: 1234 }, (_, i) => ({ Name: 'f' + i, Path: 'Z:\\f' + i, Size: 1, Category: 'Other' })) };
     else if (route === '/api/ping') { if (sandbox.__pingFail) throw new TypeError('Failed to fetch'); sandbox.__pings = (sandbox.__pings || 0) + 1; body = { ok: true, PreventSleep: sandbox.__pingSleep || null, TestingWorth: sandbox.__pingWorth, TicksSeq: sandbox.__pingTicks, RowsSeq: sandbox.__pingRows }; }
     else if (route === '/api/prevent-sleep') { const p = JSON.parse(opts.body); sandbox.__sleepPosted = p; body = { On: !!p.on, Active: !!p.on, Work: 'scan', Paused: false, OnContinue: false, Auto: true, Available: true }; }
@@ -441,11 +447,248 @@ setTimeout(async () => {
     Object.assign(t.getState(), { KeepInPlaceError: null }); t.ev('renderKeepBox()');
     ok('the red box goes when the file is fixed', byId.keepBox.hidden === true, '');
     // No "Only look for duplicates in this scan" any more (earlier versions offered it): a scan is sent with its
-    // folders and whether it continues, nothing else.
+    // folders, the folders excluded from it and whether it continues, nothing else.
     sandbox.__scanPayload = null;
     await t.ev('startScan(["D:\\\\Games"])'); await settle();
     const scanPayload = sandbox.__scanPayload || {};
-    ok('no duplicates-only box: the scan is sent with its folders and whether it continues, nothing else', !byId.dupOnly && !/dupOnly|Only look for duplicates/.test(pageText) && JSON.stringify(scanPayload) === '{"paths":["D:\\\\Games"],"resume":false}', JSON.stringify(sandbox.__scanPayload));
+    ok('no duplicates-only box: the scan is sent with its folders, the excluded ones and whether it continues, nothing else', !byId.dupOnly && !/dupOnly|Only look for duplicates/.test(pageText) && JSON.stringify(scanPayload) === '{"paths":["D:\\\\Games"],"excluded":[],"resume":false}', JSON.stringify(sandbox.__scanPayload));
+    {
+    // ---------- S36: the folder tree of the scan chooser (excluded folders) ----------
+    // A made-up tree: C:\ holds Windows, D:\Backup\PC is a copied Windows installation.
+    const folders = { 'C:\\': ['Photos', 'Users'], 'C:\\Users': ['Me'], 'D:\\': ['Backup', 'Games', 'Photos', 'Steam'], 'D:\\Games': ['Saves', 'Witcher'], 'D:\\Games\\Saves': ['Old'], 'D:\\Backup': ['PC'], 'D:\\Backup\\PC': ['Users'] };
+    sandbox.__browse = p => { const cur = p || 'C:\\'; const up = /^[A-Z]:\\$/.test(cur) ? null : cur.replace(/\\[^\\]+$/, '').replace(/^([A-Z]:)$/, '$1\\');
+      return { CurrentPath: cur, Parent: up, CanChoose: true, ListingError: null, InstallRoot: cur === 'D:\\Backup\\PC',
+        Drives: [{ Root: 'C:\\', Label: '', Free: 1073741824, CanScan: true, HoldsWindows: true }, { Root: 'D:\\', Label: 'Data', Free: 1073741824, CanScan: true, HoldsWindows: false }],
+        Folders: (folders[cur] || []).map(n => ({ Name: n, Path: (cur.endsWith('\\') ? cur : cur + '\\') + n })) }; };
+    const drive = l => byId.driveList.children.find(r => r.children[1].textContent.startsWith('💽 ' + l));
+    const row = n => byId.folderList.children.find(r => r.children[1] && r.children[1].textContent === '📁 ' + n);
+    const tick = r => { const cb = r.children[0]; cb.checked = !cb.checked; cb.dispatch('change'); };
+    const st = r => (r.children[0].indeterminate ? 'partial' : r.children[0].checked ? 'on' : 'off') + (r.children[2].hidden ? '' : '+excluded');
+    const sel = () => t.ev('JSON.stringify([...browserSel.values()])'), out = () => t.ev('JSON.stringify([...browserOut.values()])');
+    const open = async p => { await t.ev('loadBrowser(' + JSON.stringify(p) + ')'); await settle(); };
+    t.ev('scanPaths = []; scanOut = []; windowsRoots.clear(); installSeen.clear(); chipsOpen.clear()');
+    t.ev('openBrowser({ kind: "scan" }, "D:\\\\")'); await settle();
+    tick(row('Photos'));
+    ok('tree: a ticked folder gives its drive the partial mark; the drive itself stays unticked', st(drive('D:')) === 'partial' && st(row('Photos')) === 'on' && sel() === JSON.stringify(['D:\\Photos']), st(drive('D:')) + ' ' + sel());
+    tick(drive('D:'));
+    ok('tree: ticking the drive ticks all of it, and the folder\'s chip merges into it', st(drive('D:')) === 'on' && sel() === JSON.stringify(['D:\\']) && ['Games', 'Photos', 'Steam'].every(n => st(row(n)) === 'on'), sel());
+    ok('tree: in a ticked drive opened one level down, its folders show ticked and “Tick the open folder” is off', byId.chooseCurrent.disabled === true && byId.chooseCurrent.title === 'Already included with D:\\', byId.chooseCurrent.title);
+    tick(row('Steam'));
+    ok('tree: unticking a folder in a ticked drive excludes it: the tag, the drive\'s partial mark, “1 selected · 1 excluded”, the chip “· 1 excluded ▾”', st(row('Steam')) === 'off+excluded' && st(drive('D:')) === 'partial' && byId.selCount.textContent === '1 selected · 1 excluded' && /D:\\· 1 excluded ▾/.test(byId.selChips.textContent) && out() === JSON.stringify(['D:\\Steam']), byId.selCount.textContent + ' | ' + byId.selChips.textContent);
+    ok('tree: the excluded row\'s box says how to include it again', /Excluded from the scan\. Click to include it again\./.test(row('Steam').children[0].title) && /Scanned with D:\\\. Click to exclude it/.test(row('Games').children[0].title), row('Steam').children[0].title);
+    tick(row('Steam'));
+    ok('tree: a click on an excluded row includes it again (no chip of its own), and the partial mark goes', st(row('Steam')) === 'on' && st(drive('D:')) === 'on' && out() === '[]' && sel() === JSON.stringify(['D:\\']), out());
+    await open('D:\\Games');
+    ok('tree: two levels down in the ticked drive, the folders still show ticked and “Tick the open folder” is off', st(row('Saves')) === 'on' && st(row('Witcher')) === 'on' && byId.chooseCurrent.disabled === true, '');
+    await open('D:\\');
+    tick(row('Steam')); tick(row('Games'));
+    await open('D:\\Games');
+    ok('tree: inside an excluded folder the rows are unticked, with no tag of their own; “Tick the open folder” is on', st(row('Saves')) === 'off' && st(row('Witcher')) === 'off' && byId.chooseCurrent.disabled === false, st(row('Saves')));
+    tick(row('Saves'));
+    ok('tree: a folder ticked inside an excluded one is a chosen folder of its own, with its own chip', st(row('Saves')) === 'on' && sel() === JSON.stringify(['D:\\', 'D:\\Games\\Saves']) && byId.selChips.children.length === 2, sel());
+    await open('D:\\Games\\Saves');
+    tick(row('Old'));
+    ok('tree: an exclusion inside that folder belongs to its chip, not to the drive\'s', /D:\\Games\\Saves· 1 excluded ▾/.test(byId.selChips.textContent) && /D:\\· 2 excluded ▾/.test(byId.selChips.textContent) && byId.selCount.textContent === '2 selected · 3 excluded', byId.selChips.textContent);
+    tick(row('Old'));
+    await open('D:\\');
+    ok('tree: the excluded folder with a ticked folder inside shows the partial mark and its tag', st(row('Games')) === 'partial+excluded', st(row('Games')));
+    tick(row('Games'));
+    ok('tree: a click on a partly ticked row ticks all of it again: its exclusion goes, the chip inside merges into the drive', st(row('Games')) === 'on' && sel() === JSON.stringify(['D:\\']) && out() === JSON.stringify(['D:\\Steam']), sel() + ' ' + out());
+    tick(row('Games'));
+    // The chip's list: ▾ opens it, × includes a folder again.
+    const more = byId.selChips.querySelectorAll('button').find(b => b.className === 'chip-more');
+    more.click();
+    const subs = byId.selChips.querySelectorAll('.chip-sub .chip').map(c => c.children[0].textContent);
+    ok('chip: “· 2 excluded ▾” opens the list of excluded folders', JSON.stringify(subs) === JSON.stringify(['🚫 D:\\Steam', '🚫 D:\\Games']) && /▴/.test(byId.selChips.textContent), JSON.stringify(subs));
+    byId.selChips.querySelectorAll('button').find(b => b.attrs['aria-label'] === 'Include D:\\Steam again').click();
+    ok('chip: × on an excluded folder includes it again; the tree follows', out() === JSON.stringify(['D:\\Games']) && st(row('Steam')) === 'on' && st(row('Games')) === 'off+excluded', out());
+    tick(row('Steam'));
+    // OK: the ticked folders and the excluded ones go to the setup screen.
+    await t.ev('addSelected()'); await settle();
+    ok('OK: the list and its excluded folders go to the setup screen', t.ev('JSON.stringify(scanPaths)') === JSON.stringify(['D:\\']) && t.ev('JSON.stringify(scanOut)') === JSON.stringify(['D:\\Games', 'D:\\Steam']) && byId.folderModal.hidden === true, t.ev('JSON.stringify(scanOut)'));
+    t.ev('chipsOpen.clear(); renderSetup()');
+    ok('setup: the chip reads “💽 D:\\ · 2 excluded ▾”', /💽 D:\\· 2 excluded ▾/.test(byId.scanList.textContent), byId.scanList.textContent);
+    t.ev('openBrowser({ kind: "scan" }, "D:\\\\")'); await settle();
+    ok('the chooser opens again with the same exclusions', st(row('Games')) === 'off+excluded' && st(row('Steam')) === 'off+excluded' && st(drive('D:')) === 'partial', st(row('Games')));
+    byId.folderModal.hidden = true;
+    sandbox.__scanPayload = null;
+    byId.startScan.click(); await settle();
+    ok('Start scan sends the folders and the excluded ones', JSON.stringify(sandbox.__scanPayload) === JSON.stringify({ paths: ['D:\\'], excluded: ['D:\\Games', 'D:\\Steam'], resume: false }), JSON.stringify(sandbox.__scanPayload));
+    t.ev('renderSetup()');
+    byId.scanList.querySelectorAll('button').find(b => b.attrs['aria-label'] === 'Take out D:\\').click();
+    ok('setup: × on a folder takes its excluded folders with it', t.ev('JSON.stringify(scanPaths)') === '[]' && t.ev('JSON.stringify(scanOut)') === '[]', t.ev('JSON.stringify(scanOut)'));
+    // Unticking a ticked folder drops its exclusions; Clear selection clears both lists.
+    t.ev('openBrowser({ kind: "scan" }, "D:\\\\")'); await settle();
+    tick(drive('D:')); tick(row('Steam')); tick(drive('D:'));
+    ok('tree: a click on the partly ticked drive ticks all of it (the exclusion goes)', sel() === JSON.stringify(['D:\\']) && out() === '[]', out());
+    tick(row('Steam')); byId.selChips.querySelectorAll('button').find(b => b.attrs['aria-label'] === 'Take out D:\\').click();
+    ok('tree: × on the drive\'s chip unticks it, and its exclusions go with it', sel() === '[]' && out() === '[]' && st(row('Steam')) === 'off', out());
+    tick(drive('D:')); tick(row('Steam')); byId.clearSelected.click();
+    ok('Clear selection clears the excluded folders too', sel() === '[]' && out() === '[]', '');
+    // Under a ticked Windows drive: "Sort" makes a folder a chosen folder of its own, which is sorted.
+    await open('C:\\');
+    ok('Windows drive: no “Sort” box while C:\\ is not ticked', row('Users').children[3].hidden === true, '');
+    tick(drive('C:'));
+    const sortOf = n => row(n).children[3].children[0];
+    ok('Windows drive: with C:\\ ticked, each folder has a “Sort” box, off', row('Users').children[3].hidden === false && sortOf('Users').checked === false && st(row('Users')) === 'on', '');
+    sortOf('Users').checked = true; sortOf('Users').dispatch('change');
+    ok('Windows drive: “Sort” on keeps the folder as a chosen folder of its own (two chips, no merge)', sel() === JSON.stringify(['C:\\', 'C:\\Users']) && sortOf('Users').checked === true && st(row('Users')) === 'on', sel());
+    tick(row('Photos'));
+    sortOf('Photos').checked = true; sortOf('Photos').dispatch('change');
+    ok('Windows drive: “Sort” on an excluded folder includes it again and sorts it', out() === '[]' && sel() === JSON.stringify(['C:\\', 'C:\\Users', 'C:\\Photos']) && st(row('Photos')) === 'on', out() + ' ' + sel());
+    await open('C:\\Users');
+    ok('Windows drive: inside a sorted folder, “Sort” shows on and greyed, “Sorted with C:\\Users”', sortOf('Me').checked === true && sortOf('Me').disabled === true && row('Me').children[3].title === 'Sorted with C:\\Users', row('Me').children[3].title);
+    await open('C:\\');
+    sortOf('Photos').checked = false; sortOf('Photos').dispatch('change');
+    ok('Windows drive: “Sort” off: the folder is only searched with C:\\ again', sel() === JSON.stringify(['C:\\', 'C:\\Users']) && st(row('Photos')) === 'on', sel());
+    tick(drive('C:'));
+    ok('Windows drive: unticking C:\\ keeps the sorted folder; the “Sort” boxes go', sel() === JSON.stringify(['C:\\Users']) && row('Users').children[3].hidden === true, sel());
+    // A copied Windows installation in a folder: the organizer says so as it is opened (InstallRoot).
+    byId.clearSelected.click();
+    await open('D:\\Backup'); tick(row('PC')); await open('D:\\Backup\\PC');
+    ok('an installation in a folder (InstallRoot from the organizer): its folders get the “Sort” box', row('Users').children[3].hidden === false, '');
+    byId.folderModal.hidden = true;
+    // Scan again, Continue, the start confirm, the progress line and the Duplicates page.
+    const s36 = t.getState(); const keepRoots = s36.ScanRoots, keepEx = s36.ScanExcluded, keepUn = s36.Unfinished;
+    Object.assign(s36, { ScanRoots: ['D:\\'], ScanExcluded: ['D:\\Steam', 'D:\\Games'] });
+    sandbox.__scanPayload = null; await t.ev('scanAgain()'); await settle();
+    ok('Scan again sends the same folders and the same excluded folders', JSON.stringify(sandbox.__scanPayload) === JSON.stringify({ paths: ['D:\\'], excluded: ['D:\\Steam', 'D:\\Games'], resume: false }), JSON.stringify(sandbox.__scanPayload));
+    // The Scan again after a removal (doRemoval in common.js) goes through the page's own scanAgain too.
+    sandbox.__scanPayload = null; await t.ev('DUP_PAGE.scanAgain(null)'); await settle();
+    ok('every Scan again and Rescan button goes through scanAgain(), the one after a removal too', (pageText.match(/startScan\(state\.ScanRoots\b/g) || []).length === 1 && (pageText.match(/scanAgain\(\)/g) || []).length >= 2 && JSON.stringify(sandbox.__scanPayload) === JSON.stringify({ paths: ['D:\\'], excluded: ['D:\\Steam', 'D:\\Games'], resume: false }), JSON.stringify(sandbox.__scanPayload));
+    s36.Unfinished = { Started: '2026-12-30 01:00', Roots: ['D:\\'], Excluded: ['D:\\Steam'], OlderVersion: false, SavedFiles: 0, SavedAt: null, StepOneDone: false };
+    t.ev('setupMode = true; renderSetup()');
+    ok('Continue: the box says how many folders are excluded', /\(started 2026-12-30 01:00: D:\\; 1 folder excluded\)/.test(byId.resumeBox.textContent), byId.resumeBox.textContent.slice(0, 120));
+    sandbox.__scanPayload = null;
+    byId.resumeBox.querySelectorAll('button').find(b => /Continue unfinished scan/.test(b.textContent)).click(); await settle();
+    ok('Continue sends the saved excluded folders with resume', JSON.stringify(sandbox.__scanPayload) === JSON.stringify({ paths: ['D:\\'], excluded: ['D:\\Steam'], resume: true }), JSON.stringify(sandbox.__scanPayload));
+    s36.Unfinished = keepUn;
+    sandbox.__confirmAnswer = false; sandbox.__confirmText = undefined; sandbox.__scanPayload = null;
+    await t.ev('startScan(["C:\\\\"], false, ["C:\\\\Users"])'); await settle();
+    ok('the start confirm (a Windows drive) says how many folders are excluded', /1 folder is excluded from the scan: not read, so nothing in it is compared, moved or removed\./.test(sandbox.__confirmText || '') && sandbox.__scanPayload === null, sandbox.__confirmText);
+    sandbox.__confirmAnswer = undefined; sandbox.__confirmText = undefined;
+    document.getElementById("progressBar").firstElementChild = { style: {} };
+    t.ev('renderProgress({ Phase: "enumerate", FilesFound: 3, DirsScanned: 2, BytesFound: 10, Elapsed: 5, Categories: [] })');
+    ok('the progress line says how many folders are excluded', /· 2 folders excluded$/.test(byId.progressStats.textContent), byId.progressStats.textContent);
+    t.setView('dups'); t.renderDups();
+    const note = byId.content.querySelectorAll('p').find(p => p.className.includes('excluded-note'));
+    ok('Duplicates: one line under the title says the excluded folders were not seen, with a link to Not touched', !!note && note.textContent === '2 folders were excluded from this scan: copies in them are not seen, and nothing in them is touched. See Not touched.', note && note.textContent);
+    note.querySelectorAll('button')[0].click();
+    ok('Duplicates: the link opens Not touched', t.ev('view') === 'skipped', t.ev('view'));
+    s36.ScanExcluded = []; t.setView('dups'); t.renderDups();
+    ok('Duplicates: no line when nothing was excluded', !byId.content.querySelectorAll('p').some(p => p.className.includes('excluded-note')), '');
+    Object.assign(s36, { ScanRoots: keepRoots, ScanExcluded: keepEx });
+    sandbox.__browse = undefined;
+    t.ev('scanPaths = []; scanOut = []; windowsRoots.clear(); installSeen.clear(); chipsOpen.clear(); browserSel.clear(); browserOut.clear()');
+    }
+    {
+    // ---------- S36: folders not to move, with exceptions (the same tree, keep words) ----------
+    const folders = { 'C:\\': ['Photos', 'Users'], 'C:\\Photos': ['2019', 'To sort'], 'C:\\Photos\\To sort': ['Best', 'Junk'], 'D:\\': ['Games'] };
+    sandbox.__browse = p => { const cur = p || 'C:\\'; const up = /^[A-Z]:\\$/.test(cur) ? null : cur.replace(/\\[^\\]+$/, '').replace(/^([A-Z]:)$/, '$1\\');
+      return { CurrentPath: cur, Parent: up, CanChoose: true, ListingError: null, InstallRoot: false,
+        Drives: [{ Root: 'C:\\', Label: '', Free: 1073741824, CanScan: false, HoldsWindows: true }, { Root: 'D:\\', Label: 'Data', Free: 1073741824, CanScan: true, HoldsWindows: false }],
+        Folders: (folders[cur] || []).map(n => ({ Name: n, Path: (cur.endsWith('\\') ? cur : cur + '\\') + n })) }; };
+    const drive = l => byId.driveList.children.find(r => r.children[1].textContent.startsWith('💽 ' + l));
+    const row = n => byId.folderList.children.find(r => r.children[1] && r.children[1].textContent === '📁 ' + n);
+    const tick = r => { const cb = r.children[0]; cb.checked = !cb.checked; cb.dispatch('change'); };
+    const st = r => (r.children[0].indeterminate ? 'partial' : r.children[0].checked ? 'on' : 'off') + (r.children[2].hidden ? '' : '+excluded');
+    const sel = () => t.ev('JSON.stringify([...browserSel.values()])');
+    const open = async p => { await t.ev('loadBrowser(' + JSON.stringify(p) + ')'); await settle(); };
+    const keepBefore = { KeepInPlace: t.getState().KeepInPlace, KeepExcept: t.getState().KeepExcept, Apply: t.getState().Apply };
+    Object.assign(t.getState(), { KeepInPlace: ['C:\\Photos', 'C:\\Photos\\2019'], KeepExcept: [], KeepInPlaceError: null, Apply: null });
+    t.ev('chipsOpen.clear(); installSeen.clear(); windowsRoots.clear()');
+    t.ev('openBrowser({ kind: "keep" }, "C:\\\\Photos")'); await settle();
+    ok('keep tree: a kept folder inside a kept one merges into it as the dialog opens', sel() === JSON.stringify(['C:\\Photos']), sel());
+    ok('keep tree: in a kept folder its folders show kept, with no “Sort” box, and “Tick the open folder” is off (“Already kept with C:\\Photos”)', st(row('2019')) === 'on' && st(row('To sort')) === 'on' && row('2019').children.length === 3 && byId.chooseCurrent.disabled === true && byId.chooseCurrent.title === 'Already kept with C:\\Photos', byId.chooseCurrent.title);
+    tick(row('To sort'));
+    ok('keep tree: unticking a folder in a kept one makes an exception: the tag “may be moved”, “1 selected · 1 exception”, the chip “· 1 exception ▾”', st(row('To sort')) === 'off+excluded' && row('To sort').children[2].textContent === 'may be moved' && byId.selCount.textContent === '1 selected · 1 exception' && /C:\\Photos· 1 exception ▾/.test(byId.selChips.textContent), byId.selCount.textContent + ' | ' + byId.selChips.textContent);
+    ok('keep tree: the tooltips use the keep words', row('To sort').children[0].title === 'May be moved: an exception in a kept folder. Click to keep it again.' && row('2019').children[0].title === 'Kept with C:\\Photos. Click to let what is in it be moved.' && /^Not kept: what is in it may be moved, and its copies aren't preferred as the one that stays\./.test(row('To sort').children[2].attrs.title), row('To sort').children[0].title);
+    await open('C:\\Photos\\To sort'); tick(row('Best'));
+    ok('keep tree: a folder ticked inside an exception is kept again, with its own chip', st(row('Best')) === 'on' && st(row('Junk')) === 'off' && sel() === JSON.stringify(['C:\\Photos', 'C:\\Photos\\To sort\\Best']), sel());
+    await open('C:\\');
+    ok('keep tree: the kept folder with an exception shows the partial mark, and so does the unticked drive above it', st(row('Photos')) === 'partial' && st(drive('C:')) === 'partial' && drive('C:').children[0].disabled === false, st(row('Photos')) + ' ' + st(drive('C:')));
+    sandbox.__keepPosted = undefined;
+    await t.ev('addSelected()'); await settle();
+    ok('keep OK: the list, the exceptions, and both as the dialog opened are sent', JSON.stringify(sandbox.__keepPosted) === JSON.stringify(['C:\\Photos', 'C:\\Photos\\To sort\\Best']) && JSON.stringify(sandbox.__keepBase) === JSON.stringify(['C:\\Photos', 'C:\\Photos\\2019']) && JSON.stringify(sandbox.__keepExcept) === JSON.stringify(['C:\\Photos\\To sort']) && JSON.stringify(sandbox.__keepBaseExcept) === '[]' && byId.folderModal.hidden === true, JSON.stringify([sandbox.__keepPosted, sandbox.__keepBase, sandbox.__keepExcept, sandbox.__keepBaseExcept]));
+    t.ev('setupMode = true; renderSetup()');
+    let block = byId.keepSetup;
+    ok('keep block: the chip reads “📁 C:\\Photos · 1 exception ▾”, and the text says how to make an exception', /📁 C:\\Photos· 1 exception ▾/.test(block.textContent) && /Untick a folder inside a kept one to let what is in it be moved\./.test(block.textContent), block.textContent.slice(0, 160));
+    ok('keep text: “Kept in place” names the exception after its folder', t.ev('keptText()') === 'Kept in place: C:\\Photos (except C:\\Photos\\To sort), C:\\Photos\\To sort\\Best.', t.ev('keptText()'));
+    block.querySelectorAll('button').find(b => b.className === 'chip-more').click();
+    block = byId.keepSetup;
+    const kx = block.querySelectorAll('button').find(b => b.attrs['aria-label'] === 'Keep C:\\Photos\\To sort again');
+    ok('keep block: ▾ lists the exception (↪), with × to keep it again', !!kx && /↪ C:\\Photos\\To sort/.test(block.textContent), block.textContent.slice(0, 240));
+    sandbox.__keepPosted = undefined;
+    await Promise.all((kx.listeners.click || []).map(f => f({ target: kx }))); await settle();
+    ok('keep block: × on an exception keeps it again; the folder kept inside it merges into its folder', JSON.stringify(sandbox.__keepExcept) === '[]' && JSON.stringify(sandbox.__keepBaseExcept) === JSON.stringify(['C:\\Photos\\To sort']) && JSON.stringify(sandbox.__keepPosted) === JSON.stringify(['C:\\Photos']), JSON.stringify([sandbox.__keepPosted, sandbox.__keepExcept]));
+    Object.assign(t.getState(), { KeepInPlace: ['C:\\Photos', 'D:\\Games'], KeepExcept: ['C:\\Photos\\To sort'] });
+    t.ev('renderSetup()');
+    const kt = byId.keepSetup.querySelectorAll('button').find(b => b.attrs['aria-label'] === 'Take out C:\\Photos');
+    await Promise.all((kt.listeners.click || []).map(f => f({ target: kt }))); await settle();
+    ok('keep block: × on a kept folder takes its exceptions with it', JSON.stringify(sandbox.__keepPosted) === JSON.stringify(['D:\\Games']) && JSON.stringify(sandbox.__keepExcept) === '[]' && JSON.stringify(sandbox.__keepBaseExcept) === JSON.stringify(['C:\\Photos\\To sort']), JSON.stringify([sandbox.__keepPosted, sandbox.__keepExcept]));
+    Object.assign(t.getState(), keepBefore);
+    sandbox.__browse = undefined;
+    t.ev('setupMode = false; chipsOpen.clear(); browserSel.clear(); browserOut.clear()'); byId.folderModal.hidden = true;
+    }
+    {
+    // ---------- S36: the chooser opens on the drives, and its button names the open folder ----------
+    const folders = { 'C:\\': ['Users'], 'D:\\': ['Games', 'Photos', 'Steam'], 'D:\\Games': ['Holiday pictures from the summer of 2019'], 'D:\\Photos': ['2019'] };
+    sandbox.__browse = p => { const cur = p || 'C:\\'; const up = /^[A-Z]:\\$/.test(cur) ? null : cur.replace(/\\[^\\]+$/, '').replace(/^([A-Z]:)$/, '$1\\');
+      return { CurrentPath: cur, Parent: up, CanChoose: true, ListingError: null, InstallRoot: false, AtDrives: false,
+        Drives: [{ Root: 'C:\\', Label: '', Free: 1073741824, CanScan: true, HoldsWindows: true }, { Root: 'D:\\', Label: 'Data', Free: 1073741824, CanScan: true, HoldsWindows: false }],
+        Folders: (folders[cur] || []).map(n => ({ Name: n, Path: (cur.endsWith('\\') ? cur : cur + '\\') + n })) }; };
+    const drive = l => byId.driveList.children.find(r => r.children[1].textContent.startsWith('💽 ' + l));
+    const row = n => byId.folderList.children.find(r => r.children[1] && r.children[1].textContent === '📁 ' + n);
+    const tick = r => { const cb = r.children[0]; cb.checked = !cb.checked; cb.dispatch('change'); };
+    const st = r => (r.children[0].indeterminate ? 'partial' : r.children[0].checked ? 'on' : 'off') + (r.children[2].hidden ? '' : '+excluded');
+    const lastBrowse = () => JSON.stringify((sandbox.__browsed || []).slice(-1)[0]);
+    const focusWas = El.prototype.focus; El.prototype.focus = function () { sandbox.__focused = this; };
+    const button = byId.chooseCurrent;
+    t.ev('scanPaths = []; scanOut = []; windowsRoots.clear(); installSeen.clear(); chipsOpen.clear()');
+    sandbox.__browsed = []; sandbox.__focused = null;
+    byId.browseScan.click(); await settle();
+    ok('chooser: “Choose folders or drives…” opens on the drives: no folder is asked for, “This PC”, Up off', lastBrowse() === '{"view":"drives"}' && sandbox.__browsed.length === 1 && byId.browserPath.textContent === 'This PC' && byId.browseUp.disabled === true, lastBrowse());
+    ok('chooser: in the drives view the list says what to do', byId.folderList.textContent === 'Open a drive to see its folders, or tick a whole drive.', byId.folderList.textContent);
+    ok('chooser: in the drives view the button reads “Tick the open folder”, off, “Open a folder first”', button.textContent === 'Tick the open folder' && button.disabled === true && button.title === 'Open a folder first', button.textContent + ' | ' + button.title);
+    ok('focus: as the chooser opens, on the first drive\'s name', sandbox.__focused === drive('C:').children[1], sandbox.__focused && sandbox.__focused.textContent);
+    drive('D:').children[1].click(); await settle();
+    ok('focus: after a drive opens, on its first folder', sandbox.__focused === row('Games').children[1] && lastBrowse() === '{"path":"D:\\\\"}', sandbox.__focused && sandbox.__focused.textContent);
+    ok('button: names the open drive, “Tick “D:\\””, with the path in its tooltip; Up is on at a drive', button.textContent === 'Tick “D:\\”' && button.disabled === false && button.title === 'D:\\' && byId.browseUp.disabled === false, button.textContent);
+    tick(row('Photos'));
+    byId.browseUp.click(); await settle();
+    ok('Up from a drive goes back to the drives; focus on the drive just left', lastBrowse() === '{"view":"drives"}' && byId.browserPath.textContent === 'This PC' && sandbox.__focused === drive('D:').children[1], lastBrowse());
+    ok('drives view: a drive with a ticked folder inside shows the partial mark', st(drive('D:')) === 'partial' && st(drive('C:')) === 'off', st(drive('D:')));
+    drive('D:').children[1].click(); await settle();
+    row('Games').children[1].click(); await settle();
+    ok('button: names the open folder by its last name, “Tick “Games””', button.textContent === 'Tick “Games”', button.textContent);
+    row('Holiday pictures from the summer of 2019').children[1].click(); await settle();
+    ok('button: a long name is cut to 21 letters and “…”, “Tick “Holiday pictures from…””, the tooltip the full path', button.textContent === 'Tick “Holiday pictures from…”' && button.title === 'D:\\Games\\Holiday pictures from the summer of 2019' && button.disabled === false, button.textContent);
+    ok('focus: a folder with no folders in it puts the focus on Up', sandbox.__focused === byId.browseUp && byId.folderList.textContent === 'No subfolders here.', sandbox.__focused && sandbox.__focused.textContent);
+    byId.browseUp.click(); await settle();
+    ok('Up from a folder goes to the folder above; focus on the row just left', byId.browserPath.textContent === 'D:\\Games' && sandbox.__focused === row('Holiday pictures from the summer of 2019').children[1], byId.browserPath.textContent);
+    // On an excluded folder the button ticks it again.
+    byId.browseUp.click(); await settle();
+    tick(drive('D:')); tick(row('Steam'));
+    row('Steam').children[1].click(); await settle();
+    ok('button: on an excluded folder it is on, “Tick “Steam””', button.textContent === 'Tick “Steam”' && button.disabled === false && button.title === 'D:\\Steam', button.textContent + ' ' + button.disabled);
+    button.click(); await settle();
+    ok('button: a click includes the excluded folder again; then it is off, “Already included with D:\\”', t.ev('browserOut.size') === 0 && button.disabled === true && button.title === 'Already included with D:\\', t.ev('JSON.stringify([...browserOut.values()])') + ' ' + button.title);
+    byId.folderModal.hidden = true;
+    // Keep mode opens on the drives too; the destination choice opens at its destination, and its drives view chooses
+    // nothing.
+    Object.assign(t.getState(), { KeepInPlaceError: null, Apply: null });
+    t.ev('setupMode = true; renderSetup()');
+    byId.keepSetup.querySelectorAll('button').find(b => b.textContent === '📁 Choose folders not to move…').click(); await settle();
+    ok('keep mode: the chooser opens on the drives too', lastBrowse() === '{"view":"drives"}' && byId.browserTitle.textContent === 'Choose folders not to move' && button.disabled === true, lastBrowse());
+    byId.folderModal.hidden = true;
+    t.ev('openBrowser({ kind: "dest", name: "Pictures" }, "D:\\\\Photos")'); await settle();
+    ok('destination: the chooser opens at the destination, “Choose this folder”', lastBrowse() === '{"path":"D:\\\\Photos"}' && button.textContent === 'Choose this folder' && button.disabled === false, lastBrowse());
+    byId.browseUp.click(); await settle(); byId.browseUp.click(); await settle();
+    ok('destination: Up from a drive goes to the drives too, where nothing can be chosen', byId.browserPath.textContent === 'This PC' && button.textContent === 'Choose this folder' && button.disabled === true && button.title === 'Open a folder first' && byId.folderList.textContent === 'Open a drive to see its folders.', byId.folderList.textContent);
+    byId.folderModal.hidden = true;
+    El.prototype.focus = focusWas; sandbox.__browse = undefined;
+    t.ev('setupMode = false; scanPaths = []; scanOut = []; chipsOpen.clear(); browserSel.clear(); browserOut.clear()');
+    }
     // The category view, Not touched and the nav count.
     const s2 = t.getState();
     s2.KeepInPlace = ['C:\\Photos'];
@@ -732,7 +975,7 @@ setTimeout(async () => {
       ok('after a category page, the Duplicates page\'s red button covers every category again', /move 3 items to the Recycle Bin/.test(allCats) && ['D:\\cD1\\f1.dat', 'D:\\cP1\\f1.dat', 'D:\\cM1\\f1.dat'].every(p => allCats.includes(p)) && !allCats.includes('other categories'), allCats.slice(0, 160));
       ev('closeModal()');
       // A scan that ends without new results (stopped or failed, say) leaves nothing to reopen for a later one.
-      await ev('startScan(state.ScanRoots, false, "cat:Documents")'); await settle();
+      await ev('scanAgain("cat:Documents")'); await settle();
       const lingering = ev('reopenView');
       s2.ScanId = 'cat-page-scan-0'; ev('render()'); await settle();
       ok('a scan that ends without new results leaves nothing to reopen: the next results open the first page', lingering === null && ev('view') === 'dups', `${lingering} · ${ev('view')}`);
@@ -1126,6 +1369,23 @@ setTimeout(async () => {
       ok('columns: Name header is indented to the file icon, like the names', /th\.name-head\{padding-left:31px\}/.test(src) && /sortHeader\('Name', 'name', dupSort, refilter, 'name-head'\)/.test(src), '');
       // That group rows stay one cell over all the columns is checked above ("group title rows span all 7 columns").
     }
+    // A destination in a folder excluded from the scan (S36): allowed, with a note under its chooser and in the Review &
+    // move table; none for a destination elsewhere, nor for a category left where it is.
+    {
+      const pics = s2.Categories.find(c => c.Name === 'Pictures');
+      const kept = { Destination: pics.Destination, DestinationExcluded: pics.DestinationExcluded, Skipped: pics.Skipped, Finished: s2.Finished, Apply: s2.Apply };
+      const noteRe = /In a folder excluded from this scan: the next scan with this list won't see what is moved there\./;
+      const destText = () => { t.ev('view = "cat:Pictures"; listPages.clear(); renderNav(); renderView()'); return byId.content.querySelectorAll('div.dest')[0].textContent; };
+      const rowText = () => { t.ev('view = "organize"; renderView()'); const row = byId.content.querySelectorAll('tr').find(r => /Pictures/.test(r.textContent)); return row ? row.textContent : ''; };
+      s2.Finished = false; s2.Apply = null; pics.Destination = 'D:\\Sorted\\Pictures'; pics.Skipped = false; pics.DestinationExcluded = true;
+      const inDest = destText(), inRow = rowText();
+      ok('destination in an excluded folder: a note under its chooser and in the Review & move table', noteRe.test(inDest) && noteRe.test(inRow) && /D:\\Sorted\\Pictures/.test(inRow), inRow.slice(0, 160));
+      pics.Skipped = true; const skippedRow = rowText();
+      pics.Skipped = false; pics.DestinationExcluded = false; const elseDest = destText(), elseRow = rowText();
+      ok('destination elsewhere, or a category left where it is: no such note', !noteRe.test(skippedRow) && !noteRe.test(elseDest) && !noteRe.test(elseRow), elseRow.slice(0, 160));
+      pics.Destination = kept.Destination; pics.Skipped = kept.Skipped; s2.Finished = kept.Finished; s2.Apply = kept.Apply;
+      if (kept.DestinationExcluded === undefined) delete pics.DestinationExcluded; else pics.DestinationExcluded = kept.DestinationExcluded;
+    }
     // Review & move: the line under the intro, and the block under everything else.
     s2.Roots = [{ Path: 'C:\\', Role: 'container', AutoRole: 'container', Overridden: false, Reason: 'a whole drive', CanSwitch: false, Fixed: 'always sorted item by item', Items: 3, GroupBlocked: null, ProfileSet: null }];
     s2.MoveNote = 'A move was cut off.'; s2.Finished = false; s2.Apply = null; s2.DuplicatesOnly = true;
@@ -1248,7 +1508,7 @@ setTimeout(async () => {
       const second = count(); more().dispatch('click', { target: more() });
       const third = count();
       ok('folder listing: every entry, 500 at a time', first === 500 && second === 1000 && third === 1234 && !more(), `${first} -> ${second} -> ${third}`);
-      testersBar().then(syncedRows).then(oneDriveAndIcon).then(ticksShared).then(rowsBox).then(dialogKeys).then(sleepAndQuit).then(() => { const s = El.strayKids; ok('no "null" text: nothing in these checks gave an element null or undefined as a child (a browser shows it as text)', s.length === 0, s.length ? s.length + ' times, into: ' + [...new Set(s)].join(', ') : ''); }).then(() => console.log('END  page-test.js: the last check ran')).catch(e => console.log('FAIL  exception: ' + e.stack));
+      testersBar().then(excludedTree).then(notFullyReadRows).then(syncedRows).then(oneDriveAndIcon).then(ticksShared).then(rowsBox).then(dialogKeys).then(sleepAndQuit).then(() => { const s = El.strayKids; ok('no "null" text: nothing in these checks gave an element null or undefined as a child (a browser shows it as text)', s.length === 0, s.length ? s.length + ' times, into: ' + [...new Set(s)].join(', ') : ''); }).then(() => console.log('END  page-test.js: the last check ran')).catch(e => console.log('FAIL  exception: ' + e.stack));
     });
   } catch (e) { console.log('FAIL  exception: ' + e.stack); }
 }, 50);
@@ -1562,6 +1822,43 @@ async function sleepAndQuit() {
 }
 
 // ---------- Rows whose copies are all in cloud sync roots (2.0-beta.7): a line under the total, and one under the row ----------
+// The results tree: a folder excluded from the scan is shown as such, with nothing to open (S36, Q75).
+async function excludedTree() {
+  sandbox.__listReply = { Dirs: [{ Name: 'Steam', Path: 'Z:\\big\\Steam', Size: null, Count: null, Excluded: true }, { Name: 'Photos', Path: 'Z:\\big\\Photos', Size: 10, Count: 1, Excluded: false }], Files: [] };
+  const box = t.treeNode('Z:\\big');
+  for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0));
+  sandbox.__listReply = null;
+  const items = box.children.filter(c => c.className === 'tree-item');
+  const steam = items.find(r => /Steam/.test(r.textContent)), photos = items.find(r => /Photos/.test(r.textContent));
+  const buttons = r => r ? r.querySelectorAll('button').length : -1;
+  ok('results tree: an excluded folder says so and cannot be opened; the others can', !!steam && /excluded from this scan: not listed/.test(steam.textContent) && buttons(steam) === 0 && buttons(photos) === 1 && !/excluded/.test(photos.textContent), steam ? steam.textContent : 'none');
+}
+// A folder the scan did not read fully (NotFullyRead): its row's words say "as far as the scan read", never "fully
+// inside" or "either can stay"; without the flag (and in results saved before, which have none) the words as before.
+async function notFullyReadRows() {
+  const text = nodes => [].concat(nodes).map(n => (n && n.textContent) || '').join('');
+  const title = g => text(t.ev('groupTitle')(g));
+  const both = g => t.ev('onlyBothList')(g, g.Members[0], g.Members[1]).textContent;
+  // Rows of their own (the checks before change the state's rows), shaped as the organizer sends them.
+  const m = (name, role) => ({ Name: name, Role: role, Path: 'Z:\\' + name, Location: 'Z:\\' });
+  const ident = { Id: 'nf1', Kind: 'folders', Relation: 'IDENTICAL', FileCount: 3, Size: 150000, Tie: false, Members: [m('Wedding photos 2019', 'copy'), m('New folder (2)', 'copy')] };
+  const same = { Id: 'nf2', Kind: 'folders', Relation: 'SAME_CONTENT', FileCount: 3, Size: 150000, Tie: false, Members: [m('Album renamed', 'copy'), m('Album', 'copy')] };
+  const inside = { Id: 'nf3', Kind: 'contained', Relation: 'INSIDE', Full: true, Pct: 100, PctB: 66, OnlyInBCount: 2, FileCount: 4, Size: 200000, Tie: false, Members: [m('Lecture notes', 'inside'), m('Lecture notes full', 'container')] };
+  const words = () => [title(ident), title(same), title(inside), (inside.Relation = 'SAME_FILES', title(inside)), (inside.Relation = 'INSIDE', both(ident)), both(same)];
+  const off = words();
+  ident.NotFullyRead = 1; same.NotFullyRead = 2; inside.NotFullyRead = 1;
+  const on = words();
+  delete ident.NotFullyRead; delete same.NotFullyRead; delete inside.NotFullyRead;
+  ok('not fully read: without the flag, the row words as before',
+    off[0].startsWith('📁 Identical folders: “Wedding photos 2019” = “New folder (2)” · ') && off[1].startsWith('📁 Same content, different inner names: “Album renamed” ≈ “Album” · ')
+      && off[2].startsWith('📁 “Lecture notes” is fully inside “Lecture notes full” · ') && off[3].startsWith('📁 “Lecture notes” has the same files, arranged differently, as “Lecture notes full” · ')
+      && off[4] === 'Nothing is only in one of them: the copies hold the same files, so either can stay.' && off[5] === 'Nothing is only in one of them: the same files are in both, some under other names.', off.join(' / '));
+  ok('not fully read: with it, "as far as the scan read", "inside" for "fully inside", and the folder not read fully stays (one, or two)',
+    on[0].startsWith('📁 Identical folders, as far as the scan read: “Wedding photos 2019” = “New folder (2)” · ') && on[1].startsWith('📁 Same content, different inner names, as far as the scan read: “Album renamed” ≈ “Album” · ')
+      && on[2].startsWith('📁 “Lecture notes” is inside “Lecture notes full”, as far as the scan read · ') && on[3].startsWith('📁 “Lecture notes” has the same files, arranged differently, as “Lecture notes full”, as far as the scan read · ')
+      && on[4] === 'Nothing the scan read is only in one of them; the folder it didn’t read fully stays (🔒)' && on[5] === 'Nothing the scan read is only in one of them: the same files are in both, some under other names; the folders it didn’t read fully stay (🔒)'
+      && !on.some(s => /fully inside|either can stay/.test(s)), on.join(' / '));
+}
 async function syncedRows() {
   const st = t.getState(), nav = byId.nav, content = byId.content;
   const keep = { summary: st.DupSummary, view: t.ev('view') };

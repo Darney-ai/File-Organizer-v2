@@ -169,7 +169,7 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
             '/api/apply-status' { return New-JsonResponse (Add-PreventSleepState (Get-ApplyStatus)) }
             # /api/photo-dedupe-status is the photo review's name for it (Test-ReviewRoute), as for the POST routes below.
             { $_ -eq '/api/dedupe-status' -or $_ -eq '/api/photo-dedupe-status' } { return New-JsonResponse (Add-PreventSleepState (Get-DedupeStatus)) }
-            '/api/keep-in-place' { Sync-KeepInPlace; return New-JsonResponse ([pscustomobject]@{ Folders = @($script:KeepInPlace); Error = $script:KeepInPlaceError; Path = $script:KeepInPlacePath }) }
+            '/api/keep-in-place' { Sync-KeepInPlace; return New-JsonResponse ([pscustomobject]@{ Folders = @($script:KeepInPlace); Except = @($script:KeepExcept); Error = $script:KeepInPlaceError; Path = $script:KeepInPlacePath }) }
             '/report' {
                 if (-not $script:ScanReportPath -or -not (Test-Path -LiteralPath $script:ScanReportPath)) { return New-JsonResponse ([pscustomobject]@{ Error = 'No scan report yet. It is created when a scan finishes.' }) 404 }
                 return [pscustomobject]@{ Status = 200; Type = 'text/html; charset=utf-8'; Body = [IO.File]::ReadAllText($script:ScanReportPath, [Text.Encoding]::UTF8) }
@@ -200,7 +200,7 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
         # and /api/photo-prevent-sleep are the photo review's names for them (Test-ReviewRoute), the very same handlers and
         # checks, and changes like them (not read-only). Matched like the other routes here, with case ignored.
         { $_ -eq '/api/prevent-sleep' -or $_ -eq '/api/photo-prevent-sleep' } { return New-JsonResponse (Set-PreventSleep ([bool]$payload.on)) }
-        '/api/browse' { return New-JsonResponse (Get-BrowseState ([string]$payload.path)) }
+        '/api/browse' { return New-JsonResponse (Get-BrowseState ([string]$payload.path) ([string]$payload.view)) }
         '/api/list' { return New-JsonResponse (Get-FolderListing ([string]$payload.path)) }
         '/api/validate' {
             $roots = Get-ProtectedRoots
@@ -235,7 +235,7 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
             $script:OneDriveAcknowledged = $true
             return New-StateResponse
         }
-        '/api/scan' { Start-ScanJob @($payload.paths | ForEach-Object { [string]$_ }) ([bool]$payload.resume); return New-StateResponse }
+        '/api/scan' { Start-ScanJob @($payload.paths | ForEach-Object { [string]$_ }) ([bool]$payload.resume) @($payload.excluded | Where-Object { $_ } | ForEach-Object { [string]$_ }); return New-StateResponse }
         '/api/keep-in-place' { [void](Set-KeepInPlace $payload); return New-StateResponse }
         '/api/scan-cancel' { Stop-ScanJob; return New-StateResponse }
         '/api/scan-pause' { Set-ScanPaused ([bool]$payload.paused); return New-JsonResponse (Get-ScanProgress) }
