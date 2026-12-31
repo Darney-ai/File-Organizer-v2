@@ -290,9 +290,11 @@ const outerOf = g => g.Members.find(m => m.Role === 'container') || g.Members[1]
 const sourceOf = g => g.Members.find(m => m.Path === g.Source) || (g.Kind === 'contained' ? outerOf(g) : g.Members.find(m => m.Keep) || g.Members[0]);
 function folderTitle(g) {
   const names = g.Members.map(m => '“' + m.Name + '”');
-  if (g.Kind === 'folders') return g.Relation === 'SAME_CONTENT' ? '📁 Same content, different inner names: ' + names.join(' ≈ ') : '📁 Identical folders: ' + names.join(' = ');
-  return g.Relation === 'SAME_FILES' ? '📁 “' + innerOf(g).Name + '” has the same files, arranged differently, as “' + outerOf(g).Name + '”'
-    : '📁 “' + innerOf(g).Name + '” is fully inside “' + outerOf(g).Name + '”';
+  // The Duplicates page's words, also for a folder the scan did not read fully ("as far as the scan read").
+  const far = g.NotFullyRead ? ', as far as the scan read' : '';
+  if (g.Kind === 'folders') return g.Relation === 'SAME_CONTENT' ? '📁 Same content, different inner names' + far + ': ' + names.join(' ≈ ') : '📁 Identical folders' + far + ': ' + names.join(' = ');
+  return g.Relation === 'SAME_FILES' ? '📁 “' + innerOf(g).Name + '” has the same files, arranged differently, as “' + outerOf(g).Name + '”' + far
+    : '📁 “' + innerOf(g).Name + '” is ' + (g.NotFullyRead ? 'inside' : 'fully inside') + ' “' + outerOf(g).Name + '”' + far;
 }
 function folderBox(g, viewOnly) {
   const box = h('section', { class: 'group folder', 'data-group': g.Id });

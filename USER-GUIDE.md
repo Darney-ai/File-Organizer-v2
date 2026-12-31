@@ -244,6 +244,7 @@ Columns: **Remove**, **Tier**, **Name**, **Location**, **Category**, **Size**, *
 - **📁 “A” overlaps: P% of it is in “B” · … · Q% of the other is in it · never removed automatically**: two folders partly the same.
 - **📁 “A” has the same files, arranged differently, as “B”**: the same files in other subfolders.
 - **📁 “A” is fully inside “B”**: every file of A is also in B. "· the other has N more files; Q% of it is in this one" says how much of B is in A.
+- **, as far as the scan read** after the names (and **is inside** for **is fully inside**): the scan didn't read all of a folder in this row: it holds a name starting with a dot, a link or junction, an online-only item, a name ending in a dot or a space or one Windows reserves for a device, a folder you excluded, or one you chose to scan on its own. The row compares only what was read. That folder is 🔒 ("… so this folder was not fully compared") and stays; the keep reason says "holds every file of '…' that the scan read". Visual compare and the scan report use the same words.
 - **· TIE: either copy is fine** at the end: the copies are equally good.
 
 **The line under a title:**
@@ -261,7 +262,7 @@ Columns: **Remove**, **Tier**, **Name**, **Location**, **Category**, **Size**, *
 - **A in B P% · B in A Q%** (for a folder inside another, an overlap or a pair): how much of each folder is in the other; A and B are named in its tooltip.
 - **· frees X**: what removing the suggested copies of this row frees. It doesn't follow your ticks.
 - **· keep “name”: reason** (for files, "keep “name” in" its folder): which copy stays and why ([the keep reasons](#keep-reasons)).
-- **▸ only in A / only in B** (overlaps and ties): the files that are in one folder and not the other, or "Nothing is only in one of them…".
+- **▸ only in A / only in B** (overlaps and ties): the files that are in one folder and not the other, or "Nothing is only in one of them…". For identical folders the scan didn't read fully: "Nothing the scan read is only in one of them; the folder it didn’t read fully stays (🔒)".
 - **Removing the unzipped copy leaves the book only as a zip.**: under a SAME BOOK row with a plain copy.
 - **☁** a note when every copy is in OneDrive or another synced folder: the organizer removes none of them; delete the extra copies in the provider, which syncs the deletion to your other devices.
 
@@ -547,7 +548,7 @@ A 🔒 copy can't be ticked; it stays where it is. The common kinds of reason:
 - "inside the … at …: only the whole … can be removed": inside a game, program, project, photo set or music album;
 - "inside …, which holds …, a folder you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed", or "inside …, which you excluded from the scan: …" for a folder you ticked inside an excluded one;
 - "in the … sync root '…': never moved or removed, because … would sync the change to the cloud and to your other devices", or "holds the … sync root '…': …" for a folder that holds one. It names OneDrive or another provider, or says "a cloud sync root" and "the cloud provider";
-- a folder that wasn't fully compared, so it is never removed as a whole: "holds '…' (…), which is never removed", "holds a folder named '…' (…), and nothing in a folder with that name is removed", "holds a folder you chose to scan on its own, so this folder was not compared as a whole: …", "holds …, which you excluded from the scan, so this folder was not compared as a whole", or "holds …, so this folder was not fully compared" (a name starting with a dot, a link or junction, an online-only item, a name ending in a dot or a space, or a name Windows reserves for a device);
+- a folder that wasn't fully compared, so it is never removed as a whole: "holds '…' (…), which is never removed", "holds a folder named '…' (…), and nothing in a folder with that name is removed", "holds a folder you chose to scan on its own, so this folder was not fully compared: …", "holds …, which you excluded from the scan, so this folder was not fully compared", or "holds …, so this folder was not fully compared" (a name starting with a dot, a link or junction, an online-only item, a name ending in a dot or a space, or a name Windows reserves for a device);
 - "a name in '…' ends in a dot or a space, which Windows drops, so the scan that found this row could have read another item in its place: the row cannot be trusted, and nothing in it is removed. Scan again", or "a name in '…' is one Windows reserves for a device, so the organizer can't check it: the row cannot be trusted, and nothing in it is removed. Scan again": every copy of a row from results saved before such names were left out, when the row holds one (see the end of this section);
 - "ALIAS: '…' and '…' are the same item on disk (…)", or "ALIAS: '…' is really inside '…' (…)": two paths lead to the same place, through a link, a junction or a `subst` drive;
 - "not a duplicate folder: N of its M files are not in the other folder. …": a folder only partly inside another; tick the duplicate files under its row instead.
@@ -574,7 +575,7 @@ After "· keep": why that copy stays.
 - "newer copy", "closer to the top of its drive", "shorter path": the next rules, when the scores are the same;
 - "TIE: names score the same; …": a tie, decided by the rule that follows;
 - "the only copy left to keep"; and "none: every copy sits inside a folder suggested for removal";
-- for two folders: "holds every file of '…'" (the bigger folder stays), "only part of this folder is in the other one, so neither folder is removed; its duplicate files are listed under it", and "folders stay; the keeper is chosen for each duplicate file under it" (a pair).
+- for two folders: "holds every file of '…'" (the bigger folder stays; "holds every file of '…' that the scan read" when the scan didn't read all of the other folder, which is then locked with one of the reasons above), "only part of this folder is in the other one, so neither folder is removed; its duplicate files are listed under it", and "folders stay; the keeper is chosen for each duplicate file under it" (a pair).
 
 ### Category reasons
 

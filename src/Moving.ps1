@@ -68,6 +68,7 @@ function Get-ResultsPart([switch]$Fresh) {
             Between = $betweenShown.Contains([string]$group.Id) -or ($group.ParentId -and $betweenShown.Contains([string]$group.ParentId))
             Pct = $group.Pct; PctB = $group.PctB; Full = $group.Full; Tie = [bool]$group.Tie; Note = $group.Note
             KeepReason = $group.KeepReason; Alias = $group.Alias; Badges = @($group.Badges); Freed = [long]$group.Freed; ParentId = [string]$group.ParentId; ChildCount = [int]$group.ChildCount
+            NotFullyRead = [int]$group.NotFullyRead
             # Every copy in cloud sync roots: where to delete the extra ones (worked out here, so saved results get it too).
             SyncNote = (Get-SyncedGroupNote $group)
             Differing = @($group.Differing); DifferingCount = $group.DifferingCount; DifferingBytes = $group.DifferingBytes

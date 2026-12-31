@@ -871,18 +871,21 @@ function groupTitle(g) {
     const a = g.Members.find(m => m.Role === 'pairA') || g.Members[0], b = g.Members.find(m => m.Role === 'pairB') || g.Members[1];
     return [h('span', { text: '📁 “' + a.Name + '” and “' + b.Name + '” share ' + plural(g.ChildCount, 'duplicate file') + ' · ' + bytes(g.Size) }), h('span', { class: 'pct', text: ' · the folders differ, so only files are offered' })];
   }
+  // A folder the scan did not read fully (NotFullyRead: a name starting with a dot, a folder you excluded…) is never
+  // claimed whole: the words say "as far as the scan read", as the row's keep reason and its 🔒 do.
+  const far = g.NotFullyRead ? ', as far as the scan read' : '';
   if (g.Kind === 'folders') {
-    if (g.Relation === 'SAME_CONTENT') return [h('span', { text: '📁 ' }), h('span', { class: 'pct', text: 'Same content, different inner names' }), h('span', { text: ': ' + g.Members.map(m => '“' + m.Name + '”').join(' ≈ ') + ' · ' + plural(g.FileCount, 'file') + ' · ' + bytes(g.Size) + ' each · not ticked for you' }), ...tie];
-    return [h('span', { text: '📁 Identical folders: ' + g.Members.map(m => '“' + m.Name + '”').join(' = ') + ' · ' + plural(g.FileCount, 'file') + ' · ' + bytes(g.Size) + ' each' }), ...tie];
+    if (g.Relation === 'SAME_CONTENT') return [h('span', { text: '📁 ' }), h('span', { class: 'pct', text: 'Same content, different inner names' + far }), h('span', { text: ': ' + g.Members.map(m => '“' + m.Name + '”').join(' ≈ ') + ' · ' + plural(g.FileCount, 'file') + ' · ' + bytes(g.Size) + ' each · not ticked for you' }), ...tie];
+    return [h('span', { text: '📁 Identical folders' + far + ': ' + g.Members.map(m => '“' + m.Name + '”').join(' = ') + ' · ' + plural(g.FileCount, 'file') + ' · ' + bytes(g.Size) + ' each' }), ...tie];
   }
   if (g.Kind === 'contained') {
     const inner = g.Members.find(m => m.Role === 'inside') || g.Members[0], outer = g.Members.find(m => m.Role === 'container') || g.Members[1];
-    const rest = ' “' + outer.Name + '” · ' + plural(g.FileCount, 'file') + ' · ' + bytes(g.Size);
+    const rest = ' “' + outer.Name + '”' + far + ' · ' + plural(g.FileCount, 'file') + ' · ' + bytes(g.Size);
     if (g.Relation === 'OVERLAP') return [h('span', { text: '📁 “' + inner.Name + '” ' }), h('span', { class: 'pct', text: 'overlaps: ' + g.Pct + '% of it is in' }),
       h('span', { text: rest + (g.PctB ? ' · ' + g.PctB + '% of the other is in it' : '') + ' · never removed automatically' })];
     if (g.Relation === 'SAME_FILES') return [h('span', { text: '📁 “' + inner.Name + '” has ' }), h('span', { class: 'full', text: 'the same files, arranged differently, as' }), h('span', { text: rest })];
     if (!g.Relation && !g.Full) return [h('span', { text: '📁 “' + inner.Name + '” is ' }), h('span', { class: 'pct', text: g.Pct + '% inside (mostly duplicate)' }), h('span', { text: rest })];
-    return [h('span', { text: '📁 “' + inner.Name + '” is ' }), h('span', { class: 'full', text: 'fully inside' }),
+    return [h('span', { text: '📁 “' + inner.Name + '” is ' }), h('span', { class: 'full', text: g.NotFullyRead ? 'inside' : 'fully inside' }),
       h('span', { text: rest + (g.OnlyInBCount ? ' · the other has ' + plural(g.OnlyInBCount, 'more file') + '; ' + g.PctB + '% of it is in this one' : '') })];
   }
   return [h('span', { text: '📄 Identical files · ' + g.Members.length + ' copies · ' + bytes(g.Size) + ' each' }), ...tie];
@@ -980,6 +983,8 @@ function groupInfo(g, row) {
   return box;
 }
 function onlyBothList(g, a, b) {
+  // A folder the scan did not read fully may hold more than the other one: it stays (it is 🔒), so not "either".
+  if (g.Kind === 'folders' && g.NotFullyRead) return h('div', { class: 'diff-list' }, h('div', { class: 'muted', text: 'Nothing the scan read is only in one of them' + (g.Relation === 'SAME_CONTENT' ? ': the same files are in both, some under other names' : '') + (g.NotFullyRead > 1 ? '; the folders it didn’t read fully stay (🔒)' : '; the folder it didn’t read fully stays (🔒)') }));
   if (g.Kind === 'files' || g.Kind === 'folders') return h('div', { class: 'diff-list' }, h('div', { class: 'muted', text: g.Relation === 'SAME_CONTENT' ? 'Nothing is only in one of them: the same files are in both, some under other names.' : 'Nothing is only in one of them: the copies hold the same files, so either can stay.' }));
   const part = (title, list, count, size) => [h('div', { class: 'muted', style: 'margin-top:4px', text: title + ': ' + plural(count || 0, 'file') + (count ? ' (' + bytes(size) + ')' : '') }),
     ...(list || []).map(d => h('div', null, h('span', { class: 'path', text: d.Path }), h('span', { class: 'muted nowrap', text: bytes(d.Size) }))),

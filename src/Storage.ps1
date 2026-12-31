@@ -1176,7 +1176,7 @@ function Save-ScanResults {
             foreach ($group in $script:DupGroups) {
                 $writers.groups.WriteLine((Join-Tsv @($group.Id, $group.Kind, $group.Category, $group.Size, $group.FileCount, $group.Pct, [int][bool]$group.Full, $group.DifferingCount, $group.DifferingBytes, $group.Hash, $group.Fingerprint,
                     $group.Relation, $group.PctB, $group.OnlyInBCount, $group.OnlyInBBytes, $group.CountA, $group.MatchedCountA, [int][bool]$group.Tie, $group.Note,
-                    $group.ParentId, $group.KeepReason, (@($group.Badges) -join ','), $group.Alias, $group.Freed, $group.ChildCount)))
+                    $group.ParentId, $group.KeepReason, (@($group.Badges) -join ','), $group.Alias, $group.Freed, $group.ChildCount, [int]$group.NotFullyRead)))
                 foreach ($member in $group.Members) {
                     $writers.members.WriteLine((Join-Tsv @($group.Id, $member.Path, $member.Name, $member.Location, $member.Category, $member.Size, $member.FileCount, $member.Modified, [int][bool]$member.Delete, [int][bool]$member.Locked, $member.Role, $member.Score, $member.Ticks,
                         $member.LockReason, [int][bool]$member.Keep, [int][bool]$member.Tie, $member.Note, [int][bool]$member.NamesDiffer, $member.FolderPct, $member.Volume,
@@ -1265,6 +1265,8 @@ function Import-ScanResults {
                 Alias = $(if ($p.Length -ge 25 -and $p[22]) { $p[22] } else { $null })
                 Freed = $(if ($p.Length -ge 25 -and $p[23]) { [long]$p[23] } else { [long]0 })
                 ChildCount = $(if ($p.Length -ge 25 -and $p[24]) { [int]$p[24] } else { 0 })
+                # Added with "as far as the scan read" (results saved before have none: their rows keep the words they had).
+                NotFullyRead = $(if ($p.Length -ge 26 -and $p[25]) { [int]$p[25] } else { 0 })
             }
             $groupById[$group.Id] = $group
             [void]$order.Add($group)

@@ -801,9 +801,11 @@ function Get-ReviewReason([string]$Path, [bool]$IsFolder, $Files) {
     return Get-PaperNote $Path $Files
 }
 
-# Something below a folder that stops it from being removed as a whole: a folder that is never removed, or names
-# starting with a dot, links, online-only items, or names ending in a dot or a space or reserved by Windows for a
-# device, which are not scanned, so the folder was not fully compared.
+# Something below a folder that stops it from being removed as a whole: a folder that is never removed, or what the
+# scan did not read (names starting with a dot, links, online-only items, names ending in a dot or a space or reserved
+# by Windows for a device, a folder you excluded or chose to scan on its own), so the folder was not fully compared.
+# Every such reason ends with the same words, and the inside row such a folder makes claims only what was read
+# (HasDots, Invoke-FolderStep).
 function Get-SubtreeBlock($DirRecord) {
     $pending = New-Object 'System.Collections.Generic.Stack[object]'
     $pending.Push($DirRecord)
@@ -812,12 +814,12 @@ function Get-SubtreeBlock($DirRecord) {
         if ($record -ne $DirRecord -and $script:NeverRemoveSet.Contains($record.Name)) { return "holds '$($record.Name)' ($($record.Path)), which is never removed" }
         # A folder that only has a protected name (Unity's Editor\Windows) is scanned, but nothing with one is removed.
         if ($record -ne $DirRecord -and (Test-ProtectedFolderName $record.Name)) { return "holds a folder named '$($record.Name)' ($($record.Path)), and nothing in a folder with that name is removed" }
-        if ($script:NestedParents.Contains($record.Path)) { return "holds a folder you chose to scan on its own, so this folder was not compared as a whole: $($record.Path)" }
+        if ($script:NestedParents.Contains($record.Path)) { return "holds a folder you chose to scan on its own, so this folder was not fully compared: $($record.Path)" }
         if ($record.Dots) { return "holds '$($record.Dots.Split('|')[0])' in $($record.Path): names starting with a dot are not scanned, so this folder was not fully compared" }
         if ($record.Links) { return "holds a link or junction ($($record.Links)) that is not followed, so this folder was not fully compared" }
         if ($record.Online) { return "holds an online-only item ($($record.Online)) that is not downloaded, so this folder was not fully compared" }
         if ($record.Trimmed) { return "holds $(Get-LeftOutWhat $record.Trimmed) ($($record.Trimmed)), which is never opened, so this folder was not fully compared" }
-        if ($record.Excluded) { return "holds $($record.Excluded), which you excluded from the scan, so this folder was not compared as a whole" }
+        if ($record.Excluded) { return "holds $($record.Excluded), which you excluded from the scan, so this folder was not fully compared" }
         foreach ($sub in $record.Subdirs) { $pending.Push($script:Dirs[$sub]) }
     }
     return $null
@@ -945,6 +947,10 @@ function New-DupGroup([string]$Kind, [string]$Relation, $Members) {
         Differing = @(); DifferingCount = 0; DifferingBytes = [long]0; Matches = $null
         OnlyInB = @(); OnlyInBCount = 0; OnlyInBBytes = [long]0; CountA = 0; MatchedCountA = 0; Tie = $false; Note = $null
         KeepReason = ''; Alias = $null; Badges = @(); Freed = [long]0; Parent = $null; ParentId = ''; ChildCount = 0
+        # How many of the row's folders the scan did not read fully (HasDots) where the row's words would claim them
+        # whole: the page, Visual compare and the scan report then say "as far as the scan read". Matching and ticking
+        # do not look at it.
+        NotFullyRead = 0
     }
 }
 
@@ -1437,6 +1443,7 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 $sameNames = @($members | Where-Object { $_.Fp -ne $members[0].Fp }).Count -eq 0
                 $group = New-DupGroup 'folders' $(if ($sameNames) { 'IDENTICAL' } else { 'SAME_CONTENT' }) $memberObjects
                 $group.Fingerprint = $members[0].Cp; $group.Size = $members[0].Size; $group.FileCount = $members[0].Count
+                $group.NotFullyRead = @($members | Where-Object { $_.HasDots }).Count
                 # Same content under different names inside: shown, never ticked for you.
                 Set-GroupKeeper $group $null $sameNames
                 Update-ClusterMarks $group
@@ -1597,7 +1604,10 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 $group.Matches = $matchList
                 $group.OnlyInB = @($onlyOther | Sort-Object Path); $group.OnlyInBCount = $onlyOtherCount; $group.OnlyInBBytes = $onlyOtherBytes
                 $group.CountA = $countA; $group.MatchedCountA = $matchedA
-                $group.KeepReason = if ($deletable) { "holds every file of '$($A.Name)'" } else { $script:OverlapKeepReason }
+                # A folder the scan did not read fully (HasDots) still makes its row, locked (Get-SubtreeBlock): the words
+                # claim only the files the scan read.
+                $group.NotFullyRead = if ($relation -eq 'SAME_FILES') { [int][bool]$A.HasDots + [int][bool]$B.HasDots } elseif ($deletable) { [int][bool]$A.HasDots } else { 0 }
+                $group.KeepReason = if (-not $deletable) { $script:OverlapKeepReason } elseif ($A.HasDots) { "holds every file of '$($A.Name)' that the scan read" } else { "holds every file of '$($A.Name)'" }
                 # The duplicate files of an overlap are listed under it, not as rows of their own.
                 if (-not $deletable) { $f.OverlapByA[$A.Path] = $group }
                 [void]$f.Groups.Add($group)
@@ -1812,7 +1822,7 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                     $group.Category = @($childBytes[$group.Id].GetEnumerator() | Sort-Object Value -Descending)[0].Key
                 }
             }
-            if ($f.HiddenInB) { Write-Log "$($f.HiddenInB) duplicate files sit inside a folder that holds another whole folder (an 'inside' or 'same files' row) and are not compared or listed on their own: nothing inside a matched folder is compared again." }
+            if ($f.HiddenInB) { Write-Log "$($f.HiddenInB) duplicate files sit inside a folder that holds every file the scan read of another folder (an 'inside' or 'same files' row) and are not compared or listed on their own: nothing inside a matched folder is compared again." }
             if ($f.LockedOnly) { Write-Log "$($f.LockedOnly) duplicate groups were not listed because no copy can be removed on its own: every copy sits inside a matched folder, inside a project, game, program, lab, version, photo set or music album, or is never removed." }
             if ($f.SameUnit) { Write-Log "$($f.SameUnit) matches were not listed because every copy sits inside one and the same game, program, project, photo set or music album (its language packs, shared sounds, the cover of each disc and the like): what is inside one is never compared with itself. Whole games, programs, projects, photo sets and music albums are still compared with each other." }
             $script:DupGroups = $f.Ordered

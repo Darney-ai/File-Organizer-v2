@@ -842,16 +842,18 @@ function Save-ScanReport {
     $writeGroup = {
         param($Group, [string]$Category, [bool]$InHtml, [bool]$Child)
         if (-not $InHtml) { foreach ($member in $Group.Members) { & $writeMember $Group $member $Category }; return }
+        # A folder the scan did not read fully is never claimed whole (the page's words, NotFullyRead).
+        $far = if ($Group.NotFullyRead) { ', as far as the scan read' } else { '' }
         $title = switch ($Group.Kind) {
             'folders' {
-                if ($Group.Relation -eq 'SAME_CONTENT') { "Same content, different inner names &middot; $(Format-Count $Group.FileCount) files &middot; $(Format-Bytes $Group.Size) each &middot; $($Group.Members.Count) copies &middot; not ticked for you" }
-                else { "Identical folders &middot; $(Format-Count $Group.FileCount) files &middot; $(Format-Bytes $Group.Size) each &middot; $($Group.Members.Count) copies" }
+                if ($Group.Relation -eq 'SAME_CONTENT') { "Same content, different inner names$far &middot; $(Format-Count $Group.FileCount) files &middot; $(Format-Bytes $Group.Size) each &middot; $($Group.Members.Count) copies &middot; not ticked for you" }
+                else { "Identical folders$far &middot; $(Format-Count $Group.FileCount) files &middot; $(Format-Bytes $Group.Size) each &middot; $($Group.Members.Count) copies" }
             }
             'contained' {
                 switch ($Group.Relation) {
-                    'SAME_FILES' { "Same files, arranged differently &middot; $(Format-Count $Group.FileCount) files &middot; $(Format-Bytes $Group.Size)" }
+                    'SAME_FILES' { "Same files, arranged differently$far &middot; $(Format-Count $Group.FileCount) files &middot; $(Format-Bytes $Group.Size)" }
                     'OVERLAP' { "Overlap: $($Group.Pct)% of this folder is in the other, $($Group.PctB)% of the other is in this one &middot; never removed automatically &middot; $(Format-Count $Group.DifferingCount) files ($(Format-Bytes $Group.DifferingBytes)) exist only here" }
-                    default { "Folder fully inside another (100% of its $(Format-Count $Group.CountA) files) &middot; the other holds $(Format-Count $Group.OnlyInBCount) more files; $($Group.PctB)% of it is in this one &middot; $(Format-Bytes $Group.Size)" }
+                    default { "$(if ($Group.NotFullyRead) { "Folder inside another, as far as the scan read (100% of the $(Format-Count $Group.CountA) files it read)" } else { "Folder fully inside another (100% of its $(Format-Count $Group.CountA) files)" }) &middot; the other holds $(Format-Count $Group.OnlyInBCount) more files; $($Group.PctB)% of it is in this one &middot; $(Format-Bytes $Group.Size)" }
                 }
             }
             'pair' { "Two folders share $(Format-Count $Group.ChildCount) duplicate $(if ($Group.ChildCount -eq 1) { 'file' } else { 'files' }) ($(Format-Bytes $Group.Size)): A in B $($Group.Pct)%, B in A $($Group.PctB)% (files directly in each) &middot; the folders differ, so only the files are offered" }

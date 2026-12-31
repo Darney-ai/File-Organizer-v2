@@ -931,7 +931,7 @@ setTimeout(async () => {
       const second = count(); more().dispatch('click', { target: more() });
       const third = count();
       ok('folder listing: every entry, 500 at a time', first === 500 && second === 1000 && third === 1234 && !more(), `${first} -> ${second} -> ${third}`);
-      testersBar().then(excludedTree).then(syncedRows).then(oneDriveAndIcon).then(ticksShared).then(sleepAndQuit).catch(e => console.log('FAIL  exception: ' + e.stack));
+      testersBar().then(excludedTree).then(notFullyReadRows).then(syncedRows).then(oneDriveAndIcon).then(ticksShared).then(sleepAndQuit).catch(e => console.log('FAIL  exception: ' + e.stack));
     });
   } catch (e) { console.log('FAIL  exception: ' + e.stack); }
 }, 50);
@@ -1149,6 +1149,32 @@ async function excludedTree() {
   const steam = items.find(r => /Steam/.test(r.textContent)), photos = items.find(r => /Photos/.test(r.textContent));
   const buttons = r => r ? r.querySelectorAll('button').length : -1;
   ok('results tree: an excluded folder says so and cannot be opened; the others can', !!steam && /excluded from this scan: not listed/.test(steam.textContent) && buttons(steam) === 0 && buttons(photos) === 1 && !/excluded/.test(photos.textContent), steam ? steam.textContent : 'none');
+}
+// A folder the scan did not read fully (NotFullyRead): its row's words say "as far as the scan read", never "fully
+// inside" or "either can stay"; without the flag (and in results saved before, which have none) the words as before.
+async function notFullyReadRows() {
+  const text = nodes => [].concat(nodes).map(n => (n && n.textContent) || '').join('');
+  const title = g => text(t.ev('groupTitle')(g));
+  const both = g => t.ev('onlyBothList')(g, g.Members[0], g.Members[1]).textContent;
+  // Rows of their own (the checks before change the state's rows), shaped as the organizer sends them.
+  const m = (name, role) => ({ Name: name, Role: role, Path: 'Z:\\' + name, Location: 'Z:\\' });
+  const ident = { Id: 'nf1', Kind: 'folders', Relation: 'IDENTICAL', FileCount: 3, Size: 150000, Tie: false, Members: [m('Wedding photos 2019', 'copy'), m('New folder (2)', 'copy')] };
+  const same = { Id: 'nf2', Kind: 'folders', Relation: 'SAME_CONTENT', FileCount: 3, Size: 150000, Tie: false, Members: [m('Album renamed', 'copy'), m('Album', 'copy')] };
+  const inside = { Id: 'nf3', Kind: 'contained', Relation: 'INSIDE', Full: true, Pct: 100, PctB: 66, OnlyInBCount: 2, FileCount: 4, Size: 200000, Tie: false, Members: [m('Lecture notes', 'inside'), m('Lecture notes full', 'container')] };
+  const words = () => [title(ident), title(same), title(inside), (inside.Relation = 'SAME_FILES', title(inside)), (inside.Relation = 'INSIDE', both(ident)), both(same)];
+  const off = words();
+  ident.NotFullyRead = 1; same.NotFullyRead = 2; inside.NotFullyRead = 1;
+  const on = words();
+  delete ident.NotFullyRead; delete same.NotFullyRead; delete inside.NotFullyRead;
+  ok('not fully read: without the flag, the row words as before',
+    off[0].startsWith('📁 Identical folders: “Wedding photos 2019” = “New folder (2)” · ') && off[1].startsWith('📁 Same content, different inner names: “Album renamed” ≈ “Album” · ')
+      && off[2].startsWith('📁 “Lecture notes” is fully inside “Lecture notes full” · ') && off[3].startsWith('📁 “Lecture notes” has the same files, arranged differently, as “Lecture notes full” · ')
+      && off[4] === 'Nothing is only in one of them: the copies hold the same files, so either can stay.' && off[5] === 'Nothing is only in one of them: the same files are in both, some under other names.', off.join(' / '));
+  ok('not fully read: with it, "as far as the scan read", "inside" for "fully inside", and the folder not read fully stays (one, or two)',
+    on[0].startsWith('📁 Identical folders, as far as the scan read: “Wedding photos 2019” = “New folder (2)” · ') && on[1].startsWith('📁 Same content, different inner names, as far as the scan read: “Album renamed” ≈ “Album” · ')
+      && on[2].startsWith('📁 “Lecture notes” is inside “Lecture notes full”, as far as the scan read · ') && on[3].startsWith('📁 “Lecture notes” has the same files, arranged differently, as “Lecture notes full”, as far as the scan read · ')
+      && on[4] === 'Nothing the scan read is only in one of them; the folder it didn’t read fully stays (🔒)' && on[5] === 'Nothing the scan read is only in one of them: the same files are in both, some under other names; the folders it didn’t read fully stay (🔒)'
+      && !on.some(s => /fully inside|either can stay/.test(s)), on.join(' / '));
 }
 async function syncedRows() {
   const st = t.getState(), nav = byId.nav, content = byId.content;

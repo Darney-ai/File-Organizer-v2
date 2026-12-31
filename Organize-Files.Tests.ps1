@@ -12737,18 +12737,52 @@ Read-InterruptedMove
             Get-GroupFolderBlock $exBase @() | Should Be "Holds $exBase\Steam, which you excluded from the scan"
             Get-GroupFolderBlock "$exBase\Keep" @() | Should BeNullOrEmpty
         }
-        It 'compares no folder that holds one as a whole, lists none as empty, and removes nothing in the folder that holds one' {
+        It 'claims no folder that holds one whole: its row says what the scan read; lists none as empty, and removes nothing in it' {
             $script:Dirs["$exBase\Games\Witcher"].Excluded | Should Be "$exBase\Games\Witcher\bin"
-            Get-SubtreeBlock $script:Dirs["$exBase\Games"] | Should Be "holds $exBase\Games\Witcher\bin, which you excluded from the scan, so this folder was not compared as a whole"
+            $gamesBlock = "holds $exBase\Games\Witcher\bin, which you excluded from the scan, so this folder was not fully compared"
+            Get-SubtreeBlock $script:Dirs["$exBase\Games"] | Should Be $gamesBlock
             # Holder\Only holds nothing but the excluded folder: not empty, nor is Holder.
             (@($script:EmptyFolders | Where-Object { $_.Path -like "$exBase\*" } | ForEach-Object { $_.Path }) -join '|') | Should Be ''
             # Witcher's .exe was not read, so Witcher may not be known for a game: nothing in it is removed.
             (@($script:ExcludedHolders.Keys) | Sort-Object) -join '|' | Should Be "$exBase\Games\Witcher|$exBase\Holder\Only"
-            $witcher = @((& $exGroupOf "$exBase\Keep\d.dat").Members | Where-Object { $_.Path -eq "$exBase\Games\Witcher\data\d.dat" })[0]
-            "$($witcher.Locked) $($witcher.Delete)" | Should Be 'True False'
-            $witcher.LockReason | Should Be "inside $exBase\Games\Witcher, which holds $exBase\Games\Witcher\bin, a folder you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed"
-            # Right in the chosen folder nothing is locked for it: Photos\a.jpg and Keep\a.jpg are a plain pair.
-            (@((& $exGroupOf "$exBase\Keep\a.jpg").Members | ForEach-Object { [bool]$_.Locked }) -join '|') | Should Be 'False|False'
+            # Keep holds every file of Games that the scan read: the row stays, with words that claim only those (the
+            # page says "as far as the scan read"); Games is locked, Keep keeps the files, and nothing is ticked.
+            $row = & $exGroupOf "$exBase\Games"
+            "$($row.Kind) $($row.Relation) $($row.NotFullyRead)" | Should Be 'contained INSIDE 1'
+            $row.KeepReason | Should BeExactly "holds every file of 'Games' that the scan read"
+            (@($row.Members | ForEach-Object { "$($_.Path.Substring($exBase.Length + 1))|$($_.Role)|$([bool]$_.Locked)|$([bool]$_.Delete)|$($_.LockReason)" }) -join "`n") | Should BeExactly "Games|inside|True|False|$gamesBlock`nKeep|container|True|False|keeps the files of the other folder, so it always stays"
+            # A folder read whole keeps the words it had: Keep holds every file of Photos too.
+            $photosRow = & $exGroupOf "$exBase\Photos"
+            "$($photosRow.NotFullyRead) $($photosRow.KeepReason)" | Should BeExactly "0 holds every file of 'Photos'"
+            # The page gets the flag, and results read back keep it.
+            @((Get-ResultsPart).Fields.Duplicates | Where-Object { $_.Id -eq $row.Id })[0].NotFullyRead | Should Be 1
+            Import-ScanResults
+            $again = & $exGroupOf "$exBase\Games"
+            "$($again.NotFullyRead) $($again.KeepReason)" | Should BeExactly "1 holds every file of 'Games' that the scan read"
+            # With a file of their own in Witcher's data and in Photos, no folder is wholly in Keep, so the copies make rows of
+            # files: the one in Witcher (which holds the excluded bin) is locked; right in the chosen folder nothing is locked
+            # for it. And a folder whose dot folder was not read (as a phone keeps thumbnails), wholly in another: the same
+            # words, also in Visual compare (the row is filed under Pictures).
+            & $exFile 'Games\Witcher\data\own.txt' 'golf'; & $exFile 'Photos\own.txt' 'papa'
+            & $exFile 'Shots\Trip\p1.jpg' 'pone'; & $exFile 'Shots\Trip\.thumbnails\t1.jpg' 'tone'; & $exFile 'Shots\Picks\p1.jpg' 'pone'; & $exFile 'Shots\Picks\own.jpg' 'pown'
+            try {
+                & $exScan @($exBase, $exSaves) $exList
+                $witcher = @((& $exGroupOf "$exBase\Keep\d.dat").Members | Where-Object { $_.Path -eq "$exBase\Games\Witcher\data\d.dat" })[0]
+                "$($witcher.Locked) $($witcher.Delete)" | Should Be 'True False'
+                $witcher.LockReason | Should Be "inside $exBase\Games\Witcher, which holds $exBase\Games\Witcher\bin, a folder you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed"
+                (@((& $exGroupOf "$exBase\Keep\a.jpg").Members | ForEach-Object { [bool]$_.Locked }) -join '|') | Should Be 'False|False'
+                $trip = & $exGroupOf "$exBase\Shots\Trip"
+                "$($trip.Relation) $($trip.NotFullyRead) $($trip.KeepReason)" | Should BeExactly "INSIDE 1 holds every file of 'Trip' that the scan read"
+                @($trip.Members | Where-Object { $_.Role -eq 'inside' })[0].LockReason | Should BeExactly "holds '.thumbnails' in $exBase\Shots\Trip: names starting with a dot are not scanned, so this folder was not fully compared"
+                @((Get-PhotoTable).Groups | Where-Object { $_.Id -eq $trip.Id })[0].NotFullyRead | Should Be 1
+                # The scan report says the same.
+                [IO.File]::ReadAllText($script:ScanReportPath) | Should Match ([regex]::Escape('Folder inside another, as far as the scan read (100% of the 1 files it read)'))
+            } finally {
+                [IO.File]::Delete("$exBase\Games\Witcher\data\own.txt"); [IO.File]::Delete("$exBase\Photos\own.txt")
+                [IO.Directory]::Delete("$exBase\Shots", $true)
+                # The results the next Its read back.
+                & $exScan @($exBase, $exSaves) $exList
+            }
         }
         It 'keeps the results'' excluded folders when they are read back, and none from results saved before' {
             Import-ScanResults
@@ -12896,7 +12930,7 @@ Read-InterruptedMove
                 # folder. Once its copy of dup.txt goes, Old is not offered as left empty, and is refused as an empty folder.
                 $oldRow = @((& $exGroupOf "$exBase\Old").Members | Where-Object { $_.Path -eq "$exBase\Old" })[0]
                 $oldRow | Should Not BeNullOrEmpty
-                "$([bool]$oldRow.Locked) $($oldRow.LockReason)" | Should Be "True holds $exBase\Old\Sub\Cache, which you excluded from the scan, so this folder was not compared as a whole"
+                "$([bool]$oldRow.Locked) $($oldRow.LockReason)" | Should Be "True holds $exBase\Old\Sub\Cache, which you excluded from the scan, so this folder was not fully compared"
                 [IO.File]::Delete("$exBase\Old\dup.txt")
                 @(Get-FoldersEmptiedBy @("$exBase\Old\dup.txt")).Count | Should Be 0
                 Test-FolderHasNothing "$exBase\Old" | Should Be $false
