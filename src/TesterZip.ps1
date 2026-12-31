@@ -642,7 +642,7 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
     & $add $script:KeepInPlacePath 'data/keep-in-place.json' 'json' 'the folders not to move'
     & $add ($script:KeepInPlacePath + '.bak') 'data/keep-in-place.json.bak' 'json' 'the folders not to move, before the list last changed'
     & $add ($script:KeepInPlacePath + '.tmp') 'data/keep-in-place.json.tmp' 'json' 'a change of that list whose saving did not finish'
-    & $add $script:KeepExceptPath 'data/keep-in-place-except.json' 'json' 'the exceptions to the folders not to move (S36)'
+    & $add $script:KeepExceptPath 'data/keep-in-place-except.json' 'json' 'the exceptions to the folders not to move'
     & $add ($script:KeepExceptPath + '.bak') 'data/keep-in-place-except.json.bak' 'json' 'those exceptions, before they last changed'
     & $add ($script:KeepExceptPath + '.tmp') 'data/keep-in-place-except.json.tmp' 'json' 'a change of those exceptions whose saving did not finish'
     & $add $script:MoveJournalPath 'data/moving.json' 'json' 'a move to another drive under way (or cut off by a crash)'

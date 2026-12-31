@@ -1,8 +1,8 @@
 ﻿# Tests for Organize-Files.ps1 (Pester 3.4):  Invoke-Pester .\Organize-Files.Tests.ps1
 # Every run works in a new folder %TEMP%\organize-files-tests-<time>-<id>, which stays there afterwards. Scans read a
 # small fixture in that folder through a temporary subst drive, because %TEMP% sits under AppData, which the
-# organizer never scans. Removal is only tried where it must be refused, or with Windows' Recycle Bin call stood in for
-# (step 15), so the real Recycle Bin is never used. Moving (step 9) only happens between two
+# organizer never scans. Removal is only tried where it must be refused, or with Windows' Recycle Bin call stood in for,
+# so the real Recycle Bin is never used. Moving only happens between two
 # folders of that test folder, and what it removes goes to _to_delete inside it: a subst drive has no Recycle Bin.
 $ErrorActionPreference = 'Stop'
 $projectRoot = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
@@ -154,7 +154,7 @@ foreach ($staleLetter in (Get-StaleTestLetters (Get-TestDriveTargets) @($env:TEM
     [void](& subst.exe "$($staleLetter):" /D)
     Write-Host "Released $($staleLetter): it was left mapped into the folder of a test run that did not end cleanly."
 }
-# The organizer is several files (step 19): its script, src\*.ps1, csharp\*.cs and web\index.html. A copy takes all of them.
+# The organizer is several files: its script, src\*.ps1, csharp\*.cs and web\index.html. A copy takes all of them.
 function Copy-OrganizerTree([string]$Destination) {
     Copy-Item -LiteralPath $sourceScript -Destination $Destination
     foreach ($folder in 'src', 'csharp', 'web') { Copy-Item -LiteralPath (Join-Path $projectRoot $folder) -Destination $Destination -Recurse }
@@ -181,7 +181,7 @@ function Invoke-SettingsCase($SettingsJson, [string]$Probe = $null, [scriptblock
     $entry = $scriptCopy
     if ($Probe) {
         $entry = Join-Path $caseRoot 'probe.ps1'
-        # The probe stands in for Windows' list of partitions too (step 20), so no probe depends on this PC's partitions.
+        # The probe stands in for Windows' list of partitions too, so no probe depends on this PC's partitions.
         [IO.File]::WriteAllText($entry, ". '$($scriptCopy.Replace("'", "''"))' -TestMode`n`$script:PartitionTypeReader = { @() }`n" + $Probe, (New-Object System.Text.UTF8Encoding($true)))
     }
     $stdout = Join-Path $caseRoot 'stdout.txt'; $stderr = Join-Path $caseRoot 'stderr.txt'
@@ -272,7 +272,7 @@ try {
     $gamesDrive = "$($gamesLetter):"
     Add-TestLetter $gamesDrive $gamesRoot
 
-    # What moves together (step 8). A drive with profile folders side by side, a folder of music, an archive next to
+    # What moves together. A drive with profile folders side by side, a folder of music, an archive next to
     # its folder, a disk image, two shortcuts, two empty folders (Sorted is the destination in the tests); and below
     # Holder, chosen folders of their own: a backup (one group; its .git folder and Thumbs.db are skipped by the scan
     # but move with it), a catch-all folder (sorted item by item), and an old copy with a protected folder deep inside.
@@ -297,7 +297,7 @@ try {
     $organizeDrive = "$($organizeLetter):"
     Add-TestLetter $organizeDrive $organizeRoot
 
-    # Windows and its folders, wherever they are (steps 10 and 13). Nothing here is a real Windows: a folder is the
+    # Windows and its folders, wherever they are. Nothing here is a real Windows: a folder is the
     # Windows of an installation when it holds System32\config. Two drives:
     #  - a data drive: a Unity project with an Editor\Windows folder, a loose copy of a file in it, folders with
     #    AppData, System Volume Information and .Trash-1000 deep inside, a folder that only has the name Windows, a git
@@ -342,7 +342,7 @@ try {
     $windowsDrive = "$($windowsLetter):"
     Add-TestLetter $windowsDrive $windowsRoot
 
-    # Folders not to move (step 11). A drive with photos already sorted (Photos, kept in place), a loose copy of one of
+    # Folders not to move. A drive with photos already sorted (Photos, kept in place), a loose copy of one of
     # them (a.jpg is in three folders, so it is one row of files), a folder that holds a kept folder (Outer\Inner), a kept
     # folder that is also a destination (Docs) and a file to move into it, an archive next to its folder, three profile
     # folders side by side, and a backup that becomes a chosen folder of its own with a kept folder inside.
@@ -359,7 +359,7 @@ try {
     $keepDrive = "$($keepLetter):"
     Add-TestLetter $keepDrive $keepRoot
 
-    # Biggest saving first (step 14): three groups of identical files in one folder each, found small, big, middle.
+    # Biggest saving first: three groups of identical files in one folder each, found small, big, middle.
     $orderRoot = Join-Path $runRoot 'order'
     foreach ($spec in @(@('a small', 5000, 4101), @('b big', 40000, 4102), @('c middle', 15000, 4103))) {
         New-TreeFile $orderRoot "$($spec[0])\one.bin" $spec[2] $spec[1]; New-TreeFile $orderRoot "$($spec[0])\two.bin" $spec[2] $spec[1]
@@ -368,7 +368,7 @@ try {
     $orderDrive = "$($orderLetter):"
     Add-TestLetter $orderDrive $orderRoot
 
-    # Moving to another drive (step 9): two folders reached through two drive letters, so that a move between them is a
+    # Moving to another drive: two folders reached through two drive letters, so that a move between them is a
     # move to another drive. Each test makes the items it moves.
     $moveRoot = Join-Path $runRoot 'move'
     foreach ($side in 'src', 'dst') { [void][IO.Directory]::CreateDirectory((Join-Path $moveRoot $side)) }
@@ -379,7 +379,7 @@ try {
     $moveDst = "$($moveDstLetter):"
     Add-TestLetter $moveDst (Join-Path $moveRoot 'dst')
 
-    # Testing data after steps 8 to 14: names a person could be told by, on a drive of their own. Profile folders side by
+    # Testing data of later features: names a person could be told by, on a drive of their own. Profile folders side by
     # side, a folder kept in place with an archive next to it, a family archive with a kept folder inside and a copy of a
     # file of the kept folder, and the copy of an old PC (a Windows installation inside a folder). What moves to another
     # drive is made on the move drives by the test.
@@ -392,7 +392,7 @@ try {
     $tdDrive = "$($tdLetter):"
     Add-TestLetter $tdDrive $tdRoot
 
-    # Removing (step 15): a folder of its own on a drive letter, where the Recycle Bin can take nothing. Each test makes its
+    # Removing: a folder of its own on a drive letter, where the Recycle Bin can take nothing. Each test makes its
     # items; what a stand-in for the Recycle Bin takes goes to _bin in it.
     $removeRoot = Join-Path $runRoot 'remove'
     [void][IO.Directory]::CreateDirectory((Join-Path $removeRoot '_bin'))
@@ -451,13 +451,13 @@ try {
     $cloudTarget = Join-Path $runRoot 'cloud-target'
     New-TreeFile $cloudTarget 'за посиланням.txt' 6005
     [void](New-Item -ItemType Junction -Path (Join-Path $cloudRoot "$cloudSyncName\Посилання") -Target $cloudTarget)
-    # Its drive letter is taken only while that Describe runs, as are the photo review's and the music albums' (S18):
-    # the other drives of the fixture hold every letter from M to Z but one, which the tests that take a letter of their
-    # own need.
+    # Its drive letter is taken only while that Describe runs, as are the photo review's and the music albums': the
+    # other drives of the fixture hold every letter from M to Z but one, which the tests that take a letter of their own
+    # need.
 
     . (Join-Path $copyRoot 'Organize-Files.ps1') -TestMode
-    # Step 20: the tests stand in for Windows' list of partitions, so that no test depends on this PC's partitions. The
-    # step 20 tests give their own lists, and one reads the real list (read-only).
+    # The tests stand in for Windows' list of partitions, so that no test depends on this PC's partitions. The
+    # partition tests give their own lists, and one reads the real list (read-only).
     $realPartitionTypeReader = $script:PartitionTypeReader
     $script:PartitionTypeReader = { @() }
     # The copy of the testing zip in the Downloads folder: no test asks this PC where that is. The tests of the copy give their own
@@ -775,7 +775,7 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
         }
     }
 
-    # S39: when the guards, the name score and the zip rule are equal (a TIE), the copy closer to the top of its drive
+    # When the guards, the name score and the zip rule are equal (a TIE), the copy closer to the top of its drive
     # stays, and only at the same depth does the newer one; then the shorter path. Depth counts the parts of the path
     # as the scan saw it.
     Describe 'Which copy stays: closer to the top of its drive before newer' {
@@ -1159,10 +1159,10 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             (Get-OrganizerState).DupSummary.Between | Should Be 1
         }
         It 'knows every place that writes the rows or what the between-games check reads' {
-            # The stored answer (and the stored part of the page state, step 12) holds while rows, their copies and the
+            # The stored answer (and the stored part of the page state) holds while rows, their copies and the
             # lists of the results are changed only before they are put in place (a new array or list each time: a scan
-            # starting, step 4 finishing, saved results loaded) or announced with Update-ResultsVersion after. Step 12
-            # widened the check from what the between-games check reads (Locked, Role, UnitPath, ParentId, Members, Id) to
+            # starting, step 4 finishing, saved results loaded) or announced with Update-ResultsVersion after. Its
+            # check was widened from what the between-games check reads (Locked, Role, UnitPath, ParentId, Members, Id) to
             # every field of a row, a copy, an empty folder, a game or program, a skipped item and a name starting with a
             # dot that the page state reads, written by =, +=, ++ or --, also through an index ($g.Members[0] = ...), and
             # to Add, Clear and Remove on those lists. Same names on other things (a scanned file, a top-level item, a move
@@ -1552,7 +1552,7 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             Invoke-TestScan @($fixtureDrive, "$gamesDrive\")
             $tdGroup = @($script:DupGroups | Where-Object { @($_.Members | Where-Object { $_.Delete }).Count })[0]
             [void](Export-Selection ([pscustomobject]@{ groups = @([pscustomobject]@{ id = $tdGroup.Id; delete = @($tdGroup.Members | Where-Object { $_.Delete } | ForEach-Object { $_.Path }) }) }))
-            # Made while the real-path lookup is missing (step 17), with the compiler's message as the organizer keeps it.
+            # Made while the real-path lookup is missing, with the compiler's message as the organizer keeps it.
             $tdLookupWas = $script:PhysicalLookupError
             $script:PhysicalLookupError = $copyRoot.Substring(0, 1).ToLowerInvariant() + $copyRoot.Substring(1) + "\csharp\OrganizerPhysical.cs(15) : Invalid expression term ';'"
             try { $script:tdResult = New-TestingDataZip ([pscustomobject]@{ UserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) test'; Window = '1280x720'; PageErrors = @("TypeError while showing $($fixtureDrive)Сімейне\Taras O'Brien") }) }
@@ -2073,7 +2073,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             (@($browse.Folders | ForEach-Object { $_.Name }) -join ',') | Should Be 'Data,Users'
             [bool]@($browse.Drives | Where-Object { $_.Root -eq "$windowsDrive\" })[0].HoldsWindows | Should Be $true
             [bool]@($browse.Drives | Where-Object { $_.Root -eq "$protectDrive\" })[0].HoldsWindows | Should Be $false
-            # The open folder is the root of an installation (S36: the chooser's "Sort" box under it), here the drive
+            # The open folder is the root of an installation (the chooser's "Sort" box under it), here the drive
             # and the copy of a PC in a folder; a folder in one is not, nor is a drive without one.
             "$($browse.InstallRoot)|$((Get-BrowseState "$protectDrive\Old PC").InstallRoot)|$((Get-BrowseState "$windowsDrive\Users").InstallRoot)|$((Get-BrowseState "$protectDrive\").InstallRoot)" | Should BeExactly 'True|True|False|False'
             (@((Get-BrowseState "$windowsDrive\Users").Folders | ForEach-Object { $_.Name }) -join ',') | Should Be 'Ann,Public'
@@ -2732,7 +2732,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
         $script:CopyChunkBytes = 1MB
     }
 
-    # Step 11: folders not to move. Plan only: nothing is moved or removed (the one move tried is refused first).
+    # Folders not to move. Plan only: nothing is moved or removed (the one move tried is refused first).
     Describe 'Duplicate groups come biggest saving first (step 14)' {
         It 'puts the group that frees the most first, the same for equal savings in the order found, and numbers the rows in that order' {
             Invoke-TestScan @($orderDrive)
@@ -3246,14 +3246,14 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
         }
     }
 
-    # Step 12: the part of the page state that comes from the results alone (duplicate rows and their copies, empty
+    # The part of the page state that comes from the results alone (duplicate rows and their copies, empty
     # folders, games and programs, skipped items, names starting with a dot, the duplicates per category) is built once
     # per set of results, with its JSON; the rest follows the plan and is built for every request. Plan only: nothing is
     # moved or removed (every removal and move tried here is refused first).
     Describe 'The page state: the part from the results is built once per set of results (step 12)' {
         $sorted = "$organizeDrive\Sorted"
         $stateBody = { (Get-ApiResponse '/api/state' 'GET' '').Body }
-        # The text built fresh, without anything stored: the state turned into JSON at once, as before step 12, which is
+        # The text built fresh, without anything stored: the state turned into JSON at once, as it was before, which is
         # also the text of the parts turned into JSON one by one.
         $freshBody = {
             $whole = ConvertTo-JsonResponse (Get-OrganizerState (Get-ResultsPart -Fresh))
@@ -3532,7 +3532,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
         }
     }
 
-    # Testing data after steps 8 to 14: what came since is in the zip only with its names coded, or left out and named in
+    # Testing data of later features: what they add is in the zip only with its names coded, or left out and named in
     # the README. Folders not to move and why items stay, groups blocked by an item in them, profile folders side by
     # side, a switched role, a move to another drive stopped midway and one cut off, a scan stopped, a broken list file,
     # results of an older version, and what writes cut off left in the Data folder.
@@ -3738,7 +3738,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             $tdCoder.Code('флешка оксани is full') | Should Match '^N\d+ is full$'
             Hide-DriveNames $tdCoder @([pscustomobject]([ordered]@{ Drive = 'F:\'; Model = 'Disk'; ModelIsName = $true }))
             $tdCoder.Code('a virtual disk or a Storage Spaces disk') | Should Be 'a virtual disk or a Storage Spaces disk'
-            # Removal lines from a log no other file knows (step 15 and older): every name coded, the file name on its
+            # Removal lines from a log no other file knows (any version's): every name coded, the file name on its
             # own too, a name of two letters and a name that is a word of the organizer's; its words kept.
             $tdRemoval = @(
                 "Left alone (the kept copy '$tdDrive\Зоряна\фото Зоряни.jpg' is missing or changed, so nothing more in this group is removed): $tdDrive\Копія\фото Зоряни.jpg"
@@ -3862,7 +3862,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             [IO.File]::WriteAllText($tdWordsFile, '$d = ''foxtrot echo''', $tdUtf8)
             [IO.File]::SetLastWriteTimeUtc($tdWordsFile, [DateTime]::UtcNow.AddMinutes(1))
             Get-OrganizerWordsText $tdWordsFile | Should Be "'foxtrot echo'"
-            # The organizer's own files (step 19): each whole file name and its place in the organizer's folder stay
+            # The organizer's own files: each whole file name and its place in the organizer's folder stay
             # readable, not the bare words: a tester's own folder named Scan or web is hidden like any other.
             $tdParts = New-NameCoder
             foreach ($tdWord in 'Settings', 'Protection', 'Storage', 'Scan', 'Duplicates', 'Organize', 'TesterZip', 'Server', 'OrganizerJson', 'index', 'csharp', 'web') { $tdParts.IsReadable($tdWord) | Should Be $false }
@@ -4122,11 +4122,11 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             $tdWith = "Cannot replace 'Нотатки Ганни.txt' with 'Нотатки Петра.txt' because it is in use."
             $tdOne.LearnText($tdWith, $false)
             $tdOne.Code($tdWith) | Should Match "^Cannot replace 'N\d+\.txt' with 'N\d+\.txt' because it is in use\.$"
-            # A folder chosen inside a running program or an installed app (step 21b).
+            # A folder chosen inside a running program or an installed app.
             $tdRunning = "The chosen folder $tdDrive\Робота\Тарасів інструмент\Дані is inside a running program or installed app ($tdDrive\Робота\Тарасів інструмент): it is searched for duplicates, but nothing in it is moved or removed."
             $tdCoder.LearnText($tdRunning, $false)
             $tdCoder.Code($tdRunning) | Should Match "^The chosen folder [A-Z]:\\N\d+\\(N\d+)\\N\d+ is inside a running program or installed app \([A-Z]:\\N\d+\\\1\): it is searched for duplicates, but nothing in it is moved or removed\.$"
-            # Windows' error when partition types cannot be read (step 20): the computer's and the tester's names in it are hidden.
+            # Windows' error when partition types cannot be read: the computer's and the tester's names in it are hidden.
             if ($env:COMPUTERNAME -and $env:USERNAME) {
                 $tdCim = "Partition types could not be read (The computer $env:COMPUTERNAME refused the user $env:USERNAME): boot and recovery partitions are known by their files only."
                 (New-NameCoder).Code($tdCim) | Should Be 'Partition types could not be read (The computer COMPUTER refused the user USER): boot and recovery partitions are known by their files only.'
@@ -4668,7 +4668,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             (Get-ErrorText { Resolve-SafeDestination "$bootCopyDrive\Marker only" @() }) | Should Be "The root of a boot or recovery partition cannot be used as a destination: $bootCopyDrive\Marker only"
             (Get-ErrorText { Resolve-SafeDestination "$bootDrive\Boot" @() }) | Should Be "This folder cannot be used as a destination. $bootPart"
             # A boot or recovery partition is small: no folder in it takes sorted files. In a Windows installation only
-            # its root is refused (step 13), and a folder next to a copied partition is fine.
+            # its root is refused, and a folder next to a copied partition is fine.
             foreach ($path in "$bootDrive\Stuff", "$bootCopyDrive\Backup\SysRes\Stuff") { "$path : $(Get-ErrorText { Resolve-SafeDestination $path @() })" | Should Be "$path : A folder in a boot or recovery partition cannot be used as a destination: $path" }
             Resolve-SafeDestination "$bootCopyDrive\Backup" @() | Should Be "$bootCopyDrive\Backup"
             Resolve-SafeDestination "$windowsDrive\Data" @() | Should Be "$windowsDrive\Data"
@@ -4831,7 +4831,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
             & $plan $destination $asGroup
             (@((Get-ReviewSummary).Moves | ForEach-Object { $_.Name }) -join ',') | Should Be 'Stuff'
             & $applyAll | Should Be "done 0 1 $bootDrive\Stuff: Left alone: $partStay"
-            # The step 9 copy engine refuses it on its own as well.
+            # The copy engine of a move to another drive refuses it on its own as well.
             (Get-ErrorText { New-CopyMove "$bootDrive\Stuff\Deep" $true "$destination\Deep" (Get-FolderSize "$bootDrive\Stuff\Deep") 'B2' }) | Should Be $partStay
             (Get-ErrorText { New-CopyListing "$bootDrive\Stuff\a.txt" $false }) | Should Be $partStay
             foreach ($path in "$bootDrive\Stuff\a.txt", "$bootDrive\Stuff\Deep\d.bin") { Test-Path -LiteralPath $path | Should Be $true }
@@ -5013,7 +5013,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
         }
     }
 
-    # Step 21: nothing inside a game, program or project is moved or removed on its own, and identical files in two
+    # Nothing inside a game, program or project is moved or removed on its own, and identical files in two
     # different games are not offered as duplicates. The fixtures are made inside each test, on the move drive, under U21.
     function New-UnitFile([string]$Relative, [int]$Seed, [int]$Size = 4096) {
         $path = Join-Path "$moveSrc\U21" $Relative
@@ -6614,7 +6614,7 @@ Restore-OrganizerConsole $quiet
             } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-Fixture22 }
         }
     }
-    # Step 22b: a book zipped and the same book plain, or zipped twice, are copies of one book.
+    # A book zipped and the same book plain, or zipped twice, are copies of one book.
     function New-Plain22([string]$Relative, [string]$EntryName) {
         $path = Join-Path "$moveSrc\U22" $Relative
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
@@ -13776,7 +13776,7 @@ Read-InterruptedMove
         }
         It 'says what runs in one place, as each place decided it before, in every phase of each job (A10)' {
             $saved = @{ Job = $script:Job; ApplyJob = $script:ApplyJob; DedupeJob = $script:DedupeJob }
-            # The conditions as each place wrote them before (A10), for one job at a time: only one can run.
+            # The conditions as each place wrote them before, for one job at a time: only one can run.
             $old = {
                 $scan = [bool]($script:Job -and $script:Job.Phase -in @('restore', 'enumerate', 'partial', 'hash', 'folders'))
                 $move = [bool]($script:ApplyJob -and $script:ApplyJob.Phase -in @('moving', 'paused'))

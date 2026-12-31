@@ -946,7 +946,7 @@ function Get-BrowseState([string]$Path, [string]$View) {
         CurrentPath  = $current
         Parent       = if ($parent) { Normalize-Path $parent.FullName } else { $null }
         CanChoose    = $true
-        # The open folder is the root of an installation (S36: the chooser's "Sort" box under it), as the drive is.
+        # The open folder is the root of an installation (the chooser's "Sort" box under it), as the drive is.
         InstallRoot  = [bool]($context -and $context.IsInstallRoot)
         AtDrives     = $false
         Folders      = @($folders.ToArray() | Sort-Object Name)
@@ -977,7 +977,7 @@ function Get-FolderListing([string]$Path) {
     if (-not $inside) { throw 'Only folders inside the scanned folders can be opened here.' }
     if (Get-SystemPathReason $folder $true) { throw 'Protected Windows folders cannot be opened.' }
     if ((Get-PathKind $folder) -eq 'online') { throw 'Online-only folders (not stored on this PC) cannot be opened here: opening one would download it.' }
-    # A folder you excluded from the scan is never read, here either (S36).
+    # A folder you excluded from the scan is never read, here either.
     if (Test-InExcluded $folder) { throw 'Excluded from this scan: not listed.' }
     $dirs = New-Object 'System.Collections.Generic.List[object]'
     $files = New-Object 'System.Collections.Generic.List[object]'
@@ -1485,7 +1485,7 @@ function Import-ScanResults {
         # The folders not to move when that scan started, and whether it was for duplicates only (offered by
         # earlier versions; results saved before have neither).
         $script:ScanKeepFolders = @(if ($meta.PSObject.Properties['KeepInPlace']) { @($meta.KeepInPlace) | Where-Object { $_ } | ForEach-Object { [string]$_ } })
-        # The exceptions (S36); results saved before them had none.
+        # The exceptions; results saved before them had none.
         $script:ScanKeepExcept = @(if ($meta.PSObject.Properties['KeepExcept']) { @($meta.KeepExcept) | Where-Object { $_ } | ForEach-Object { [string]$_ } })
         $script:ScanDuplicatesOnly = [bool]($meta.PSObject.Properties['DuplicatesOnly'] -and $meta.DuplicatesOnly)
         # The group items and the role of each chosen folder (results saved before have neither, so

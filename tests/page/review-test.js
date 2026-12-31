@@ -461,7 +461,7 @@ async function sizeChecks() {
   });
 }
 
-// 17. The size range (S30): the Duplicates page sends its range after "#" when 🖼 Visual compare is clicked; the tab
+// 17. The size range: the Duplicates page sends its range after "#" when 🖼 Visual compare is clicked; the tab
 // fills its own boxes from it and shows only the groups in it, each by its size as on that page. Files of 500 KB,
 // 3 MB and 2 GB, identical folders of 10 MB, a folder of 1.5 MB inside another, 55 files of 1,000 bytes, and one
 // group between photo sets (never filtered). Each check opens the tab again, so each stands on its own.
@@ -593,7 +593,7 @@ async function errorChecks() {
   ev("notify('a notice after the organizer went')");
   ok('organizer gone: no notice shows after that', notice.hidden === true && notice.textContent !== 'a notice after the organizer went', notice.textContent);
 }
-// 19. The dialogs keep the keyboard (S40): the large view and #modal, as on the Duplicates page (web\common.js). The
+// 19. The dialogs keep the keyboard: the large view and #modal, as on the Duplicates page (web\common.js). The
 // stand-in has no focus of its own: here focus() sets document.activeElement and tells the document's focusin listeners,
 // as a browser does; a key is a keydown the check sends. The stand-in does not read the markup, so the large view's
 // eight buttons are made here, inside it, in the page's order, and #modalBox is put inside #modal.
