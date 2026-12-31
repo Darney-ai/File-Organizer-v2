@@ -783,6 +783,22 @@ function Get-UnscannedNote($Top) {
     return "+ $(Format-Bytes $gap) not scanned ($($named -join '; '))"
 }
 
+# The note of a row of the scan report for a chosen folder that moves as one (a group item, Get-PlanTops): what it is
+# and how many items it holds; for one that stays, why first. The kind of a game, program, project... is the unit's own
+# (TopUnits Self), whatever unit it is.
+function Get-GroupRowNote($Group) {
+    $count = @($Group.Members).Count
+    $items = "$(Format-Count $count) $(if ($count -eq 1) { 'item' } else { 'items' }) in it"
+    if ($Group.UnsafeReason) { return "$($Group.UnsafeReason) · $items" }
+    if ($Group.Kind -eq 'profiles') {
+        $names = @(foreach ($id in @($Group.Members)) { $member = $script:TopById[[string]$id]; if ($member) { [string]$member.Name } })
+        return "profile folders side by side on the drive, moved together: $($names -join ', ')"
+    }
+    $units = if ($script:TopUnits) { $script:TopUnits[[string]$Group.Id] } else { $null }
+    if ($units -and $units.Self) { return "one $(Get-UnitWord ([string]$units.Self)), moved as a whole: $items" }
+    return "chosen folder, moved as a whole: $items"
+}
+
 # Writes Reports\Scan-Report-<date>.html (summary, where files are, every duplicate group, empty and
 # skipped folders) and a CSV of every duplicate copy. Read-only: it only describes the scan.
 function Save-ScanReport {
@@ -804,18 +820,28 @@ function Save-ScanReport {
     # Rows where every copy is inside a different game, program or project: listed in their own section.
     $betweenIds = Get-BetweenUnitIds
 
+    # The items Review & move sorts, each in the category the page gives it (Get-Plan): a chosen folder that moves as one
+    # is one item (Get-PlanTops), and an archive next to a folder of the same name counts with that folder. The roles of
+    # the chosen folders are the scan's own (Set-RootRoles): the report is written once, when the scan finishes.
+    $planEntries = Get-Plan
+    $planByCategory = @{}
+    foreach ($category in $script:Categories) { $planByCategory[$category] = New-Object 'System.Collections.Generic.List[object]' }
+    foreach ($entry in $planEntries) { if ($planByCategory.ContainsKey([string]$entry.Category)) { [void]$planByCategory[[string]$entry.Category].Add($entry.Top) } }
+
     # Summary by category: what was found, then the duplicates, counted the way the page counts them.
     $dupByCategory = Get-DupTotalsByCategory $betweenIds
-    $null = $sb.Append('<h2>Summary by category</h2><table><thead><tr><th>Category</th><th class="num">Files found</th><th class="num">Size of files</th><th class="num">Items to sort (top level)</th><th class="num">Rows in the duplicates list</th><th class="num">Extra copies (a folder counts as one)</th><th class="num">Space to free (up to)</th></tr></thead><tbody>')
-    $totals = @{ Files = 0.0; Bytes = 0.0; Items = 0.0; Rows = 0.0; Copies = 0.0; Free = 0.0 }
+    $null = $sb.Append('<h2>Summary by category</h2><table><thead><tr><th>Category</th><th class="num">Files found</th><th class="num">Size of files</th><th class="num">Items to sort (top level)</th><th class="num">Size of these items</th><th class="num">Rows in the duplicates list</th><th class="num">Extra copies (a folder counts as one)</th><th class="num">Space to free (up to)</th></tr></thead><tbody>')
+    $totals = @{ Files = 0.0; Bytes = 0.0; Items = 0.0; ItemBytes = 0.0; Rows = 0.0; Copies = 0.0; Free = 0.0 }
     foreach ($category in $script:Categories) {
-        $itemCount = @($script:Tops | Where-Object { $_.Class.Category -eq $category }).Count
+        $itemCount = $planByCategory[$category].Count
+        [long]$itemBytes = 0
+        foreach ($top in $planByCategory[$category]) { $itemBytes += [long]$top.Size }
         $dups = $dupByCategory[$category]
-        $totals.Files += $job.CatFiles[$category]; $totals.Bytes += $job.CatBytes[$category]; $totals.Items += $itemCount
+        $totals.Files += $job.CatFiles[$category]; $totals.Bytes += $job.CatBytes[$category]; $totals.Items += $itemCount; $totals.ItemBytes += $itemBytes
         $totals.Rows += $dups.Rows; $totals.Copies += $dups.Copies; $totals.Free += $dups.Bytes
-        $null = $sb.Append("<tr><td>$category</td><td class='num'>$(Format-Count $job.CatFiles[$category])</td><td class='num'>$(Format-Bytes $job.CatBytes[$category])</td><td class='num'>$(Format-Count $itemCount)</td><td class='num'>$(Format-Count $dups.Rows)</td><td class='num$(if ($dups.Copies) { ' hot' })'>$(Format-Count $dups.Copies)</td><td class='num$(if ($dups.Bytes) { ' hot' })'>$(Format-Bytes $dups.Bytes)</td></tr>")
+        $null = $sb.Append("<tr><td>$category</td><td class='num'>$(Format-Count $job.CatFiles[$category])</td><td class='num'>$(Format-Bytes $job.CatBytes[$category])</td><td class='num'>$(Format-Count $itemCount)</td><td class='num'>$(Format-Bytes $itemBytes)</td><td class='num'>$(Format-Count $dups.Rows)</td><td class='num$(if ($dups.Copies) { ' hot' })'>$(Format-Count $dups.Copies)</td><td class='num$(if ($dups.Bytes) { ' hot' })'>$(Format-Bytes $dups.Bytes)</td></tr>")
     }
-    $null = $sb.Append("</tbody><tfoot><tr><td>Total</td><td class='num'>$(Format-Count $totals.Files)</td><td class='num'>$(Format-Bytes $totals.Bytes)</td><td class='num'>$(Format-Count $totals.Items)</td><td class='num'>$(Format-Count $totals.Rows)</td><td class='num'>$(Format-Count $totals.Copies)</td><td class='num'>$(Format-Bytes $totals.Free)</td></tr></tfoot></table>")
+    $null = $sb.Append("</tbody><tfoot><tr><td>Total</td><td class='num'>$(Format-Count $totals.Files)</td><td class='num'>$(Format-Bytes $totals.Bytes)</td><td class='num'>$(Format-Count $totals.Items)</td><td class='num'>$(Format-Bytes $totals.ItemBytes)</td><td class='num'>$(Format-Count $totals.Rows)</td><td class='num'>$(Format-Count $totals.Copies)</td><td class='num'>$(Format-Bytes $totals.Free)</td></tr></tfoot></table>")
     # Rows whose copies are all in cloud sync roots: their space is not in the total above; it is shown here.
     $synced = @{ Rows = 0; Bytes = [double]0 }
     foreach ($entry in $dupByCategory.Values) { $synced.Rows += $entry.SyncedRows; $synced.Bytes += $entry.SyncedBytes }
@@ -824,16 +850,17 @@ function Save-ScanReport {
     }
     $null = $sb.Append('<ul class="muted" style="margin:4px 0;padding-left:20px">' +
         '<li><b>Files found</b>, <b>Size of files</b>: every file in the scanned folders, counted one by one by its own type, so a game&rsquo;s .dll and .pak files count as Other.</li>' +
-        '<li><b>Items to sort (top level)</b>: the items right inside the scanned folders, each judged as a whole: a game folder is one Games item. These are what Review &amp; move sorts.</li>' +
+        '<li><b>Items to sort (top level)</b>: the items right inside the scanned folders, each judged as a whole: a game folder is one Games item, and so is a chosen folder that moves as one (a game, a program, a project, or a folder of its own). These are the items Review &amp; move sorts.</li>' +
+        '<li><b>Size of these items</b>: what the scan read in those items, all their files together, so a game&rsquo;s size shows in the Games row.</li>' +
         '<li><b>Rows in the duplicates list</b>: the rows of the main duplicates list, on the page and below. Duplicate files listed under a pair of folders count with that pair. Matches between different games, programs, projects, photo sets and music albums are not counted; they have a section of their own.</li>' +
         '<li><b>Extra copies</b>: the copies beyond the one that stays, in those rows. A duplicate folder counts as one copy, however many files it holds; a pair of folders that only partly match counts through the duplicate files listed under it. The Categories list on the page shows the same number.</li>' +
         '<li><b>Space to free (up to)</b>: the space those extra copies take; for a folder inside another, only the part also found elsewhere. The total is the page&rsquo;s &ldquo;up to &hellip; to free&rdquo;. Locked copies are counted too, so removing what can be removed may free less. Rows whose copies are all in cloud sync roots are not: their space is shown under this table.</li>' +
         '<li>While a scan runs, the progress card on the page counts duplicate files one by one, before folders are compared, so its numbers are bigger.</li></ul>')
 
     # Where each category was found
-    $null = $sb.Append('<h2>Where files were found, by category</h2><p class="muted">Top-level items of the scanned folders, biggest first. A folder counts as one unit. Size is what the scan read. A note gives what else an item holds that the scan did not read; a move takes that along.</p>')
+    $null = $sb.Append('<h2>Where files were found, by category</h2><p class="muted">Top-level items of the scanned folders, biggest first: the items Review &amp; move sorts. A folder counts as one unit, and so does a chosen folder that moves as one. Size is what the scan read. A note gives what else an item holds that the scan did not read; a move takes that along.</p>')
     foreach ($category in $script:Categories) {
-        $inCategory = @($script:Tops | Where-Object { $_.Class.Category -eq $category } | Sort-Object Size -Descending)
+        $inCategory = @($planByCategory[$category] | Sort-Object Size -Descending)
         if (-not $inCategory.Count) { continue }
         $byDrive = $inCategory | Group-Object { [IO.Path]::GetPathRoot($_.Path) } | ForEach-Object {
             [long]$read = 0; [long]$notRead = 0
@@ -842,11 +869,11 @@ function Save-ScanReport {
         }
         $null = $sb.Append("<details><summary>$category &mdash; $(Format-Count $inCategory.Count) items &middot; $(@($byDrive | ForEach-Object { Get-HtmlText $_ }) -join ' &middot; ')</summary><table><thead><tr><th>Name</th><th>Location</th><th class='num'>Files</th><th class='num'>Size</th><th>Note</th></tr></thead><tbody>")
         foreach ($top in $inCategory) {
-            $note = if ($top.UnsafeReason) { $top.UnsafeReason } elseif (-not $top.Class.Sure) { "unclear type (score $($top.Class.Score))" } else { '' }
+            $note = if ($top.Kind) { Get-GroupRowNote $top } elseif ($top.UnsafeReason) { $top.UnsafeReason } elseif (-not $top.Class.Sure) { "unclear type (score $($top.Class.Score))" } else { '' }
             # What it holds that the scan did not read comes first.
             $note = @((Get-UnscannedNote $top), $note | Where-Object { $_ }) -join ' · '
             # The full path in the title of the name: the testing data learns the name from it (a name here stands without its folder).
-            $null = $sb.Append("<tr><td title='$(Get-HtmlText $top.Path)'>$(if ($top.IsDirectory) { '&#128193; ' })$(Get-HtmlText $top.Name)</td><td class='path'>$(Get-HtmlText ([IO.Path]::GetDirectoryName($top.Path)))</td><td class='num'>$(Format-Count $top.FileCount)</td><td class='num'>$(Format-Bytes $top.Size)</td><td class='muted'>$(Get-HtmlText $note)</td></tr>")
+            $null = $sb.Append("<tr><td title='$(Get-HtmlText $top.Path)'>$(if ($top.IsDirectory) { '&#128193; ' })$(Get-HtmlText $top.Name)</td><td class='path'>$(Get-HtmlText $(if ($top.Kind -eq 'profiles') { $top.Path } else { [IO.Path]::GetDirectoryName($top.Path) }))</td><td class='num'>$(Format-Count $top.FileCount)</td><td class='num'>$(Format-Bytes $top.Size)</td><td class='muted'>$(Get-HtmlText $note)</td></tr>")
         }
         $null = $sb.Append('</tbody></table></details>')
     }

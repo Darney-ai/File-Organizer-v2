@@ -478,7 +478,7 @@ A name Windows reserves for a device is left out the same way: `CON`, `PRN`, `AU
 Folders and files such as `.git`, `.idea`, `.vscode` or `.gitignore` hold the settings and data of tools and programs. They are never scanned, compared, moved or removed, on any drive; a folder that holds one is never removed as a duplicate, because it wasn't fully compared. The intro gives "N folders, N files".
 
 - "Showing the first N of M (folders first). The scan report lists more." when there are more than the page lists.
-- The table: **Name**, **Location**, **Type** (folder or file) and **Size**.
+- The table: **Name**, **Location**, **Type** (folder or file) and **Size**. A folder has the size the scan measured, up to anything that stopped it (such as a link inside); a folder right in a chosen folder is not measured, so it has no size.
 - "None found." when there are none.
 
 ## Review & move
@@ -624,7 +624,7 @@ Under **Detected** and **Best guess and reasons**: what the score is made of.
 **📄 Scan report** opens it in a new tab. It is an HTML file in the Reports folder, with a CSV of every duplicate next to it.
 
 - **The top**: when it was made, what was scanned, how many files and folders, and the time per step (pauses not counted).
-- **Summary by category**: **Files found**, **Size of files**, **Items to sort (top level)**, **Rows in the duplicates list**, **Extra copies (a folder counts as one)** and **Space to free (up to)**. Its key, under the table, says what each counts. The last three are the page's numbers: the rows add up to the Duplicates count, the extra copies are the Categories list's numbers, and the space adds up to "up to … to free". A ☁ line gives the space in rows whose copies are all in cloud sync roots.
-- **Where files were found, by category**: the top-level items, biggest first, by drive.
+- **Summary by category**: **Files found**, **Size of files**, **Items to sort (top level)**, **Size of these items**, **Rows in the duplicates list**, **Extra copies (a folder counts as one)** and **Space to free (up to)**. Its key, under the table, says what each counts. The last three are the page's numbers: the rows add up to the Duplicates count, the extra copies are the Categories list's numbers, and the space adds up to "up to … to free". A ☁ line gives the space in rows whose copies are all in cloud sync roots.
+- **Where files were found, by category**: the items Review & move sorts, biggest first, by drive. A chosen folder that moves as one (a game, a program, a project, or a folder of its own) is one row, with how many items it holds, and profile folders side by side on a drive are one row too. **Size** is what the scan read. From 1 MB, a note such as "+ 3.5 MB not scanned (names starting with a dot)" gives what else an item holds: names starting with a dot, Windows' own system files in a copied Windows, files such as Thumbs.db, or other files the scan does not read. A move takes them along, so the page shows the item's size with them.
 - **Duplicates by category**: one row per match, with its relation, its coverage both ways, what it frees, which copy stays and why, and its tier (A sure, B a tie, R review by hand). Every copy is also listed in the CSV next to the report.
-- **Matches between different games, programs, projects, photo sets and music albums**, **Empty folders**, **Not scanned or skipped** and **Names starting with a dot (skipped)**: as on the page.
+- **Matches between different games, programs, projects, photo sets and music albums**, **Empty folders** and **Not scanned or skipped**: as on the page. **Names starting with a dot (skipped)**: biggest first, then the folders with no size.

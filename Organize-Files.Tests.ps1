@@ -1075,12 +1075,13 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             # Per category: rows, extra copies and space to free say the same as the page.
             $checked = 0
             foreach ($category in $pageState.Categories) {
-                $row = [regex]::Match($summary, "<tr><td>$([regex]::Escape($category.Name))</td>((?:<td[^>]*>[^<]*</td>){6})</tr>")
+                # Seven cells since "Size of these items" came after "Items to sort" (S46).
+                $row = [regex]::Match($summary, "<tr><td>$([regex]::Escape($category.Name))</td>((?:<td[^>]*>[^<]*</td>){7})</tr>")
                 $row.Success | Should Be $true
                 $cells = @([regex]::Matches($row.Groups[1].Value, '<td[^>]*>([^<]*)</td>') | ForEach-Object { $_.Groups[1].Value })
-                $cells[3] | Should Be (Format-Count ([int]$pageState.DupSummary.TotalsByCategory.($category.Name)))
-                $cells[4] | Should Be (Format-Count $category.DupCount)
-                $cells[5] | Should Be (Format-Bytes $totals[$category.Name].Bytes)
+                $cells[4] | Should Be (Format-Count ([int]$pageState.DupSummary.TotalsByCategory.($category.Name)))
+                $cells[5] | Should Be (Format-Count $category.DupCount)
+                $cells[6] | Should Be (Format-Bytes $totals[$category.Name].Bytes)
                 if ($category.DupCount) { $checked++ }
             }
             $checked | Should BeGreaterThan 0
@@ -14894,6 +14895,87 @@ Read-InterruptedMove
             } finally { Remove-ScanState }
         }
         [IO.Directory]::Delete($usFolder, $true)
+    }
+
+    Describe 'A chosen folder that moves as one is one item in the scan report (S46)' {
+        # The report listed the items inside a chosen game one by one, each "Part of the game", while Review & move
+        # sorts the game as one item. It now lists the items Review & move sorts, in the page's categories.
+        $goFolder = Join-Path $fixtureRoot 'S46'
+        $goDrive = "$($fixtureLetter):\S46"
+        $goFile = {
+            param([string]$Relative, [int]$Seed, [int]$Size = 3000)
+            $path = Join-Path $goFolder $Relative
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+            $bytes = New-Object byte[] $Size; (New-Object Random $Seed).NextBytes($bytes); [IO.File]::WriteAllBytes($path, $bytes)
+        }
+        # A chosen game (five items right in it), a chosen folder of its own, and a catch-all folder whose archive goes
+        # with the folder of the same name next to it.
+        & $goFile 'My Game\steam_api.dll' 461; & $goFile 'My Game\Game.exe' 462 5000; & $goFile 'My Game\Music\theme.mp3' 463 7000
+        & $goFile 'My Game\Pictures\cover.jpg' 464 4000; & $goFile 'My Game\Saves\slot1.sav' 465 1000
+        & $goFile 'Thesis\chapter1.docx' 466 2000; & $goFile 'Thesis\chapter2.docx' 467 2100; & $goFile 'Thesis\refs.txt' 468 300
+        & $goFile 'Downloads\manual.pdf' 469 2500; & $goFile 'Downloads\list.txt' 470 200; & $goFile 'Downloads\Pics\beach.jpg' 471 6000
+        Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+        $goZip = [IO.Compression.ZipFile]::Open((Join-Path $goFolder 'Downloads\Pics.zip'), 'Create')
+        try { $entry = $goZip.CreateEntry('beach.jpg'); $stream = $entry.Open(); try { $stream.Write((New-Object byte[] 64), 0, 64) } finally { $stream.Dispose() } } finally { $goZip.Dispose() }
+        $goRoots = @("$goDrive\My Game", "$goDrive\Thesis", "$goDrive\Downloads")
+        # The rows of one category's section: path (the row's title) and note.
+        $goRows = {
+            param([string]$Report, [string]$Category)
+            $section = [regex]::Match($Report, "<details><summary>$([regex]::Escape($Category)) &mdash; .*?</details>", 'Singleline')
+            if (-not $section.Success) { return @() }
+            return @([regex]::Matches($section.Value, "<tr><td title='([^']*)'>.*?<td class='muted'>([^<]*)</td></tr>") | ForEach-Object { [pscustomobject]@{ Path = [Net.WebUtility]::HtmlDecode($_.Groups[1].Value); Note = [Net.WebUtility]::HtmlDecode($_.Groups[2].Value) } })
+        }
+        # The cells of one category's row in the summary.
+        $goSummary = {
+            param([string]$Report, [string]$Category)
+            $row = [regex]::Match($Report, "<tr><td>$([regex]::Escape($Category))</td>((?:<td[^>]*>[^<]*</td>){7})</tr>")
+            return @([regex]::Matches($row.Groups[1].Value, '<td[^>]*>([^<]*)</td>') | ForEach-Object { $_.Groups[1].Value })
+        }
+
+        It 'lists a chosen game as one Games row with its item count, and no row for its parts' {
+            Invoke-TestScan $goRoots
+            $game = @($script:GroupTops | Where-Object { $_.Path -eq "$goDrive\My Game" })[0]
+            "$($game.Class.Category) $(@($game.Members).Count)" | Should Be 'Games 5'
+            $report = [IO.File]::ReadAllText($script:ScanReportPath)
+            $rows = & $goRows $report 'Games'
+            (@($rows | ForEach-Object { "$($_.Path)|$($_.Note)" }) -join "`n") | Should BeExactly "$goDrive\My Game|one game, moved as a whole: 5 items in it"
+            # None of its parts has a row, in any category.
+            $report | Should Not Match ([regex]::Escape("title='$goDrive\My Game\"))
+            $report | Should Not Match 'Part of the '
+            # The summary: one item to sort, with the size the scan read in it.
+            $cells = & $goSummary $report 'Games'
+            "$($cells[2]) $($cells[3])" | Should Be "1 $(Format-Bytes $game.Size)"
+            # A chosen folder of its own is one row too.
+            $thesis = @(@($script:Categories | ForEach-Object { & $goRows $report $_ }) | Where-Object { $_.Path -eq "$goDrive\Thesis" })
+            (@($thesis | ForEach-Object { $_.Note }) -join '|') | Should BeExactly 'chosen folder, moved as a whole: 3 items in it'
+        }
+        It 'counts the same items per category as the page, and their sizes and notes add up to the page''s size' {
+            $report = [IO.File]::ReadAllText($script:ScanReportPath)
+            $state = Get-OrganizerState
+            $plan = Get-PlanTops
+            $byPath = @{}
+            foreach ($top in $plan) { $byPath[[string]$top.Path] = $top }
+            $checked = 0
+            foreach ($category in $state.Categories) {
+                $rows = @(& $goRows $report $category.Name)
+                $cells = & $goSummary $report $category.Name
+                "$($category.Name) $($rows.Count) $($cells[2])" | Should Be "$($category.Name) $($category.ItemCount) $(Format-Count $category.ItemCount)"
+                [long]$bytes = 0
+                foreach ($row in $rows) { $top = $byPath[$row.Path]; $bytes += [long]$top.Size + (Get-UnscannedBytes $top) }
+                "$($category.Name) $bytes" | Should Be "$($category.Name) $($category.TotalSize)"
+                if ($rows.Count) { $checked++ }
+            }
+            $checked | Should BeGreaterThan 2
+            # The archive goes with the folder of the same name: in its category, on the page and in the report.
+            $pics = @($script:Tops | Where-Object { $_.Path -eq "$goDrive\Downloads\Pics" })[0]
+            @(& $goRows $report $pics.Class.Category | ForEach-Object { $_.Path }) -contains "$goDrive\Downloads\Pics.zip" | Should Be $true
+        }
+        It 'still lists the items of a chosen catch-all folder one by one' {
+            $report = [IO.File]::ReadAllText($script:ScanReportPath)
+            $paths = @(@($script:Categories | ForEach-Object { & $goRows $report $_ }) | ForEach-Object { $_.Path } | Where-Object { $_ -like "$goDrive\Downloads*" } | Sort-Object)
+            ($paths -join '|') | Should Be (@("$goDrive\Downloads\list.txt", "$goDrive\Downloads\manual.pdf", "$goDrive\Downloads\Pics", "$goDrive\Downloads\Pics.zip") -join '|')
+        }
+        [IO.Directory]::Delete($goFolder, $true)
     }
 } finally {
     if (Test-ScanRunning) { Stop-ScanJob }
