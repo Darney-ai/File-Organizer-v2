@@ -94,13 +94,15 @@ function Get-ShortFolderPath([string]$Path) {
 # one of $TempRoots whose run is gone (Test-TestRunGone). Paths are compared as Get-ComparablePath has them.
 function Get-StaleTestLetters([Collections.IDictionary]$Targets, [string[]]$TempRoots, [datetime]$Now = (Get-Date)) {
     $stale = New-Object 'System.Collections.Generic.List[string]'
-    if ($null -eq $Targets) { return ,$stale }
+    $roots = @(foreach ($temp in @($TempRoots)) { $root = Get-ComparablePath $temp; if ($root) { $root } })
+    if ($null -eq $Targets -or -not $roots.Count) { return ,$stale }
     foreach ($entry in @($Targets.GetEnumerator())) {
-        $target = Get-ComparablePath $entry.Value
+        # A folder on a drive of no temp folder is not read (see Get-OwnTestLetters).
+        $value = ([string]$entry.Value).Trim()
+        if (-not @($roots | Where-Object { $value.StartsWith($_.Substring(0, 2), [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
+        $target = Get-ComparablePath $value
         if (-not $target) { continue }
-        foreach ($temp in @($TempRoots)) {
-            $root = Get-ComparablePath $temp
-            if (-not $root) { continue }
+        foreach ($root in $roots) {
             $prefix = $root + '\'
             if (-not $target.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
             $folder = ($target.Substring($prefix.Length) -split '\\')[0]
@@ -119,6 +121,9 @@ function Get-OwnTestLetters([Collections.IDictionary]$Targets, [string]$Folder) 
     $root = Get-ComparablePath $Folder
     if (-not $root -or $null -eq $Targets) { return ,$own }
     foreach ($entry in @($Targets.GetEnumerator())) {
+        # A folder on another drive is never in $Folder: it is not read (a network drive that does not answer would hold
+        # every mapping and release up).
+        if (-not ([string]$entry.Value).Trim().StartsWith($root.Substring(0, 2), [StringComparison]::OrdinalIgnoreCase)) { continue }
         $target = Get-ComparablePath $entry.Value
         if ($target -and ($target.Equals($root, [StringComparison]::OrdinalIgnoreCase) -or $target.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase))) {
             [void]$own.Add(([string]$entry.Key).ToUpperInvariant())
@@ -13565,7 +13570,11 @@ Read-InterruptedMove
             $letter = Get-FreeDriveLetter
             Add-TestLetter $letter $folder
             try {
-                ([string](Get-TestDriveTargets)[$letter]).TrimEnd('\') | Should BeExactly $folder
+                # The same folder (subst.exe may store the path in its own form, such as the drive letter's case), and its
+                # Cyrillic name letter for letter.
+                $target = [string](Get-TestDriveTargets)[$letter]
+                Get-ComparablePath $target | Should Be (Get-ComparablePath $folder)
+                [IO.Path]::GetFileName($target.TrimEnd('\')) | Should BeExactly 'Диск теки з літерами ґ є ї'
                 (Get-OwnTestLetters (Get-TestDriveTargets) $runRoot) -contains $letter | Should Be $true
                 [IO.File]::WriteAllText("$($letter):\мітка.txt", 'ґ')
                 [IO.File]::Exists((Join-Path $folder 'мітка.txt')) | Should Be $true
