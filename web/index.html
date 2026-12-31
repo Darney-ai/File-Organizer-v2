@@ -884,8 +884,8 @@ let dupDraws = 0;
 const TIERS = [{ v: 'All', label: 'All' }, { v: 'A', label: 'Sure' }, { v: 'B', label: 'Tie' }, { v: 'R', label: 'Review' }];
 const TIER_HELP = {
   All: 'Choose Sure, Tie or Review to see only those rows and what they mean.',
-  A: 'Sure: an exact duplicate (the same files, or a folder that is fully inside another), and the copy to keep is clearly the better one by its name, place or drive. “Tick all” ticks these. Tier A in the CSV and in the per-tier sums.',
-  B: 'Tie: an exact duplicate, but the copies are equally good by name, place and drive, so either one can stay. “Tick all” ticks all but one copy; check which one you would rather keep. Tier B in the CSV and in the per-tier sums.',
+  A: 'Sure: the copies are exact (the same files, or a folder that is fully inside another), and the copy to keep is clearly the better one by its name, place or drive. “Tick all” ticks these. Tier A in the CSV and in the per-tier sums.',
+  B: 'Tie: the copies are exact, but equally good by name, place and drive, so either one can stay. “Tick all” ticks all but one copy; check which one you would rather keep. Tier B in the CSV and in the per-tier sums.',
   R: 'Review: never ticked for you. Look at it yourself first: the same files under other names, a folder that only partly matches, something inside project, game or program internals (bin, saves, src…), or what looks like personal papers (passport, taxes…); also a copy in a folder you keep in place, and a copy whose kept copy is in OneDrive or another synced folder. Tier R in the CSV and in the per-tier sums.'
 };
 // Under a chosen tier's text only (not in each row's tooltip): what the totals count.
@@ -1188,7 +1188,9 @@ function dupTools(host, mainDups) {
 function renderDups() {
   const host = $('content'); host.replaceChildren();
   host.append(h('div', { class: 'view-head' }, h('h2', null, '🗂️ Duplicates ', h('span', { class: 'dry', text: 'DRY RUN · nothing changed yet' })),
-    h('p', { class: 'muted', text: 'Found across all chosen folders, at any depth. Folders are judged as a whole and matched by their contents, never by their own names' + (state.Settings.MatchRenamedContent ? '; folders with the same files under other names are shown too, but not ticked' : '') + '. Only the highest matching folder is listed, not what is inside it. Projects, games, programs, labs, versions, photo sets and music albums are only ever removed whole (🔒 shows why something cannot be ticked). The suggested keeper is marked; one copy in every group always stays. Nothing is removed until you press the red button and confirm.' }),
+    h('p', { class: 'muted', text: 'Each row lists files or folders with the same contents, found anywhere in the chosen folders, at any depth. Folders are matched by their contents, never by their names' + (state.Settings.MatchRenamedContent ? '; folders with the same files under other names are shown too, but not ticked' : '') + '. When whole folders match, only the highest one is listed, not what is inside it.' }),
+    h('p', { class: 'muted', text: 'One copy in every row always stays: the suggested keeper is marked, and the others are the extra copies you can tick. Projects, games, programs, labs, versions, photo sets and music albums are only removed whole; 🔒 shows why a copy can’t be ticked.' }),
+    h('p', { class: 'muted', text: 'Nothing is removed until you press the red button and confirm.' }),
     h('p', { id: 'jobsNoteDups', class: 'muted small jobs-note', text: jobsNote('dups') })));
   // Folders excluded from the scan were not read: a copy in one is not seen, and nothing in one is touched.
   const excludedCount = (state.ScanExcluded || []).length;
@@ -1301,20 +1303,26 @@ function statusText(i) {
   }
 }
 function detectedCell(i) {
-  return h('td', { class: 'detected' }, h('b', { text: ICON[i.AutoCategory] + ' ' + i.AutoCategory + ' · ' + i.Score + (i.Sure ? '' : ' (unclear)') }),
+  return h('td', { class: 'detected' }, h('b', { text: ICON[i.AutoCategory] + ' ' + i.AutoCategory + ' · score ' + i.Score + ' of 100' + (i.Sure ? '' : ' (unclear)') }),
     h('div', { class: 'reasons', text: i.Reasons.join('; ') }));
 }
 function choiceButtons(i) {
-  return h('div', null, ...i.Choices.map(c => h('button', { type: 'button', class: 'choice', title: c.Reasons.join('; '), text: ICON[c.Name] + ' ' + c.Name + (c.Score ? ' · ' + c.Score : ''), onclick: () => setCategory(i, c.Name) })),
+  return h('div', null, ...i.Choices.map(c => h('button', { type: 'button', class: 'choice', title: c.Reasons.join('; '), text: ICON[c.Name] + ' ' + c.Name + (c.Score ? ' · score ' + c.Score : ''), onclick: () => setCategory(i, c.Name) })),
     h('button', { type: 'button', class: 'choice', text: '⏸ Leave it where it is', onclick: () => updatePlan(p => { p.skips.push(i.Id); }) }));
 }
 
 /* ---------- needs review ---------- */
+// What the score is and when it is unclear: the settings ClassifySureScore and ClassifySureMargin, as the organizer uses them.
+function askIntro() {
+  const s = state.Settings || {}, sure = Number(s.ClassifySureScore), margin = Number(s.ClassifySureMargin);
+  const when = sure > 0 && margin >= 0 ? ': the best one scores under ' + sure + ', or leads the next one by less than ' + margin + ' points' : '';
+  return 'The organizer scores each folder from 0 to 100 for every category, by the kinds and sizes of the files in it. For these folders no category is clear' + when + ', so the organizer does not guess. Pick a category (each button shows its score) or leave the folder where it is. Each folder moves as one unit.';
+}
 function renderAsk() {
   const host = $('content'); host.replaceChildren();
   const items = state.Items.filter(i => i.Status === 'ask');
   host.append(h('div', { class: 'view-head' }, h('h2', { text: '❓ Needs review' }),
-    h('p', { class: 'muted', text: 'The score for these folders is unclear, so the organizer does not guess. Pick a category (the score and reasons are shown) or leave the folder where it is. Each folder moves as one unit.' })));
+    h('p', { class: 'muted', text: askIntro() })));
   if (!items.length) { host.append(h('div', { class: 'empty', text: 'Nothing left to review. ✔' })); return; }
   const pages = { sizes: true, noun: 'folders', label: 'Pages of folders to review' };
   const top = pager('ask', items.length, pageSize, renderAsk, pages);
@@ -1366,6 +1374,13 @@ function renderCategory(name) {
   if (c.Error) dest.append(h('div', { class: 'warn-box', text: 'Free space could not be checked: ' + c.Error }));
   move.append(dest);
 
+  // The extra copies count the duplicate rows of this kind wherever they sit (Get-DupTotalsByCategory), as the rows
+  // above list them; the items to sort are only what moves into the category.
+  if (!items.length && c.DupCount) {
+    const one = Number(c.DupCount) === 1;
+    move.append(h('div', { class: 'empty', text: 'No item moves into ' + name + '. The ' + extraCopies(c.DupCount) + ' counted above ' + (one ? 'is a file' : 'are files') + ' of this kind inside folders that are sorted elsewhere as a whole, or not moved; ' + (one ? 'it is' : 'they are') + ' listed above, under “Duplicates in ' + name + '”.' }));
+    return;
+  }
   if (!items.length) { move.append(h('div', { class: 'empty', text: 'Nothing in this category.' })); return; }
   const pg = 'cat:' + name, redraw = () => renderCategory(name), pages = { sizes: true, noun: 'items', label: 'Pages of ' + name };
   const top = pager(pg, items.length, pageSize, redraw, pages);
@@ -1947,7 +1962,7 @@ async function askQuit() {
   const noDataBox = h('input', { type: 'checkbox', id: 'noDataBox' });
   const reasons = h('div', { class: 'muted small' });
   const kept = h('div', { class: 'muted small' });
-  const noDataRow = h('label', { class: 'small', hidden: true }, noDataBox, ' I don’t need the testing data');
+  const noDataRow = h('label', { class: 'small', hidden: true }, noDataBox, ' I don’t need the testing data (it is deleted with the organizer)');
   const what = h('div', { class: 'amber-box small', hidden: true });
   let quitButton = null;
   const sync = () => {

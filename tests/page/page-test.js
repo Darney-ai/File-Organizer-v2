@@ -90,7 +90,7 @@ const sandbox = {
     // "Forget this move": the organizer drops the record and answers with the state, without the note.
     else if (route === '/api/forget-move') { sandbox.__forgot = (sandbox.__forgot || 0) + 1; body = sandbox.__t.getState(); body.MoveNote = null; body.MoveNoteScanId = null; body.MoveKeptDrives = []; }
     else if (route === '/api/removal-check') { const p = JSON.parse(opts.body); (sandbox.__removalChecks = sandbox.__removalChecks || []).push(p);
-      body = sandbox.__offerFor ? sandbox.__offerFor(p) : { Available: false, Reasons: ['No verified copy of the testing data was saved.'], Folder: 'C:\\org', Unknown: [], NeedsNoData: true, Real: 'C:\\org' }; }
+      body = sandbox.__offerFor ? sandbox.__offerFor(p) : { Available: false, Reasons: ['No verified copy of the testing data (the zip that “🧪 Collect testing data” makes for you to send) is saved outside this folder, and removing the organizer deletes this folder with its Reports. Collect it first: a verified copy goes to your Downloads folder. If you won’t send it, tick “I don’t need the testing data” below.'], Folder: 'C:\\org', Unknown: [], NeedsNoData: true, Real: 'C:\\org' }; }
     else if (route === '/api/quit') {
       const p = opts && opts.body ? JSON.parse(opts.body) : {}; sandbox.__quitPayload = p;
       // The organizer refuses Quit with the removal (409) when it cannot start the remover: it stays open.
@@ -204,7 +204,7 @@ setTimeout(async () => {
       const sel = content.querySelectorAll('select').find(x => x.attrs['aria-label'] === 'Filter by tier');
       sel.value = tier; sel.dispatch('change');
       const want = st.Duplicates.filter(g => !g.ParentId && (hasTier(g, tier) || kidsOf(g.Id).some(c => hasTier(c, tier)))).length;
-      const words = { A: /^Sure: an exact duplicate.*Tier A in the CSV/, B: /^Tie: .*either one can stay.*Tier B in the CSV/, R: /^Review: never ticked for you.*Tier R in the CSV/ }[tier];
+      const words = { A: /^Sure: the copies are exact.*Tier A in the CSV/, B: /^Tie: .*either one can stay.*Tier B in the CSV/, R: /^Review: never ticked for you.*Tier R in the CSV/ }[tier];
       ok(`tier ${tier}: only its rows, and its meaning under the filter`, titlesNow() === want && words.test(help()) && helpKept(), `${titlesNow()} of ${want} rows; ${help().slice(0, 70)}`);
     }
     // What the totals count: under a chosen tier's text only, not under All, and not in a row's tooltip.
@@ -1508,7 +1508,7 @@ setTimeout(async () => {
       const second = count(); more().dispatch('click', { target: more() });
       const third = count();
       ok('folder listing: every entry, 500 at a time', first === 500 && second === 1000 && third === 1234 && !more(), `${first} -> ${second} -> ${third}`);
-      testersBar().then(excludedTree).then(notFullyReadRows).then(syncedRows).then(oneDriveAndIcon).then(ticksShared).then(rowsBox).then(dialogKeys).then(sleepAndQuit).then(() => { const s = El.strayKids; ok('no "null" text: nothing in these checks gave an element null or undefined as a child (a browser shows it as text)', s.length === 0, s.length ? s.length + ' times, into: ' + [...new Set(s)].join(', ') : ''); }).then(() => console.log('END  page-test.js: the last check ran')).catch(e => console.log('FAIL  exception: ' + e.stack));
+      testersBar().then(walkthroughWords).then(excludedTree).then(notFullyReadRows).then(syncedRows).then(oneDriveAndIcon).then(ticksShared).then(rowsBox).then(dialogKeys).then(sleepAndQuit).then(() => { const s = El.strayKids; ok('no "null" text: nothing in these checks gave an element null or undefined as a child (a browser shows it as text)', s.length === 0, s.length ? s.length + ' times, into: ' + [...new Set(s)].join(', ') : ''); }).then(() => console.log('END  page-test.js: the last check ran')).catch(e => console.log('FAIL  exception: ' + e.stack));
     });
   } catch (e) { console.log('FAIL  exception: ' + e.stack); }
 }, 50);
@@ -1741,7 +1741,7 @@ async function sleepAndQuit() {
   const what = () => box.children.find(c => c.className === 'amber-box small');
   const folder = 'C:\\Test\\File-Organizer-v2-main\\File-Organizer-v2-main';
   const offer = o => Object.assign({ Available: false, Reasons: [], Folder: folder, Unknown: [], NeedsNoData: false, Real: folder }, o);
-  sandbox.__offerFor = p => p.noData ? offer({ Available: true, Unknown: ['notes.txt'] }) : offer({ Reasons: ['No verified copy of the testing data was saved.'], NeedsNoData: true });
+  sandbox.__offerFor = p => p.noData ? offer({ Available: true, Unknown: ['notes.txt'] }) : offer({ Reasons: ['No verified copy of the testing data (the zip that “🧪 Collect testing data” makes for you to send) is saved outside this folder, and removing the organizer deletes this folder with its Reports. Collect it first: a verified copy goes to your Downloads folder. If you won’t send it, tick “I don’t need the testing data” below.'], NeedsNoData: true });
   sandbox.__confirmText = undefined;
   const quitTexts = {};
   for (const w of ['scan', 'move', 'removal', '']) {
@@ -1762,8 +1762,8 @@ async function sleepAndQuit() {
   const noDataRow = noDataBox && noDataBox.parent;
   ok('Quit dialog: /api/removal-check is asked once when it opens, without "I don\'t need the testing data"', sandbox.__removalChecks.length === 1 && sandbox.__removalChecks[0].noData === false, JSON.stringify(sandbox.__removalChecks));
   ok('Quit dialog: the box "Also remove the organizer from this PC" is there, off and unavailable while the organizer says no', !!removeBox && removeBox.disabled === true && !removeBox.checked && /Also remove the organizer from this PC$/.test(removeBox.parent.textContent), '');
-  ok('Quit dialog: it says why removing is not offered', muted().includes('Removing the organizer is not offered now: No verified copy of the testing data was saved.'), JSON.stringify(muted()));
-  ok('Quit dialog: the tick "I don\'t need the testing data" shows when the testing data is what is missing', shown(noDataRow) && /I don’t need the testing data$/.test(noDataRow.textContent) && !noDataBox.checked, noDataRow ? noDataRow.textContent : 'none');
+  ok('Quit dialog: it says why removing is not offered', muted().includes('Removing the organizer is not offered now: No verified copy of the testing data (the zip that “🧪 Collect testing data” makes for you to send) is saved outside this folder, and removing the organizer deletes this folder with its Reports. Collect it first: a verified copy goes to your Downloads folder. If you won’t send it, tick “I don’t need the testing data” below.'), JSON.stringify(muted()));
+  ok('Quit dialog: the tick "I don\'t need the testing data" shows when the testing data is what is missing', shown(noDataRow) && /I don’t need the testing data \(it is deleted with the organizer\)$/.test(noDataRow.textContent) && !noDataBox.checked, noDataRow ? noDataRow.textContent : 'none');
   ok('Quit dialog: the button says Quit, and nothing says what would be deleted', primary().textContent === 'Quit' && !shown(what()), primary().textContent);
   noDataBox.checked = true; noDataBox.dispatch('change'); await settle();
   ok('ticking "I don\'t need the testing data" asks again, with noData', sandbox.__removalChecks.length === 2 && sandbox.__removalChecks[1].noData === true, JSON.stringify(sandbox.__removalChecks));
@@ -1858,6 +1858,50 @@ async function notFullyReadRows() {
       && on[2].startsWith('📁 “Lecture notes” is inside “Lecture notes full”, as far as the scan read · ') && on[3].startsWith('📁 “Lecture notes” has the same files, arranged differently, as “Lecture notes full”, as far as the scan read · ')
       && on[4] === 'Nothing the scan read is only in one of them; the folder it didn’t read fully stays (🔒)' && on[5] === 'Nothing the scan read is only in one of them: the same files are in both, some under other names; the folders it didn’t read fully stay (🔒)'
       && !on.some(s => /fully inside|either can stay/.test(s)), on.join(' / '));
+}
+// The walkthrough's wording: an empty category with extra copies says why and where they are; Needs review says what the
+// score is and when it is unclear; the Duplicates intro in three paragraphs.
+async function walkthroughWords() {
+  const st = t.getState(), content = byId.content;
+  const keep = { view: t.ev('view'), items: st.Items, settings: st.Settings, filter: t.ev('dupFilter') };
+  const emptyBox = () => content.querySelectorAll('div').find(d => d.className === 'empty');
+  st.Items = keep.items.filter(i => i.Category !== 'Pictures');
+  t.ev("view = 'cat:Pictures'; renderView()");
+  const box = emptyBox(), boxText = box ? box.textContent : '';
+  // The copies are on this page: the rows under "Duplicates in Pictures", counted in the line under the heading.
+  const dupsPart = content.children.find(k => k.attrs && k.attrs.id === 'catDups');
+  const listed = !!dupsPart && !dupsPart.querySelectorAll('p').some(p => p.attrs.id === 'catNoDups') && dupsPart.querySelectorAll('table').length > 0;
+  const line = content.querySelectorAll('p').find(p => /every folder moves as one unit/.test(p.textContent));
+  ok('category with extra copies but no item: why it is empty, and that its copies are the rows above on this page, counted in the line under the heading',
+    boxText === 'No item moves into Pictures. The 20 extra copies counted above are files of this kind inside folders that are sorted elsewhere as a whole, or not moved; they are listed above, under “Duplicates in Pictures”.' && !!box && !box.querySelectorAll('button').length && listed && !!line && line.textContent.endsWith(' · 20 extra copies in this category'), boxText + ' | ' + (line ? line.textContent : 'no line') + ' | listed ' + listed);
+  t.ev("view = 'cat:Movies'; renderView()");
+  ok('an empty category without extra copies says "Nothing in this category." as before', (emptyBox() || {}).textContent === 'Nothing in this category.', (emptyBox() || {}).textContent);
+  // Needs review: a folder with a scored guess.
+  st.Items = keep.items.filter(i => i.Status !== 'ask').concat([{ Id: 'w80', Name: 'Mixed', Path: 'D:\\Mixed', Location: 'D:\\', IsDirectory: false, Size: 10, FileCount: 2, Modified: '2026-12-01', Status: 'ask', Category: 'Music', AutoCategory: 'Music', Score: 67, Sure: false,
+    Reasons: ['audio files (59% of size)', 'album art'], Choices: [{ Name: 'Music', Score: 67, Reasons: ['audio files (59% of size)'] }, { Name: 'Pictures', Score: 40, Reasons: ['pictures files (40% of size)'] }, { Name: 'Other', Score: 0, Reasons: ['none of the above'] }] }]);
+  const intro = () => (content.querySelectorAll('p').find(x => /scores each folder/.test(x.textContent)) || {}).textContent;
+  st.Settings = Object.assign({}, keep.settings, { ClassifySureScore: 60, ClassifySureMargin: 20 });
+  t.ev("view = 'ask'; renderView()");
+  const withNumbers = intro();
+  const row = content.querySelectorAll('tr').find(r => /Mixed/.test(r.textContent));
+  const guess = row ? (row.querySelectorAll('b')[0] || {}).textContent : '';
+  const buttons = row ? row.querySelectorAll('button').map(b => b.textContent) : [];
+  st.Settings = keep.settings; t.ev('renderView()');
+  const withoutNumbers = intro();
+  const words = when => 'The organizer scores each folder from 0 to 100 for every category, by the kinds and sizes of the files in it. For these folders no category is clear' + when + ', so the organizer does not guess. Pick a category (each button shows its score) or leave the folder where it is. Each folder moves as one unit.';
+  ok('Needs review: what the score is, and the two settings that make it unclear (left out when the organizer does not send them)',
+    withNumbers === words(': the best one scores under 60, or leads the next one by less than 20 points') && withoutNumbers === words(''), withNumbers + ' | ' + withoutNumbers);
+  ok('Needs review: "score N of 100" in the best guess, "score N" on each button with a score, none on Other',
+    / Music · score 67 of 100 \(unclear\)$/.test(guess) && buttons.some(b => / Music · score 67$/.test(b)) && buttons.some(b => / Pictures · score 40$/.test(b)) && buttons.some(b => / Other$/.test(b)), guess + ' | ' + buttons.join(', '));
+  st.Items = keep.items;
+  // The Duplicates intro: what a row is, what stays, when anything is removed.
+  t.ev("dupFilter = 'All'; view = 'dups'; listPages.clear(); renderView()");
+  const paras = content.querySelectorAll('p').filter(x => x.className === 'muted').map(x => x.textContent);
+  ok('Duplicates: the intro in three paragraphs, with a row, a copy and the extra copies named',
+    paras.some(s => s.startsWith('Each row lists files or folders with the same contents, found anywhere in the chosen folders, at any depth. Folders are matched by their contents, never by their names'))
+      && paras.includes('One copy in every row always stays: the suggested keeper is marked, and the others are the extra copies you can tick. Projects, games, programs, labs, versions, photo sets and music albums are only removed whole; 🔒 shows why a copy can’t be ticked.')
+      && paras.includes('Nothing is removed until you press the red button and confirm.') && !paras.some(s => /Found across all chosen folders|judged as a whole/.test(s)), paras.join(' | ').slice(0, 400));
+  t.ev('dupFilter = ' + JSON.stringify(keep.filter) + '; view = ' + JSON.stringify(keep.view) + '; listPages.clear(); renderNav(); renderView()');
 }
 async function syncedRows() {
   const st = t.getState(), nav = byId.nav, content = byId.content;
