@@ -132,7 +132,7 @@ function Update-TopUnits {
             }
         }
         # A chosen folder inside a folder you excluded (D:\Games excluded, D:\Games\Foo\Saves chosen): the folders above it
-        # there were never read, so a game or program among them can't be recognised. The same (step 21c).
+        # there were never read, so a game or program among them can't be recognised. The same rule as above.
         foreach ($rootRecord in $script:RootRecs.Values) {
             $excluded = Get-DeepestOver ([IO.Path]::GetDirectoryName($rootRecord.Path.TrimEnd('\'))) $script:ScanExcluded
             if (-not $excluded) { continue }
@@ -215,7 +215,7 @@ function Get-ChosenFolderRole([string]$Path) {
     # Inside a running program or an installed app: the same, a blocked group with no switch.
     $holder = Get-GuardHolder $trimmed
     if ($holder) { return & $role 'group' "inside a running program or installed app ($holder): it stays where it is; it is still searched for duplicates" 'inside a running program or installed app' $false $unit $null $holder }
-    # Inside a folder you excluded from the scan (step 21c): the folders above it there were never read, so a game or program
+    # Inside a folder you excluded from the scan: the folders above it there were never read, so a game or program
     # among them can't be recognised. The same, a blocked group with no switch.
     $excludedAbove = Get-DeepestOver ([IO.Path]::GetDirectoryName($trimmed)) $script:ScanExcluded
     if ($excludedAbove) { return & $role 'group' "inside $excludedAbove, which you excluded from the scan: it stays where it is, as a game or program there can't be recognised; it is still searched for duplicates" 'inside a folder you excluded' $false $unit $null $null $excludedAbove }
@@ -1036,7 +1036,7 @@ $script:KeepInPlaceStamp = $null
 $script:ScanKeepFolders = @()
 $script:ScanDuplicatesOnly = $false
 $script:KeepInPlaceAbout = 'Folders not to move. Organize-Files.ps1 never moves them, anything in them, or anything that holds one; they are still searched for duplicates. Exceptions inside them are in keep-in-place-except.json. Change the list on the page ("Folders not to move"). Full paths, with each \ written \\.'
-# Exceptions (S36): folders inside a folder not to move whose contents may be moved after all ("D:\Photos\To sort" in
+# Exceptions: folders inside a folder not to move whose contents may be moved after all ("D:\Photos\To sort" in
 # "D:\Photos"), and whose copies are not preferred as the copy to keep. They live in a second file, Data\keep-in-place-
 # except.json, read and written as strictly as the list: an older organizer does not read it, so it keeps the whole
 # folder (more stays put; nothing moves that should not). The deepest listed folder at or above a path decides: a

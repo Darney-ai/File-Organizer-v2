@@ -535,7 +535,7 @@ function Read-UninstallEntries([string]$RegistryPath) {
     } finally { $parent.Dispose() }
 }
 
-# ---------------------------------------------------------------- questions to Windows (S41)
+# ---------------------------------------------------------------- questions to Windows
 # What the organizer asks Windows' management service (WMI): the running programs, and the drives. WMI can be busy or
 # stuck, and the server answers one request at a time, so a question runs in a runspace of its own with a time limit.
 # While it waits, the server answers the page's ping and its waiting line, and holds every other request, answered in

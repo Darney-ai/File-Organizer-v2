@@ -48,7 +48,7 @@ const sandbox = {
     }
     const route = url.replace(/^.*?(\/api\/[\w-]+)$/, '$1');
     let body = {};
-    // A request the organizer holds while it waits for Windows (S41), answered when the check lets it go; and the waiting
+    // A request the organizer holds while it waits for Windows, answered when the check lets it go; and the waiting
     // line, with how many of those were open at once (held too, when the check says so).
     if (sandbox.__holdRoute === route) await new Promise(r => { sandbox.__release = r; });
     if (route === '/api/waiting') {
@@ -108,7 +108,7 @@ const t = sandbox.__t;
 const ok = (name, cond, detail) => console.log((cond ? 'PASS  ' : 'FAIL  ') + name + (detail ? '  ' + detail : ''));
 setTimeout(async () => {
   try {
-    // S41: a request not answered within a second shows the organizer's waiting line (it may wait for Windows), asked
+    // A request not answered within a second shows the organizer's waiting line (it may wait for Windows), asked
     // once a second and never twice at once, and the line goes when the answer comes. A quick request asks nothing.
     {
       const settleW = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
@@ -404,7 +404,7 @@ setTimeout(async () => {
     ok('paging: a new scan starts every list again from page 1', t.ev('[...listPages.values()].every(p => p === 0)'), '');
     }
     {
-    // ---------- Step 11: folders not to move ----------
+    // ---------- Folders not to move ----------
     const settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
     const s11 = t.getState();
     Object.assign(s11, { KeepInPlace: [], KeepInPlaceError: null, KeepInPlacePath: 'C:\\org\\Data\\keep-in-place.json', DuplicatesOnly: false, Desktop: 'C:\\' });
@@ -453,7 +453,7 @@ setTimeout(async () => {
     const scanPayload = sandbox.__scanPayload || {};
     ok('no duplicates-only box: the scan is sent with its folders, the excluded ones and whether it continues, nothing else', !byId.dupOnly && !/dupOnly|Only look for duplicates/.test(pageText) && JSON.stringify(scanPayload) === '{"paths":["D:\\\\Games"],"excluded":[],"resume":false}', JSON.stringify(sandbox.__scanPayload));
     {
-    // ---------- S36: the folder tree of the scan chooser (excluded folders) ----------
+    // ---------- The folder tree of the scan chooser (excluded folders) ----------
     // A made-up tree: C:\ holds Windows, D:\Backup\PC is a copied Windows installation.
     const folders = { 'C:\\': ['Photos', 'Users'], 'C:\\Users': ['Me'], 'D:\\': ['Backup', 'Games', 'Photos', 'Steam'], 'D:\\Games': ['Saves', 'Witcher'], 'D:\\Games\\Saves': ['Old'], 'D:\\Backup': ['PC'], 'D:\\Backup\\PC': ['Users'] };
     sandbox.__browse = p => { const cur = p || 'C:\\'; const up = /^[A-Z]:\\$/.test(cur) ? null : cur.replace(/\\[^\\]+$/, '').replace(/^([A-Z]:)$/, '$1\\');
@@ -582,7 +582,7 @@ setTimeout(async () => {
     t.ev('scanPaths = []; scanOut = []; windowsRoots.clear(); installSeen.clear(); chipsOpen.clear(); browserSel.clear(); browserOut.clear()');
     }
     {
-    // ---------- S36: folders not to move, with exceptions (the same tree, keep words) ----------
+    // ---------- Folders not to move, with exceptions (the same tree, keep words) ----------
     const folders = { 'C:\\': ['Photos', 'Users'], 'C:\\Photos': ['2019', 'To sort'], 'C:\\Photos\\To sort': ['Best', 'Junk'], 'D:\\': ['Games'] };
     sandbox.__browse = p => { const cur = p || 'C:\\'; const up = /^[A-Z]:\\$/.test(cur) ? null : cur.replace(/\\[^\\]+$/, '').replace(/^([A-Z]:)$/, '$1\\');
       return { CurrentPath: cur, Parent: up, CanChoose: true, ListingError: null, InstallRoot: false,
@@ -631,7 +631,7 @@ setTimeout(async () => {
     t.ev('setupMode = false; chipsOpen.clear(); browserSel.clear(); browserOut.clear()'); byId.folderModal.hidden = true;
     }
     {
-    // ---------- S36: the chooser opens on the drives, and its button names the open folder ----------
+    // ---------- The chooser opens on the drives, and its button names the open folder ----------
     const folders = { 'C:\\': ['Users'], 'D:\\': ['Games', 'Photos', 'Steam'], 'D:\\Games': ['Holiday pictures from the summer of 2019'], 'D:\\Photos': ['2019'] };
     sandbox.__browse = p => { const cur = p || 'C:\\'; const up = /^[A-Z]:\\$/.test(cur) ? null : cur.replace(/\\[^\\]+$/, '').replace(/^([A-Z]:)$/, '$1\\');
       return { CurrentPath: cur, Parent: up, CanChoose: true, ListingError: null, InstallRoot: false, AtDrives: false,
@@ -810,7 +810,7 @@ setTimeout(async () => {
       // 6. A ticked keeper: Tick all never ticks the last copy.
       reset(); ev('(() => { const g = state.Duplicates.find(x => x.Id === "tA1"); dupChecks.set(key(g, g.Members[0]), true); })()'); press('Tick all');
       ok('tick all: when the keeper was ticked by hand, the other copy stays unticked', ticked('tA1') === 'f0.dat', ticked('tA1'));
-      // Same book (step 22b): the sentence under the row, in the tip, and in the final summary of the removal.
+      // Same book: the sentence under the row, in the tip, and in the final summary of the removal.
       reset(); const sb = s2.Duplicates.find(x => x.Id === 'tA1'); sb.Relation = 'SAME_BOOK'; sb.Badges = ['SAME BOOK', 'ZIPPED']; sb.Members[0].Path = 'D:\\tA1\\Book.zip'; sb.Members[0].Name = 'Book.zip'; sb.Members[1].Path = 'D:\\tA1\\Book.fb2'; sb.Members[1].Name = 'Book.fb2';
       ev('dupRelation = "SAME BOOK"'); t.renderDups(); press('Tick all');
       const sbRow = content.querySelectorAll('tr').filter(r => r.className.includes('group-row') && r.textContent.includes('SAME BOOK')).slice(-1)[0];
@@ -830,7 +830,7 @@ setTimeout(async () => {
       ok('same book: two zips in the final summary: no note', !/the book stays only as a zip/.test(byId.modalBox.textContent), '');
       s2.Duplicates = saveDups; reset();
     }
-    // ---------- A category page: its duplicates on top, with the Duplicates page's own tools (S10) ----------
+    // ---------- A category page: its duplicates on top, with the Duplicates page's own tools ----------
     {
       const saveDups = s2.Duplicates, saveSummary = s2.DupSummary, saveScanId = s2.ScanId, seqBefore = t.ev('tickSync.seq');
       const ev = x => t.ev(x), settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
@@ -992,7 +992,7 @@ setTimeout(async () => {
       sandbox.__dedupe = null;
       s2.Duplicates = saveDups; s2.ScanId = saveScanId; ev('render()'); await settle();
     }
-    // ---------- The size filter: the smallest and the largest size of a row (S30) ----------
+    // ---------- The size filter: the smallest and the largest size of a row ----------
     {
       const saveDups = s2.Duplicates, saveScanId = s2.ScanId;
       const ev = x => t.ev(x), settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
@@ -1140,7 +1140,7 @@ setTimeout(async () => {
         urls.length === 2 && /^\/__SESSION__\/photos#min=1%2C5&minUnit=GB&max=&maxUnit=MB&n=\d+$/.test(urls[0]) && nOf(urls[1]) === nOf(urls[0]) + 1 && sandbox.__winOpened.every(w => w.name === 'organizer-photo-review'), urls.join(' '));
       s2.Duplicates = saveDups; s2.ScanId = saveScanId; reset(); ev('render()'); await settle();
     }
-    // ---------- After a removal: back to the list the organizer brought up to date, with no scan (S31) ----------
+    // ---------- After a removal: back to the list the organizer brought up to date, with no scan ----------
     {
       const saveDups = s2.Duplicates, saveScanId = s2.ScanId, seqBefore = t.ev('tickSync.seq');
       const ev = x => t.ev(x), settle = async () => { for (let k = 0; k < 8; k++) await new Promise(r => setTimeout(r, 0)); };
@@ -1220,7 +1220,7 @@ setTimeout(async () => {
       ev('dupRelation = "All"; tickSync.seq = ' + seqBefore);
       s2.Duplicates = saveDups; s2.ScanId = saveScanId; ev('render()'); await settle();
     }
-    // ---------- Leave out: one category or more hidden from the Duplicates page (S35) ----------
+    // ---------- Leave out: one category or more hidden from the Duplicates page ----------
     {
       const saveDups = s2.Duplicates, saveScanId = s2.ScanId;
       const ev = x => t.ev(x), settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
@@ -1369,7 +1369,7 @@ setTimeout(async () => {
       ok('columns: Name header is indented to the file icon, like the names', /th\.name-head\{padding-left:31px\}/.test(src) && /sortHeader\('Name', 'name', dupSort, refilter, 'name-head'\)/.test(src), '');
       // That group rows stay one cell over all the columns is checked above ("group title rows span all 7 columns").
     }
-    // A destination in a folder excluded from the scan (S36): allowed, with a note under its chooser and in the Review &
+    // A destination in a folder excluded from the scan: allowed, with a note under its chooser and in the Review &
     // move table; none for a destination elsewhere, nor for a category left where it is.
     {
       const pics = s2.Categories.find(c => c.Name === 'Pictures');
@@ -1573,7 +1573,7 @@ async function testersBar() {
 }
 
 // ---------- Notices with a button, Prevent sleep, Quit and a closed console window (last: Quit ends the page) ----------
-// The dialogs keep the keyboard (S40). The stand-in has no focus of its own: here focus() sets document.activeElement
+// The dialogs keep the keyboard. The stand-in has no focus of its own: here focus() sets document.activeElement
 // and tells the document's focusin listeners, as a browser does; a key is a keydown the check sends (the stand-in does
 // not move the focus on a Tab the page lets through). The stand-in does not read the markup, so each dialog's box is
 // put inside its dialog here, as it is there.
@@ -1822,7 +1822,7 @@ async function sleepAndQuit() {
 }
 
 // ---------- Rows whose copies are all in cloud sync roots (2.0-beta.7): a line under the total, and one under the row ----------
-// The results tree: a folder excluded from the scan is shown as such, with nothing to open (S36, Q75).
+// The results tree: a folder excluded from the scan is shown as such, with nothing to open.
 async function excludedTree() {
   sandbox.__listReply = { Dirs: [{ Name: 'Steam', Path: 'Z:\\big\\Steam', Size: null, Count: null, Excluded: true }, { Name: 'Photos', Path: 'Z:\\big\\Photos', Size: 10, Count: 1, Excluded: false }], Files: [] };
   const box = t.treeNode('Z:\\big');

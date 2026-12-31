@@ -163,7 +163,7 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
             # out of date; the photo review's ping sends both too.
             '/api/ping' { return New-JsonResponse ([pscustomobject]@{ ok = $true; PreventSleep = Get-PreventSleepState; TestingWorth = Test-TestingWorth; TicksSeq = $script:SelectionSeq; RowsSeq = $script:RowsSeq }) }
             '/api/state' { return New-StateResponse }
-            # The line the page shows while a request waits for Windows (S41); answered during the wait as well.
+            # The line the page shows while a request waits for Windows; answered during the wait as well.
             '/api/waiting' { return New-JsonResponse ([pscustomobject]@{ Waiting = Get-WaitingText }) }
             '/api/progress' { return New-JsonResponse (Add-PreventSleepState (Get-ScanProgress)) }
             '/api/apply-status' { return New-JsonResponse (Add-PreventSleepState (Get-ApplyStatus)) }
