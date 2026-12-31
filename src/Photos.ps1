@@ -54,12 +54,16 @@ $script:PhotoCodecsLoaded = $false
 # number that grows with every change, so a tab can ask whether anything changed since it last looked.
 $script:Selection = $null
 $script:SelectionSeq = 0
+# The version of the rows after a removal: it grows each time a removal, or a removal of empty folders, brought the list
+# up to date or could not (Invoke-ResultsUpdate), so a tab that did not remove can say its rows are out of date. Both
+# pings send it.
+$script:RowsSeq = 0
 # Review tabs that are open: their id and when each was last heard from (its ping every 10 seconds).
 $script:ReviewTabs = New-Object 'System.Collections.Generic.Dictionary[string,datetime]'
 # The Duplicates tab sent /close and nothing has come from it since.
 $script:MainClosed = $false
 # Seams for the tests, $null here: PhotoOpener gets a path and returns an open stream (or throws with the reason);
-# ShellRunner gets 'folder' or 'app' and the path, and stands in for File Explorer and the photo app.
+# ShellRunner gets 'folder', 'browse' or 'app' and the path, and stands in for File Explorer and the apps (Invoke-ShellStart).
 $script:PhotoOpener = $null
 $script:ShellRunner = $null
 # ProcessStarter gets the ProcessStartInfo and returns what stands for the process started (or $null).
@@ -72,10 +76,11 @@ function Test-PhotoName([string]$Path) { return $script:PhotoExtensions.Contains
 # Why previews and actions wait now, or $null: they read the photos' drives, which a scan, a move or a removal is using,
 # and the list they come from changes when those finish.
 function Get-PhotoBusyReason {
-    if (Test-ScanRunning) { return 'A scan is running: the photo review waits until it finishes.' }
-    # A removal counts as work under way for Test-ApplyRunning too, so it is asked first.
-    if (Test-DedupeRunning) { return 'Duplicates are being removed: the photo review waits until that finishes.' }
-    if (Test-ApplyRunning) { return 'Files are being moved: the photo review waits until that finishes.' }
+    switch (Get-RunningWork) {
+        'scan' { return 'A scan is running: the photo review waits until it finishes.' }
+        'removal' { return 'Duplicates are being removed: the photo review waits until that finishes.' }
+        'move' { return 'Files are being moved: the photo review waits until that finishes.' }
+    }
     return $null
 }
 
@@ -179,7 +184,7 @@ function Get-PhotoTable {
             [void]$groups.Add([pscustomobject]@{
                     Id = [string]$page.Id; Kind = [string]$page.Kind; Relation = $page.Relation; Category = $page.Category; Size = $page.Size; FileCount = $page.FileCount
                     Tie = [bool]$page.Tie; Between = [bool]$page.Between; ParentId = [string]$page.ParentId; SyncNote = $page.SyncNote; Note = $page.Note; Full = [bool]$page.Full
-                    DifferingCount = [int]$page.DifferingCount; DifferingBytes = [long]$page.DifferingBytes; OnlyInBCount = [int]$page.OnlyInBCount
+                    DifferingCount = [int]$page.DifferingCount; DifferingBytes = [long]$page.DifferingBytes; OnlyInBCount = [int]$page.OnlyInBCount; NotFullyRead = [int]$page.NotFullyRead
                     PhotoCount = $folders[[string]$page.Id].Count; OtherCount = $others; Source = $files.Source; Members = @($out)
                 })
             continue
@@ -203,8 +208,9 @@ function Get-PhotoTable {
                 Synced = $(if ($source) { [string]$source.Synced } else { '' })
             }
         }
+        # Kind: what the shared Final summary reads (a file, not a folder).
         [void]$groups.Add([pscustomobject]@{
-                Id = [string]$page.Id; Relation = $page.Relation; Category = $page.Category; Size = $page.Size; Tie = [bool]$page.Tie; Between = [bool]$page.Between
+                Id = [string]$page.Id; Kind = 'files'; Relation = $page.Relation; Category = $page.Category; Size = $page.Size; Tie = [bool]$page.Tie; Between = [bool]$page.Between
                 ParentId = [string]$page.ParentId; SyncNote = $page.SyncNote; Members = @($out)
             })
     }
@@ -229,17 +235,18 @@ function Get-PhotoFolderReply([int]$Rv, [string]$GroupId, [int]$From) {
         $entry = $table.Entries[$range.First + $i]
         [pscustomobject]@{
             Pid = $entry.Pid; Name = [IO.Path]::GetFileName($entry.Path); Path = $entry.Path; Location = [IO.Path]::GetDirectoryName($entry.Path); Size = $entry.Size
-            Modified = $(if ($entry.Ticks -gt 0) { ([DateTime]::new($entry.Ticks, [DateTimeKind]::Utc)).ToLocalTime().ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) } else { '' })
+            Modified = $(if ($entry.Ticks -gt 0) { Format-FileTime $entry.Ticks } else { '' })
         }
     }
     return New-JsonResponse ([pscustomobject]@{ Rv = $table.Rv; Id = $GroupId; From = $From; Count = $range.Count; More = $range.Count - $last; Photos = @($photos) })
 }
 
-# What the review tab loads: the photo groups, the version of the table and why previews wait, if they do.
+# What the review tab loads: the photo groups, the version of the table and why previews wait, if they do. UseToDelete:
+# whether an item the Recycle Bin cannot take goes to _to_delete, which its Final summary says.
 function Get-PhotosReply {
     $table = Get-PhotoTable
     if (-not $table) { return New-JsonResponse ([pscustomobject]@{ Error = 'There are no results yet: scan first, then open Visual compare from Duplicates.' }) 409 }
-    return New-JsonResponse ([pscustomobject]@{ Rv = $table.Rv; ScanId = [string]$script:ScanId; ScanFinished = [string]$script:ScanFinished; Busy = (Get-PhotoBusyReason); Groups = @($table.Groups) })
+    return New-JsonResponse ([pscustomobject]@{ Rv = $table.Rv; ScanId = [string]$script:ScanId; ScanFinished = [string]$script:ScanFinished; Busy = (Get-PhotoBusyReason); UseToDelete = [bool]$Settings.UseToDeleteFolder; Groups = @($table.Groups) })
 }
 
 # The copy a request names, or a reply that says why there is none.
@@ -470,7 +477,7 @@ function Get-PhotoInfo([int]$Rv, [int]$Number) {
         $info = New-Object IO.FileInfo $entry.Path
         if (-not $info.Exists) { throw 'it is no longer there' }
         $answer.Size = $info.Length
-        $answer.Modified = $info.LastWriteTime.ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+        $answer.Modified = Format-FileTime $info.LastWriteTimeUtc.Ticks
         $answer.Changed = $info.Length -ne $entry.Size -or ($entry.Ticks -and $info.LastWriteTimeUtc.Ticks -ne $entry.Ticks)
         # Its pixel size, from the header only (as the photo is seen: turned photos swap the two), by the same decoders.
         try {
@@ -494,31 +501,6 @@ function Get-PhotoInfo([int]$Rv, [int]$Number) {
 function Get-PhotoAssociation([string]$Extension, [bool]$AppId) {
     if ($script:AssociationReader) { return (& $script:AssociationReader $Extension $AppId) }
     return [OrganizerPhysical]::Association($Extension, $AppId)
-}
-
-# File Explorer's argument to open the folder with the photo selected.
-function Get-ExplorerSelectArgument([string]$Path) { return '/select,"' + $Path + '"' }
-
-# What Windows is asked to start: File Explorer with the photo selected, or the photo itself with the "open" verb (the
-# app set for it runs; not Start-Process -FilePath, which reads [ ] as a pattern). Both through ShellExecute, which
-# hands the new process none of the organizer's handles (such as its server's socket).
-function Get-PhotoStartInfo([string]$How, [string]$Path) {
-    if ($How -eq 'folder') {
-        $start = New-Object Diagnostics.ProcessStartInfo (Join-Path ([Environment]::GetFolderPath('Windows')) 'explorer.exe'), (Get-ExplorerSelectArgument $Path)
-    } else {
-        $start = New-Object Diagnostics.ProcessStartInfo $Path
-        $start.Verb = 'open'
-    }
-    $start.UseShellExecute = $true
-    return $start
-}
-
-# Starts it and lets go of the process object at once: the organizer does not wait for File Explorer or the app, and
-# keeps no handle to them. (Windows may hand the photo to an app already running and give no process back.)
-function Start-PhotoProcess([Diagnostics.ProcessStartInfo]$StartInfo) {
-    $process = $null
-    if ($script:ProcessStarter) { $process = & $script:ProcessStarter $StartInfo } else { $process = [Diagnostics.Process]::Start($StartInfo) }
-    if ($process) { $process.Dispose() }
 }
 
 # POST /api/photo-open { rv, pid, how: 'folder' | 'app' }: File Explorer with the photo selected, or the app Windows has
@@ -560,8 +542,8 @@ function Invoke-PhotoOpen($Payload) {
             $held = [OrganizerPhysical]::OpenReadExact($path, $true, [ref]$why)
             if (-not $held) { throw $why }
         }
-        if ($script:ShellRunner) { & $script:ShellRunner $how $path }
-        else { Start-PhotoProcess (Get-PhotoStartInfo $how $path) }
+        # File Explorer with the photo selected, or the app set for it (src\Organize.ps1, File Explorer and apps).
+        Invoke-ShellStart $how $path
         Write-Log "Photo review: $done`: $path"
         return (New-JsonResponse ([pscustomobject]@{ ok = $true }))
     } catch {

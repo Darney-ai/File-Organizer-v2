@@ -6,23 +6,128 @@ function New-JsonResponse($Object, [int]$Status = 200) {
     return [pscustomobject]@{ Status = $Status; Type = 'application/json; charset=utf-8'; Body = (ConvertTo-JsonResponse $Object) }
 }
 
+# Requests read while the organizer waited for Windows (Invoke-WindowsQuery), answered in order once the wait has ended,
+# before any new one; and the connections taken during the wait, until a request arrives on them.
+$script:HeldRequests = New-Object 'System.Collections.Generic.Queue[object]'
+$script:WaitConnections = New-Object 'System.Collections.Generic.List[object]'
+
+# The route of a request under this run's token (/api/state), or $null when it is not under it.
+function Get-RequestRoute($Request) {
+    $rawPath = ($Request.Target -split '\?', 2)[0]
+    $decodedPath = [Uri]::UnescapeDataString($rawPath)
+    $prefix = '/' + $script:Token
+    if (-not $decodedPath.StartsWith($prefix, [StringComparison]::Ordinal) -or
+        ($decodedPath.Length -gt $prefix.Length -and $decodedPath[$prefix.Length] -ne '/')) { return $null }
+    $route = $decodedPath.Substring($prefix.Length)
+    if ([string]::IsNullOrEmpty($route)) { $route = '/' }
+    return $route
+}
+
+# Answers one request and closes its connection. $ReadError: why it could not be read (answered "Bad request"); no
+# request and no error: the browser closed the connection without one.
+function Complete-HttpRequest($Client, $Request, $ReadError = $null) {
+    try {
+        if ($ReadError) { throw $ReadError }
+        if ($null -eq $Request) { return }
+        $route = Get-RequestRoute $Request
+        if ($null -eq $route) {
+            Write-HttpResponse $Request.Stream 404 'application/json; charset=utf-8' '{"error":"Not found"}'
+            return
+        }
+        try {
+            $response = Get-ApiResponse $route $Request.Method $Request.Body
+            Write-HttpResponse $Request.Stream $response.Status $response.Type $response.Body $response.Policy
+        } catch {
+            $message = $_.Exception.Message
+            Write-Host "Request failed: $message"
+            Write-Log "Request $route failed: $message"
+            Write-HttpResponse $Request.Stream 400 'application/json; charset=utf-8' (ConvertTo-JsonResponse ([pscustomobject]@{ Error = $message; Fatal = [bool]$script:SettingsFatal }))
+        }
+    } catch {
+        Write-Host "Local request error: $($_.Exception.Message)"
+        try { Write-HttpResponse $Client.GetStream() 400 'application/json; charset=utf-8' '{"error":"Bad request"}' } catch {}
+    } finally {
+        $Client.Close()
+        $script:LastHeartbeat = Get-Date
+    }
+}
+
+# What is answered while the organizer waits for Windows: the page's ping, a photo review tab's ping and the waiting line.
+# They only read the state, so a held request can never see a change half made.
+function Test-AnsweredWhileWaiting($Request) {
+    if ($Request.Method -ne 'GET') { return $false }
+    $route = Get-RequestRoute $Request
+    return [bool]($route -and ($route -eq '/api/ping' -or $route -eq '/api/waiting' -or $route -cmatch '^/api/photo-ping/[A-Za-z0-9]{8,40}$'))
+}
+
+# While Windows is waited for: new connections are taken, and a request is read only once it has arrived (a browser's
+# spare connection that sends nothing never holds the wait), and within a second in all (one that stops halfway, or
+# comes a byte at a time, is answered "Bad request"; a short pause is no error). What Test-AnsweredWhileWaiting names is
+# answered at once; any
+# other request is held (Complete-HttpRequest after the wait).
+function Receive-RequestsWhileWaiting {
+    $listener = $script:Listener
+    if ($null -eq $listener) { return }
+    while ($listener.Pending()) {
+        [void]$script:WaitConnections.Add($listener.AcceptTcpClient())
+    }
+    $i = 0
+    while ($i -lt $script:WaitConnections.Count) {
+        $client = $script:WaitConnections[$i]
+        $arrived = $true
+        try { $arrived = $client.Available -gt 0 } catch {}
+        if (-not $arrived) { $i++; continue }
+        $script:WaitConnections.RemoveAt($i)
+        $request = $null; $readError = $null
+        try { $request = Read-HttpRequest $client ([Diagnostics.Stopwatch]::StartNew()) 1000 } catch { $readError = $_ }
+        if ($readError -or $null -eq $request -or (Test-AnsweredWhileWaiting $request)) { Complete-HttpRequest $client $request $readError }
+        else { $script:HeldRequests.Enqueue(@{ Client = $client; Request = $request }) }
+    }
+}
+
+# When a wait ends: a connection that has sent nothing yet goes to the main loop, after the requests held, which reads
+# it as any other.
+function Close-WaitConnections {
+    foreach ($client in $script:WaitConnections) { $script:HeldRequests.Enqueue(@{ Client = $client; Request = $null }) }
+    $script:WaitConnections.Clear()
+}
+
+# When a wait starts while connections that sent nothing are still to be read by the main loop: they are watched in this
+# wait (a ping sent on one is answered at once); the requests held stay held, in their order.
+function Resume-WaitConnections {
+    if (-not $script:HeldRequests.Count) { return }
+    $kept = New-Object 'System.Collections.Generic.Queue[object]'
+    foreach ($held in $script:HeldRequests.ToArray()) {
+        if ($held.Request) { $kept.Enqueue($held) } else { [void]$script:WaitConnections.Add($held.Client) }
+    }
+    $script:HeldRequests = $kept
+}
+
+# When the server stops: the connections still held, or still waited on, are closed (no answer comes for them).
+function Close-HeldConnections {
+    foreach ($held in $script:HeldRequests.ToArray()) { try { $held.Client.Close() } catch {} }
+    foreach ($client in $script:WaitConnections.ToArray()) { try { $client.Close() } catch {} }
+    $script:HeldRequests.Clear(); $script:WaitConnections.Clear()
+}
+
 function Read-JsonBody([string]$Body) {
     if ([string]::IsNullOrWhiteSpace($Body)) { return [pscustomobject]@{} }
     return ConvertFrom-Json -InputObject $Body -ErrorAction Stop
 }
 
-# Step 12: the POST routes that change neither the rows of the results nor any list the stored part of the state reads
+# The POST routes that change neither the rows of the results nor any list the stored part of the state reads
 # (Get-ResultsPart). Every other POST route calls Update-ResultsVersion before it runs, so a new route is safe until it is
 # put here; a test pins the routes and this list. Why each one is here:
 #   quit, browse, list, validate, open-folder: nothing of the results is touched (folders are only read or shown);
 #   settings-ack, onedrive-ack: only the settings warning, or the OneDrive one, is marked as read;
 #   update: the plan only (destinations, categories, skips, chosen folder roles), never a row;
-#   keep-in-place: the list of folders not to move; the plan follows at once, the rows only at the next scan (step 11);
+#   keep-in-place: the list of folders not to move; the plan follows at once, the rows only at the next scan;
 #   review, export-selection, save-scan, testing-data: they read the results and write files of their own;
 #   live-dups: reads the files of a scan under way (its own list, not the results);
 #   ticks, photo-ticks: the ticks of the duplicates list, which the page held alone before the photo review (no row changes);
-#   photo-open: shows a photo in File Explorer or opens it in the photo app.
-$script:ReadOnlyRoutes = @('/api/browse', '/api/export-selection', '/api/keep-in-place', '/api/list', '/api/live-dups', '/api/onedrive-ack', '/api/open-folder', '/api/photo-open', '/api/photo-ticks', '/api/quit', '/api/removal-check', '/api/review', '/api/save-scan', '/api/settings-ack', '/api/testing-data', '/api/ticks', '/api/update', '/api/validate')
+#   photo-open: shows a photo in File Explorer or opens it in the photo app;
+#   open-location: shows a row's file or folder in File Explorer, found in the results by the row the page names.
+$script:ReadOnlyRoutes = @('/api/browse', '/api/export-selection', '/api/keep-in-place', '/api/list', '/api/live-dups', '/api/onedrive-ack', '/api/open-folder', '/api/open-location', '/api/photo-open', '/api/photo-ticks', '/api/quit', '/api/removal-check', '/api/review', '/api/save-scan', '/api/settings-ack', '/api/testing-data', '/api/ticks', '/api/update', '/api/validate')
 # Whether "Got it" was pressed under the OneDrive warning in this run (/api/onedrive-ack); never saved.
 $script:OneDriveAcknowledged = $false
 
@@ -50,17 +155,22 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
         if ($Route -cmatch '^/api/(photo-)?ticks(/([0-9]{1,9}))?$') { return New-JsonResponse (Get-TicksReply $(if ($Matches[3]) { [int]$Matches[3] } else { -1 })) }
         if ($Route -cmatch '^/api/photo-ping/([A-Za-z0-9]{8,40})$') {
             Set-ReviewTabSeen $Matches[1]
-            return New-JsonResponse ([pscustomobject]@{ ok = $true; Busy = (Get-PhotoBusyReason); TicksSeq = $script:SelectionSeq })
+            return New-JsonResponse ([pscustomobject]@{ ok = $true; Busy = (Get-PhotoBusyReason); TicksSeq = $script:SelectionSeq; RowsSeq = $script:RowsSeq })
         }
         switch ($Route) {
             # The ping also says whether testing data has something to send, so the first screen follows it (Test-TestingWorth).
             # TicksSeq: the version of the ticks (Photos.ps1), so the page reads them again after the photo review changed them.
-            '/api/ping' { return New-JsonResponse ([pscustomobject]@{ ok = $true; PreventSleep = Get-PreventSleepState; TestingWorth = Test-TestingWorth; TicksSeq = $script:SelectionSeq }) }
+            # RowsSeq: the version of the rows after a removal (Photos.ps1), so a tab that did not remove can say its rows are
+            # out of date; the photo review's ping sends both too.
+            '/api/ping' { return New-JsonResponse ([pscustomobject]@{ ok = $true; PreventSleep = Get-PreventSleepState; TestingWorth = Test-TestingWorth; TicksSeq = $script:SelectionSeq; RowsSeq = $script:RowsSeq }) }
             '/api/state' { return New-StateResponse }
+            # The line the page shows while a request waits for Windows; answered during the wait as well.
+            '/api/waiting' { return New-JsonResponse ([pscustomobject]@{ Waiting = Get-WaitingText }) }
             '/api/progress' { return New-JsonResponse (Add-PreventSleepState (Get-ScanProgress)) }
             '/api/apply-status' { return New-JsonResponse (Add-PreventSleepState (Get-ApplyStatus)) }
-            '/api/dedupe-status' { return New-JsonResponse (Add-PreventSleepState (Get-DedupeStatus)) }
-            '/api/keep-in-place' { Sync-KeepInPlace; return New-JsonResponse ([pscustomobject]@{ Folders = @($script:KeepInPlace); Error = $script:KeepInPlaceError; Path = $script:KeepInPlacePath }) }
+            # /api/photo-dedupe-status is the photo review's name for it (Test-ReviewRoute), as for the POST routes below.
+            { $_ -eq '/api/dedupe-status' -or $_ -eq '/api/photo-dedupe-status' } { return New-JsonResponse (Add-PreventSleepState (Get-DedupeStatus)) }
+            '/api/keep-in-place' { Sync-KeepInPlace; return New-JsonResponse ([pscustomobject]@{ Folders = @($script:KeepInPlace); Except = @($script:KeepExcept); Error = $script:KeepInPlaceError; Path = $script:KeepInPlacePath }) }
             '/report' {
                 if (-not $script:ScanReportPath -or -not (Test-Path -LiteralPath $script:ScanReportPath)) { return New-JsonResponse ([pscustomobject]@{ Error = 'No scan report yet. It is created when a scan finishes.' }) 404 }
                 return [pscustomobject]@{ Status = 200; Type = 'text/html; charset=utf-8'; Body = [IO.File]::ReadAllText($script:ScanReportPath, [Text.Encoding]::UTF8) }
@@ -69,7 +179,7 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
     }
     if ($Route -eq '/close') { $script:ClosingAt = Get-Date; return New-JsonResponse ([pscustomobject]@{ ok = $true }) }
     if ($Method -ne 'POST') { return New-JsonResponse ([pscustomobject]@{ Error = 'Not found' }) 404 }
-    # Step 12: a route not on the read-only list may change the results, so the stored part of the state is built again.
+    # A route not on the read-only list may change the results, so the stored part of the state is built again.
     if ($script:ReadOnlyRoutes -notcontains $Route) { Update-ResultsVersion }
     $payload = Read-JsonBody $Body
     switch ($Route) {
@@ -87,8 +197,11 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
             $script:StopServer = $true; $script:QuitPressed = $true; Write-Log 'Organizer closed.'
             return New-JsonResponse ([pscustomobject]@{ ok = $true; Removing = $removing })
         }
-        '/api/prevent-sleep' { return New-JsonResponse (Set-PreventSleep ([bool]$payload.on)) }
-        '/api/browse' { return New-JsonResponse (Get-BrowseState ([string]$payload.path)) }
+        # Removing ticked copies, the empty folders after it, and Prevent sleep: /api/photo-dedupe, /api/photo-remove-empty
+        # and /api/photo-prevent-sleep are the photo review's names for them (Test-ReviewRoute), the very same handlers and
+        # checks, and changes like them (not read-only). Matched like the other routes here, with case ignored.
+        { $_ -eq '/api/prevent-sleep' -or $_ -eq '/api/photo-prevent-sleep' } { return New-JsonResponse (Set-PreventSleep ([bool]$payload.on)) }
+        '/api/browse' { return New-JsonResponse (Get-BrowseState ([string]$payload.path) ([string]$payload.view)) }
         '/api/list' { return New-JsonResponse (Get-FolderListing ([string]$payload.path)) }
         '/api/validate' {
             $roots = Get-ProtectedRoots
@@ -123,21 +236,23 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
             $script:OneDriveAcknowledged = $true
             return New-StateResponse
         }
-        '/api/scan' { Start-ScanJob @($payload.paths | ForEach-Object { [string]$_ }) ([bool]$payload.resume); return New-StateResponse }
+        '/api/scan' { Start-ScanJob @($payload.paths | ForEach-Object { [string]$_ }) ([bool]$payload.resume) @($payload.excluded | Where-Object { $_ } | ForEach-Object { [string]$_ }); return New-StateResponse }
         '/api/keep-in-place' { [void](Set-KeepInPlace $payload); return New-StateResponse }
         '/api/scan-cancel' { Stop-ScanJob; return New-StateResponse }
         '/api/scan-pause' { Set-ScanPaused ([bool]$payload.paused); return New-JsonResponse (Get-ScanProgress) }
         '/api/update' { Set-OrganizerPlan $payload; return New-StateResponse }
-        '/api/dedupe' { return New-JsonResponse (Invoke-Dedupe $payload) }
-        '/api/remove-empty' { return New-JsonResponse (Remove-EmptyFolders $payload) }
+        { $_ -eq '/api/dedupe' -or $_ -eq '/api/photo-dedupe' } { return New-JsonResponse (Invoke-Dedupe $payload) }
+        { $_ -eq '/api/remove-empty' -or $_ -eq '/api/photo-remove-empty' } { return New-JsonResponse (Remove-EmptyFolders $payload) }
         '/api/live-dups' { return New-JsonResponse (Get-LiveDuplicates $payload) }
         '/api/export-selection' { return New-JsonResponse (Export-Selection $payload) }
         '/api/review' { return New-JsonResponse (Get-ReviewSummary) }
         '/api/save-scan' { return New-JsonResponse (Save-ScanCopy) }
         '/api/open-folder' { return New-JsonResponse (Open-ReportFolder ([string]$payload.path)) }
-        '/api/ticks' { return New-JsonResponse (Set-Ticks $payload) }
-        '/api/photo-ticks' { return New-JsonResponse (Set-Ticks $payload) }
+        # The ticks: /api/photo-ticks is the photo review's name for /api/ticks. Matched like the other routes here, with
+        # case ignored.
+        { $_ -eq '/api/ticks' -or $_ -eq '/api/photo-ticks' } { return New-JsonResponse (Set-Ticks $payload) }
         '/api/photo-open' { return (Invoke-PhotoOpen $payload) }
+        '/api/open-location' { return (Invoke-LocationOpen $payload) }
         '/api/testing-data' {
             # The zip is made first; its copy in the Downloads folder is a second step that cannot fail the first.
             $zip = New-TestingDataZip $payload.browser
@@ -302,9 +417,7 @@ $script:InstanceName = $null
 function Get-OrganizerInstanceName([string]$Folder) {
     $real = $Folder
     try { $real = Get-CopyRealPath $Folder -Loose } catch {}
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try { $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($real.TrimEnd('\').ToUpperInvariant()))).Replace('-', '').ToLowerInvariant() }
-    finally { $sha.Dispose() }
+    $hash = Get-TextHash ($real.TrimEnd('\').ToUpperInvariant()) -Lower
     return 'Global\FileOrganizer-' + $hash.Substring(0, 32)
 }
 # Takes the folder's mutex for this organizer. Runs: whether this organizer may run. Owned: it holds the mutex. Held:
@@ -438,10 +551,21 @@ function Get-InstanceHeldText($Instance, [string]$PageProblem) {
     return 'The File Organizer is already running from this folder, or this copy of it is being removed, so it is not started a second time. If it runs in another window, that window shows the address of its page ("Organizer page: ..."). If it runs as administrator or for another Windows account, use it there. Otherwise start it again in a moment.'
 }
 
-function Read-HttpRequest($Client) {
+# $Since and $LimitMs: a request read while Windows is waited for must arrive whole within the limit (the main loop
+# gives none: its own read limit stays). Each read then waits for about the time left, renewed at most every 0.1 s (in
+# line, as a call per byte is slow), and never for less than 0.25 s: a request still coming in is refused by the check
+# here, on a sound connection, not by the socket's own limit (after which Windows says a connection can't be trusted).
+function Read-HttpRequest($Client, [Diagnostics.Stopwatch]$Since = $null, [int]$LimitMs = 0) {
     $stream = $Client.GetStream()
+    $readLimit = 0
     $headerBuffer = New-Object 'System.Collections.Generic.List[byte]'
     while ($headerBuffer.Count -lt 32768) {
+        if ($Since) {
+            $left = $LimitMs - [int]$Since.ElapsedMilliseconds
+            if ($left -le 0) { throw 'The request did not arrive in time.' }
+            $want = [Math]::Max($left, 250)
+            if ($readLimit -eq 0 -or $want -le $readLimit - 100) { $Client.ReceiveTimeout = $want; $readLimit = $want }
+        }
         $next = $stream.ReadByte()
         if ($next -lt 0) { return $null }
         $headerBuffer.Add([byte]$next)
@@ -469,6 +593,12 @@ function Read-HttpRequest($Client) {
     $bodyBytes = New-Object byte[] $length
     $offset = 0
     while ($offset -lt $length) {
+        if ($Since) {
+            $left = $LimitMs - [int]$Since.ElapsedMilliseconds
+            if ($left -le 0) { throw 'The request did not arrive in time.' }
+            $want = [Math]::Max($left, 250)
+            if ($readLimit -eq 0 -or $want -le $readLimit - 100) { $Client.ReceiveTimeout = $want; $readLimit = $want }
+        }
         $read = $stream.Read($bodyBytes, $offset, $length - $offset)
         if ($read -le 0) { throw 'Incomplete HTTP request body.' }
         $offset += $read
@@ -491,6 +621,16 @@ function Write-HttpResponse($Stream, [int]$Status, [string]$Type, [object]$Body,
     $Stream.Flush()
 }
 
-$script:Html = [IO.File]::ReadAllText((Join-Path $script:AppRoot 'web\index.html'), (New-Object System.Text.UTF8Encoding($false)))
+# A page as it is served: what both pages share, next to the page, goes into it at its markers: the styles
+# (web\common.css) into its stylesheet where it says /*__COMMON_CSS__*/, and the page code (web\common.js) into its
+# script where it says __COMMON__. The testing data reads the pages' words the same way (Get-OrganizerPageWordsText).
+function Read-PageText([string]$Path) {
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $folder = Split-Path -Parent $Path
+    $styles = [IO.File]::ReadAllText((Join-Path $folder 'common.css'), $utf8)
+    $common = [IO.File]::ReadAllText((Join-Path $folder 'common.js'), $utf8)
+    return [IO.File]::ReadAllText($Path, $utf8).Replace('/*__COMMON_CSS__*/', $styles).Replace('__COMMON__', $common)
+}
+$script:Html = Read-PageText (Join-Path $script:AppRoot 'web\index.html')
 # The photo review's page (src\Photos.ps1), opened in a tab of its own.
-$script:ReviewHtml = [IO.File]::ReadAllText((Join-Path $script:AppRoot 'web\review.html'), (New-Object System.Text.UTF8Encoding($false)))
+$script:ReviewHtml = Read-PageText (Join-Path $script:AppRoot 'web\review.html')

@@ -90,7 +90,7 @@ public sealed class OrganizerNameCoder {
     // Documents, Pictures)", and on D:\ on the page): only names from its own list, which stay readable, but each is
     // learned, so a name not on that list would still get its code.
     private static readonly Regex ProfileList = new Regex(@"Profile folders side by side on (?:a drive|[A-Za-z]:\\) \((?<list>[^()\t\r\n""]+)\)", RegexOptions.CultureInvariant);
-    // The folder a move to another drive copies into (step 9): ".organizer-moving-<time>-<name>". The organizer's part
+    // The folder a move to another drive copies into: ".organizer-moving-<time>-<name>". The organizer's part
     // stays readable, the name gets its code.
     private static readonly Regex MovingName = new Regex(@"^(\.organizer-moving-\d{8}-\d{6}-)(.+)$", RegexOptions.CultureInvariant);
     // A second one at the same time gets a number ("-2-"): only taken as that number when the rest is a known name,

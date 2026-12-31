@@ -7,7 +7,7 @@ function Get-Category([string]$Name) {
     return 'Other'
 }
 
-# ---------------------------------------------------------------- zipped books (step 22)
+# ---------------------------------------------------------------- zipped books
 # A zipped book is sorted like the book it holds. Rule 1, by name: Name.fb2.zip (a Books or Documents extension
 # before .zip) is a book or a document. Rule 2, by a look inside (Get-ZipContentCategory): a loose .zip whose name
 # says nothing is opened for its file list only (nothing is unpacked, no name from inside is kept), and it is a book
@@ -49,11 +49,11 @@ function Get-ZipRealEntries($Archive) {
 # Books or Documents for a zip that holds only book files (any number) or one document, else $null: a corrupt,
 # encrypted-list, empty or oversized zip, one with more than ZipLookMaxEntries entries, or one with anything else in
 # it stays a plain file. Returns Category and Extensions (like '.fb2'), and, when the zip holds exactly one file,
-# Single, InnerSize and InnerExt (step 22b: the copy of a book it can be). Never a name from inside the zip.
+# Single, InnerSize and InnerExt (the copy of a book it can be). Never a name from inside the zip.
 function Get-ZipContentCategory([string]$Path, [long]$Size) {
     if ($Size -gt $script:ZipLookMaxBytes -or $Size -lt 22) { return $null }
     # A file that is only online (a cloud placeholder) is not opened: that would download it.
-    try { if ([int][IO.File]::GetAttributes($Path) -band (0x1000 -bor 0x40000 -bor 0x400000)) { return $null } } catch { return $null }
+    try { if ([int][IO.File]::GetAttributes($Path) -band $script:OnlineBits) { return $null } } catch { return $null }
     $script:ZipLookReads += 1
     $stream = $null; $archive = $null
     try {
@@ -89,15 +89,15 @@ function Get-ZipContentCategory([string]$Path, [long]$Size) {
     }
 }
 
-# SHA-256 of the one file a zip holds, read as a stream (nothing is unpacked to disk): the identity of a zipped book
-# (step 22b), the same value as the whole-file hash of an unzipped copy. Throws when the zip no longer holds exactly
+# SHA-256 of the one file a zip holds, read as a stream (nothing is unpacked to disk): the identity of a zipped book,
+# the same value as the whole-file hash of an unzipped copy. Throws when the zip no longer holds exactly
 # one file, or the file is bigger than ZipInnerMaxBytes: the callers leave such a copy alone.
 function Get-ZipInnerHash([string]$Path) {
     $script:ZipHashReads += 1
     $stream = $null; $archive = $null; $inner = $null
     try {
         # An online-only file is never fetched just to be read.
-        if ([int][IO.File]::GetAttributes($Path) -band (0x1000 -bor 0x40000 -bor 0x400000)) { throw 'the zip is online-only' }
+        if ([int][IO.File]::GetAttributes($Path) -band $script:OnlineBits) { throw 'the zip is online-only' }
         Add-Type -AssemblyName System.IO.Compression
         $stream = Open-ReadStream $Path
         $archive = New-Object IO.Compression.ZipArchive($stream, [IO.Compression.ZipArchiveMode]::Read, $false)
@@ -115,7 +115,7 @@ function Get-ZipInnerHash([string]$Path) {
                 [void]$sha.TransformBlock($buffer, 0, $read, $null, 0)
             }
             [void]$sha.TransformFinalBlock($buffer, 0, 0)
-            return ([BitConverter]::ToString($sha.Hash)).Replace('-', '')
+            return Get-HashText $sha.Hash
         } finally { $sha.Dispose() }
     } finally {
         if ($inner) { $inner.Dispose() }
@@ -124,9 +124,27 @@ function Get-ZipInnerHash([string]$Path) {
     }
 }
 
-function Get-TextHash([string]$Text) {
+# A SHA-256 as text, written one way everywhere: 64 hexadecimal digits in capitals, as the scan saves them and copies
+# are compared, or with -Lower in small letters (the organizer's instance name, the testing zip's copy check). The
+# remover (Remover.ps1) keeps its own copy: it runs alone, when the organizer's other files may be gone.
+function Get-HashText([byte[]]$Hash, [switch]$Lower) {
+    $text = [BitConverter]::ToString($Hash).Replace('-', '')
+    if ($Lower) { return $text.ToLowerInvariant() }
+    return $text
+}
+
+# The SHA-256 of a text's UTF-8 bytes.
+function Get-TextHash([string]$Text, [switch]$Lower) {
     $sha = [Security.Cryptography.SHA256]::Create()
-    try { return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text)))).Replace('-', '') }
+    try { return Get-HashText ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text))) -Lower:$Lower }
+    finally { $sha.Dispose() }
+}
+
+# The SHA-256 of a stream, read from where it stands to its end. The caller opens it as it must (Open-ReadStream for
+# the copies it compares) and closes it.
+function Get-StreamHash([IO.Stream]$Stream, [switch]$Lower) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return Get-HashText ($sha.ComputeHash($Stream)) -Lower:$Lower }
     finally { $sha.Dispose() }
 }
 
@@ -162,15 +180,14 @@ function Get-PartialHash([string]$Path, [byte[]]$Buffer) {
         [void]$stream.Seek(-$count, [IO.SeekOrigin]::End)
         $read = Read-Fully $stream $Buffer $count
         [void]$sha.TransformFinalBlock($Buffer, 0, $read)
-        return ([BitConverter]::ToString($sha.Hash)).Replace('-', '')
+        return Get-HashText $sha.Hash
     } finally { $sha.Dispose(); $stream.Dispose() }
 }
 
 function Get-WholeFileHash([string]$Path) {
     $stream = Open-ReadStream $Path
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try { return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '') }
-    finally { $sha.Dispose(); $stream.Dispose() }
+    try { return Get-StreamHash $stream }
+    finally { $stream.Dispose() }
 }
 
 function Get-FolderSize([string]$Path) {
@@ -178,21 +195,38 @@ function Get-FolderSize([string]$Path) {
     # it (in a dot folder too, which the scan does not look into): the move check stops, so the item that holds one is
     # never moved. Listed, such a folder would list the folder or device Windows opens in its place.
     if (Test-LeftOutPath $Path) { throw "Its path holds $(Get-LeftOutWhat $Path) (not compared): $Path" }
+    $measured = @{ Bytes = [long]0; Problem = $null }
+    Measure-FolderTree $Path $measured
+    if ($measured.Problem) { throw $measured.Problem }
+    return $measured.Bytes
+}
+
+# The walk of the move check (Get-FolderSize) and of the size of a folder the scan does not look into
+# (Measure-SkippedFolder), so that both stop at the same entries: the bytes of every file below $Path go to
+# $Result.Bytes, and the first entry that stops a move to $Result.Problem. A folder that cannot be listed throws, with
+# what was counted before it in $Result.Bytes.
+function Measure-FolderTree([string]$Path, $Result) {
     [long]$total = 0
     $pending = New-Object 'System.Collections.Generic.Stack[string]'
     $pending.Push($Path)
-    while ($pending.Count -gt 0) {
-        $folder = $pending.Pop()
-        $children = ([IO.DirectoryInfo]$folder).GetFileSystemInfos()
-        $kinds = Get-ListingKinds $folder $children
-        foreach ($child in $children) {
-            # A link, a synced item or an online-only one: the move check stops (moving would follow, upload or download it).
-            if ($kinds.Count -and $kinds.ContainsKey($child.Name)) { throw (Get-KindStop $kinds[$child.Name] $child.FullName) }
-            if (Test-LeftOutName $child.Name) { throw "Holds $(Get-LeftOutWhat $child.Name) (not compared): $($child.FullName)" }
-            if ($child -is [IO.DirectoryInfo]) { $pending.Push($child.FullName) } else { $total += [long]$child.Length }
+    try {
+        while ($pending.Count -gt 0) {
+            $folder = $pending.Pop()
+            $children = ([IO.DirectoryInfo]$folder).GetFileSystemInfos()
+            $kinds = Get-ListingKinds $folder $children
+            foreach ($child in $children) {
+                # A folder you excluded from the scan: never read, and the move check stops (results saved before it was
+                # known to block the item, too).
+                if (($child -is [IO.DirectoryInfo]) -and $script:ScanExcludedSet.Count -and $script:ScanExcludedSet.Contains($child.FullName)) { $Result.Problem = "Holds $($child.FullName), which you excluded from the scan"; return }
+                # A link, a synced item or an online-only one: the move check stops (moving would follow, upload or
+                # download it).
+                if ($kinds.Count -and $kinds.ContainsKey($child.Name)) { $Result.Problem = Get-KindStop $kinds[$child.Name] $child.FullName; return }
+                # A name ending in a dot or a space, or one Windows reserves for a device (Test-LeftOutName): never opened.
+                if (Test-LeftOutName $child.Name) { $Result.Problem = "Holds $(Get-LeftOutWhat $child.Name) (not compared): $($child.FullName)"; return }
+                if ($child -is [IO.DirectoryInfo]) { $pending.Push($child.FullName) } else { $total += [long]$child.Length }
+            }
         }
-    }
-    return $total
+    } finally { $Result.Bytes = $total }
 }
 
 # Every file in a folder (junk ignored) as "relative path" -> "size|modified ticks".
@@ -230,6 +264,12 @@ function Get-LiveSnapshot([string]$Path, [bool]$IgnoreDotNames = $false) {
             if (Test-LeftOutName $child.Name) {
                 if ($IgnoreDotNames) { continue }
                 throw "Holds $(Get-LeftOutWhat $child.Name) ($($child.FullName)), which is never opened: scan again"
+            }
+            # A folder you excluded from the scan is never read: left out of the copy that stays, as the scan left it out. A
+            # folder to be removed never holds one (Get-SubtreeBlock); should it, nothing is removed.
+            if (($child -is [IO.DirectoryInfo]) -and $script:ScanExcludedSet.Count -and $script:ScanExcludedSet.Contains($child.FullName)) {
+                if ($IgnoreDotNames) { continue }
+                throw "Holds $($child.FullName), which you excluded from the scan, so it is not read"
             }
             if ($child -is [IO.DirectoryInfo]) {
                 if (Test-ProtectedFolderName $child.Name) { throw "Contains a protected folder: $($child.FullName)" }
@@ -280,21 +320,54 @@ function Test-FileInUse([string]$Path) {
 
 function Get-VolumeRoot([string]$Path) { return [IO.Path]::GetPathRoot((Normalize-Path $Path)) }
 
+# What Windows says about one drive, asked once per drive and kept until the next scan starts, each fact the first time
+# it is needed ($Need): Id, the drive letter plus the volume serial number ("F: 1A2B3C4D"; the letter alone when Windows does
+# not say), and ClusterBytes, what one small file takes at least (4096 when it cannot be read). Keyed by the root as
+# given. The list of every volume (Get-VolumeList) is the other thing asked of Windows about drives; Clear-VolumeFacts
+# lets it go at each scan start.
+$script:VolumeFacts = @{}
+function Get-VolumeFacts([string]$Root, [string]$Need) {
+    $facts = $script:VolumeFacts[$Root]
+    if ($null -eq $facts) { $facts = [pscustomobject]@{ Root = $Root; Id = $null; ClusterBytes = $null }; $script:VolumeFacts[$Root] = $facts }
+    $letter = $Root.TrimEnd('\')
+    if ($Need -eq 'Id' -and $null -eq $facts.Id) {
+        $id = $letter
+        try {
+            $disk = @(Invoke-WindowsQuery 'describe the drives' 'Win32_LogicalDisk' ("DeviceID='{0}'" -f $letter)) | Select-Object -First 1
+            if ($disk -and $disk.VolumeSerialNumber) { $id = $id + ' ' + $disk.VolumeSerialNumber }
+        } catch {}
+        $facts.Id = $id
+    }
+    if ($Need -eq 'ClusterBytes' -and $null -eq $facts.ClusterBytes) {
+        [long]$size = 4096
+        try {
+            $volume = @(Invoke-WindowsQuery 'describe the drives' 'Win32_Volume' ("DriveLetter='{0}'" -f $letter))
+            if ($volume.Count -and [long]$volume[0].BlockSize -gt 0) { $size = [long]$volume[0].BlockSize }
+        } catch {}
+        $facts.ClusterBytes = $size
+    }
+    return $facts
+}
+
+# The serials known so far, for the testing data's coder ("F: 1A2B3C4D").
+function Get-KnownVolumeIds { return @($script:VolumeFacts.Values | Where-Object { $_.Id } | ForEach-Object { [string]$_.Id }) }
+
+# Every volume Windows lists (Win32_Volume: Name, DriveType, DeviceID), asked once and again after Clear-VolumeFacts.
+# A failure is not kept: it throws, and the next call asks again.
+function Get-VolumeList {
+    if ($null -eq $script:RecycleVolumes) { $script:RecycleVolumes = @(Invoke-WindowsQuery 'describe the drives' 'Win32_Volume') }
+    return $script:RecycleVolumes
+}
+
+# At each scan start: the volume list and each drive's facts are asked again (drives come and go between scans, and a USB
+# stick back under the same letter may be another one).
+function Clear-VolumeFacts { $script:RecycleVolumes = $null; $script:VolumeFacts = @{} }
+
 # Drive letter plus volume serial number (for example "F: 1A2B3C4D"), looked up once per drive.
-$script:VolumeIds = @{}
 function Get-VolumeId([string]$Path) {
     $root = [IO.Path]::GetPathRoot($Path)
     if (-not $root) { return '' }
-    $id = $script:VolumeIds[$root]
-    if ($null -eq $id) {
-        $id = $root.TrimEnd('\')
-        try {
-            $disk = Get-CimInstance Win32_LogicalDisk -Filter ("DeviceID='{0}'" -f $root.TrimEnd('\')) -ErrorAction Stop
-            if ($disk -and $disk.VolumeSerialNumber) { $id = $id + ' ' + $disk.VolumeSerialNumber }
-        } catch {}
-        $script:VolumeIds[$root] = $id
-    }
-    return $id
+    return (Get-VolumeFacts $root 'Id').Id
 }
 
 # Where a path really is on disk: volume serial + file ID, and the real path with every junction, link,
@@ -306,7 +379,7 @@ try {
 } catch { $script:PhysicalLoadError = $_.Exception.Message }
 
 function Get-PhysicalId([string]$Path) {
-    # Step 17b: while the lookup is marked missing (Test-PhysicalLookup), it answers for no path, also when the type loaded
+    # While the lookup is marked missing (Test-PhysicalLookup), it answers for no path, also when the type loaded
     # but could not look up the Windows folder: nothing is removed, parked in _to_delete or moved, and links are not
     # recognised, as the start-up warning says.
     if ($script:PhysicalLookupError) { return $null }
@@ -317,7 +390,7 @@ function Get-PhysicalId([string]$Path) {
     return [pscustomobject]@{ Id = $raw.Substring(0, $bar); Real = $raw.Substring($bar + 1).TrimEnd('\') }
 }
 
-# Step 17: checked once when the organizer starts, with one real lookup of the Windows folder, because a type of that
+# Checked once when the organizer starts, with one real lookup of the Windows folder, because a type of that
 # name can be there and still not work. Without the lookup nothing can be removed (where an item really is cannot be
 # found), moves are refused (Assert-PhysicalLookup) and links are not recognised. $null when it works. Of a message from
 # the C# compiler only its first line is kept (the file, the line and the error); the lines after it are the code.
@@ -721,9 +794,9 @@ function Get-DriveBinEligibility([string]$Path, [long]$Size) {
     try {
         $drive = New-Object System.IO.DriveInfo((Get-VolumeRoot $Path))
         if ($drive.DriveType -ne [IO.DriveType]::Fixed) { return [pscustomobject]@{ Eligible = $false; Reason = 'Drive is not a fixed drive' } }
-        if ($null -eq $script:RecycleVolumes) { $script:RecycleVolumes = @(Get-CimInstance -ClassName Win32_Volume -ErrorAction Stop) }
+        $volumes = Get-VolumeList
         $normalized = Normalize-Path $Path
-        $volume = @($script:RecycleVolumes | Where-Object { $_.Name -and $_.Name -notlike '\\?\*' -and (Test-Under $normalized (Normalize-Path ([string]$_.Name))) } |
+        $volume = @($volumes | Where-Object { $_.Name -and $_.Name -notlike '\\?\*' -and (Test-Under $normalized (Normalize-Path ([string]$_.Name))) } |
             Sort-Object { ([string]$_.Name).Length } -Descending | Select-Object -First 1)
         if ($volume.Count -eq 0 -or [int]$volume[0].DriveType -ne 3) { return [pscustomobject]@{ Eligible = $false; Reason = 'Drive is not a fixed drive' } }
         $volume = $volume[0]
@@ -832,10 +905,15 @@ function Resolve-SafeScanRoot([string]$Path, $Roots) {
     return $resolved
 }
 
-function Get-BrowseState([string]$Path) {
-    if ([string]::IsNullOrWhiteSpace($Path)) { $Path = $script:Desktop }
+# $View 'drives': the drives only, as the chooser opens ("This PC"): no folder is open and none is read, the Desktop
+# neither; nothing can be chosen there. Otherwise the folder $Path (empty: the Desktop) with its folders.
+function Get-BrowseState([string]$Path, [string]$View) {
     Sync-PartitionTypes $script:PartitionTypeWaitMs.Browse
     Clear-InstallRootCache
+    if ($View -eq 'drives') {
+        return [pscustomobject]@{ CurrentPath = ''; Parent = $null; CanChoose = $false; InstallRoot = $false; AtDrives = $true; Folders = @(); Drives = @(Get-BrowseDrives); ListingError = $null }
+    }
+    if ([string]::IsNullOrWhiteSpace($Path)) { $Path = $script:Desktop }
     $current = Resolve-ExistingFolder $Path 'Folder'
     if (Get-SystemPathReason $current $true) { throw 'Protected Windows folders cannot be browsed.' }
     $folders = New-Object 'System.Collections.Generic.List[object]'
@@ -863,8 +941,23 @@ function Get-BrowseState([string]$Path) {
     } catch {
         $listingError = $_.Exception.Message
     }
-    # Every ready drive can be chosen. HoldsWindows, BootFiles (a boot or recovery partition): the page notes what a
-    # scan of it leaves out.
+    $parent = [IO.Directory]::GetParent($current)
+    return [pscustomobject]@{
+        CurrentPath  = $current
+        Parent       = if ($parent) { Normalize-Path $parent.FullName } else { $null }
+        CanChoose    = $true
+        # The open folder is the root of an installation (the chooser's "Sort" box under it), as the drive is.
+        InstallRoot  = [bool]($context -and $context.IsInstallRoot)
+        AtDrives     = $false
+        Folders      = @($folders.ToArray() | Sort-Object Name)
+        Drives       = @(Get-BrowseDrives)
+        ListingError = $listingError
+    }
+}
+
+# Every ready drive can be chosen. HoldsWindows, BootFiles (a boot or recovery partition): the page notes what a scan of
+# it leaves out.
+function Get-BrowseDrives {
     $drives = New-Object 'System.Collections.Generic.List[object]'
     foreach ($drive in [IO.DriveInfo]::GetDrives()) {
         try {
@@ -873,15 +966,7 @@ function Get-BrowseState([string]$Path) {
             [void]$drives.Add([pscustomobject]@{ Root = $drive.Name; Label = $drive.VolumeLabel; Free = [long]$drive.AvailableFreeSpace; CanScan = $true; HoldsWindows = ($kind -eq 'Windows'); BootFiles = ($kind -eq 'Boot') })
         } catch {}
     }
-    $parent = [IO.Directory]::GetParent($current)
-    return [pscustomobject]@{
-        CurrentPath  = $current
-        Parent       = if ($parent) { Normalize-Path $parent.FullName } else { $null }
-        CanChoose    = $true
-        Folders      = @($folders.ToArray() | Sort-Object Name)
-        Drives       = @($drives.ToArray())
-        ListingError = $listingError
-    }
+    return $drives.ToArray()
 }
 
 # One folder level for the expandable tree in the page. Only folders inside the scanned folders.
@@ -892,6 +977,8 @@ function Get-FolderListing([string]$Path) {
     if (-not $inside) { throw 'Only folders inside the scanned folders can be opened here.' }
     if (Get-SystemPathReason $folder $true) { throw 'Protected Windows folders cannot be opened.' }
     if ((Get-PathKind $folder) -eq 'online') { throw 'Online-only folders (not stored on this PC) cannot be opened here: opening one would download it.' }
+    # A folder you excluded from the scan is never read, here either.
+    if (Test-InExcluded $folder) { throw 'Excluded from this scan: not listed.' }
     $dirs = New-Object 'System.Collections.Generic.List[object]'
     $files = New-Object 'System.Collections.Generic.List[object]'
     # Every entry is listed (no limit); the page shows them 500 at a time. Synced items are listed; a link, an
@@ -908,6 +995,7 @@ function Get-FolderListing([string]$Path) {
                 Name = $child.Name; Path = $child.FullName
                 Size = if ($dirRecord) { [long]$dirRecord.Size } else { $null }
                 Count = if ($dirRecord) { [int]$dirRecord.Count } else { $null }
+                Excluded = [bool](Test-InExcluded $child.FullName)
             })
         } else {
             [void]$files.Add([pscustomobject]@{ Name = $child.Name; Path = $child.FullName; Size = [long]$child.Length; Category = Get-Category $child.Name })
@@ -937,7 +1025,8 @@ function Set-CacheEntry($File) {
 }
 
 # Checkpoint (default): writes everything known so far, so an interrupted scan can continue.
-# -Final: also drops entries for files inside the scanned folders that no longer exist.
+# -Final: also drops entries for files inside the scanned folders that no longer exist. A file in a folder you excluded
+# was not seen, but it is still there: its entry stays, so including that folder again later reads nothing again.
 function Save-HashCache([switch]$Final) {
     $lines = New-Object 'System.Collections.Generic.List[string]'
     if ($Final) {
@@ -945,6 +1034,7 @@ function Save-HashCache([switch]$Final) {
         foreach ($entry in $script:HashCache.GetEnumerator()) {
             $inside = $false
             foreach ($prefix in $prefixes) { if ($entry.Key.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { $inside = $true; break } }
+            if ($inside -and (Test-InExcluded $entry.Key)) { $inside = $false }
             if (-not $inside) { [void]$lines.Add(($entry.Value -join "`t")) }
         }
         foreach ($file in $script:Files) {
@@ -969,9 +1059,18 @@ $script:LastScanPath = Join-Path (Split-Path $script:HashCachePath) 'last-scan.j
 
 function Save-LastScan([bool]$Completed) {
     try {
-        $record = [pscustomobject]@{ Roots = @($script:ScanRoots); Started = $script:ScanStarted; Completed = $Completed }
+        $record = [pscustomobject]@{ Roots = @($script:ScanRoots); Excluded = @($script:ScanExcluded); Started = $script:ScanStarted; Completed = $Completed }
         [IO.File]::WriteAllText($script:LastScanPath, (ConvertTo-Json -InputObject $record -Compress), (New-Object System.Text.UTF8Encoding($false)))
     } catch { Write-Log "Could not record the scan state: $($_.Exception.Message)" }
+}
+
+# The folders the last scan excluded, as last-scan.json holds them ("Continue unfinished scan" keeps them); none when it
+# was saved by a version without them; $null when there is no such file or it can't be read.
+function Read-LastScanExcluded {
+    if (-not (Test-Path -LiteralPath $script:LastScanPath)) { return $null }
+    try { $record = ConvertFrom-Json ([IO.File]::ReadAllText($script:LastScanPath)) } catch { return $null }
+    if (-not $record -or -not $record.PSObject.Properties['Excluded']) { return , @() }
+    return , @(@($record.Excluded) | Where-Object { $_ } | ForEach-Object { [string]$_ })
 }
 
 # The last scan, if it did not finish (stopped, paused when closed, crash, restart).
@@ -987,6 +1086,7 @@ function Get-UnfinishedScan {
         $older = [bool]($summary -and -not (Test-SavedFormat $summary $script:ProgressFormatVersion))
         return [pscustomobject]@{
             Roots = @($record.Roots); Started = $record.Started; OlderVersion = $older
+            Excluded = @(if ($record.PSObject.Properties['Excluded']) { @($record.Excluded) | Where-Object { $_ } | ForEach-Object { [string]$_ } })
             SavedFiles = if ($summary) { [long]$summary.FilesFound } else { 0 }
             StepOneDone = [bool]($summary -and $summary.Complete)
             SavedAt = if ($summary) { $summary.SavedAt } else { $null }
@@ -1047,7 +1147,7 @@ function Save-ScanState([bool]$Complete) {
         } finally { $writer.Dispose() }
         $writer = New-Object System.IO.StreamWriter((Join-Path $temporary 'dirs.tsv'), $false, $encoding)
         try {
-            foreach ($record in $script:Dirs.Values) { $writer.WriteLine($record.Path + "`t" + $record.Parent + "`t" + $record.Name + "`t" + $record.Depth + "`t" + $record.TopId + "`t" + $record.Dots + "`t" + $record.Links + "`t" + $record.Online + "`t" + $record.Trimmed + "`t" + $record.Unlisted) }
+            foreach ($record in $script:Dirs.Values) { $writer.WriteLine($record.Path + "`t" + $record.Parent + "`t" + $record.Name + "`t" + $record.Depth + "`t" + $record.TopId + "`t" + $record.Dots + "`t" + $record.Links + "`t" + $record.Online + "`t" + $record.Trimmed + "`t" + $record.Unlisted + "`t" + $record.Excluded) }
         } finally { $writer.Dispose() }
         Save-DotItems (Join-Path $temporary 'dots.tsv')
         $tops = foreach ($top in $script:Tops) {
@@ -1057,12 +1157,12 @@ function Save-ScanState([bool]$Complete) {
             }
         }
         # Version 4 (Test-SavedFormat): names Windows reserves for a device left out too; 3: names ending in a dot or a
-        # space left out; 2: sizes and protection worked out by step 10 and step 13. Progress saved with a lower version
+        # space left out; 2: dot folders counted in a folder's size, and what belongs to Windows left out wherever it is. Progress saved with a lower version
         # is not continued.
         $meta = [pscustomobject]@{
             Version = $script:ProgressFormatVersion; Roots = @($job.Roots); Complete = $Complete; Started = $script:ScanStarted; StepStart = $job.StepStart
             InstallRoots = @($script:InstallRoots.ToArray())
-            DuplicatesOnly = [bool]$script:ScanDuplicatesOnly; KeepInPlace = @($script:ScanKeepFolders)
+            DuplicatesOnly = [bool]$script:ScanDuplicatesOnly; KeepInPlace = @($script:ScanKeepFolders); KeepExcept = @($script:ScanKeepExcept); Excluded = @($script:ScanExcluded)
             RootIndex = $job.RootIndex; NextTop = $job.NextTop; DirsScanned = $job.DirsScanned; FilesFound = $job.FilesFound; Elapsed = [int](Get-ScanElapsed)
             Stack = @($job.Stack | ForEach-Object { [pscustomobject]@{ Path = $_.Path; TopId = $_.Top.Id } })
             Tops = @($tops); Skipped = @($script:Skipped.ToArray())
@@ -1140,7 +1240,7 @@ function Save-ScanResults {
             foreach ($group in $script:DupGroups) {
                 $writers.groups.WriteLine((Join-Tsv @($group.Id, $group.Kind, $group.Category, $group.Size, $group.FileCount, $group.Pct, [int][bool]$group.Full, $group.DifferingCount, $group.DifferingBytes, $group.Hash, $group.Fingerprint,
                     $group.Relation, $group.PctB, $group.OnlyInBCount, $group.OnlyInBBytes, $group.CountA, $group.MatchedCountA, [int][bool]$group.Tie, $group.Note,
-                    $group.ParentId, $group.KeepReason, (@($group.Badges) -join ','), $group.Alias, $group.Freed, $group.ChildCount)))
+                    $group.ParentId, $group.KeepReason, (@($group.Badges) -join ','), $group.Alias, $group.Freed, $group.ChildCount, [int]$group.NotFullyRead)))
                 foreach ($member in $group.Members) {
                     $writers.members.WriteLine((Join-Tsv @($group.Id, $member.Path, $member.Name, $member.Location, $member.Category, $member.Size, $member.FileCount, $member.Modified, [int][bool]$member.Delete, [int][bool]$member.Locked, $member.Role, $member.Score, $member.Ticks,
                         $member.LockReason, [int][bool]$member.Keep, [int][bool]$member.Tie, $member.Note, [int][bool]$member.NamesDiffer, $member.FolderPct, $member.Volume,
@@ -1159,7 +1259,7 @@ function Save-ScanResults {
                 FileCount = $top.FileCount; Root = $top.Root; RootLength = $top.RootLength; UnsafeReason = $top.UnsafeReason; Modified = $top.Modified; Class = $top.Class
             }
         }
-        # Step 8: the role of each chosen folder and the group items (results saved before have neither).
+        # The role of each chosen folder and the group items (results saved before have neither).
         $groups = New-Object 'System.Collections.Generic.List[object]'
         foreach ($group in $script:GroupTops) {
             [void]$groups.Add([pscustomobject]@{
@@ -1168,16 +1268,18 @@ function Save-ScanResults {
                 Members = @($group.Members)
             })
         }
-        # Version 2 (steps 10 and 13): MoveSize counts dot folders, and what belongs to Windows is left out wherever it is.
+        # Version 2: MoveSize counts dot folders, and what belongs to Windows is left out wherever it is.
         # InstallRoots: the Windows installations this scan met.
         $meta = [pscustomobject]@{
             Version = $script:SavedFormatVersion; Saved = (Get-OrganizerStamp); Finished = $script:ScanFinished; ScanRoots = @($script:ScanRoots); ScanStarted = $script:ScanStarted; ScanReportPath = $script:ScanReportPath
             InstallRoots = @($script:InstallRoots.ToArray())
             Tops = @($tops); EmptyFolders = @($script:EmptyFolders); Skipped = @($script:Skipped.ToArray()); Units = @($script:AppUnits)
             Groups = $groups.ToArray(); Roots = $script:RootRoles.ToArray()
-            # Step 11: the folders not to move when the scan started (its keeper choice used them), and a scan for duplicates
+            # The folders not to move when the scan started (its keeper choice used them), and a scan for duplicates
             # only (offered by earlier versions).
-            KeepInPlace = @($script:ScanKeepFolders); DuplicatesOnly = [bool]$script:ScanDuplicatesOnly
+            KeepInPlace = @($script:ScanKeepFolders); KeepExcept = @($script:ScanKeepExcept); DuplicatesOnly = [bool]$script:ScanDuplicatesOnly
+            # The folders you excluded from this scan ("Scan again" excludes them again; results saved before have none).
+            ScanExcluded = @($script:ScanExcluded)
             # The sync roots this scan used: their paths and providers only (never the registry key, the SID or the account ID).
             SyncRoots = @(Get-SavedSyncRoots $script:SyncRoots)
         }
@@ -1186,6 +1288,59 @@ function Save-ScanResults {
         Rename-Item -LiteralPath $temporary -NewName (Split-Path $script:ResultsPath -Leaf)
         Write-Log "Results saved, so a restart shows them again: $($script:DupGroups.Count) duplicate groups, $($script:Tops.Count) top-level items."
     } catch { Write-Log "Results could not be saved: $($_.Exception.Message)" }
+}
+
+# The copies of the rows that are no longer there leave them, when saved results are loaded (Import-ScanResults: every
+# row, each copy read on the disk) and after a removal (Update-ResultsAfterRemoval: $GoneKeys, the keys "row id|path" of
+# the copies that went, and $Only, the ids of the rows they were in; the other rows stay as they are). A row left with
+# fewer than two copies goes, and so does one whose copies are all inside one game (Test-InOneUnit). When the suggested
+# keeper went, the first copy not suggested for removal is kept. A row whose folder row went stands on its own, and a
+# folder pair with no file rows left goes. Returns the rows kept (a new array) and how many copies left.
+# On the disk, a name ending in a dot or a space, or one Windows reserves for a device (results saved before such names
+# were left out), is not looked up: Windows would answer for the item or device it opens in its place. It is kept as
+# saved, and the checks before removing, moving or opening anything leave it alone.
+function Select-PresentCopies($Groups, $GoneKeys = $null, $Only = $null) {
+    $kept = New-Object 'System.Collections.Generic.List[object]'
+    $gone = 0
+    foreach ($group in $Groups) {
+        if ($null -ne $Only -and -not $Only.Contains([string]$group.Id)) { [void]$kept.Add($group); continue }
+        $isFolder = $group.Kind -ne 'files'
+        $present = if ($null -ne $GoneKeys) { $prefix = [string]$group.Id + '|'; @($group.Members | Where-Object { -not $GoneKeys.Contains($prefix + [string]$_.Path) }) }
+            else { @($group.Members | Where-Object { (Test-LeftOutPath $_.Path) -or $(if ($isFolder) { [IO.Directory]::Exists($_.Path) } else { [IO.File]::Exists($_.Path) }) }) }
+        $gone += $group.Members.Count - $present.Count
+        if ($present.Count -lt 2) { continue }
+        if (Test-InOneUnit $present) { continue }
+        if ($group.Kind -notin @('contained', 'pair') -and -not @($present | Where-Object { $_.Keep }).Count) {
+            # The suggested keeper is gone: keep the first copy that was not suggested for removal.
+            $next = @($present | Where-Object { -not $_.Delete }) + @($present)
+            $next[0].Keep = $true; $next[0].Delete = $false
+        }
+        $group.Members = $present
+        # A row found through a name Windows would trim, or one it reserves for a device: every copy is locked with the
+        # reason and none is ticked, and its space is not counted as space to free (Get-DupTotalsByCategory), so the
+        # page, the totals and the removal agree.
+        $trimmedRow = Get-TrimmedGroupReason $group
+        if ($trimmedRow) {
+            foreach ($member in $present) { $member.Locked = $true; $member.Delete = $false; $member.LockReason = $trimmedRow }
+            $group | Add-Member -NotePropertyName Trimmed -NotePropertyValue $trimmedRow -Force
+        }
+        # Plain arrays: @() around a generic list fails in Windows PowerShell 5.1. Loaded rows have lists here; rows kept
+        # from a scan or brought up to date before have arrays already.
+        if ($group.Differing -is [System.Collections.Generic.List[object]]) { $group.Differing = $group.Differing.ToArray() }
+        if ($group.OnlyInB -is [System.Collections.Generic.List[object]]) { $group.OnlyInB = $group.OnlyInB.ToArray() }
+        [void]$kept.Add($group)
+    }
+    # A row whose folder row went away stands on its own; a folder pair with no file rows left goes away.
+    $keptIds = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($group in $kept) { [void]$keptIds.Add($group.Id) }
+    $children = @{}
+    foreach ($group in $kept) {
+        if ($group.ParentId -and -not $keptIds.Contains($group.ParentId)) { $group.ParentId = '' }
+        if ($group.ParentId) { $children[$group.ParentId] = [int]$children[$group.ParentId] + 1 }
+    }
+    $rows = @($kept | Where-Object { $_.Kind -ne 'pair' -or [int]$children[$_.Id] -gt 0 })
+    foreach ($group in $rows) { if ($group.Kind -eq 'pair' -or $group.ChildCount) { $group.ChildCount = [int]$children[$group.Id] } }
+    return [pscustomobject]@{ Groups = $rows; Gone = $gone }
 }
 
 function Import-ScanResults {
@@ -1227,6 +1382,8 @@ function Import-ScanResults {
                 Alias = $(if ($p.Length -ge 25 -and $p[22]) { $p[22] } else { $null })
                 Freed = $(if ($p.Length -ge 25 -and $p[23]) { [long]$p[23] } else { [long]0 })
                 ChildCount = $(if ($p.Length -ge 25 -and $p[24]) { [int]$p[24] } else { 0 })
+                # Added with "as far as the scan read" (results saved before have none: their rows keep the words they had).
+                NotFullyRead = $(if ($p.Length -ge 26 -and $p[25]) { [int]$p[25] } else { 0 })
             }
             $groupById[$group.Id] = $group
             [void]$order.Add($group)
@@ -1247,7 +1404,7 @@ function Import-ScanResults {
                 Protected = $p.Length -ge 23 -and $p[22] -eq '1'
                 # The game, program or project it is or sits in (results saved before have none).
                 Unit = $(if ($p.Length -ge 25) { $p[23] } else { '' }); UnitPath = $(if ($p.Length -ge 25) { $p[24] } else { '' })
-                # The folder not to move it is in (step 11; results saved before have none).
+                # The folder not to move it is in (results saved before have none).
                 KeptIn = $(if ($p.Length -ge 26) { $p[25] } else { '' })
                 # The cloud provider whose sync root it is in or holds (results saved before have none).
                 Synced = $(if ($p.Length -ge 27) { $p[26] } else { '' })
@@ -1287,56 +1444,21 @@ function Import-ScanResults {
             if (-not $group.KeepReason -or $group.KeepReason -eq 'nothing is removed automatically in an overlap') { $group.KeepReason = $script:OverlapKeepReason }
         }
 
-        # Leave out copies removed or moved since the results were saved. A name ending in a dot or a space, or one Windows
-        # reserves for a device (results saved before such names were left out), is not looked up, here or below: Windows
-        # would answer for the item or device it opens in its place. It is kept as saved, and the checks before removing,
-        # moving or opening anything leave it alone.
-        $kept = New-Object 'System.Collections.Generic.List[object]'
-        $gone = 0
-        foreach ($group in $order) {
-            $isFolder = $group.Kind -ne 'files'
-            $present = @($group.Members | Where-Object { (Test-LeftOutPath $_.Path) -or $(if ($isFolder) { [IO.Directory]::Exists($_.Path) } else { [IO.File]::Exists($_.Path) }) })
-            $gone += $group.Members.Count - $present.Count
-            if ($present.Count -lt 2) { continue }
-            if (Test-InOneUnit $present) { continue }
-            if ($group.Kind -notin @('contained', 'pair') -and -not @($present | Where-Object { $_.Keep }).Count) {
-                # The suggested keeper is gone: keep the first copy that was not suggested for removal.
-                $next = @($present | Where-Object { -not $_.Delete }) + @($present)
-                $next[0].Keep = $true; $next[0].Delete = $false
-            }
-            $group.Members = $present
-            # A row found through a name Windows would trim, or one it reserves for a device: every copy is locked with the
-            # reason and none is ticked, and its space is not counted as space to free (Get-DupTotalsByCategory), so the
-            # page, the totals and the removal agree.
-            $trimmedRow = Get-TrimmedGroupReason $group
-            if ($trimmedRow) {
-                foreach ($member in $present) { $member.Locked = $true; $member.Delete = $false; $member.LockReason = $trimmedRow }
-                $group | Add-Member -NotePropertyName Trimmed -NotePropertyValue $trimmedRow -Force
-            }
-            # Plain arrays: @() around a generic list fails in Windows PowerShell 5.1.
-            $group.Differing = $group.Differing.ToArray()
-            $group.OnlyInB = $group.OnlyInB.ToArray()
-            [void]$kept.Add($group)
-        }
-        # A row whose folder row went away stands on its own; a folder pair with no file rows left goes away.
-        $keptIds = New-Object 'System.Collections.Generic.HashSet[string]'
-        foreach ($group in $kept) { [void]$keptIds.Add($group.Id) }
-        $children = @{}
-        foreach ($group in $kept) {
-            if ($group.ParentId -and -not $keptIds.Contains($group.ParentId)) { $group.ParentId = '' }
-            if ($group.ParentId) { $children[$group.ParentId] = [int]$children[$group.ParentId] + 1 }
-        }
-        $kept = @($kept | Where-Object { $_.Kind -ne 'pair' -or [int]$children[$_.Id] -gt 0 })
-        foreach ($group in $kept) { if ($group.Kind -eq 'pair' -or $group.ChildCount) { $group.ChildCount = [int]$children[$group.Id] } }
-        $script:DupGroups = @($kept)
+        # Leave out copies removed or moved since the results were saved, read on the disk (Select-PresentCopies).
+        $present = Select-PresentCopies $order
+        $gone = $present.Gone
+        $script:DupGroups = $present.Groups
 
+        # Each collection that saved results hold is set from them here, not with Reset-ScanCollections: the others
+        # (the file list, the folders and the caches) are already empty when results are loaded, as the organizer
+        # starts, and a failed load (below) empties only what it may have begun to fill, as it always has.
         $script:Tops = New-Object 'System.Collections.Generic.List[object]'
         $script:TopById = @{}
         foreach ($saved in @($meta.Tops)) {
             if (-not (Test-LeftOutPath ([string]$saved.Path)) -and -not (Test-Path -LiteralPath ([string]$saved.Path))) { continue }
             $class = $saved.Class
             if ($class) { $class.Reasons = @($class.Reasons); $class.Choices = @($class.Choices) }
-            $top = [pscustomobject]@{
+            $top = [TopRec]@{
                 Id = [string]$saved.Id; Path = [string]$saved.Path; Name = [string]$saved.Name; IsDirectory = [bool]$saved.IsDirectory
                 Size = [long]$saved.Size; MoveSize = [long]$saved.MoveSize; FileCount = [int]$saved.FileCount; Root = [string]$saved.Root
                 RootLength = [int]$saved.RootLength; UnsafeReason = $saved.UnsafeReason; Stats = (New-TopStats); Class = $class; Modified = [string]$saved.Modified
@@ -1354,16 +1476,19 @@ function Import-ScanResults {
         $script:InstallRoots = New-Object 'System.Collections.Generic.List[string]'
         foreach ($installRoot in @($meta.InstallRoots)) { if ($installRoot) { [void]$script:InstallRoots.Add([string]$installRoot) } }
         $script:ScanRoots = @($meta.ScanRoots | ForEach-Object { [string]$_ })
+        Set-ScanExcluded @(if ($meta.PSObject.Properties['ScanExcluded']) { @($meta.ScanExcluded) | Where-Object { $_ } | ForEach-Object { [string]$_ } })
         $script:BootMounts = $null
         $script:ScanStarted = [string]$meta.ScanStarted
         # Results saved before the finish time was kept: they were saved right after the scan finished.
         $script:ScanFinished = if ($meta.PSObject.Properties['Finished'] -and $meta.Finished) { [string]$meta.Finished } else { [string]$meta.Saved }
         $script:ScanReportPath = if ($meta.ScanReportPath -and (Test-Path -LiteralPath ([string]$meta.ScanReportPath))) { [string]$meta.ScanReportPath } else { $null }
-        # Step 11: the folders not to move when that scan started, and whether it was for duplicates only (offered by
+        # The folders not to move when that scan started, and whether it was for duplicates only (offered by
         # earlier versions; results saved before have neither).
         $script:ScanKeepFolders = @(if ($meta.PSObject.Properties['KeepInPlace']) { @($meta.KeepInPlace) | Where-Object { $_ } | ForEach-Object { [string]$_ } })
+        # The exceptions; results saved before them had none.
+        $script:ScanKeepExcept = @(if ($meta.PSObject.Properties['KeepExcept']) { @($meta.KeepExcept) | Where-Object { $_ } | ForEach-Object { [string]$_ } })
         $script:ScanDuplicatesOnly = [bool]($meta.PSObject.Properties['DuplicatesOnly'] -and $meta.DuplicatesOnly)
-        # Step 8: the group items and the role of each chosen folder (results saved before have neither, so
+        # The group items and the role of each chosen folder (results saved before have neither, so
         # every chosen folder is sorted item by item, as it was), then the roles you switched.
         $script:GroupTops = New-Object 'System.Collections.Generic.List[object]'
         $script:RootRoles = New-Object 'System.Collections.Generic.List[object]'
@@ -1424,7 +1549,8 @@ function Import-ScanResults {
         $script:DupGroups = @(); $script:Tops = New-Object 'System.Collections.Generic.List[object]'; $script:TopById = @{}; $script:EmptyFolders = @()
         $script:Skipped = New-Object 'System.Collections.Generic.List[object]'; $script:Scanned = $false
         $script:GroupTops = New-Object 'System.Collections.Generic.List[object]'; $script:RootRoles = New-Object 'System.Collections.Generic.List[object]'; $script:RoleOverrides = @{}
-        $script:ScanKeepFolders = @(); $script:ScanDuplicatesOnly = $false
+        $script:ScanKeepFolders = @(); $script:ScanKeepExcept = @(); $script:ScanDuplicatesOnly = $false
+        Set-ScanExcluded @()
     }
 }
 
@@ -1445,6 +1571,14 @@ function Start-ScanStateRestore {
     $savedRoots = (@($meta.Roots) | Sort-Object) -join '|'
     $currentRoots = (@($job.Roots) | Sort-Object) -join '|'
     if (-not $savedRoots.Equals($currentRoots, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    # The folders still to look through were found with the excluded folders it was saved with (none when saved by a
+    # version without them): with another list, step 1 starts again.
+    $savedExcluded = (@(if ($meta.PSObject.Properties['Excluded']) { @($meta.Excluded) | Where-Object { $_ } | ForEach-Object { [string]$_ } }) | Sort-Object) -join '|'
+    $currentExcluded = (@($script:ScanExcluded) | Sort-Object) -join '|'
+    if (-not $savedExcluded.Equals($currentExcluded, [StringComparison]::OrdinalIgnoreCase)) {
+        Write-Log "Saved step 1 progress was made with other excluded folders, so step 1 starts again (files already read are not read again): $($script:ScanStatePath)"
+        return $false
+    }
     # A name ending in a dot or a space, or one Windows reserves for a device, in an item, a folder or a folder still to
     # look through: step 1 never saves one, so the save was changed by hand, or made before such names were left out.
     # Step 1 starts again (what was loaded is cleared: Start-ScanJob). A file is checked as it is read back
@@ -1460,7 +1594,7 @@ function Start-ScanStateRestore {
                 foreach ($categoryEntry in $property.Value.PSObject.Properties) { $stats.CategoryBytes[$categoryEntry.Name] = [long]$categoryEntry.Value }
             } else { $stats[$property.Name] = $property.Value }
         }
-        $top = [pscustomobject]@{
+        $top = [TopRec]@{
             Id = [string]$saved.Id; Path = [string]$saved.Path; Name = [string]$saved.Name; IsDirectory = [bool]$saved.IsDirectory
             Size = [long]$saved.Size; MoveSize = [long]$saved.MoveSize; FileCount = [int]$saved.FileCount; Root = [string]$saved.Root
             RootLength = [int]$saved.RootLength; UnsafeReason = $saved.UnsafeReason; Stats = $stats; Class = $null; Modified = [string]$saved.Modified
@@ -1484,6 +1618,8 @@ function Start-ScanStateRestore {
         # Saved by an older version, with no count of unlisted folders: none. 2.0-beta.15 to 17 saved nine fields, the
         # ninth the name ending in a dot or a space; the count is the tenth.
         if ($parts.Length -gt 9 -and $parts[9]) { $record.Unlisted = [int]$parts[9] }
+        # A folder you excluded, found right in it (the eleventh field; none when saved by a version without it).
+        if ($parts.Length -gt 10 -and $parts[10]) { $record.Excluded = $parts[10] }
         $record.Volume = Get-VolumeId $record.Path
         $script:Dirs[$record.Path] = $record
     }
@@ -1517,10 +1653,12 @@ function Start-ScanStateRestore {
     $job.RestoreTotal = [long]$meta.FilesFound
     $job.RestoreComplete = [bool]$meta.Complete
     if ($meta.Started) { $script:ScanStarted = [string]$meta.Started }
-    # A scan for duplicates only (offered by earlier versions) stays one when it is continued (step 11).
+    # A scan for duplicates only (offered by earlier versions) stays one when it is continued.
     if ($meta.PSObject.Properties['DuplicatesOnly'] -and [bool]$meta.DuplicatesOnly) { $script:ScanDuplicatesOnly = $true }
-    # And keeps the folders not to move it started with, for its keeper choice.
+    # And keeps the folders not to move it started with, for its keeper choice, with their exceptions (progress saved
+    # before them had none).
     if ($meta.PSObject.Properties['KeepInPlace']) { $script:ScanKeepFolders = @(@($meta.KeepInPlace) | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
+    if ($meta.PSObject.Properties['KeepInPlace']) { $script:ScanKeepExcept = @(if ($meta.PSObject.Properties['KeepExcept']) { @($meta.KeepExcept) | Where-Object { $_ } | ForEach-Object { [string]$_ } }) }
     $job.Reader = New-Object System.IO.StreamReader((Join-Path $script:ScanStatePath 'files.tsv'), [Text.Encoding]::UTF8)
     $job.Phase = 'restore'
     return $true
@@ -1602,9 +1740,11 @@ $script:PreventSleep = @{ Run = $null; On = $false; Resume = $false; Running = $
 function Sync-PreventSleep {
     $ps = $script:PreventSleep
     $run = $null; $work = ''; $running = $false
-    if (Test-ScanRunning) { $run = $script:Job; $work = 'scan'; $running = -not $script:Job.Paused }
-    elseif ($script:ApplyJob -and $script:ApplyJob.Phase -in @('moving', 'paused')) { $run = $script:ApplyJob; $work = 'move'; $running = $script:ApplyJob.Phase -eq 'moving' }
-    elseif (Test-DedupeRunning) { $run = $script:DedupeJob; $work = 'removal'; $running = $true }
+    switch (Get-RunningWork) {
+        'scan' { $run = $script:Job; $work = 'scan'; $running = -not $script:Job.Paused }
+        'move' { $run = $script:ApplyJob; $work = 'move'; $running = $script:ApplyJob.Phase -eq 'moving' }
+        'removal' { $run = $script:DedupeJob; $work = 'removal'; $running = $true }
+    }
     if (-not [object]::ReferenceEquals($run, $ps.Run)) {
         $ps.Run = $run
         $ps.Resume = [bool]($run -and $Settings.KeepAwakeWhileScanning)

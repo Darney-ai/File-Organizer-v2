@@ -401,6 +401,10 @@ function New-RootRecords {
         # A link in it (to a file too), as the scan notes one in the folders below it (Links): no music album.
         $listing = Read-ProbeFolder $record.Path
         if ($listing -and $listing.Link) { $record.Links = $listing.Link }
+        # A folder you excluded right in it (counted above among those the scan does not list).
+        foreach ($folder in $script:ScanExcluded) {
+            if ([string]::Equals([IO.Path]::GetDirectoryName($folder.TrimEnd('\')), $record.Path.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase) -or [string]::Equals([IO.Path]::GetDirectoryName($folder.TrimEnd('\')), $record.Path, [StringComparison]::OrdinalIgnoreCase)) { $record.Excluded = $folder; break }
+        }
     }
     return , $records
 }
@@ -424,7 +428,7 @@ function Get-ParentRecord($Record) {
     return $null
 }
 
-# ---- step 21: a game, program or project ABOVE a chosen folder
+# ---- a game, program or project ABOVE a chosen folder
 # A chosen folder can sit inside a unit (D:\Games\Foo\Mods, with Foo the game). The scan holds no record of Foo, so
 # Foo is looked up on the disk: a folder right inside a folder of games or programs that holds a program, and the
 # markers in one level of its own listing (the same marker lists as the scan's). A sign that exists only deeper than
@@ -443,6 +447,9 @@ function Read-ProbeFolder([string]$Dir, $InWindows = $null) {
     # listed, it would list the folder or device Windows opens in its place. Such a folder is not read, and such a name
     # in it is left out, as the scan leaves it out.
     if (Test-LeftOutPath $Dir) { return $null }
+    # A folder you excluded from the scan, and everything in it (a folder chosen inside it aside), is never read: taken as
+    # one that could not be read. So no probe lists it, however deep (the folders of covers of a disc too).
+    if (Test-InExcluded $Dir) { return $null }
     try { $entries = ([IO.DirectoryInfo]$Dir).GetFileSystemInfos() } catch { return $null }
     if ($null -eq $InWindows) { $InWindows = [bool](Get-InstallRootOf $Dir) }
     $kinds = Get-ListingKinds $Dir $entries
@@ -525,6 +532,7 @@ function New-ProbeRecord([string]$Dir) {
     $binProgram = $null
     foreach ($sub in $listing.Folders) {
         [void]$record.Subdirs.Add($sub.FullName)
+        # A folder you excluded from the scan is never read (Read-ProbeFolder): taken as one that could not be read.
         $inner = Read-ProbeFolder $sub.FullName $inWindows
         $isDisc = $script:DiscFolderRegex.IsMatch($sub.Name)
         $subExe = 0; $subDll = 0; $subHint = $null; $subExeName = $null; [long]$subMusic = 0; [long]$subBytes = 0
@@ -581,6 +589,9 @@ function Get-UnitOfFolder([string]$Dir) {
         ([IO.Path]::GetFileName($parent) -eq 'Users') -or [bool](Get-ProfileFolderReason $trimmed)
     # The folders the scan never takes for a unit (generic and library names, folders of games or programs, game data):
     # skipped before anything is read from the disk.
+    # A folder you excluded from the scan, or one inside it, is never read: what it is stays unknown, and a chosen folder
+    # inside it stays where it is for that (Get-ChosenFolderRole).
+    if (-not $skip -and (Test-InExcluded $trimmed)) { $skip = $true }
     if (-not $skip) {
         $leaf = [IO.Path]::GetFileName($trimmed)
         $skip = (Test-GenericFolderName $leaf) -or $script:LibraryNameRegex.IsMatch($leaf) -or
@@ -718,40 +729,76 @@ function Test-InsideLockRoot([string]$Path) {
     return $false
 }
 
-# Why an item can never be suggested or ticked for removal on its own, or $null. A copy on a boot or recovery
+# Inside a folder that holds a folder you excluded (a chosen folder aside): what marks a game or program (its .exe and .dll
+# files, steam_api.dll...) may be in the part that was not read, so nothing in that folder is removed. The same inside a
+# folder you excluded (in a folder chosen inside it): the folders above were not read. $Folder itself, then every folder
+# above it; $null when none. Items (Get-LockRule) and empty folders (Get-EmptyFolderBlock, the list of empty folders)
+# both go by it.
+function Get-ExcludedNearReason([string]$Folder) {
+    if (-not $script:ScanExcludedSet.Count -or -not $Folder) { return $null }
+    $probe = $Folder.TrimEnd('\')
+    while ($probe) {
+        if ($script:ExcludedHolders.ContainsKey($probe)) { return "inside $probe, which holds $($script:ExcludedHolders[$probe]), a folder you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed" }
+        if ($script:ScanExcludedSet.Contains($probe)) { return "inside $probe, which you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed" }
+        $probe = [IO.Path]::GetDirectoryName($probe)
+    }
+    return $null
+}
+
+# Why an item can never be suggested or ticked for removal on its own, or $null: the rule that holds it (Kind) and the
+# words for it (Reason). The kinds: 'never-name' (a name never removed), 'protected-name' (a protected Windows name),
+# 'boot' (a boot or recovery partition), 'user-folder' (a Windows user folder, or one that holds one), 'program' (in or
+# holding a running program or installed app), 'excluded' (the folder that holds a folder you excluded from the scan,
+# or anything inside either: Get-ExcludedNearReason), 'unit' (inside a game, program, project, photo set or music
+# album: only the whole can go) and 'sync' (in or holding a cloud provider's sync root). A copy on a boot or recovery
 # partition stays; its twins elsewhere can go.
-function Get-LockReason([string]$Path, [bool]$IsFolder, [bool]$WithSync = $true) {
+function Get-LockRule([string]$Path, [bool]$IsFolder, [bool]$WithSync = $true) {
     $parts = $Path.Split('\')
     $last = if ($IsFolder) { $parts.Length - 1 } else { $parts.Length - 2 }
     for ($i = 1; $i -le $last; $i++) {
         $part = $parts[$i]
-        if ($script:NeverRemoveSet.Contains($part)) { return $(if ($i -eq $parts.Length - 1) { "named '$part', which is never removed" } else { "inside '$part', which is never removed" }) }
+        if ($script:NeverRemoveSet.Contains($part)) { return [pscustomobject]@{ Kind = 'never-name'; Reason = $(if ($i -eq $parts.Length - 1) { "named '$part', which is never removed" } else { "inside '$part', which is never removed" }) } }
         # Removal is strict: nothing with a protected name in its path is removed, even where the scan looks in.
-        if (Test-ProtectedFolderName $part) { return $(if ($i -eq $parts.Length - 1) { "named '$part', a protected Windows name: never removed" } else { "inside a folder named '$part', a protected Windows name: never removed" }) }
+        if (Test-ProtectedFolderName $part) { return [pscustomobject]@{ Kind = 'protected-name'; Reason = $(if ($i -eq $parts.Length - 1) { "named '$part', a protected Windows name: never removed" } else { "inside a folder named '$part', a protected Windows name: never removed" }) } }
     }
-    if (Get-BootPartitionOf $Path) { return 'on a boot or recovery partition: never removed' }
+    if (Get-BootPartitionOf $Path) { return [pscustomobject]@{ Kind = 'boot'; Reason = 'on a boot or recovery partition: never removed' } }
     # A whole Windows user folder (Documents, Desktop, Pictures...), or a folder that holds one, is never offered.
-    if ($IsFolder) { $userFolder = Get-UserFolderReason $Path; if ($userFolder) { return $userFolder } }
+    if ($IsFolder) { $userFolder = Get-UserFolderReason $Path; if ($userFolder) { return [pscustomobject]@{ Kind = 'user-folder'; Reason = $userFolder } } }
     # A running program or an installed app inside the scanned folders (the scan's snapshot): removal refuses it
-    # anyway, so it is never offered (step 21). The file itself, then every folder above it.
+    # anyway, so it is never offered. The file itself, then every folder above it.
     if ($script:LockRootSet.Count) {
         $probe = $Path.TrimEnd('\')
         while ($probe) {
-            if ($script:LockRootSet.Contains($probe)) { return "inside a running program or installed app ($probe): never removed" }
+            if ($script:LockRootSet.Contains($probe)) { return [pscustomobject]@{ Kind = 'program'; Reason = "inside a running program or installed app ($probe): never removed" } }
             $probe = [IO.Path]::GetDirectoryName($probe)
         }
     }
     # A folder that holds a running program or an installed app is refused at removal too: never offered.
     if ($IsFolder -and $script:LockRootSet.Count) {
         $prefix = $Path.TrimEnd('\') + '\'
-        foreach ($lockRoot in $script:LockRootSet) { if ($lockRoot.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return "holds a running program or installed app ($lockRoot): never removed" } }
+        foreach ($lockRoot in $script:LockRootSet) { if ($lockRoot.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return [pscustomobject]@{ Kind = 'program'; Reason = "holds a running program or installed app ($lockRoot): never removed" } } }
     }
+    # A folder that itself holds one you excluded was not fully compared, and says so in the words every such folder
+    # ends with (Get-SubtreeBlock); an item in it is inside it (Get-ExcludedNearReason).
+    $ownPath = if ($IsFolder) { $Path.TrimEnd('\') } else { '' }
+    if ($ownPath -and $script:ExcludedHolders.ContainsKey($ownPath)) { return [pscustomobject]@{ Kind = 'excluded'; Reason = "holds $($script:ExcludedHolders[$ownPath]), which you excluded from the scan, so this folder was not fully compared" } }
+    $excluded = Get-ExcludedNearReason $(if ($IsFolder) { $Path } else { [IO.Path]::GetDirectoryName($Path) })
+    if ($excluded) { return [pscustomobject]@{ Kind = 'excluded'; Reason = $excluded } }
     $unit = if ($IsFolder) { Get-EnclosingUnit $Path $false } else { Get-EnclosingUnit ([IO.Path]::GetDirectoryName($Path)) $true }
-    if ($unit) { return "inside the $($unit.Reason) at $($unit.Path): only the whole $(Get-UnitWord $unit.Kind) can be removed" }
+    if ($unit) { return [pscustomobject]@{ Kind = 'unit'; Reason = "inside the $($unit.Reason) at $($unit.Path): only the whole $(Get-UnitWord $unit.Kind) can be removed" } }
     # In a cloud provider's sync root (OneDrive and the like), or a folder that holds one: compared, never removed. The
     # zip pass ($WithSync off) still looks into a synced zip kept on this PC: reading it downloads nothing.
     if (-not $WithSync) { return $null }
-    return Get-SyncReason $Path $IsFolder
+    $synced = Get-SyncReason $Path $IsFolder
+    if ($synced) { return [pscustomobject]@{ Kind = 'sync'; Reason = $synced } }
+    return $null
+}
+
+# The words of Get-LockRule: why an item can never be suggested or ticked for removal on its own, or $null.
+function Get-LockReason([string]$Path, [bool]$IsFolder, [bool]$WithSync = $true) {
+    $rule = Get-LockRule $Path $IsFolder $WithSync
+    if ($rule) { return $rule.Reason }
+    return $null
 }
 
 # Project, game or program internals (node_modules, .git, Assets, bin, saves...): REVIEW only.
@@ -772,9 +819,11 @@ function Get-ReviewReason([string]$Path, [bool]$IsFolder, $Files) {
     return Get-PaperNote $Path $Files
 }
 
-# Something below a folder that stops it from being removed as a whole: a folder that is never removed, or names
-# starting with a dot, links, online-only items, or names ending in a dot or a space or reserved by Windows for a
-# device, which are not scanned, so the folder was not fully compared.
+# Something below a folder that stops it from being removed as a whole: a folder that is never removed, or what the
+# scan did not read (names starting with a dot, links, online-only items, names ending in a dot or a space or reserved
+# by Windows for a device, a folder you excluded or chose to scan on its own), so the folder was not fully compared.
+# Every such reason ends with the same words, and the inside row such a folder makes claims only what was read
+# (HasDots, Invoke-FolderStep).
 function Get-SubtreeBlock($DirRecord) {
     $pending = New-Object 'System.Collections.Generic.Stack[object]'
     $pending.Push($DirRecord)
@@ -783,11 +832,12 @@ function Get-SubtreeBlock($DirRecord) {
         if ($record -ne $DirRecord -and $script:NeverRemoveSet.Contains($record.Name)) { return "holds '$($record.Name)' ($($record.Path)), which is never removed" }
         # A folder that only has a protected name (Unity's Editor\Windows) is scanned, but nothing with one is removed.
         if ($record -ne $DirRecord -and (Test-ProtectedFolderName $record.Name)) { return "holds a folder named '$($record.Name)' ($($record.Path)), and nothing in a folder with that name is removed" }
-        if ($script:NestedParents.Contains($record.Path)) { return "holds a folder you chose to scan on its own, so this folder was not compared as a whole: $($record.Path)" }
+        if ($script:NestedParents.Contains($record.Path)) { return "holds a folder you chose to scan on its own in $($record.Path), so this folder was not fully compared" }
         if ($record.Dots) { return "holds '$($record.Dots.Split('|')[0])' in $($record.Path): names starting with a dot are not scanned, so this folder was not fully compared" }
         if ($record.Links) { return "holds a link or junction ($($record.Links)) that is not followed, so this folder was not fully compared" }
         if ($record.Online) { return "holds an online-only item ($($record.Online)) that is not downloaded, so this folder was not fully compared" }
         if ($record.Trimmed) { return "holds $(Get-LeftOutWhat $record.Trimmed) ($($record.Trimmed)), which is never opened, so this folder was not fully compared" }
+        if ($record.Excluded) { return "holds $($record.Excluded), which you excluded from the scan, so this folder was not fully compared" }
         foreach ($sub in $record.Subdirs) { $pending.Push($script:Dirs[$sub]) }
     }
     return $null
@@ -867,7 +917,7 @@ function New-Snapshot($DirRecord, $Files) {
 function New-FolderMember($DirRecord, [bool]$WithSnapshot, [bool]$CheckInside) {
     $files = Get-SubtreeFiles $DirRecord
     $modified = ''; [long]$ticks = 0
-    try { $time = [IO.Directory]::GetLastWriteTimeUtc($DirRecord.Path); $ticks = $time.Ticks; $modified = $time.ToLocalTime().ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) } catch {}
+    try { $time = [IO.Directory]::GetLastWriteTimeUtc($DirRecord.Path); $ticks = $time.Ticks; $modified = Format-FileTime $ticks } catch {}
     $lock = $null; $note = $null; $protected = $false
     if ($CheckInside) {
         $lock = Get-LockReason $DirRecord.Path $true
@@ -881,11 +931,11 @@ function New-FolderMember($DirRecord, [bool]$WithSnapshot, [bool]$CheckInside) {
         Unit = $(if ($unit) { $unit.Kind } else { '' }); UnitPath = $(if ($unit) { $unit.Path } else { '' })
         Path = $DirRecord.Path; Name = $DirRecord.Name; Location = [IO.Path]::GetDirectoryName($DirRecord.Path)
         Category = (Get-FolderCategory $unit $files); Size = $DirRecord.Size; FileCount = $DirRecord.Count; Modified = $modified; Ticks = $ticks
-        Depth = $DirRecord.Path.Split('\').Length
+        Depth = Get-PathDepth $DirRecord.Path
         Delete = $false; Keep = $false; Tie = $false; Locked = [bool]$lock; LockReason = $lock; Note = $note; Protected = $protected; NamesDiffer = $false; FolderPct = $null
         FolderFiles = $DirRecord.Count; Tier = ''
         Volume = $DirRecord.Volume; Role = 'copy'; Score = (Get-PathScore $DirRecord.Path $true); Fp = $DirRecord.Fp
-        # Step 11: the folder not to move it is in or holds (keeper choice), from the list this scan started with.
+        # The folder not to move it is in or holds (keeper choice), from the list this scan started with.
         KeptIn = $(if ($script:ScanKeepFolders.Count) { Get-KeptInFolder $DirRecord.Path $true } else { '' })
         # The cloud provider whose sync root it is in or holds, or ''.
         Synced = (Get-SyncProvider $DirRecord.Path $true)
@@ -915,7 +965,34 @@ function New-DupGroup([string]$Kind, [string]$Relation, $Members) {
         Differing = @(); DifferingCount = 0; DifferingBytes = [long]0; Matches = $null
         OnlyInB = @(); OnlyInBCount = 0; OnlyInBBytes = [long]0; CountA = 0; MatchedCountA = 0; Tie = $false; Note = $null
         KeepReason = ''; Alias = $null; Badges = @(); Freed = [long]0; Parent = $null; ParentId = ''; ChildCount = 0
+        # How many of the row's folders the scan did not read fully (HasDots) where the row's words would claim them
+        # whole: the page, Visual compare and the scan report then say "as far as the scan read". Matching and ticking
+        # do not look at it.
+        NotFullyRead = 0
     }
+}
+
+# How far a copy is from the top of its drive: the parts of its path as the scan saw it (a copy on a drive letter made
+# with subst counts from that letter, one on \\server\share\ three parts deeper than the same folders at a drive's top).
+function Get-PathDepth($Path) {
+    return $Path.Split('\').Length
+}
+
+# The order of the copies of a row, the copy kept first. The results (Set-GroupKeeper) and the list shown during step 4
+# (Get-LiveDuplicates, Duplicates-Removal.ps1) both sort with these keys, highest guard first: $Guard (what keeps a copy
+# first whatever its path), then the best-described path (Score), then $Zip when given (a zipped copy of a book over a
+# plain one), then the closest to the top of its drive (Depth, Get-PathDepth), then the newest (Ticks), then with
+# -ByLength the shortest path, then the path. The rows give Score, Depth, Ticks and Path.
+function Get-KeeperSortKeys([scriptblock]$Guard, [scriptblock]$Zip, [switch]$ByLength) {
+    $keys = New-Object 'System.Collections.Generic.List[object]'
+    [void]$keys.Add(@{ Expression = $Guard; Descending = $true })
+    [void]$keys.Add(@{ Expression = { [double]$_.Score }; Descending = $true })
+    if ($Zip) { [void]$keys.Add(@{ Expression = $Zip; Descending = $true }) }
+    [void]$keys.Add(@{ Expression = { [int]$_.Depth }; Descending = $false })
+    [void]$keys.Add(@{ Expression = { [long]$_.Ticks }; Descending = $true })
+    if ($ByLength) { [void]$keys.Add(@{ Expression = { $_.Path.Length }; Descending = $false }) }
+    [void]$keys.Add(@{ Expression = { $_.Path }; Descending = $false })
+    return , $keys.ToArray()
 }
 
 # Words for why the kept copy was chosen over the next best one.
@@ -925,36 +1002,33 @@ function Get-KeepReason($Keeper, $Next, [bool]$Tie, [bool]$Book = $false) {
     $k = & $guard $Keeper; $n = & $guard $Next
     if ($k -gt $n) { return $(if ($k -eq 3) { "cannot be removed anyway: $($Keeper.LockReason)" } elseif ($k -eq 2) { "in a folder you keep in place ($($Keeper.KeptIn)); the other copy is not" } else { 'part of a project, game or program; the other copy is loose' }) }
     if ([double]$Keeper.Score -gt [double]$Next.Score) { return "better described by its name or drive (score $($Keeper.Score) against $($Next.Score))" }
-    # Copies of one book (step 22b): a zip stays over a plain copy when the copies are otherwise equal.
+    # Copies of one book: a zip stays over a plain copy when the copies are otherwise equal.
     if ($Book -and $Keeper.Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase) -and -not $Next.Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) { return 'the zipped copy: the same book, smaller, and the copies are otherwise equal' }
     $prefix = if ($Tie) { 'TIE: names score the same; ' } else { '' }
-    if ([long]$Keeper.Ticks -gt [long]$Next.Ticks) { return $prefix + 'newer copy' }
+    # The same order as Set-GroupKeeper: closer to the top first, then newer.
     if ([int]$Keeper.Depth -lt [int]$Next.Depth) { return $prefix + 'closer to the top of its drive' }
+    if ([long]$Keeper.Ticks -gt [long]$Next.Ticks) { return $prefix + 'newer copy' }
     return $prefix + 'shorter path'
 }
 
-# Picks the copy to keep and which copies to suggest for removal. Order: a copy that cannot be removed
-# anyway (locked) first, then a copy in a folder you keep in place (step 11, from the list the scan started with),
+# Picks the copy to keep and which copies to suggest for removal. Order (Get-KeeperSortKeys): a copy that cannot be
+# removed anyway (locked) first, then a copy in a folder you keep in place (from the list the scan started with),
 # then project, game or program internals (protected), then the best-described path and the preferred drive, then
-# the newest, then the shallowest. A copy inside a folder that is itself being removed is never the keeper. When the
-# best two are equally locked, kept and protected and score the same, the group is a TIE: either copy is fine. A copy
-# in a folder you keep in place that is not the keeper is never ticked for you (tier R, see Complete-Group).
-function Set-GroupKeeper($Group, $Deleted, [bool]$Suggest) {
-    $isFiles = $Group.Kind -eq 'files'
-    # Copies of one book, zipped or not (step 22b): after the guards and the path score, a zip is kept over a plain file.
+# a zipped copy of a book, then the shallowest (closest to the top of its drive: the fewest parts in its path as the
+# scan saw it), then the newest, then the shorter path.
+# The suggestion looks at one row at a time (the group has two copies or more). What keeps a copy at removal is
+# Get-KeptCopyPlan (Duplicates-Removal.ps1): the copy that stays is never one ticked or inside a folder taken in the same
+# removal, and with no such copy left the row is left alone. When the best two are equally locked, kept and protected
+# and score the same, the group is a TIE: either copy is fine. A copy in a folder you keep in place that is not the
+# keeper is never ticked for you (tier R, see Complete-Group).
+function Set-GroupKeeper($Group, [bool]$Suggest) {
+    # Copies of one book, zipped or not: after the guards and the path score, a zip is kept over a plain file.
     $isBook = $Group.Relation -eq 'SAME_BOOK'
     $isZip = { param($m) $isBook -and $m.Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase) }
-    $candidates = New-Object 'System.Collections.Generic.List[object]'
-    $others = New-Object 'System.Collections.Generic.List[object]'
-    foreach ($member in $Group.Members) {
-        $member.Keep = $false; $member.Tie = $false; $member.Delete = $false
-        $parent = if ($isFiles) { $member.Location } else { [IO.Path]::GetDirectoryName($member.Path) }
-        if ($Deleted -and $parent -and (Test-UnderSet $parent $Deleted)) { [void]$others.Add($member) } else { [void]$candidates.Add($member) }
-    }
+    foreach ($member in $Group.Members) { $member.Keep = $false; $member.Tie = $false; $member.Delete = $false }
     $Group.Tie = $false
-    if (-not $candidates.Count) { $Group.Note = 'Every copy sits inside a folder suggested for removal'; $Group.KeepReason = 'none: every copy sits inside a folder suggested for removal'; return }
     $guard = { if ($_.Locked) { 3 } elseif ($_.KeptIn) { 2 } elseif ($_.Protected) { 1 } else { 0 } }
-    $ranked = @($candidates | Sort-Object @{ Expression = $guard; Descending = $true }, @{ Expression = { [double]$_.Score }; Descending = $true }, @{ Expression = { if (& $isZip $_) { 1 } else { 0 } }; Descending = $true }, @{ Expression = { [long]$_.Ticks }; Descending = $true }, @{ Expression = { [int]$_.Depth }; Descending = $false }, @{ Expression = { $_.Path.Length }; Descending = $false }, @{ Expression = { $_.Path }; Descending = $false })
+    $ranked = @($Group.Members | Sort-Object (Get-KeeperSortKeys $guard { if (& $isZip $_) { 1 } else { 0 } } -ByLength))
     $keeper = $ranked[0]
     $keeper.Keep = $true
     $same = { param($a, $b) [bool]$a.Locked -eq [bool]$b.Locked -and [bool]$a.KeptIn -eq [bool]$b.KeptIn -and [bool]$a.Protected -eq [bool]$b.Protected -and [double]$a.Score -eq [double]$b.Score -and [bool](& $isZip $a) -eq [bool](& $isZip $b) }
@@ -963,10 +1037,9 @@ function Set-GroupKeeper($Group, $Deleted, [bool]$Suggest) {
         foreach ($member in $ranked) { if (& $same $member $keeper) { $member.Tie = $true } }
     }
     $Group.KeepReason = Get-KeepReason $keeper $(if ($ranked.Count -ge 2) { $ranked[1] } else { $null }) $Group.Tie $isBook
-    if ($others.Count) { $Group.KeepReason += '; the other copies sit inside folders suggested for removal' }
     # A kept copy in a cloud provider's sync root: the other copies are never ticked for you (Complete-Group says why).
     if ($Suggest -and -not $keeper.Synced) { foreach ($member in $ranked) { if (-not $member.Keep -and -not $member.Locked -and -not $member.Note -and -not $member.KeptIn) { $member.Delete = $true } } }
-    $Group.Members = @($ranked) + @($others.ToArray())
+    $Group.Members = @($ranked)
 }
 
 # Marks the folders of a group of matching folders for the steps that follow.
@@ -987,8 +1060,9 @@ function Get-FolderFingerprint($record, $hashCount) {
     Update-ProgramFacts $record
     [long]$size = 0; $count = 0; [long]$shared = 0; $complete = $true
     # Something below was not scanned (a name starting with a dot, a link that is not followed, an online-only item, a
-    # name ending in a dot or a space or reserved by Windows for a device).
-    $hasDots = [bool]$record.Dots -or [bool]$record.Links -or [bool]$record.Online -or [bool]$record.Trimmed
+    # name ending in a dot or a space or reserved by Windows for a device, a folder you excluded, a folder you chose to
+    # scan on its own: then this one is not empty, even with nothing else in it).
+    $hasDots = [bool]$record.Dots -or [bool]$record.Links -or [bool]$record.Online -or [bool]$record.Trimmed -or [bool]$record.Excluded -or $script:NestedParents.Contains([string]$record.Path)
     $named = New-Object 'System.Collections.Generic.List[string]'
     $content = New-Object 'System.Collections.Generic.List[string]'
     foreach ($file in $record.Files) {
@@ -1104,7 +1178,7 @@ function New-FileMember($File, [string]$Lock) {
     return [pscustomobject]@{
         Unit = $(if ($unit) { $unit.Kind } else { '' }); UnitPath = $(if ($unit) { $unit.Path } else { '' })
         Path = $File.Path; Name = $File.Name; Location = $File.Dir; Category = $File.Category; Size = $File.Size; FileCount = 1
-        Modified = ([DateTime]::new($File.Ticks, [DateTimeKind]::Utc)).ToLocalTime().ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture); Ticks = $File.Ticks; Depth = $File.Path.Split('\').Length
+        Modified = (Format-FileTime $File.Ticks); Ticks = $File.Ticks; Depth = (Get-PathDepth $File.Path)
         Delete = $false; Keep = $false; Tie = $false; Locked = [bool]$Lock; LockReason = $(if ($Lock) { $Lock } else { $null })
         Note = (Get-ReviewReason $File.Path $false $null); Protected = [bool](Get-SegmentReview $File.Path $false); NamesDiffer = $false
         FolderPct = $(if ($dirRecord -and $dirRecord.Size -gt 0) { [int][Math]::Floor(100 * [double]$dirRecord.SharedBytes / [double]$dirRecord.Size) } else { $null })
@@ -1174,13 +1248,13 @@ function New-PairGroup([string]$DirA, [string]$DirB, $Fold) {
         param([string]$Path, $Files, $Measured, [string]$Role)
         $record = $script:Dirs[$Path]
         $modified = ''; [long]$ticks = 0
-        try { $time = [IO.Directory]::GetLastWriteTimeUtc($Path); $ticks = $time.Ticks; $modified = $time.ToLocalTime().ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) } catch {}
+        try { $time = [IO.Directory]::GetLastWriteTimeUtc($Path); $ticks = $time.Ticks; $modified = Format-FileTime $ticks } catch {}
         $name = [IO.Path]::GetFileName($Path.TrimEnd('\')); if (-not $name) { $name = $Path }
         $unit = Get-OutermostUnit $Path
         [pscustomobject]@{
             Unit = $(if ($unit) { $unit.Kind } else { '' }); UnitPath = $(if ($unit) { $unit.Path } else { '' })
             Path = $Path; Name = $name; Location = [IO.Path]::GetDirectoryName($Path.TrimEnd('\')); Category = (Get-FolderCategory $unit $Files); Size = $Measured.Bytes; FileCount = $Measured.Count
-            Modified = $modified; Ticks = $ticks; Depth = $Path.Split('\').Length
+            Modified = $modified; Ticks = $ticks; Depth = (Get-PathDepth $Path)
             Delete = $false; Keep = $false; Tie = $false; Locked = $true; LockReason = 'shown so you can see where the duplicates are: folders are not removed from here; tick the duplicate files under it'
             Note = $null; Protected = $false; NamesDiffer = $false
             FolderPct = $(if ($record -and $record.Size -gt 0) { [int][Math]::Floor(100 * [double]$record.SharedBytes / [double]$record.Size) } else { $null })
@@ -1243,7 +1317,7 @@ function Complete-Group($Group) {
     foreach ($member in $Group.Members) {
         if ($member.Locked -or $member.Role -in @('container', 'pairA', 'pairB') -or $Group.Alias) { $member.Tier = ''; continue }
         $selectable++
-        # A copy in a folder you keep in place (step 11) is listed and can be ticked by hand, never for you.
+        # A copy in a folder you keep in place is listed and can be ticked by hand, never for you.
         $member.Tier = if ($review -or $member.Note -or $member.KeptIn) { 'R' } elseif ($Group.Tie) { 'B' } else { 'A' }
     }
     $badges = New-Object 'System.Collections.Generic.List[string]'
@@ -1258,7 +1332,7 @@ function Complete-Group($Group) {
     $Group.Freed = $freed
 }
 
-# The files of one group key in step 4: the copies of the same bytes, and the copies of the same book (step 22b).
+# The files of one group key in step 4: the copies of the same bytes, and the copies of the same book.
 function Get-FileGroupSource($Fold, $Job, [string]$Key) {
     $own = $Fold.Index[$Key]
     $extra = if ($Job.ZipIdent) { $Job.ZipIdent[$Key] } else { $null }
@@ -1269,14 +1343,497 @@ function Get-FileGroupSource($Fold, $Job, [string]$Key) {
     return $merged
 }
 
+# Step 4, stage 'fingerprint' (Invoke-FolderStep): fingerprints every folder, deepest first.
+function Step-FolderFingerprint($f, $job, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
+    $hashCount = $job.HashCount
+    $ignoreCase = [StringComparer]::OrdinalIgnoreCase
+    while ($f.I -lt $f.Order.Count -and $Watch.ElapsedMilliseconds -lt $Milliseconds) {
+        $record = $f.Order[$f.I]; $f.I++
+        if (($f.I % 500) -eq 0) { $job.CurrentPath = $record.Path }
+        Get-FolderFingerprint $record $hashCount
+    }
+    $job.FoldDone = $f.I
+    if ($f.I -lt $f.Order.Count) { return }
+    # The chosen folders themselves, now that everything below them is counted.
+    foreach ($rootRecord in $script:RootRecs.Values) { Update-ProgramFacts $rootRecord }
+    # What a lock or a unit answer was worked out while the program facts were still being counted is wrong:
+    # start the answers again now that every folder has its facts.
+    $script:UnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ($ignoreCase)
+    $script:OuterUnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ($ignoreCase)
+    $script:AncestorCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ($ignoreCase)
+
+    # Empty folders: nothing inside at all (not even names starting with a dot). Reported separately,
+    # never as duplicates. Only the outermost one of a chain. Not on a boot or recovery partition, where
+    # nothing is removed, not inside a game, program, project or other unit, and not inside a folder you excluded or
+    # one that holds it, where a game may not be recognised.
+    $emptyInUnits = 0; $emptyNearExcluded = 0
+    $empty = foreach ($record in $script:Dirs.Values) {
+        if ($record.Count -ne 0 -or $record.HasDots) { continue }
+        if (Get-BootPartitionOf $record.Path) { continue }
+        if ($record.Parent) { $parentRecord = $script:Dirs[$record.Parent]; if ($parentRecord -and $parentRecord.Count -eq 0 -and -not $parentRecord.HasDots) { continue } }
+        if ((Get-EnclosingUnit $record.Path $false) -or (Test-InsideLockRoot $record.Path)) { $emptyInUnits++; continue }
+        if (Get-ExcludedNearReason $record.Path) { $emptyNearExcluded++; continue }
+        [pscustomobject]@{ Path = $record.Path; Name = $record.Name; Location = [IO.Path]::GetDirectoryName($record.Path) }
+    }
+    $script:EmptyFolders = @($empty | Sort-Object Path)
+    if ($emptyInUnits) { Write-Log "Empty folders inside games, programs and other units are not listed: $emptyInUnits." }
+    if ($emptyNearExcluded) { Write-Log "Empty folders inside a folder you excluded from the scan, or inside one that holds it, are not listed: $emptyNearExcluded." }
+
+    # Matching folders, whatever their own names or drives: the same files (and, unless renamed content
+    # is matched too, the same names inside). Biggest first; with equal sizes the outer folder first.
+    $byKey = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+    $withName = $Settings.FolderNameMode -eq 'match_folder_name'
+    foreach ($record in $script:Dirs.Values) {
+        if (-not $record.Cp -or $record.Size -le 0 -or $record.Count -lt $Settings.MinFolderFiles) { continue }
+        $key = if ($Settings.MatchRenamedContent) { $record.Cp } else { $record.Fp }
+        if ($withName) { $key = $key + '|' + $record.Name.ToLowerInvariant() }
+        $list = $byKey[$key]
+        if ($null -eq $list) { $list = New-Object 'System.Collections.Generic.List[object]'; $byKey[$key] = $list }
+        [void]$list.Add($record)
+    }
+    $f.Clusters = @($byKey.Values | Where-Object { $_.Count -ge 2 } | Sort-Object @{ Expression = { $_[0].Size }; Descending = $true }, @{ Expression = { $_[0].Depth }; Descending = $false })
+    # Every folder of those matches, the ones inside them too: what is inside one is never listed on its own in
+    # "Duplicates found so far", which opens only after this (Get-LiveGroupList), since the final list compares
+    # such folders as whole folders. All of them, not only those the rows will list (Covered): a folder with
+    # identical twins can also sit inside a folder matched later (an "inside" row). The final list (FileExclude)
+    # can still list a few of their files, next to a copy outside, when no row takes their folder: those wait
+    # for the end.
+    $f.TwinDirs = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
+    foreach ($list in $f.Clusters) { foreach ($record in $list) { [void]$f.TwinDirs.Add($record.Path) } }
+    $f.Order = $null
+    $f.Stage = 'zips'; $f.I = 0
+    $job.FoldStage = 'Looking inside zips'; $job.FoldDone = 0; $job.FoldTotal = 0
+}
+
+# Step 4, stage 'zips' (Invoke-FolderStep): looks inside the zips.
+function Step-FolderZips($f, $job, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
+    if (-not $job.ZipPass) { Start-ZipLookPass }
+    if (-not (Invoke-ZipLookStep $Watch $Milliseconds)) { return }
+    $job.ZipPass = $null
+    $f.Stage = 'clusters'; $f.I = 0
+    $job.FoldStage = 'Grouping matching folders'; $job.FoldDone = 0; $job.FoldTotal = $f.Clusters.Count
+}
+
+# Step 4, stage 'clusters' (Invoke-FolderStep): groups matching folders.
+function Step-FolderClusters($f, $job, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
+    while ($f.I -lt $f.Clusters.Count -and $Watch.ElapsedMilliseconds -lt $Milliseconds) {
+        $list = $f.Clusters[$f.I]; $f.I++
+        # Nothing inside a folder already reported is listed again.
+        $members = @($list | Where-Object { $_.Cp -and -not (Test-UnderSet $_.Path $f.Covered) })
+        $members = @($members | Where-Object { $candidate = $_; -not @($members | Where-Object { $_ -ne $candidate -and $candidate.Path.StartsWith($_.Path + '\', [StringComparison]::OrdinalIgnoreCase) }).Count })
+        if ($members.Count -lt 2) { continue }
+        $job.CurrentPath = $members[0].Path
+        foreach ($member in $members) { [void]$f.Covered.Add($member.Path) }
+        $memberObjects = @($members | ForEach-Object { New-FolderMember $_ $true $true })
+        $sameNames = @($members | Where-Object { $_.Fp -ne $members[0].Fp }).Count -eq 0
+        $group = New-DupGroup 'folders' $(if ($sameNames) { 'IDENTICAL' } else { 'SAME_CONTENT' }) $memberObjects
+        $group.Fingerprint = $members[0].Cp; $group.Size = $members[0].Size; $group.FileCount = $members[0].Count
+        $group.NotFullyRead = @($members | Where-Object { $_.HasDots }).Count
+        # Same content under different names inside: shown, never ticked for you.
+        Set-GroupKeeper $group $sameNames
+        Update-ClusterMarks $group
+        # When every copy is locked (never removed, or inside a project or other unit) nothing can be done
+        # here: it is not listed, but what is inside is still covered by it. Copies that all sit inside
+        # one unit (a game's language packs, the covers of a music album's discs) are counted apart. Copies all in cloud sync
+        # roots (OneDrive and the like) are listed: the line under the row says where to delete the extra ones.
+        if (@($memberObjects | Where-Object { -not $_.Locked }).Count) { [void]$f.Groups.Add($group) }
+        elseif (Test-SameUnit @($members | ForEach-Object { $_.Path })) { $f.SameUnit++ }
+        elseif (Test-AllInSyncRoots $memberObjects) { [void]$f.Groups.Add($group) }
+        else { $f.LockedOnly++ }
+        [void]$f.ClusterGroups.Add($group)
+    }
+    $job.FoldDone = $f.I
+    if ($f.I -lt $f.Clusters.Count) { return }
+    $f.Clusters = $null
+    $f.Stage = 'index'; $f.I = 0
+    $job.FoldStage = 'Indexing duplicate files'; $job.FoldDone = 0; $job.FoldTotal = $script:Files.Count
+}
+
+# Step 4, stage 'index' (Invoke-FolderStep): indexes the duplicate files.
+function Step-FolderIndex($f, $job, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
+    $hashCount = $job.HashCount
+    $threshold = [double]$Settings.MostlyDuplicatePercent / 100
+    $files = $script:Files
+    while ($f.I -lt $files.Count -and $Watch.ElapsedMilliseconds -lt $Milliseconds) {
+        $file = $files[$f.I]; $f.I++
+        if ($file.Size -le 0 -or -not $file.Hash -or $hashCount[$file.Hash] -lt 2) { continue }
+        $list = $f.Index[$file.Hash]
+        if ($null -eq $list) { $list = New-Object 'System.Collections.Generic.List[object]'; $f.Index[$file.Hash] = $list }
+        [void]$list.Add($file)
+    }
+    $job.FoldDone = $f.I
+    if ($f.I -lt $files.Count) { return }
+    # Folders that sit inside others: most (or all) of a folder's bytes also exist inside one other folder.
+    # Biggest first, and with equal sizes the outer folder first, so a parent is reported before what is in it.
+    $f.Candidates = @($script:Dirs.Values | Where-Object { $_.Count -ge $Settings.MinFolderFiles -and $_.Size -gt 0 -and $_.SharedBytes -ge ($threshold * $_.Size) } | Sort-Object @{ Expression = { $_.Size }; Descending = $true }, @{ Expression = { $_.Depth }; Descending = $false })
+    $f.Stage = 'contained'; $f.I = 0
+    $job.FoldStage = 'Looking for folders that sit inside others'; $job.FoldDone = 0; $job.FoldTotal = $f.Candidates.Count
+}
+
+# Step 4, stage 'contained' (Invoke-FolderStep): looks for folders that sit inside others.
+function Step-FolderContained($f, $job, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
+    $threshold = [double]$Settings.MostlyDuplicatePercent / 100
+    $ignoreCase = [StringComparer]::OrdinalIgnoreCase
+    $index = $f.Index
+    while ($f.I -lt $f.Candidates.Count -and $Watch.ElapsedMilliseconds -lt $Milliseconds) {
+        $inner = $f.Candidates[$f.I]; $f.I++
+        if (-not (Test-InnerAllowed $inner $f)) { continue }
+        $job.CurrentPath = $inner.Path
+        $innerPrefix = $inner.Path + '\'
+        $innerInfo = @{ HoldsKeeper = $null }
+        $innerFiles = Get-SubtreeFiles $inner $innerInfo
+        # Removing it would take away files that another match keeps.
+        if ($innerInfo.HoldsKeeper) { continue }
+        $overlap = New-Object 'System.Collections.Generic.Dictionary[string,long]' ($ignoreCase)
+        $chain = New-Object 'System.Collections.Generic.List[string]'
+        foreach ($file in $innerFiles) {
+            if ($file.Size -le 0 -or -not $file.Hash) { continue }
+            $copies = $index[$file.Hash]
+            if ($null -eq $copies) { continue }
+            $seen = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
+            foreach ($copy in $copies) {
+                if ($copy.Dir.Equals($inner.Path, [StringComparison]::OrdinalIgnoreCase) -or $copy.Dir.StartsWith($innerPrefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+                # A copy inside a folder that is itself suggested for removal does not count.
+                $chain.Clear(); $blocked = $false
+                $current = $copy.Dir
+                while ($current) {
+                    $record = $script:Dirs[$current]
+                    if (-not $record) { break }
+                    if ($inner.Path.StartsWith($current + '\', [StringComparison]::OrdinalIgnoreCase)) { break }
+                    if ($record.Mark -eq 1) { $blocked = $true; break }
+                    [void]$chain.Add($current)
+                    $current = $record.Parent
+                }
+                if ($blocked) { continue }
+                foreach ($dirPath in $chain) {
+                    if ($seen.Add($dirPath)) {
+                        $value = 0L
+                        [void]$overlap.TryGetValue($dirPath, [ref]$value)
+                        $overlap[$dirPath] = $value + $file.Size
+                    }
+                }
+            }
+        }
+        $best = $null; [double]$bestPct = 0
+        # Folders inside the same game, program or project as this one are not compared with it.
+        $innerUnit = Get-OutermostUnit $inner.Path
+        $sameUnitSkipped = $false
+        foreach ($entry in $overlap.GetEnumerator()) {
+            $outer = $script:Dirs[$entry.Key]
+            # Never compared again: what sits inside a matched folder, and a folder already reported as inside another.
+            if ($outer.Parent -and ((Test-UnderSet $outer.Parent $f.Covered) -or (Test-UnderSet $outer.Parent $f.MatchedB))) { continue }
+            if (Test-UnderSet $outer.Path $f.ContainCovered) { continue }
+            $pct = [Math]::Min([double]1.0, $entry.Value / [double]$inner.Size)
+            if ($innerUnit -and (Test-Under $outer.Path $innerUnit.Path)) { if ($pct -ge $threshold) { $sameUnitSkipped = $true }; continue }
+            if ($pct -gt $bestPct -or ($pct -eq $bestPct -and $best -and $outer.Size -lt $best.Size)) { $best = $outer; $bestPct = $pct }
+        }
+        if (-not $best -or $bestPct -lt $threshold) { if ($sameUnitSkipped) { $f.SameUnit++ }; continue }
+        # A folder inside a game, program or project that sits inside a loose folder says nothing to do:
+        # nothing in a unit is removed on its own, and the loose folder stays. A match between two different
+        # units stays listed, in its own section.
+        if ((Get-EnclosingUnit $inner.Path $false) -and -not (Get-OutermostUnit $best.Path)) { $f.LockedOnly++; continue }
+        $pairKey = @($inner.Path, $best.Path) | Sort-Object
+        if (-not $f.ReportedPairs.Add($pairKey -join '|')) { continue }
+
+        $pair = Measure-FolderPair $inner $innerFiles $best
+        $fullA = $pair.DifferingCount -eq 0
+        $fullB = $pair.OnlyInBCount -eq 0
+        $swapped = $false
+        if ($fullA) { $relation = if ($fullB) { 'SAME_FILES' } else { 'INSIDE' } }
+        elseif ($fullB -and $best.Count -ge $Settings.MinFolderFiles -and -not $pair.BHoldsKeeper -and (Test-InnerAllowed $best $f) -and -not ((Get-EnclosingUnit $best.Path $false) -and -not (Get-OutermostUnit $inner.Path))) {
+            # The other folder sits entirely inside this one: report it that way round.
+            $relation = 'INSIDE'; $swapped = $true
+        } else {
+            $pctA = [int][Math]::Floor(100 * ($pair.SizeA - $pair.DifferingBytes) / [Math]::Max([double]1, [double]$pair.SizeA))
+            if ($pctA -lt $Settings.MostlyDuplicatePercent) { continue }
+            $relation = 'OVERLAP'
+        }
+        if ($swapped) {
+            $A = $best; $B = $inner
+            $differing = $pair.OnlyInB; $differingCount = $pair.OnlyInBCount; $differingBytes = $pair.OnlyInBBytes; $matchList = $pair.BMatches
+            $onlyOther = $pair.Differing; $onlyOtherCount = $pair.DifferingCount; $onlyOtherBytes = $pair.DifferingBytes
+            $countA = $pair.CountB; $matchedA = $pair.BMatches.Count
+            $pctA = 100
+            $pctB = [int][Math]::Floor(100 * ($pair.SizeA - $pair.DifferingBytes) / [Math]::Max([double]1, [double]$pair.SizeA))
+        } else {
+            $A = $inner; $B = $best
+            $differing = $pair.Differing; $differingCount = $pair.DifferingCount; $differingBytes = $pair.DifferingBytes; $matchList = $pair.Matches
+            $onlyOther = $pair.OnlyInB; $onlyOtherCount = $pair.OnlyInBCount; $onlyOtherBytes = $pair.OnlyInBBytes
+            $countA = $pair.CountA; $matchedA = $pair.Matches.Count
+            $pctA = if ($fullA) { 100 } else { [int][Math]::Floor(100 * ($pair.SizeA - $pair.DifferingBytes) / [Math]::Max([double]1, [double]$pair.SizeA)) }
+            $pctB = if ($pair.SizeB -gt 0) { [int][Math]::Floor(100 * $pair.CoveredB / [double]$pair.SizeB) } else { 0 }
+        }
+        $deletable = $relation -ne 'OVERLAP'
+        $innerMember = New-FolderMember $A $true $true
+        $innerMember.Role = 'inside'
+        # Partly shared: shown, never removable as a folder, whatever MostlyDuplicatePercent says.
+        if (-not $deletable -and -not $innerMember.Locked) { $innerMember.Locked = $true; $innerMember.LockReason = Get-PartialFolderReason $differingCount $countA }
+        $innerMember.Delete = $deletable -and -not $innerMember.Locked -and -not $innerMember.Note -and -not $innerMember.KeptIn
+        $outerMember = New-FolderMember $B $false $false
+        $outerMember.Role = 'container'; $outerMember.Keep = $true; $outerMember.Locked = $true
+        $outerMember.LockReason = 'keeps the files of the other folder, so it always stays'
+        # The folder that stays is in a cloud provider's sync root: the inner one is never ticked for you (Complete-Group).
+        if ($outerMember.Synced) { $innerMember.Delete = $false }
+        if ($deletable) {
+            # Reported: nothing inside either folder is listed or compared again.
+            [void]$f.ContainCovered.Add($A.Path)
+            [void]$f.MatchedB.Add($B.Path)
+            if (-not $innerMember.Locked) {
+                $A.Mark = 1
+                if ($B.Mark -eq 0 -or $B.Mark -eq 4) { $B.Mark = 2 }
+                [void]$f.Outers.Add($B.Path)
+            }
+        } else {
+            # An overlap is shown, never ticked; its duplicate files are listed under it.
+            $A.Mark = 4
+            [void]$f.Overlaps.Add($A.Path)
+        }
+        $group = New-DupGroup 'contained' $relation @($innerMember, $outerMember)
+        $group.Category = Get-RowCategory @($innerMember, $outerMember); $group.Size = $A.Size; $group.FileCount = $A.Count
+        $group.Pct = $pctA; $group.PctB = $pctB; $group.Full = $deletable
+        $group.Differing = @($differing | Sort-Object Path); $group.DifferingCount = $differingCount; $group.DifferingBytes = $differingBytes
+        $group.Matches = $matchList
+        $group.OnlyInB = @($onlyOther | Sort-Object Path); $group.OnlyInBCount = $onlyOtherCount; $group.OnlyInBBytes = $onlyOtherBytes
+        $group.CountA = $countA; $group.MatchedCountA = $matchedA
+        # A folder the scan did not read fully (HasDots) still makes its row, locked (Get-SubtreeBlock): the words
+        # claim only the files the scan read.
+        $group.NotFullyRead = if ($relation -eq 'SAME_FILES') { [int][bool]$A.HasDots + [int][bool]$B.HasDots } elseif ($deletable) { [int][bool]$A.HasDots } else { 0 }
+        $group.KeepReason = if (-not $deletable) { $script:OverlapKeepReason } elseif ($A.HasDots) { "holds every file of '$($A.Name)' that the scan read" } else { "holds every file of '$($A.Name)'" }
+        # The duplicate files of an overlap are listed under it, not as rows of their own.
+        if (-not $deletable) { $f.OverlapByA[$A.Path] = $group }
+        [void]$f.Groups.Add($group)
+    }
+    $job.FoldDone = $f.I
+    if ($f.I -lt $f.Candidates.Count) { return }
+    $f.Candidates = $null
+    $f.Stage = 'rollup'; $f.I = 0
+    $job.FoldStage = 'Reporting the highest matching folders only'; $job.FoldDone = 0; $job.FoldTotal = $f.ClusterGroups.Count
+}
+
+# Step 4, stage 'rollup' (Invoke-FolderStep): reports the highest matching folders only.
+function Step-FolderRollup($f, $job, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
+    $ignoreCase = [StringComparer]::OrdinalIgnoreCase
+    # A folder reported as sitting inside another covers everything in it: a matching copy inside it
+    # leaves its own group, and a group left with one copy goes away. The keeper is chosen again when
+    # the old one left.
+    foreach ($group in $f.ClusterGroups) {
+        # Also leaves: a copy inside the bigger folder of an "inside" match (never compared again).
+        $kept = @($group.Members | Where-Object { -not (Test-UnderSet $_.Path $f.ContainCovered) -and -not (Test-UnderSet ([IO.Path]::GetDirectoryName($_.Path)) $f.MatchedB) })
+        if ($kept.Count -eq $group.Members.Count) { continue }
+        foreach ($member in $group.Members) { $record = $script:Dirs[$member.Path]; if ($record -and $record.Mark -ne 2) { $record.Mark = 0 } }
+        if ($kept.Count -lt 2) { $group.Members = @(); continue }
+        # What is left sits all inside one and the same unit (a game's language packs, say): never
+        # compared with itself, so the row goes, as in the clusters stage.
+        if (-not @($kept | Where-Object { -not $_.Locked }).Count -and (Test-SameUnit @($kept | ForEach-Object { $_.Path }))) {
+            $f.SameUnit++
+            $group.Members = @(); continue
+        }
+        $group.Members = $kept
+        # A folder the scan did not read fully may be one that left: the row's words count those that stay.
+        $group.NotFullyRead = @($kept | Where-Object { $keptRecord = $script:Dirs[[string]$_.Path]; $keptRecord -and $keptRecord.HasDots }).Count
+        Set-GroupKeeper $group ($group.Relation -eq 'IDENTICAL')
+        Update-ClusterMarks $group
+    }
+    # A folder inside another that is reported higher up is covered by that row, so its own row goes.
+    $remaining = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($group in $f.Groups) {
+        if (@($group.Members).Count -lt 2) { continue }
+        if ($group.Kind -eq 'contained') {
+            $innerPath = @($group.Members | Where-Object { $_.Role -eq 'inside' })[0].Path
+            $parentPath = [IO.Path]::GetDirectoryName($innerPath)
+            if ($parentPath -and ((Test-UnderSet $parentPath $f.ContainCovered) -or (Test-UnderSet $parentPath $f.MatchedB))) { continue }
+        }
+        [void]$remaining.Add($group)
+    }
+    # An overlap whose shared part is all in subfolders that are matched on their own (inside or same
+    # files, with the same other folder) says nothing more than those rows, so it goes.
+    $matchedInner = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($group in $remaining) {
+        if ($group.Kind -ne 'contained' -or $group.Relation -eq 'OVERLAP') { continue }
+        [void]$matchedInner.Add(@{ Inner = @($group.Members | Where-Object { $_.Role -eq 'inside' })[0]; Outer = @($group.Members | Where-Object { $_.Role -eq 'container' })[0] })
+    }
+    $f.Groups = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($group in $remaining) {
+        if ($group.Kind -eq 'contained' -and $group.Relation -eq 'OVERLAP' -and $matchedInner.Count) {
+            $inner = @($group.Members | Where-Object { $_.Role -eq 'inside' })[0]; $outer = @($group.Members | Where-Object { $_.Role -eq 'container' })[0]
+            [double]$explained = 0
+            foreach ($pair in $matchedInner) { if ((Test-Under $pair.Inner.Path $inner.Path) -and -not $pair.Inner.Path.Equals($inner.Path, [StringComparison]::OrdinalIgnoreCase) -and (Test-Under $pair.Outer.Path $outer.Path)) { $explained += $pair.Inner.Size } }
+            if ($explained -gt 0 -and $explained -ge ([double]$group.Size - [double]$group.DifferingBytes)) { [void]$f.OverlapByA.Remove($inner.Path); continue }
+        }
+        [void]$f.Groups.Add($group)
+    }
+    # The files of the other folder that an "inside" match keeps are hidden by design. Any other duplicate
+    # file inside such a folder is counted, so the log can say how many are not listed on their own.
+    $f.MatchFiles = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
+    foreach ($group in $f.Groups) { if ($group.Kind -eq 'contained' -and $group.Relation -ne 'OVERLAP' -and $group.Matches) { foreach ($match in $group.Matches) { [void]$f.MatchFiles.Add($match.Path) } } }
+    $f.HiddenInB = 0
+    # Files inside a matched folder (every copy of an identical match, both folders of an "inside" match)
+    # are never listed or compared on their own: the folder row stands for them.
+    $f.FileExclude = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
+    $f.FileKeep = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
+    foreach ($path in $f.ContainCovered) { [void]$f.FileExclude.Add($path) }
+    foreach ($path in $f.MatchedB) { [void]$f.FileExclude.Add($path) }
+    foreach ($group in $f.ClusterGroups) { foreach ($member in @($group.Members)) { [void]$f.FileExclude.Add($member.Path) } }
+    $f.DirState = New-Object 'System.Collections.Generic.Dictionary[string,string]' ($ignoreCase)
+    $f.Keys = New-Object 'System.Collections.Generic.List[string]' (, [string[]]@($f.Index.Keys))
+    # Copies of one book, zipped or not, are grouped by the hash of the book.
+    if ($job.ZipIdent) { foreach ($identKey in $job.ZipIdent.Keys) { if (-not $f.Index.ContainsKey($identKey)) { $f.Keys.Add($identKey) } } }
+    $f.Stage = 'files'; $f.I = 0
+    $job.FoldStage = 'Grouping duplicate files'; $job.FoldDone = 0; $job.FoldTotal = $f.Keys.Count
+}
+
+# Step 4, stage 'files' (Invoke-FolderStep): groups the duplicate files.
+function Step-FolderFiles($f, $job, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
+    # Identical files whose folder is not already reported. Each copy shows how much of its folder is duplicated.
+    while ($f.I -lt $f.Keys.Count -and $Watch.ElapsedMilliseconds -lt $Milliseconds) {
+        $key = $f.Keys[$f.I]; $f.I++
+        $picked = New-Object 'System.Collections.Generic.List[object]'
+        $states = New-Object 'System.Collections.Generic.List[string]'
+        foreach ($file in (Get-FileGroupSource $f $job $key)) {
+            # A copy of a book (a zip, or a plain file checked with one) is grouped under the hash of the book only.
+            if ($file.Ident -and $file.Ident -ne $key) { continue }
+            $state = Get-DirState $file.Dir $f
+            if ($state -eq 'x') {
+                if ($f.MatchedB.Count -and -not $f.MatchFiles.Contains($file.Path) -and (Test-UnderSet $file.Dir $f.MatchedB) -and -not (Test-UnderSet $file.Dir $f.ContainCovered)) { $f.HiddenInB++ }
+                continue
+            }
+            [void]$picked.Add($file); [void]$states.Add($state)
+        }
+        if ($picked.Count -lt 2) { continue }
+        $members = New-Object 'System.Collections.Generic.List[object]'
+        $free = 0
+        for ($i = 0; $i -lt $picked.Count; $i++) {
+            $file = $picked[$i]
+            $lock = if ($states[$i]) { "part of the matched folder $($states[$i]), which stays as a whole" } else { Get-LockReason $file.Path $false }
+            if (-not $lock) { $free++ }
+            [void]$members.Add((New-FileMember $file $lock))
+        }
+        # Nothing can be done file by file when every copy belongs to a matched folder or a unit. Copies all in
+        # cloud sync roots (OneDrive and the like), none in a matched folder, are listed all the same: the line
+        # under the row says where to delete the extra ones.
+        # Copies of a photo that all sit in different photo sets are listed all the same, though nothing in
+        # them can be removed: in the section of matches between units, and view only in the photo review
+        # (never ticked, not counted as space to free).
+        $betweenPhotoSets = $false
+        if ($free -eq 0) {
+            if (Test-SameUnit @($picked | ForEach-Object { $_.Dir })) { $f.SameUnit++; continue }
+            $betweenPhotoSets = -not @($states | Where-Object { $_ }).Count -and -not @($members | Where-Object { $_.Unit -ne 'Photos' -or -not (Test-PhotoName ([string]$_.Path)) }).Count
+            if (-not $betweenPhotoSets -and (@($states | Where-Object { $_ }).Count -or -not (Test-AllInSyncRoots $members))) { $f.LockedOnly++; continue }
+        }
+        $zipped = $job.ZipIdent -and $job.ZipIdent.ContainsKey($key) -and @($picked | Where-Object { $_.Ident -eq $key -and $_.Extension -eq '.zip' }).Count -gt 0
+        $group = New-DupGroup 'files' $(if ($zipped) { 'SAME_BOOK' } else { 'IDENTICAL' }) $members.ToArray()
+        # Such a row is never put under a pair of folders: the pair row would be listed with nothing to remove.
+        if ($betweenPhotoSets) { $group | Add-Member -NotePropertyName PhotoSets -NotePropertyValue $true -Force }
+        $group.Hash = $key; $group.Size = $members[0].Size; $group.FileCount = 1
+        # Copies of one book differ in size (a zip is smaller): the row counts the smallest.
+        if ($zipped) { $group.Size = [long](@($members | ForEach-Object { [long]$_.Size } | Measure-Object -Minimum).Minimum) }
+        [void]$f.Groups.Add($group)
+    }
+    $job.FoldDone = $f.I
+    if ($f.I -lt $f.Keys.Count) { return }
+
+    # Folder pairs: two copies of a file in two different folders are shown under that pair of folders,
+    # with how much of each folder is in the other. Inside an overlap already reported, under that row.
+    # Copies in one folder, or in three or more folders, stay a group of their own.
+    $newPairs = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($group in $f.Groups) {
+        if ($group.Kind -ne 'files') { continue }
+        # Copies of one book (a zip and a plain file) stay a row of their own: the pair rows compare byte hashes.
+        if ($group.Relation -eq 'SAME_BOOK') { continue }
+        if ($group.PSObject.Properties['PhotoSets']) { continue }
+        $dirs = @($group.Members | ForEach-Object { $_.Location } | Sort-Object -Unique)
+        if ($dirs.Count -ne 2) { continue }
+        $owner = $null
+        foreach ($order in @(@($dirs[0], $dirs[1]), @($dirs[1], $dirs[0]))) {
+            $candidate = Get-OverlapOwner $order[0] $f
+            if ($candidate) {
+                $container = @($candidate.Members | Where-Object { $_.Role -eq 'container' })[0]
+                if ($container -and (Test-Under $order[1] $container.Path)) { $owner = $candidate; break }
+            }
+        }
+        if (-not $owner) {
+            $pairKey = $dirs[0] + '|' + $dirs[1]
+            $owner = $f.Pairs[$pairKey]
+            if (-not $owner) { $owner = New-PairGroup $dirs[0] $dirs[1] $f; $f.Pairs[$pairKey] = $owner; [void]$newPairs.Add($owner) }
+            $owner.Size += $group.Size
+        }
+        $group.Parent = $owner
+        $owner.ChildCount++
+    }
+    foreach ($pairGroup in $newPairs) { $f.Groups.Add($pairGroup) }
+    $f.LooseFiles = $null
+    # Biggest saving first: sort by size times extra copies (Array.Sort is far faster than Sort-Object here).
+    $groupArray = $f.Groups.ToArray()
+    $sortKeys = New-Object 'double[]' $groupArray.Length
+    for ($i = 0; $i -lt $groupArray.Length; $i++) { $sortKeys[$i] = -1.0 * [double]$groupArray[$i].Size * [Math]::Max([double]1, [double]($groupArray[$i].Members.Count - 1)) }
+    # Both arguments are cast to [Array]: untyped, PowerShell 5.1 picks the generic overload, which sorts only
+    # a converted copy of the items, so the order was never applied. Array.Sort is not stable: groups with the
+    # same saving keep the order they were found in (sorted by position inside each run of equal keys).
+    $positions = New-Object 'int[]' $groupArray.Length
+    for ($i = 0; $i -lt $positions.Length; $i++) { $positions[$i] = $i }
+    [Array]::Sort([Array]$sortKeys, [Array]$positions)
+    $runStart = 0
+    for ($i = 1; $i -le $positions.Length; $i++) {
+        if ($i -lt $positions.Length -and $sortKeys[$i] -eq $sortKeys[$runStart]) { continue }
+        if ($i - $runStart -gt 1) { [Array]::Sort([Array]$positions, $runStart, $i - $runStart) }
+        $runStart = $i
+    }
+    $inOrder = New-Object 'object[]' $groupArray.Length
+    for ($i = 0; $i -lt $positions.Length; $i++) { $inOrder[$i] = $groupArray[$positions[$i]] }
+    $f.Ordered = $inOrder
+    $f.DirState = $null
+    $f.Stage = 'keepers'; $f.I = 0
+    $job.FoldStage = 'Suggesting which copy to keep'; $job.FoldDone = 0; $job.FoldTotal = $groupArray.Length
+}
+
+# Step 4, stage 'keepers' (Invoke-FolderStep): suggests which copy to keep.
+function Step-FolderKeepers($f, $job, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
+    while ($f.I -lt $f.Ordered.Length -and $Watch.ElapsedMilliseconds -lt $Milliseconds) {
+        $group = $f.Ordered[$f.I]; $f.I++
+        $group.Id = 'g' + $f.I
+        if ($job.FoldDone -eq 0 -or ($f.I % 200) -eq 0) { $job.CurrentPath = $group.Members[0].Path }
+        if ($group.Kind -eq 'files') { Set-GroupKeeper $group $true; $group.Category = $group.Members[0].Category }
+        # Every copy is checked to be a separate item on disk (ALIAS) and the kept copy to be readable.
+        Complete-Group $group
+    }
+    $job.FoldDone = $f.I
+    if ($f.I -lt $f.Ordered.Length) { return }
+    # Rows inside a pair or an overlap: link them to it, add up what they free, and pick the category
+    # with the most bytes. A row whose pair went away stands on its own.
+    $present = New-Object 'System.Collections.Generic.HashSet[object]'
+    foreach ($group in $f.Ordered) { [void]$present.Add($group) }
+    $childBytes = @{}
+    foreach ($group in $f.Ordered) {
+        if (-not $group.Parent) { continue }
+        if (-not $present.Contains($group.Parent)) { $group.Parent = $null; continue }
+        $group.ParentId = $group.Parent.Id
+        $group.Parent.Freed += $group.Freed
+        if (-not $childBytes.ContainsKey($group.Parent.Id)) { $childBytes[$group.Parent.Id] = @{} }
+        $childBytes[$group.Parent.Id][$group.Category] = [long]$childBytes[$group.Parent.Id][$group.Category] + $group.Size
+    }
+    foreach ($group in $f.Ordered) {
+        $group.Parent = $null
+        # A pair takes the category of most of the files listed under it, but stays Music when a copy is a
+        # music album or inside one (Get-RowCategory).
+        if ($group.Kind -eq 'pair' -and $childBytes.ContainsKey($group.Id) -and -not (Test-AlbumRow $group.Members)) {
+            $group.Category = @($childBytes[$group.Id].GetEnumerator() | Sort-Object Value -Descending)[0].Key
+        }
+    }
+    if ($f.HiddenInB) { Write-Log "$($f.HiddenInB) duplicate files sit inside a folder that holds every file the scan read of another folder (an 'inside' or 'same files' row) and are not compared or listed on their own: nothing inside a matched folder is compared again." }
+    if ($f.LockedOnly) { Write-Log "$($f.LockedOnly) duplicate groups were not listed because no copy can be removed on its own: every copy sits inside a matched folder, inside a project, game, program, lab, version, photo set or music album, or is never removed." }
+    if ($f.SameUnit) { Write-Log "$($f.SameUnit) matches were not listed because every copy sits inside one and the same game, program, project, photo set or music album (its language packs, shared sounds, the cover of each disc and the like): what is inside one is never compared with itself. Whole games, programs, projects, photo sets and music albums are still compared with each other." }
+    $script:DupGroups = $f.Ordered
+    $f.Stage = 'done'
+}
+
 # Step 4 runs in short time slices like the other steps, so the page keeps updating and Pause works.
 # Its state lives in $job.Fold: Stage says which part runs, I is the position in that part's list.
 # Order: fingerprints -> groups of matching folders -> folders inside others (coverage both ways) ->
 # roll-up (copies inside a folder reported higher up leave their groups) -> file groups -> keepers.
+# Each stage is a function of its own (Step-Folder<Stage>): it returns when its time is up, the next call goes on
+# from there, and at its end it sets the next stage.
 function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
     $job = $script:Job
-    $hashCount = $job.HashCount
-    $threshold = [double]$Settings.MostlyDuplicatePercent / 100
     $ignoreCase = [StringComparer]::OrdinalIgnoreCase
 
     if (-not $job.Fold) {
@@ -1325,465 +1882,22 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
     $f = $job.Fold
 
     switch ($f.Stage) {
-        'fingerprint' {
-            while ($f.I -lt $f.Order.Count -and $Watch.ElapsedMilliseconds -lt $Milliseconds) {
-                $record = $f.Order[$f.I]; $f.I++
-                if (($f.I % 500) -eq 0) { $job.CurrentPath = $record.Path }
-                Get-FolderFingerprint $record $hashCount
-            }
-            $job.FoldDone = $f.I
-            if ($f.I -lt $f.Order.Count) { return }
-            # The chosen folders themselves, now that everything below them is counted.
-            foreach ($rootRecord in $script:RootRecs.Values) { Update-ProgramFacts $rootRecord }
-            # What a lock or a unit answer was worked out while the program facts were still being counted is wrong:
-            # start the answers again now that every folder has its facts (step 21).
-            $script:UnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ($ignoreCase)
-            $script:OuterUnitCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ($ignoreCase)
-            $script:AncestorCache = New-Object 'System.Collections.Generic.Dictionary[string,object]' ($ignoreCase)
+        'fingerprint' { Step-FolderFingerprint $f $job $Watch $Milliseconds }
 
-            # Empty folders: nothing inside at all (not even names starting with a dot). Reported separately,
-            # never as duplicates. Only the outermost one of a chain. Not on a boot or recovery partition, where
-            # nothing is removed, and not inside a game, program, project or other unit (step 21).
-            $emptyInUnits = 0
-            $empty = foreach ($record in $script:Dirs.Values) {
-                if ($record.Count -ne 0 -or $record.HasDots) { continue }
-                if (Get-BootPartitionOf $record.Path) { continue }
-                if ($record.Parent) { $parentRecord = $script:Dirs[$record.Parent]; if ($parentRecord -and $parentRecord.Count -eq 0 -and -not $parentRecord.HasDots) { continue } }
-                if ((Get-EnclosingUnit $record.Path $false) -or (Test-InsideLockRoot $record.Path)) { $emptyInUnits++; continue }
-                [pscustomobject]@{ Path = $record.Path; Name = $record.Name; Location = [IO.Path]::GetDirectoryName($record.Path) }
-            }
-            $script:EmptyFolders = @($empty | Sort-Object Path)
-            if ($emptyInUnits) { Write-Log "Empty folders inside games, programs and other units are not listed: $emptyInUnits." }
+        # What is inside the zips, and which zips hold a book that is also somewhere else.
+        'zips' { Step-FolderZips $f $job $Watch $Milliseconds }
 
-            # Matching folders, whatever their own names or drives: the same files (and, unless renamed content
-            # is matched too, the same names inside). Biggest first; with equal sizes the outer folder first.
-            $byKey = New-Object 'System.Collections.Generic.Dictionary[string,object]'
-            $withName = $Settings.FolderNameMode -eq 'match_folder_name'
-            foreach ($record in $script:Dirs.Values) {
-                if (-not $record.Cp -or $record.Size -le 0 -or $record.Count -lt $Settings.MinFolderFiles) { continue }
-                $key = if ($Settings.MatchRenamedContent) { $record.Cp } else { $record.Fp }
-                if ($withName) { $key = $key + '|' + $record.Name.ToLowerInvariant() }
-                $list = $byKey[$key]
-                if ($null -eq $list) { $list = New-Object 'System.Collections.Generic.List[object]'; $byKey[$key] = $list }
-                [void]$list.Add($record)
-            }
-            $f.Clusters = @($byKey.Values | Where-Object { $_.Count -ge 2 } | Sort-Object @{ Expression = { $_[0].Size }; Descending = $true }, @{ Expression = { $_[0].Depth }; Descending = $false })
-            # Every folder of those matches, the ones inside them too: what is inside one is never listed on its own in
-            # "Duplicates found so far", which opens only after this (Get-LiveGroupList), since the final list compares
-            # such folders as whole folders. All of them, not only those the rows will list (Covered): a folder with
-            # identical twins can also sit inside a folder matched later (an "inside" row). The final list (FileExclude)
-            # can still list a few of their files, next to a copy outside, when no row takes their folder: those wait
-            # for the end.
-            $f.TwinDirs = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
-            foreach ($list in $f.Clusters) { foreach ($record in $list) { [void]$f.TwinDirs.Add($record.Path) } }
-            $f.Order = $null
-            $f.Stage = 'zips'; $f.I = 0
-            $job.FoldStage = 'Looking inside zips'; $job.FoldDone = 0; $job.FoldTotal = 0
-        }
+        'clusters' { Step-FolderClusters $f $job $Watch $Milliseconds }
 
-        # Step 22 and 22b: what is inside the zips, and which zips hold a book that is also somewhere else.
-        'zips' {
-            if (-not $job.ZipPass) { Start-ZipLookPass }
-            if (-not (Invoke-ZipLookStep $Watch $Milliseconds)) { return }
-            $job.ZipPass = $null
-            $f.Stage = 'clusters'; $f.I = 0
-            $job.FoldStage = 'Grouping matching folders'; $job.FoldDone = 0; $job.FoldTotal = $f.Clusters.Count
-        }
+        'index' { Step-FolderIndex $f $job $Watch $Milliseconds }
 
-        'clusters' {
-            while ($f.I -lt $f.Clusters.Count -and $Watch.ElapsedMilliseconds -lt $Milliseconds) {
-                $list = $f.Clusters[$f.I]; $f.I++
-                # Nothing inside a folder already reported is listed again.
-                $members = @($list | Where-Object { $_.Cp -and -not (Test-UnderSet $_.Path $f.Covered) })
-                $members = @($members | Where-Object { $candidate = $_; -not @($members | Where-Object { $_ -ne $candidate -and $candidate.Path.StartsWith($_.Path + '\', [StringComparison]::OrdinalIgnoreCase) }).Count })
-                if ($members.Count -lt 2) { continue }
-                $job.CurrentPath = $members[0].Path
-                foreach ($member in $members) { [void]$f.Covered.Add($member.Path) }
-                $memberObjects = @($members | ForEach-Object { New-FolderMember $_ $true $true })
-                $sameNames = @($members | Where-Object { $_.Fp -ne $members[0].Fp }).Count -eq 0
-                $group = New-DupGroup 'folders' $(if ($sameNames) { 'IDENTICAL' } else { 'SAME_CONTENT' }) $memberObjects
-                $group.Fingerprint = $members[0].Cp; $group.Size = $members[0].Size; $group.FileCount = $members[0].Count
-                # Same content under different names inside: shown, never ticked for you.
-                Set-GroupKeeper $group $null $sameNames
-                Update-ClusterMarks $group
-                # When every copy is locked (never removed, or inside a project or other unit) nothing can be done
-                # here: it is not listed, but what is inside is still covered by it. Copies that all sit inside
-                # one unit (a game's language packs, the covers of a music album's discs) are counted apart. Copies all in cloud sync
-                # roots (OneDrive and the like) are listed: the line under the row says where to delete the extra ones.
-                if (@($memberObjects | Where-Object { -not $_.Locked }).Count) { [void]$f.Groups.Add($group) }
-                elseif (Test-SameUnit @($members | ForEach-Object { $_.Path })) { $f.SameUnit++ }
-                elseif (Test-AllInSyncRoots $memberObjects) { [void]$f.Groups.Add($group) }
-                else { $f.LockedOnly++ }
-                [void]$f.ClusterGroups.Add($group)
-            }
-            $job.FoldDone = $f.I
-            if ($f.I -lt $f.Clusters.Count) { return }
-            $f.Clusters = $null
-            $f.Stage = 'index'; $f.I = 0
-            $job.FoldStage = 'Indexing duplicate files'; $job.FoldDone = 0; $job.FoldTotal = $script:Files.Count
-        }
+        'contained' { Step-FolderContained $f $job $Watch $Milliseconds }
 
-        'index' {
-            $files = $script:Files
-            while ($f.I -lt $files.Count -and $Watch.ElapsedMilliseconds -lt $Milliseconds) {
-                $file = $files[$f.I]; $f.I++
-                if ($file.Size -le 0 -or -not $file.Hash -or $hashCount[$file.Hash] -lt 2) { continue }
-                $list = $f.Index[$file.Hash]
-                if ($null -eq $list) { $list = New-Object 'System.Collections.Generic.List[object]'; $f.Index[$file.Hash] = $list }
-                [void]$list.Add($file)
-            }
-            $job.FoldDone = $f.I
-            if ($f.I -lt $files.Count) { return }
-            # Folders that sit inside others: most (or all) of a folder's bytes also exist inside one other folder.
-            # Biggest first, and with equal sizes the outer folder first, so a parent is reported before what is in it.
-            $f.Candidates = @($script:Dirs.Values | Where-Object { $_.Count -ge $Settings.MinFolderFiles -and $_.Size -gt 0 -and $_.SharedBytes -ge ($threshold * $_.Size) } | Sort-Object @{ Expression = { $_.Size }; Descending = $true }, @{ Expression = { $_.Depth }; Descending = $false })
-            $f.Stage = 'contained'; $f.I = 0
-            $job.FoldStage = 'Looking for folders that sit inside others'; $job.FoldDone = 0; $job.FoldTotal = $f.Candidates.Count
-        }
+        'rollup' { Step-FolderRollup $f $job $Watch $Milliseconds }
 
-        'contained' {
-            $index = $f.Index
-            while ($f.I -lt $f.Candidates.Count -and $Watch.ElapsedMilliseconds -lt $Milliseconds) {
-                $inner = $f.Candidates[$f.I]; $f.I++
-                if (-not (Test-InnerAllowed $inner $f)) { continue }
-                $job.CurrentPath = $inner.Path
-                $innerPrefix = $inner.Path + '\'
-                $innerInfo = @{ HoldsKeeper = $null }
-                $innerFiles = Get-SubtreeFiles $inner $innerInfo
-                # Removing it would take away files that another match keeps.
-                if ($innerInfo.HoldsKeeper) { continue }
-                $overlap = New-Object 'System.Collections.Generic.Dictionary[string,long]' ($ignoreCase)
-                $chain = New-Object 'System.Collections.Generic.List[string]'
-                foreach ($file in $innerFiles) {
-                    if ($file.Size -le 0 -or -not $file.Hash) { continue }
-                    $copies = $index[$file.Hash]
-                    if ($null -eq $copies) { continue }
-                    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
-                    foreach ($copy in $copies) {
-                        if ($copy.Dir.Equals($inner.Path, [StringComparison]::OrdinalIgnoreCase) -or $copy.Dir.StartsWith($innerPrefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
-                        # A copy inside a folder that is itself suggested for removal does not count.
-                        $chain.Clear(); $blocked = $false
-                        $current = $copy.Dir
-                        while ($current) {
-                            $record = $script:Dirs[$current]
-                            if (-not $record) { break }
-                            if ($inner.Path.StartsWith($current + '\', [StringComparison]::OrdinalIgnoreCase)) { break }
-                            if ($record.Mark -eq 1) { $blocked = $true; break }
-                            [void]$chain.Add($current)
-                            $current = $record.Parent
-                        }
-                        if ($blocked) { continue }
-                        foreach ($dirPath in $chain) {
-                            if ($seen.Add($dirPath)) {
-                                $value = 0L
-                                [void]$overlap.TryGetValue($dirPath, [ref]$value)
-                                $overlap[$dirPath] = $value + $file.Size
-                            }
-                        }
-                    }
-                }
-                $best = $null; [double]$bestPct = 0
-                # Folders inside the same game, program or project as this one are not compared with it.
-                $innerUnit = Get-OutermostUnit $inner.Path
-                $sameUnitSkipped = $false
-                foreach ($entry in $overlap.GetEnumerator()) {
-                    $outer = $script:Dirs[$entry.Key]
-                    # Never compared again: what sits inside a matched folder, and a folder already reported as inside another.
-                    if ($outer.Parent -and ((Test-UnderSet $outer.Parent $f.Covered) -or (Test-UnderSet $outer.Parent $f.MatchedB))) { continue }
-                    if (Test-UnderSet $outer.Path $f.ContainCovered) { continue }
-                    $pct = [Math]::Min([double]1.0, $entry.Value / [double]$inner.Size)
-                    if ($innerUnit -and (Test-Under $outer.Path $innerUnit.Path)) { if ($pct -ge $threshold) { $sameUnitSkipped = $true }; continue }
-                    if ($pct -gt $bestPct -or ($pct -eq $bestPct -and $best -and $outer.Size -lt $best.Size)) { $best = $outer; $bestPct = $pct }
-                }
-                if (-not $best -or $bestPct -lt $threshold) { if ($sameUnitSkipped) { $f.SameUnit++ }; continue }
-                # A folder inside a game, program or project that sits inside a loose folder says nothing to do (step 21):
-                # nothing in a unit is removed on its own, and the loose folder stays. A match between two different
-                # units stays listed, in its own section.
-                if ((Get-EnclosingUnit $inner.Path $false) -and -not (Get-OutermostUnit $best.Path)) { $f.LockedOnly++; continue }
-                $pairKey = @($inner.Path, $best.Path) | Sort-Object
-                if (-not $f.ReportedPairs.Add($pairKey -join '|')) { continue }
+        'files' { Step-FolderFiles $f $job $Watch $Milliseconds }
 
-                $pair = Measure-FolderPair $inner $innerFiles $best
-                $fullA = $pair.DifferingCount -eq 0
-                $fullB = $pair.OnlyInBCount -eq 0
-                $swapped = $false
-                if ($fullA) { $relation = if ($fullB) { 'SAME_FILES' } else { 'INSIDE' } }
-                elseif ($fullB -and $best.Count -ge $Settings.MinFolderFiles -and -not $pair.BHoldsKeeper -and (Test-InnerAllowed $best $f) -and -not ((Get-EnclosingUnit $best.Path $false) -and -not (Get-OutermostUnit $inner.Path))) {
-                    # The other folder sits entirely inside this one: report it that way round.
-                    $relation = 'INSIDE'; $swapped = $true
-                } else {
-                    $pctA = [int][Math]::Floor(100 * ($pair.SizeA - $pair.DifferingBytes) / [Math]::Max([double]1, [double]$pair.SizeA))
-                    if ($pctA -lt $Settings.MostlyDuplicatePercent) { continue }
-                    $relation = 'OVERLAP'
-                }
-                if ($swapped) {
-                    $A = $best; $B = $inner
-                    $differing = $pair.OnlyInB; $differingCount = $pair.OnlyInBCount; $differingBytes = $pair.OnlyInBBytes; $matchList = $pair.BMatches
-                    $onlyOther = $pair.Differing; $onlyOtherCount = $pair.DifferingCount; $onlyOtherBytes = $pair.DifferingBytes
-                    $countA = $pair.CountB; $matchedA = $pair.BMatches.Count
-                    $pctA = 100
-                    $pctB = [int][Math]::Floor(100 * ($pair.SizeA - $pair.DifferingBytes) / [Math]::Max([double]1, [double]$pair.SizeA))
-                } else {
-                    $A = $inner; $B = $best
-                    $differing = $pair.Differing; $differingCount = $pair.DifferingCount; $differingBytes = $pair.DifferingBytes; $matchList = $pair.Matches
-                    $onlyOther = $pair.OnlyInB; $onlyOtherCount = $pair.OnlyInBCount; $onlyOtherBytes = $pair.OnlyInBBytes
-                    $countA = $pair.CountA; $matchedA = $pair.Matches.Count
-                    $pctA = if ($fullA) { 100 } else { [int][Math]::Floor(100 * ($pair.SizeA - $pair.DifferingBytes) / [Math]::Max([double]1, [double]$pair.SizeA)) }
-                    $pctB = if ($pair.SizeB -gt 0) { [int][Math]::Floor(100 * $pair.CoveredB / [double]$pair.SizeB) } else { 0 }
-                }
-                $deletable = $relation -ne 'OVERLAP'
-                $innerMember = New-FolderMember $A $true $true
-                $innerMember.Role = 'inside'
-                # Partly shared: shown, never removable as a folder, whatever MostlyDuplicatePercent says.
-                if (-not $deletable -and -not $innerMember.Locked) { $innerMember.Locked = $true; $innerMember.LockReason = Get-PartialFolderReason $differingCount $countA }
-                $innerMember.Delete = $deletable -and -not $innerMember.Locked -and -not $innerMember.Note -and -not $innerMember.KeptIn
-                $outerMember = New-FolderMember $B $false $false
-                $outerMember.Role = 'container'; $outerMember.Keep = $true; $outerMember.Locked = $true
-                $outerMember.LockReason = 'keeps the files of the other folder, so it always stays'
-                # The folder that stays is in a cloud provider's sync root: the inner one is never ticked for you (Complete-Group).
-                if ($outerMember.Synced) { $innerMember.Delete = $false }
-                if ($deletable) {
-                    # Reported: nothing inside either folder is listed or compared again.
-                    [void]$f.ContainCovered.Add($A.Path)
-                    [void]$f.MatchedB.Add($B.Path)
-                    if (-not $innerMember.Locked) {
-                        $A.Mark = 1
-                        if ($B.Mark -eq 0 -or $B.Mark -eq 4) { $B.Mark = 2 }
-                        [void]$f.Outers.Add($B.Path)
-                    }
-                } else {
-                    # An overlap is shown, never ticked; its duplicate files are listed under it.
-                    $A.Mark = 4
-                    [void]$f.Overlaps.Add($A.Path)
-                }
-                $group = New-DupGroup 'contained' $relation @($innerMember, $outerMember)
-                $group.Category = Get-RowCategory @($innerMember, $outerMember); $group.Size = $A.Size; $group.FileCount = $A.Count
-                $group.Pct = $pctA; $group.PctB = $pctB; $group.Full = $deletable
-                $group.Differing = @($differing | Sort-Object Path); $group.DifferingCount = $differingCount; $group.DifferingBytes = $differingBytes
-                $group.Matches = $matchList
-                $group.OnlyInB = @($onlyOther | Sort-Object Path); $group.OnlyInBCount = $onlyOtherCount; $group.OnlyInBBytes = $onlyOtherBytes
-                $group.CountA = $countA; $group.MatchedCountA = $matchedA
-                $group.KeepReason = if ($deletable) { "holds every file of '$($A.Name)'" } else { $script:OverlapKeepReason }
-                # The duplicate files of an overlap are listed under it, not as rows of their own.
-                if (-not $deletable) { $f.OverlapByA[$A.Path] = $group }
-                [void]$f.Groups.Add($group)
-            }
-            $job.FoldDone = $f.I
-            if ($f.I -lt $f.Candidates.Count) { return }
-            $f.Candidates = $null
-            $f.Stage = 'rollup'; $f.I = 0
-            $job.FoldStage = 'Reporting the highest matching folders only'; $job.FoldDone = 0; $job.FoldTotal = $f.ClusterGroups.Count
-        }
-
-        'rollup' {
-            # A folder reported as sitting inside another covers everything in it: a matching copy inside it
-            # leaves its own group, and a group left with one copy goes away. The keeper is chosen again when
-            # the old one left.
-            foreach ($group in $f.ClusterGroups) {
-                # Also leaves: a copy inside the bigger folder of an "inside" match (never compared again).
-                $kept = @($group.Members | Where-Object { -not (Test-UnderSet $_.Path $f.ContainCovered) -and -not (Test-UnderSet ([IO.Path]::GetDirectoryName($_.Path)) $f.MatchedB) })
-                if ($kept.Count -eq $group.Members.Count) { continue }
-                foreach ($member in $group.Members) { $record = $script:Dirs[$member.Path]; if ($record -and $record.Mark -ne 2) { $record.Mark = 0 } }
-                if ($kept.Count -lt 2) { $group.Members = @(); continue }
-                # What is left sits all inside one and the same unit (a game's language packs, say): never
-                # compared with itself, so the row goes, as in the clusters stage.
-                if (-not @($kept | Where-Object { -not $_.Locked }).Count -and (Test-SameUnit @($kept | ForEach-Object { $_.Path }))) {
-                    $f.SameUnit++
-                    $group.Members = @(); continue
-                }
-                $group.Members = $kept
-                Set-GroupKeeper $group $null ($group.Relation -eq 'IDENTICAL')
-                Update-ClusterMarks $group
-            }
-            # A folder inside another that is reported higher up is covered by that row, so its own row goes.
-            $remaining = New-Object 'System.Collections.Generic.List[object]'
-            foreach ($group in $f.Groups) {
-                if (@($group.Members).Count -lt 2) { continue }
-                if ($group.Kind -eq 'contained') {
-                    $innerPath = @($group.Members | Where-Object { $_.Role -eq 'inside' })[0].Path
-                    $parentPath = [IO.Path]::GetDirectoryName($innerPath)
-                    if ($parentPath -and ((Test-UnderSet $parentPath $f.ContainCovered) -or (Test-UnderSet $parentPath $f.MatchedB))) { continue }
-                }
-                [void]$remaining.Add($group)
-            }
-            # An overlap whose shared part is all in subfolders that are matched on their own (inside or same
-            # files, with the same other folder) says nothing more than those rows, so it goes.
-            $matchedInner = New-Object 'System.Collections.Generic.List[object]'
-            foreach ($group in $remaining) {
-                if ($group.Kind -ne 'contained' -or $group.Relation -eq 'OVERLAP') { continue }
-                [void]$matchedInner.Add(@{ Inner = @($group.Members | Where-Object { $_.Role -eq 'inside' })[0]; Outer = @($group.Members | Where-Object { $_.Role -eq 'container' })[0] })
-            }
-            $f.Groups = New-Object 'System.Collections.Generic.List[object]'
-            foreach ($group in $remaining) {
-                if ($group.Kind -eq 'contained' -and $group.Relation -eq 'OVERLAP' -and $matchedInner.Count) {
-                    $inner = @($group.Members | Where-Object { $_.Role -eq 'inside' })[0]; $outer = @($group.Members | Where-Object { $_.Role -eq 'container' })[0]
-                    [double]$explained = 0
-                    foreach ($pair in $matchedInner) { if ((Test-Under $pair.Inner.Path $inner.Path) -and -not $pair.Inner.Path.Equals($inner.Path, [StringComparison]::OrdinalIgnoreCase) -and (Test-Under $pair.Outer.Path $outer.Path)) { $explained += $pair.Inner.Size } }
-                    if ($explained -gt 0 -and $explained -ge ([double]$group.Size - [double]$group.DifferingBytes)) { [void]$f.OverlapByA.Remove($inner.Path); continue }
-                }
-                [void]$f.Groups.Add($group)
-            }
-            # The files of the other folder that an "inside" match keeps are hidden by design. Any other duplicate
-            # file inside such a folder is counted, so the log can say how many are not listed on their own.
-            $f.MatchFiles = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
-            foreach ($group in $f.Groups) { if ($group.Kind -eq 'contained' -and $group.Relation -ne 'OVERLAP' -and $group.Matches) { foreach ($match in $group.Matches) { [void]$f.MatchFiles.Add($match.Path) } } }
-            $f.HiddenInB = 0
-            # Files inside a matched folder (every copy of an identical match, both folders of an "inside" match)
-            # are never listed or compared on their own: the folder row stands for them.
-            $f.FileExclude = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
-            $f.FileKeep = New-Object 'System.Collections.Generic.HashSet[string]' ($ignoreCase)
-            foreach ($path in $f.ContainCovered) { [void]$f.FileExclude.Add($path) }
-            foreach ($path in $f.MatchedB) { [void]$f.FileExclude.Add($path) }
-            foreach ($group in $f.ClusterGroups) { foreach ($member in @($group.Members)) { [void]$f.FileExclude.Add($member.Path) } }
-            $f.DirState = New-Object 'System.Collections.Generic.Dictionary[string,string]' ($ignoreCase)
-            $f.Keys = New-Object 'System.Collections.Generic.List[string]' (, [string[]]@($f.Index.Keys))
-            # Copies of one book, zipped or not (step 22b), are grouped by the hash of the book.
-            if ($job.ZipIdent) { foreach ($identKey in $job.ZipIdent.Keys) { if (-not $f.Index.ContainsKey($identKey)) { $f.Keys.Add($identKey) } } }
-            $f.Stage = 'files'; $f.I = 0
-            $job.FoldStage = 'Grouping duplicate files'; $job.FoldDone = 0; $job.FoldTotal = $f.Keys.Count
-        }
-
-        'files' {
-            # Identical files whose folder is not already reported. Each copy shows how much of its folder is duplicated.
-            while ($f.I -lt $f.Keys.Count -and $Watch.ElapsedMilliseconds -lt $Milliseconds) {
-                $key = $f.Keys[$f.I]; $f.I++
-                $picked = New-Object 'System.Collections.Generic.List[object]'
-                $states = New-Object 'System.Collections.Generic.List[string]'
-                foreach ($file in (Get-FileGroupSource $f $job $key)) {
-                    # A copy of a book (a zip, or a plain file checked with one) is grouped under the hash of the book only.
-                    if ($file.Ident -and $file.Ident -ne $key) { continue }
-                    $state = Get-DirState $file.Dir $f
-                    if ($state -eq 'x') {
-                        if ($f.MatchedB.Count -and -not $f.MatchFiles.Contains($file.Path) -and (Test-UnderSet $file.Dir $f.MatchedB) -and -not (Test-UnderSet $file.Dir $f.ContainCovered)) { $f.HiddenInB++ }
-                        continue
-                    }
-                    [void]$picked.Add($file); [void]$states.Add($state)
-                }
-                if ($picked.Count -lt 2) { continue }
-                $members = New-Object 'System.Collections.Generic.List[object]'
-                $free = 0
-                for ($i = 0; $i -lt $picked.Count; $i++) {
-                    $file = $picked[$i]
-                    $lock = if ($states[$i]) { "part of the matched folder $($states[$i]), which stays as a whole" } else { Get-LockReason $file.Path $false }
-                    if (-not $lock) { $free++ }
-                    [void]$members.Add((New-FileMember $file $lock))
-                }
-                # Nothing can be done file by file when every copy belongs to a matched folder or a unit. Copies all in
-                # cloud sync roots (OneDrive and the like), none in a matched folder, are listed all the same: the line
-                # under the row says where to delete the extra ones.
-                # Copies of a photo that all sit in different photo sets are listed all the same, though nothing in
-                # them can be removed: in the section of matches between units, and view only in the photo review
-                # (never ticked, not counted as space to free).
-                $betweenPhotoSets = $false
-                if ($free -eq 0) {
-                    if (Test-SameUnit @($picked | ForEach-Object { $_.Dir })) { $f.SameUnit++; continue }
-                    $betweenPhotoSets = -not @($states | Where-Object { $_ }).Count -and -not @($members | Where-Object { $_.Unit -ne 'Photos' -or -not (Test-PhotoName ([string]$_.Path)) }).Count
-                    if (-not $betweenPhotoSets -and (@($states | Where-Object { $_ }).Count -or -not (Test-AllInSyncRoots $members))) { $f.LockedOnly++; continue }
-                }
-                $zipped = $job.ZipIdent -and $job.ZipIdent.ContainsKey($key) -and @($picked | Where-Object { $_.Ident -eq $key -and $_.Extension -eq '.zip' }).Count -gt 0
-                $group = New-DupGroup 'files' $(if ($zipped) { 'SAME_BOOK' } else { 'IDENTICAL' }) $members.ToArray()
-                # Such a row is never put under a pair of folders: the pair row would be listed with nothing to remove.
-                if ($betweenPhotoSets) { $group | Add-Member -NotePropertyName PhotoSets -NotePropertyValue $true -Force }
-                $group.Hash = $key; $group.Size = $members[0].Size; $group.FileCount = 1
-                # Copies of one book differ in size (a zip is smaller): the row counts the smallest.
-                if ($zipped) { $group.Size = [long](@($members | ForEach-Object { [long]$_.Size } | Measure-Object -Minimum).Minimum) }
-                [void]$f.Groups.Add($group)
-            }
-            $job.FoldDone = $f.I
-            if ($f.I -lt $f.Keys.Count) { return }
-
-            # Folder pairs: two copies of a file in two different folders are shown under that pair of folders,
-            # with how much of each folder is in the other. Inside an overlap already reported, under that row.
-            # Copies in one folder, or in three or more folders, stay a group of their own.
-            $newPairs = New-Object 'System.Collections.Generic.List[object]'
-            foreach ($group in $f.Groups) {
-                if ($group.Kind -ne 'files') { continue }
-                # Copies of one book (a zip and a plain file) stay a row of their own: the pair rows compare byte hashes.
-                if ($group.Relation -eq 'SAME_BOOK') { continue }
-                if ($group.PSObject.Properties['PhotoSets']) { continue }
-                $dirs = @($group.Members | ForEach-Object { $_.Location } | Sort-Object -Unique)
-                if ($dirs.Count -ne 2) { continue }
-                $owner = $null
-                foreach ($order in @(@($dirs[0], $dirs[1]), @($dirs[1], $dirs[0]))) {
-                    $candidate = Get-OverlapOwner $order[0] $f
-                    if ($candidate) {
-                        $container = @($candidate.Members | Where-Object { $_.Role -eq 'container' })[0]
-                        if ($container -and (Test-Under $order[1] $container.Path)) { $owner = $candidate; break }
-                    }
-                }
-                if (-not $owner) {
-                    $pairKey = $dirs[0] + '|' + $dirs[1]
-                    $owner = $f.Pairs[$pairKey]
-                    if (-not $owner) { $owner = New-PairGroup $dirs[0] $dirs[1] $f; $f.Pairs[$pairKey] = $owner; [void]$newPairs.Add($owner) }
-                    $owner.Size += $group.Size
-                }
-                $group.Parent = $owner
-                $owner.ChildCount++
-            }
-            foreach ($pairGroup in $newPairs) { $f.Groups.Add($pairGroup) }
-            $f.LooseFiles = $null
-            # Biggest saving first: sort by size times extra copies (Array.Sort is far faster than Sort-Object here).
-            $groupArray = $f.Groups.ToArray()
-            $sortKeys = New-Object 'double[]' $groupArray.Length
-            for ($i = 0; $i -lt $groupArray.Length; $i++) { $sortKeys[$i] = -1.0 * [double]$groupArray[$i].Size * [Math]::Max([double]1, [double]($groupArray[$i].Members.Count - 1)) }
-            # Both arguments are cast to [Array]: untyped, PowerShell 5.1 picks the generic overload, which sorts only
-            # a converted copy of the items, so the order was never applied. Array.Sort is not stable: groups with the
-            # same saving keep the order they were found in (sorted by position inside each run of equal keys).
-            $positions = New-Object 'int[]' $groupArray.Length
-            for ($i = 0; $i -lt $positions.Length; $i++) { $positions[$i] = $i }
-            [Array]::Sort([Array]$sortKeys, [Array]$positions)
-            $runStart = 0
-            for ($i = 1; $i -le $positions.Length; $i++) {
-                if ($i -lt $positions.Length -and $sortKeys[$i] -eq $sortKeys[$runStart]) { continue }
-                if ($i - $runStart -gt 1) { [Array]::Sort([Array]$positions, $runStart, $i - $runStart) }
-                $runStart = $i
-            }
-            $inOrder = New-Object 'object[]' $groupArray.Length
-            for ($i = 0; $i -lt $positions.Length; $i++) { $inOrder[$i] = $groupArray[$positions[$i]] }
-            $f.Ordered = $inOrder
-            $f.DirState = $null
-            $f.Stage = 'keepers'; $f.I = 0
-            $job.FoldStage = 'Suggesting which copy to keep'; $job.FoldDone = 0; $job.FoldTotal = $groupArray.Length
-        }
-
-        'keepers' {
-            while ($f.I -lt $f.Ordered.Length -and $Watch.ElapsedMilliseconds -lt $Milliseconds) {
-                $group = $f.Ordered[$f.I]; $f.I++
-                $group.Id = 'g' + $f.I
-                if ($job.FoldDone -eq 0 -or ($f.I % 200) -eq 0) { $job.CurrentPath = $group.Members[0].Path }
-                if ($group.Kind -eq 'files') { Set-GroupKeeper $group $null $true; $group.Category = $group.Members[0].Category }
-                # Every copy is checked to be a separate item on disk (ALIAS) and the kept copy to be readable.
-                Complete-Group $group
-            }
-            $job.FoldDone = $f.I
-            if ($f.I -lt $f.Ordered.Length) { return }
-            # Rows inside a pair or an overlap: link them to it, add up what they free, and pick the category
-            # with the most bytes. A row whose pair went away stands on its own.
-            $present = New-Object 'System.Collections.Generic.HashSet[object]'
-            foreach ($group in $f.Ordered) { [void]$present.Add($group) }
-            $childBytes = @{}
-            foreach ($group in $f.Ordered) {
-                if (-not $group.Parent) { continue }
-                if (-not $present.Contains($group.Parent)) { $group.Parent = $null; continue }
-                $group.ParentId = $group.Parent.Id
-                $group.Parent.Freed += $group.Freed
-                if (-not $childBytes.ContainsKey($group.Parent.Id)) { $childBytes[$group.Parent.Id] = @{} }
-                $childBytes[$group.Parent.Id][$group.Category] = [long]$childBytes[$group.Parent.Id][$group.Category] + $group.Size
-            }
-            foreach ($group in $f.Ordered) {
-                $group.Parent = $null
-                # A pair takes the category of most of the files listed under it, but stays Music when a copy is a
-                # music album or inside one (Get-RowCategory).
-                if ($group.Kind -eq 'pair' -and $childBytes.ContainsKey($group.Id) -and -not (Test-AlbumRow $group.Members)) {
-                    $group.Category = @($childBytes[$group.Id].GetEnumerator() | Sort-Object Value -Descending)[0].Key
-                }
-            }
-            if ($f.HiddenInB) { Write-Log "$($f.HiddenInB) duplicate files sit inside a folder that holds another whole folder (an 'inside' or 'same files' row) and are not compared or listed on their own: nothing inside a matched folder is compared again." }
-            if ($f.LockedOnly) { Write-Log "$($f.LockedOnly) duplicate groups were not listed because no copy can be removed on its own: every copy sits inside a matched folder, inside a project, game, program, lab, version, photo set or music album, or is never removed." }
-            if ($f.SameUnit) { Write-Log "$($f.SameUnit) matches were not listed because every copy sits inside one and the same game, program, project, photo set or music album (its language packs, shared sounds, the cover of each disc and the like): what is inside one is never compared with itself. Whole games, programs, projects, photo sets and music albums are still compared with each other." }
-            $script:DupGroups = $f.Ordered
-            $f.Stage = 'done'
-        }
+        'keepers' { Step-FolderKeepers $f $job $Watch $Milliseconds }
     }
 }
 

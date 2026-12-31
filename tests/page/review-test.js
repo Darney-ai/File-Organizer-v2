@@ -4,9 +4,9 @@
 // answers are stood in for.
 'use strict';
 const fs = require('fs');
-const { El } = require('./dom.js');
+const { El, servedPage, trackFocus } = require('./dom.js');
 if (!process.env.REVIEW_FILE) { console.log('FAIL  REVIEW_FILE is not set: run run-page-tests.ps1'); process.exit(1); }
-const pageText = fs.readFileSync(process.env.REVIEW_FILE, 'utf8');
+const pageText = servedPage(process.env.REVIEW_FILE);
 const scriptStart = pageText.indexOf('<script>'), scriptEnd = pageText.lastIndexOf('</script>');
 if (scriptStart < 0 || scriptEnd < scriptStart) { console.log('FAIL  no <script> in ' + process.env.REVIEW_FILE); process.exit(1); }
 let js = pageText.slice(scriptStart + '<script>'.length, scriptEnd);
@@ -34,11 +34,12 @@ const startKeys = [];
 for (const g of groups) for (const m of g.Members) if (m.Delete && !m.Locked) startKeys.push(g.Id + '|' + m.Path);
 
 // The page, run in a context of its own, with the organizer's answers stood in for. openPage() starts it again with
-// other photo groups (the folder rows below): the names here then point to that page.
+// other photo groups (the folder rows below): the names here then point to that page. hash: the part of its address
+// after "#" (the size range the Duplicates page sends), none if left out.
 let byId, document, calls, sandbox, ev, seq = 1;
 const reply = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => { if (body === undefined) throw new Error('not JSON'); return body; } });
 const vm = require('vm');
-function openPage(photos, startKeys) {
+function openPage(photos, startKeys, hash) {
   const ids = {}, made = [];
   const doc = {
     createElement: t => new El(t), createTextNode: t => { const e = new El('#text'); e._text = String(t); return e; },
@@ -50,9 +51,10 @@ function openPage(photos, startKeys) {
     document: doc, console, Blob: class { constructor(p) { this.parts = p; } },
     window: { listeners: {}, addEventListener(t, f) { (box.window.listeners[t] = box.window.listeners[t] || []).push(f); }, scrollTo() {} },
     navigator: { sendBeacon(url) { (box.__beacons = box.__beacons || []).push(url); return true; } },
-    location: { reload() { box.__reloaded = (box.__reloaded || 0) + 1; } },
+    location: { hash: hash || '', reload() { box.__reloaded = (box.__reloaded || 0) + 1; } },
     __intervals: [], setInterval(f, ms) { box.__intervals.push({ f, ms }); return box.__intervals.length; }, clearInterval() {},
-    setTimeout(f) { return 0; }, clearTimeout() {},
+    // Timers are recorded, and run only by a check.
+    setTimeout(f, ms) { (box.__timeouts = box.__timeouts || []).push({ f, ms }); return box.__timeouts.length; }, clearTimeout() {},
     Node: El,
     fetch: async (url, opts) => {
       const route = url.replace(/^\/__SESSION__/, ''), method = (opts && opts.method) || 'GET';
@@ -64,6 +66,8 @@ function openPage(photos, startKeys) {
       if (route === '/api/photo-open') return reply(200, box.__openReply ? box.__openReply(call) : { ok: true });
       if (/^\/api\/photo-info\//.test(route)) return reply(200, box.__info || { Path: '', Size: 2400000, Modified: '2019-07-14 18:03', Changed: false, Width: 4032, Height: 3024, Problem: null });
       if (/^\/api\/photo-folder\//.test(route)) return box.__folderReply ? box.__folderReply(call) : reply(404, { Error: 'Not found' });
+      // The removal's routes (removalChecks): answered by the check that uses them.
+      if (box.__routes && box.__routes[route]) return box.__routes[route](call);
       if (/^\/photo\//.test(route)) return box.__photoReply ? box.__photoReply(call) : reply(422, { Error: 'No preview: only Microsoft\'s picture decoders are used, and this picture needs another one.' });
       return reply(404, { Error: 'Not found' });
     }
@@ -104,7 +108,7 @@ const posts = () => calls.filter(c => c.method === 'POST' && c.route === '/api/p
     ok('tile: a locked copy shows 🔒 with its reason, and has no tick box and no Keep this one', markText(3) === '🔒 LOCKED' && t3.className === 'tile lock' && t3.textContent.includes('only the whole photo set can be removed') && all(t3, 'input').length === 0 && !t3.textContent.includes('Keep this one'), t3.textContent.slice(0, 200));
     ok('tile: a note on a copy is shown', tileOf(4).textContent.includes('⚠ a name a person may have chosen'), '');
     ok('group: a tie says so', all(byId.groups, 'section')[1].textContent.includes('TIE'), '');
-    ok('summary: what is ticked and what it frees, counting the main list only; the removal is confirmed on the Duplicates tab', byId.summary.textContent.includes('60 groups of identical photos · 121 copies') && byId.summary.textContent.includes('60 ticked for removal · frees') && byId.summary.textContent.includes('Confirm the removal on the Duplicates tab.'), byId.summary.textContent);
+    ok('summary: what is ticked and what it frees, counting the main list only; under it Tick all, Untick all and the red button', byId.summary.textContent.includes('60 groups of identical photos · 121 copies') && byId.summary.textContent.includes('60 ticked for removal · frees') && JSON.stringify(all(byId.summary, 'button').map(b => b.textContent)) === JSON.stringify(['Tick all', 'Untick all', '🗑 Move selected to Recycle Bin…']) && !byId.summary.textContent.includes('organizer\'s page'), byId.summary.textContent);
     // 3. Pictures two at a time, by number and version, never by path.
     const started = () => imgs().filter(i => i.src);
     // The stand-in's isConnected is false until a tile is appended to the page (as in a browser): a picture asked for
@@ -238,6 +242,13 @@ const posts = () => calls.filter(c => c.method === 'POST' && c.route === '/api/p
   } catch (e) { console.log('FAIL  exception: ' + e.stack); }
   await folderChecks();
   await sizeChecks();
+  await rangeChecks();
+  await errorChecks();
+  await removalChecks();
+  await dialogChecks();
+  // 20. No "null" text anywhere: the stand-in records each null or undefined the page gave an element as a child.
+  (() => { const s = El.strayKids; ok('no "null" text: nothing in these checks gave an element null or undefined as a child (a browser shows it as text)', s.length === 0, s.length ? s.length + ' times, into: ' + [...new Set(s)].join(', ') : ''); })();
+  console.log('END  review-test.js: the last check ran');
 })();
 
 // 15. Folder rows: a whole folder of photos the same as another (identical folders, here three copies with 70 photos),
@@ -288,6 +299,16 @@ async function folderChecks() {
     return [s.className === 'group folder' && s.textContent.includes('📁 Identical folders: “Trip 2019” = “Trip 2019 (2)” = “Trip”') && s.textContent.includes('IDENTICAL') && s.textContent.includes('70 photos (+3 other files) · 1.9 MB each')
       && c.className === 'group folder' && c.textContent.includes('📁 “Sea picks” is fully inside “Sea”') && c.textContent.includes('A INSIDE B') && c.textContent.includes('5 photos · 488 KB')
       && all(s, 'img').length === 0 && all(c, 'img').length === 0 && listCalls().length === 0 && foldOf('g2').textContent === '▸ Show the photos' && foldOf('g2').getAttribute('aria-expanded') === 'false', s.textContent.slice(0, 160)];
+  });
+  await check('folders: a folder the scan did not read fully is never called whole: "as far as the scan read", and "inside" for "fully inside"; without it, the words as before', async () => {
+    const m = (name, role) => ({ Name: name, Role: role, Path: 'Z:\\' + name });
+    const rows = [{ Kind: 'folders', Relation: 'IDENTICAL', Members: [m('Trip', 'copy'), m('Trip (2)', 'copy')] }, { Kind: 'folders', Relation: 'SAME_CONTENT', Members: [m('Trip', 'copy'), m('Trip (2)', 'copy')] },
+      { Kind: 'contained', Relation: 'INSIDE', Members: [m('Sea picks', 'inside'), m('Sea', 'container')] }, { Kind: 'contained', Relation: 'SAME_FILES', Members: [m('Sea picks', 'inside'), m('Sea', 'container')] }];
+    const off = rows.map(g => ev('folderTitle')(g)).join(' / ');
+    rows.forEach(g => { g.NotFullyRead = 1; });
+    const on = rows.map(g => ev('folderTitle')(g)).join(' / ');
+    return [off === '📁 Identical folders: “Trip” = “Trip (2)” / 📁 Same content, different inner names: “Trip” ≈ “Trip (2)” / 📁 “Sea picks” is fully inside “Sea” / 📁 “Sea picks” has the same files, arranged differently, as “Sea”'
+      && on === '📁 Identical folders, as far as the scan read: “Trip” = “Trip (2)” / 📁 Same content, different inner names, as far as the scan read: “Trip” ≈ “Trip (2)” / 📁 “Sea picks” is inside “Sea”, as far as the scan read / 📁 “Sea picks” has the same files, arranged differently, as “Sea”, as far as the scan read', off + ' || ' + on];
   });
   await check('folders: each folder of the row on its line with its mark; a box for each one that can go, none for the one that keeps the files; Keep this one only for identical folders', async () => {
     const two = rowsOf('g2'), three = rowsOf('g3');
@@ -437,5 +458,357 @@ async function sizeChecks() {
   await check('rows per page: 25 groups or fewer show no pager at all', async () => {
     openPage(results(sg.slice(0, 25)), keys.slice(0, 25)); await settle();
     return [byId.pagerTop.children.length === 0 && byId.pagerBottom.children.length === 0 && shown().length === 25, byId.pagerTop.textContent];
+  });
+}
+
+// 17. The size range: the Duplicates page sends its range after "#" when 🖼 Visual compare is clicked; the tab
+// fills its own boxes from it and shows only the groups in it, each by its size as on that page. Files of 500 KB,
+// 3 MB and 2 GB, identical folders of 10 MB, a folder of 1.5 MB inside another, 55 files of 1,000 bytes, and one
+// group between photo sets (never filtered). Each check opens the tab again, so each stands on its own.
+async function rangeChecks() {
+  let rp = 0;
+  const KB = 1024, MB = 1048576, GB = 1073741824;
+  const filesGroup = (id, size) => ({ Id: id, Relation: 'IDENTICAL', Category: 'Pictures', Size: size, Between: false, Members: [
+    member(rp++, 'W:\\Pics\\A\\' + id + '.png', { Keep: true, Size: size }), member(rp++, 'W:\\Pics\\B\\' + id + '.png', { Delete: true, Size: size })] });
+  const folderGroup = (id, kind, size) => ({ Id: id, Kind: kind, Relation: kind === 'contained' ? 'INSIDE' : 'IDENTICAL', Category: 'Pictures', Size: size, FileCount: 4, Between: false, Full: true, DifferingCount: 0, DifferingBytes: 0, OnlyInBCount: 0, PhotoCount: 4, OtherCount: 0, Source: 'W:\\Keep\\' + id,
+    Members: [member(rp++, 'W:\\Keep\\' + id, { Keep: true, Size: size, FileCount: 4, Role: kind === 'contained' ? 'container' : null, Locked: kind === 'contained', LockReason: kind === 'contained' ? 'keeps the files of the other folder, so it always stays' : null }),
+      member(rp++, 'W:\\Copy\\' + id, { Delete: true, Size: size, FileCount: 4, Role: kind === 'contained' ? 'inside' : null })] });
+  const rg = [filesGroup('r1', 500 * KB), filesGroup('r2', 3 * MB), filesGroup('r3', 2 * GB), folderGroup('r4', 'folders', 10 * MB), folderGroup('r5', 'contained', 1.5 * MB)];
+  for (let i = 1; i <= 55; i++) rg.push(filesGroup('t' + i, 1000));
+  rg.push(Object.assign(filesGroup('r9', 5 * GB), { Between: true }));
+  rg[rg.length - 1].Members.forEach(m => { m.Locked = true; m.LockReason = 'inside the photo set W:\\Sets'; m.Delete = false; });
+  const keys = rg.filter(g => !g.Between).map(g => g.Id + '|' + g.Members[1].Path);
+  const results = { Rv: 7, ScanId: '3', ScanFinished: '2026-12-23 21:40', Busy: null, Groups: rg };
+  const open = async hash => { openPage(results, keys, hash); await settle(); };
+  const check = async (name, fn) => { let cond = false, detail = ''; try { [cond, detail] = await fn(); } catch (e) { detail = 'exception: ' + e.message; } ok(name, cond, detail); };
+  const shown = () => all(byId.groups, 'section').map(s => s.dataset.group).join(',');
+  const input = id => all(byId.sizeBar, 'input').find(x => x.attrs.id === id);
+  const unit = label => all(byId.sizeBar, 'select').find(x => x.attrs['aria-label'] === label);
+  const note = () => { const n = all(byId.sizeBar, 'span').find(x => x.attrs.id === 'sizeNote'); return n ? n.textContent : ''; };
+  const clear = () => all(byId.sizeBar, 'button').find(x => x.attrs.id === 'sizeClear');
+  const outside = () => { const n = all(byId.summary, 'span').find(x => x.attrs.id === 'outsideText'); return n ? n.textContent : ''; };
+  // A box or unit changed: the tab is drawn again by a timer of 0 ms (once the focus has moved), run here by hand.
+  const runLater = () => { const due = (sandbox.__timeouts || []).filter(x => x.ms === 0); sandbox.__timeouts = (sandbox.__timeouts || []).filter(x => x.ms !== 0); due.forEach(x => x.f()); };
+
+  await check('size range: with no range in the address every group shows; the bar has empty boxes in MB, Clear off, no note', async () => {
+    await open('');
+    return [/Page 1 of 2 · 60 groups/.test(byId.pagerTop.textContent) && !byId.sizeBar.hidden && input('sizeMin').value === '' && input('sizeMax').value === '' && unit('Smallest size, unit').value === 'MB' && clear().disabled === true && note() === '' && outside() === '', byId.pagerTop.textContent];
+  });
+  await check('size range: from the address, from 1 MB: the 3 MB and 2 GB files, the 10 MB folders and the 1.5 MB folder inside; one page', async () => {
+    await open('#min=1&minUnit=MB&max=&maxUnit=MB&n=5');
+    return [shown() === 'r2,r3,r4,r5' && byId.pagerTop.children.length === 0 && input('sizeMin').value === '1' && note() === 'Outside this size: 56 groups hidden.' && clear().disabled !== true, shown() + ' / ' + note()];
+  });
+  await check('size range: the totals count the groups shown; ticked copies outside the range get a line of their own', async () => {
+    await open('#min=1&minUnit=MB&max=&maxUnit=MB&n=5');
+    const s = byId.summary.textContent;
+    return [s.includes('2 groups of identical photos · 4 copies · 2 folder groups of photos') && s.includes('4 ticked for removal (2 folders)') && outside() === '56 more ticked copies are in groups outside this size. They stay ticked and are not removed from here.', s];
+  });
+  await check('size range: "1,5" from the address, both limits in the range: only the folder of exactly 1.5 MB', async () => {
+    await open('#min=1%2C5&minUnit=MB&max=1%2C5&maxUnit=MB&n=1');
+    return [shown() === 'r5' && input('sizeMin').value === '1,5' && input('sizeMax').value === '1,5', shown()];
+  });
+  await check('size range: a unit that is not KB, MB or GB is MB; a part that cannot be read is no limit', async () => {
+    await open('#min=2&minUnit=TB&max=%E0%A4%A&maxUnit=GB&n=2');
+    return [unit('Smallest size, unit').value === 'MB' && input('sizeMax').value === '' && shown() === 'r2,r3,r4', shown()];
+  });
+  await check('size range: up to 1 KB: the 55 small groups on two pages, counted as shown', async () => {
+    await open('#min=&minUnit=MB&max=1&maxUnit=KB&n=3');
+    return [/Page 1 of 2 · 55 groups/.test(byId.pagerTop.textContent) && all(byId.groups, 'section').length === 50 && note() === 'Outside this size: 5 groups hidden.', byId.pagerTop.textContent];
+  });
+  await check('size range: the large view walks only the groups shown', async () => {
+    await open('#min=1&minUnit=MB&max=&maxUnit=MB&n=5');
+    return [ev('pageGroups().map(g => g.Id).join(",")') === 'r2,r3,r4,r5', ev('pageGroups().map(g => g.Id).join(",")')];
+  });
+  await check('size range: typing in a box applies it on change and goes back to page 1, drawn once the focus has moved, which it keeps', async () => {
+    await open('');
+    all(byId.pagerTop, 'button').find(b => b.textContent === 'Next ▶').click(); await settle();
+    const before = ev('page');
+    const focused = [], ownFocus = El.prototype.focus; El.prototype.focus = function () { focused.push(this.id || this.attrs.id); };
+    const box = input('sizeMax'); box.value = ' 600 '; box.dispatch('change'); await settle();
+    const notYet = ev('page');
+    document.activeElement = unit('Largest size, unit'); runLater(); await settle();
+    const k = unit('Largest size, unit'); k.value = 'KB'; k.dispatch('change'); runLater(); await settle();
+    El.prototype.focus = ownFocus; delete document.activeElement;
+    return [notYet === 1 && focused[0] === 'sizeMaxUnit' && before === 1 && ev('page') === 0 && ev('sizeSet.max') === '600' && shown().split(',').length === 50 && shown().startsWith('r1,t1,') && /Page 1 of 2 · 56 groups/.test(byId.pagerTop.textContent), `${before} ${ev('page')} ${byId.pagerTop.textContent}`];
+  });
+  await check('size range: a click that leaves a box lands on the button pressed (Next), and the size still applies', async () => {
+    await open('');
+    const press = t => (document.listeners[t] || []).forEach(f => f({}));
+    // The button under the pointer is the one drawn when it is pressed.
+    const box = input('sizeMax'), next = all(byId.pagerTop, 'button').find(b => b.textContent === 'Next ▶');
+    box.value = '600'; press('pointerdown'); box.dispatch('change'); runLater(); await settle();
+    const stillThere = next.isConnected;
+    next.click(); press('pointerup'); runLater(); await settle();
+    // The click landed (page 2), and the size applies to it: 600 MB leaves out the 2 GB group.
+    return [stillThere === true && ev('sizeSet.max') === '600' && /Page 2 of 2 · 59 groups/.test(byId.pagerTop.textContent), `${stillThere} ${byId.pagerTop.textContent}`];
+  });
+  await check('size range: crossed or not a number: said in red; crossed shows no group, with a box saying so; a bad box leaves the other limit applied', async () => {
+    await open('#min=1&minUnit=GB&max=500&maxUnit=MB&n=4');
+    const crossedShown = shown(), crossed = note(), crossedBad = all(byId.sizeBar, 'span').find(x => x.attrs.id === 'sizeNote').className, empty = all(byId.groups, 'div').some(d => d.attrs.id === 'sizeEmpty');
+    const box = input('sizeMin'); box.value = 'abc'; box.dispatch('change'); runLater(); await settle();
+    return [crossedShown === '' && crossed === '⛔ The smallest size is larger than the largest: no group can match.' && /\bbad\b/.test(crossedBad) && empty && /\bbad\b/.test(input('sizeMin').className) && note() === 'Type a number, such as 1.5 or 1,5: the smallest size is not applied. Outside this size: 1 group hidden.' && /Page 1 of 2 · 59 groups/.test(byId.pagerTop.textContent), `${crossed} | ${note()}`];
+  });
+  await check('size range: Clear shows every group again', async () => {
+    await open('#min=1&minUnit=MB&max=&maxUnit=MB&n=5');
+    clear().click(); await settle();
+    return [/Page 1 of 2 · 60 groups/.test(byId.pagerTop.textContent) && input('sizeMin').value === '' && clear().disabled === true && note() === '' && outside() === '', byId.pagerTop.textContent];
+  });
+  await check('size range: the groups between photo sets are not filtered', async () => {
+    await open('#min=&minUnit=MB&max=1&maxUnit=KB&n=3');
+    return [/Copies in different photo sets \(1\)/.test(byId.betweenTitle.textContent), byId.betweenTitle.textContent.slice(0, 60)];
+  });
+  await check('size range: a new click on Visual compare (a new "#") loads the tab again, to take the new range', async () => {
+    await open('#min=1&minUnit=MB&max=&maxUnit=MB&n=5');
+    const was = sandbox.__reloaded || 0;
+    (sandbox.window.listeners.hashchange || []).forEach(f => f());
+    return [(sandbox.__reloaded || 0) === was + 1, String(sandbox.__reloaded)];
+  });
+}
+
+// A bad answer, as on the Duplicates page (the requests are common.js's): a broken settings file shows the stop box, a
+// wrong path the organizer's own words, and the error carries its status. When the organizer is gone, the tab says the
+// Duplicates page's words, and no notice shows after that.
+async function errorChecks() {
+  openPage(photos, startKeys); await settle();
+  const fatalBox = document.getElementById('fatalBox'), notice = document.getElementById('notice');
+  const shown = all(byId.groups, 'section').length;
+  let thrown = null;
+  sandbox.__folderReply = () => reply(400, { Error: 'line 2, position 25: a stray comma', Fatal: true });
+  await ev("api('/api/photo-folder/7/g0/0')").catch(e => { thrown = e; });
+  ok('stop box: a broken settings file shows it on the photo review too, with the organizer\'s words and what to do', fatalBox.hidden === false
+    && /^⛔ line 2, position 25: a stray comma\n\nThe organizer has stopped\. Fix the settings file, then start the organizer again \(Start File Organizer\.bat\)\.$/.test(fatalBox.textContent)
+    && !!thrown && thrown.status === 400, fatalBox.textContent);
+  ok('stop box: the page stays as it was under it (its groups; the box right under the notice, styled as on the Duplicates page)', shown === 50 && all(byId.groups, 'section').length === shown
+    && /<div id="notice" class="notice" hidden><\/div>\s*<div id="fatalBox" class="notice error fatal" hidden><\/div>/.test(pageText)
+    && /\.notice\.fatal\{white-space:pre-wrap;font-weight:600;border:1px solid var\(--red\)\}/.test(pageText), String(shown));
+  thrown = null;
+  sandbox.__folderReply = () => reply(404, { error: 'Not found' });
+  await ev("api('/api/photo-folder/7/g0/0')").catch(e => { thrown = e; });
+  ok('a wrong path: the organizer\'s own words ("Not found"), not "Request failed (404)", with the status', !!thrown && thrown.message === 'Not found' && thrown.status === 404, thrown && thrown.message);
+  sandbox.__pingFail = true;
+  await sandbox.__intervals.find(i => i.ms === 10000).f(); await sandbox.__intervals.find(i => i.ms === 10000).f(); await settle();
+  ok('organizer gone: the Duplicates page\'s words, with how to go on', byId.goneBox.hidden === false
+    && byId.goneBox.textContent === 'The organizer is no longer running (its window was closed, or it stopped by itself after a while with no sign of this page). You can close this tab. To go on, start it again with Start File Organizer.', byId.goneBox.textContent);
+  notice.hidden = true;
+  ev("notify('a notice after the organizer went')");
+  ok('organizer gone: no notice shows after that', notice.hidden === true && notice.textContent !== 'a notice after the organizer went', notice.textContent);
+}
+// 19. The dialogs keep the keyboard: the large view and #modal, as on the Duplicates page (web\common.js). The
+// stand-in has no focus of its own: here focus() sets document.activeElement and tells the document's focusin listeners,
+// as a browser does; a key is a keydown the check sends. The stand-in does not read the markup, so the large view's
+// eight buttons are made here, inside it, in the page's order, and #modalBox is put inside #modal.
+async function dialogChecks() {
+  const keys = []; for (const g of photos.Groups) for (const m of g.Members) if (m.Delete && !m.Locked) keys.push(g.Id + '|' + m.Path);
+  openPage(photos, keys); await settle();
+  const untrack = trackFocus(document);
+  const key = (k, extra) => { const e = Object.assign({ key: k, shiftKey: false, isComposing: false, prevented: false, preventDefault() { this.prevented = true; } }, extra); for (const f of document.listeners.keydown || []) f(e); return e.prevented; };
+  const byIdNow = id => document.getElementById(id), at = () => document.activeElement, viewer = byIdNow('viewer'), modal = byIdNow('modal'), modalBox = byIdNow('modalBox');
+  try {
+    modal.append(modalBox);
+    const bar = ['vPrevGroup', 'vPrev', 'vNext', 'vNextGroup', 'vFull', 'vFolder', 'vApp', 'vClose'].map(id => { const b = new El('button'); b.id = id; viewer.append(b); return b; });
+    const thumb = all(byId.groups, 'button').find(b => b.className === 'thumb');
+    thumb.focus(); thumb.click(); await settle();
+    ok('large view: it opens with the focus on itself, out of the Tab order', viewer.hidden === false && at() === viewer && viewer.attrs.tabindex === '-1', at() && (at().id || at().className));
+    const fromView = key('Tab') && at() === bar[0];
+    const lastToFirst = (bar[7].focus(), key('Tab')) && at() === bar[0];
+    const firstToLast = key('Tab', { shiftKey: true }) && at() === bar[7];
+    thumb.focus(); const pulled = at() === viewer;
+    ok('large view: Tab goes round its own buttons (⇞ Group first, ✕ Close last) and back, never to the photos behind', fromView && lastToFirst && firstToLast && pulled, [fromView, lastToFirst, firstToLast, pulled].join(' '));
+    key('Escape'); await settle();
+    ok('large view: Escape closes it, as before, and the focus goes back to the photo it was opened from', viewer.hidden === true && at() === thumb, at() && (at().id || at().className));
+    const red = all(byId.summary, 'button').find(b => b.id === 'recycleBtn');
+    red.focus(); red.click(); await settle();
+    const opened = modal.hidden === false && at() === modalBox && all(modalBox, 'h2')[0].attrs.id === 'modalTitle';
+    const redNow = all(byId.summary, 'button').find(b => b.id === 'recycleBtn'); byId.recycleBtn = redNow;
+    all(modalBox, 'button').find(b => b.textContent === 'Cancel').click(); await settle();
+    ok('Final summary here too: it takes the focus on its box; the ticks read on the way draw the red button again (the focus falls to the body, as in a browser), and Cancel gives the focus back to it as drawn now', opened && modal.hidden === true && at() === redNow && red !== redNow && !red.isConnected && /<div id="modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle">/.test(pageText), opened + ' ' + (at() && at().id));
+    // Escape presses its Cancel: nothing is sent to the organizer.
+    redNow.focus(); redNow.click(); await settle();
+    const redThen = all(byId.summary, 'button').find(b => b.id === 'recycleBtn'); byId.recycleBtn = redThen;
+    const shownAgain = modal.hidden === false && /^Final summary/.test(all(modalBox, 'h2')[0].textContent), before = calls.length;
+    const pressed = key('Escape'); await settle();
+    ok('Final summary: Escape presses Cancel: it closes, the focus goes back to the red button, and nothing is sent to the organizer', shownAgain && pressed && modal.hidden === true && at() === redThen && calls.length === before, [shownAgain, pressed, modal.hidden, at() && at().id, calls.length - before].join(' '));
+    // A Final summary that opens over the large view (a photo clicked while the red button's sync was on its way).
+    thumb.focus(); thumb.click(); await settle();
+    ev('RV_PAGE.confirm()'); await settle();
+    const over = viewer.hidden === false && modal.hidden === false && modal.style.zIndex === '21';
+    const esc1 = key('Escape') && modal.hidden === true && viewer.hidden === false && at() === viewer;
+    const esc2 = key('Escape') && viewer.hidden === true;
+    ok('a Final summary over the large view: one Escape closes the summary only, the next the large view', over && esc1 && esc2, [over, esc1, esc2].join(' '));
+    // The organizer gone: nothing in a dialog can act any more, and the large view keeps no hold on the keyboard.
+    thumb.focus(); thumb.click(); await settle();
+    ev('showGone()');
+    thumb.focus(); const stays = at() === thumb;
+    bar[7].focus(); const free = !key('Tab');
+    ok('the gone box: once it shows, the large view keeps no hold: focus on the page behind stays, a Tab is not turned', byIdNow('goneBox').hidden === false && stays && free, stays + ' ' + free);
+    const goneEscape = key('Escape') && viewer.hidden === true;
+    ok('the gone box: Escape still closes the large view, as before', goneEscape, String(goneEscape));
+  } catch (e) { ok('dialogs: exception', false, e.stack); }
+  finally { untrack(); }
+}
+
+// 18. Removing the ticked copies from this tab: Tick all, Untick all and the red button under the totals, with the
+// Duplicates page's Final summary, removal, progress and Done boxes (web\common.js), through the photo review's own
+// names for them. Groups of 3 MB, 1 MB, 2 KB, 4 KB (one copy locked) and 5 KB (both copies suggested), one between photo
+// sets, and two ticks in the Duplicates page's other rows, which this tab never shows.
+async function removalChecks() {
+  let rp = 0;
+  const grp = (id, size, list, extra) => Object.assign({ Id: id, Kind: 'files', Relation: 'IDENTICAL', Category: 'Pictures', Size: size, Between: false,
+    Members: list.map(([path, x]) => member(rp++, path, Object.assign({ Size: size }, x))) }, extra || {});
+  const rg = [
+    grp('r1', 3145728, [['Z:\\Trip\\IMG_1.jpg', { Keep: true }], ['Z:\\Backup\\IMG_1.jpg', { Delete: true }]]),
+    grp('r2', 1048576, [['Z:\\Sea\\S.jpg', { Keep: true }], ['Z:\\Backup\\S.jpg', { Delete: true }], ['Z:\\Old\\S.jpg', { Delete: true }]]),
+    grp('r3', 2048, [['Z:\\Icons\\a.png', { Keep: true }], ['Z:\\Backup\\a.png', { Delete: true }]]),
+    grp('r4', 4096, [['Z:\\Lock\\k.png', { Keep: true }], ['Z:\\Set\\k.png', { Delete: true, Locked: true, LockReason: 'inside the photo set Z:\\Set: only the whole photo set can be removed' }], ['Z:\\Other\\k.png', {}]]),
+    grp('r6', 5000, [['Z:\\Two\\t1.png', { Delete: true }], ['Z:\\Two\\t2.png', { Delete: true }]]),
+    grp('r9', 9000, [['Z:\\Sets\\A\\w.jpg', { Locked: true, LockReason: 'inside the photo set Z:\\Sets\\A' }], ['Z:\\Sets\\B\\w.jpg', { Locked: true, LockReason: 'inside the photo set Z:\\Sets\\B' }]], { Between: true })];
+  const rphotos = { Rv: 7, ScanId: '3', ScanFinished: '2026-12-23 21:40', Busy: null, UseToDelete: true, Groups: rg };
+  const K = { r1: 'r1|Z:\\Backup\\IMG_1.jpg', r2b: 'r2|Z:\\Backup\\S.jpg', r2c: 'r2|Z:\\Old\\S.jpg', r3: 'r3|Z:\\Backup\\a.png', r6a: 'r6|Z:\\Two\\t1.png', r6b: 'r6|Z:\\Two\\t2.png', r4: 'r4|Z:\\Set\\k.png', d7: 'd7|C:\\Docs\\a.pdf', d8: 'd8|C:\\Music\\b.mp3' };
+  const RANGE = '#min=1&minUnit=MB&max=&maxUnit=MB';
+  const check = async (name, fn) => { let cond = false, detail = ''; try { [cond, detail] = await fn(); } catch (e) { detail = 'exception: ' + e.message; } ok(name, cond, detail); };
+  const btn = id => all(byId.summary, 'button').find(b => b.id === id);
+  const modalButtons = () => all(byId.modalBox, 'button').map(b => b.textContent);
+  const modalButton = text => all(byId.modalBox, 'button').find(b => b.textContent === text);
+  const runTimers = async () => { const due = sandbox.__timeouts || []; sandbox.__timeouts = []; for (const x of due) x.f(); await settle(); };
+  const changesOf = p => JSON.stringify(p.body.changes);
+  const ping = async () => { await sandbox.__intervals.find(i => i.ms === 10000).f(); await settle(); };
+  // The organizer's ticks changed in the Duplicates tab: a ping with a new number, and the tab reads them.
+  const serverTicks = async keys => { sandbox.__serverKeys = keys.slice(); seq += 10; sandbox.__tseq = seq; await ping(); };
+  const SLEEP_ON = { Available: true, Work: 'removal', Auto: true, On: true, Active: true, Paused: false };
+  // A removal from the red button to its Done box: the routes answer running, running, then the result.
+  async function removeAll(result) {
+    const sent = [];
+    sandbox.__routes = {
+      '/api/photo-dedupe': call => { sent.push(call); return reply(200, { Phase: 'running', Done: 0, Total: 2, Hashed: 0, Current: '' }); },
+      '/api/photo-dedupe-status': () => { const n = sent.push({ status: true }); return reply(200, n < 3 ? { Phase: 'running', Done: 1, Total: 2, Hashed: 2, Current: 'Z:\\Backup\\IMG_1.jpg', PreventSleep: SLEEP_ON } : { Phase: 'done', Result: result, PreventSleep: Object.assign({}, SLEEP_ON, { Work: '', On: false, Active: false }) }); },
+      '/api/photo-prevent-sleep': call => { sent.push(call); return reply(200, Object.assign({}, SLEEP_ON, { On: !!call.body.on })); },
+      '/api/photo-remove-empty': call => { sent.push(call); return reply(200, { Removed: call.body.paths.length, LeftAlone: 0, Lines: ['Removed: ' + call.body.paths[0]], Updated: true }); }
+    };
+    btn('recycleBtn').click(); await settle();
+    modalButton('Confirm: move to Recycle Bin').click(); await settle();
+    return sent;
+  }
+  const RESULT = { Recycled: 2, Parked: 0, LeftAlone: 0, Updated: true, Halted: null, EmptyAfter: [], ReportPath: 'R:\\Reports\\removal.log', CsvPath: 'R:\\Reports\\removal.csv', Lines: ['Recycled: Z:\\Backup\\IMG_1.jpg', 'Recycled: Z:\\Backup\\S.jpg'] };
+
+  openPage(rphotos, [K.r1, K.r2b, K.r3, K.d7, K.d8]); await settle();
+  await check('removal: under the totals, Tick all, Untick all and the red button with the Duplicates page\'s words and look; no "confirm on the organizer\'s page" any more', async () => {
+    const r = btn('recycleBtn');
+    return [JSON.stringify(all(byId.summary, 'button').map(b => b.textContent)) === JSON.stringify(['Tick all', 'Untick all', '🗑 Move selected to Recycle Bin…']) && r.className === 'danger-solid' && !r.disabled
+      && !byId.summary.textContent.includes('organizer\'s page') && !/Nothing is removed from this tab/.test(pageText) && /🗑 Move selected to Recycle Bin… under the totals shows the Final summary/.test(pageText), byId.summary.textContent];
+  });
+  await check('Untick all, no size range: every copy of this tab\'s groups, sent as one change; the Duplicates page\'s other rows stay ticked', async () => {
+    calls.length = 0; btn('untickAllBtn').click(); await settle();
+    return [posts().length === 1 && changesOf(posts()[0]) === JSON.stringify([{ key: K.r1, on: false }, { key: K.r2b, on: false }, { key: K.r3, on: false }])
+      && JSON.stringify(sandbox.__serverKeys.slice().sort()) === JSON.stringify([K.d7, K.d8].sort()), posts().map(changesOf).join(' ')];
+  });
+  await check('red button: off while nothing is ticked in this tab\'s groups', async () => [btn('recycleBtn').disabled === true && /Nothing ticked for removal/.test(byId.summary.textContent), byId.summary.textContent]);
+  await check('Tick all: the suggested copies of every group shown, as one change; never a locked copy or one between photo sets, and one copy of every group stays', async () => {
+    calls.length = 0; btn('tickAllBtn').click(); await settle();
+    return [posts().length === 1 && changesOf(posts()[0]) === JSON.stringify([{ key: K.r1, on: true }, { key: K.r2b, on: true }, { key: K.r2c, on: true }, { key: K.r3, on: true }, { key: K.r6a, on: true }])
+      && !btn('recycleBtn').disabled, posts().map(changesOf).join(' ')];
+  });
+
+  openPage(rphotos, [K.r1, K.r3, K.d7, K.d8], RANGE); await settle();
+  await check('Tick all with a size range: only the groups in it; one already ticked is not sent again', async () => {
+    calls.length = 0; btn('tickAllBtn').click(); await settle();
+    return [posts().length === 1 && changesOf(posts()[0]) === JSON.stringify([{ key: K.r2b, on: true }, { key: K.r2c, on: true }]), posts().map(changesOf).join(' ')];
+  });
+  await check('Untick all with a size range: only the groups shown; ticks outside the size and in the other rows stay', async () => {
+    calls.length = 0; btn('untickAllBtn').click(); await settle();
+    return [posts().length === 1 && changesOf(posts()[0]) === JSON.stringify([{ key: K.r1, on: false }, { key: K.r2b, on: false }, { key: K.r2c, on: false }])
+      && JSON.stringify(sandbox.__serverKeys.slice().sort()) === JSON.stringify([K.r3, K.d7, K.d8].sort()) && /the ticks in groups outside this size stay/.test(btn('untickAllBtn').attrs.title), posts().map(changesOf).join(' ')];
+  });
+  await serverTicks([K.r1, K.r2b, K.r3, K.d7, K.d8]);
+  await check('Final summary: the ticks read again first, then exactly the ticked copies of the groups shown, as files, with what they free', async () => {
+    calls.length = 0; btn('recycleBtn').click(); await settle();
+    const paths = all(byId.modalBox, 'div').filter(d => d.className === 'path').map(d => d.textContent);
+    return [byId.modal.hidden === false && calls[0] && calls[0].route === '/api/photo-ticks' && all(byId.modalBox, 'h2')[0].textContent === 'Final summary: move 2 items to the Recycle Bin?'
+      && JSON.stringify(paths) === JSON.stringify(['📄 Z:\\Backup\\IMG_1.jpg', '📄 Z:\\Backup\\S.jpg']) && byId.modalBox.textContent.includes('This frees about 4.0 MB'), JSON.stringify(paths) + ' ' + calls.map(c => c.route).join(' ')];
+  });
+  await check('Final summary: a line for the ticks outside the size, and one for the ticks in rows this tab does not show', async () => {
+    const t = byId.modalBox.textContent;
+    return [t.includes('1 more ticked copy is in groups outside this size, and is not removed now.') && t.includes('2 more ticked copies are in rows this tab does not show (the Duplicates tab), and are not removed now.'), t.slice(0, 600)];
+  });
+  await check('Final summary: the Recycle Bin sentence follows the organizer\'s setting (UseToDelete), and Cancel removes nothing', async () => {
+    const said = byId.modalBox.textContent.includes('moved to _to_delete on its own drive instead');
+    calls.length = 0; modalButton('Cancel').click(); await settle();
+    return [said && byId.modal.hidden === true && !calls.some(c => c.method === 'POST'), calls.map(c => c.route).join(' ')];
+  });
+  await check('Confirm, the ticks changed in the Duplicates tab meanwhile: a new summary that says so, nothing removed', async () => {
+    btn('recycleBtn').click(); await settle();
+    sandbox.__serverKeys = [K.r1, K.r3, K.d7, K.d8]; seq += 10;
+    calls.length = 0; modalButton('Confirm: move to Recycle Bin').click(); await settle();
+    return [!calls.some(c => c.route === '/api/photo-dedupe') && byId.modal.hidden === false && byId.modalBox.textContent.includes('⚠ The ticks changed in the Duplicates tab since the last summary. This is the new list.')
+      && all(byId.modalBox, 'h2')[0].textContent === 'Final summary: move 1 item to the Recycle Bin?', calls.map(c => c.route).join(' ')];
+  });
+  modalButton('Cancel').click(); await settle();
+  await serverTicks([K.r1, K.r2b, K.r3, K.d7, K.d8]);
+  let sent = [];
+  await check('Confirm: the photo review\'s name for removing gets exactly the list shown', async () => {
+    sent = await removeAll(RESULT);
+    const post = sent.find(c => c.route === '/api/photo-dedupe');
+    return [!!post && JSON.stringify(post.body) === JSON.stringify({ groups: [{ id: 'r1', delete: ['Z:\\Backup\\IMG_1.jpg'] }, { id: 'r2', delete: ['Z:\\Backup\\S.jpg'] }] }), JSON.stringify(post && post.body)];
+  });
+  await check('progress: the Duplicates page\'s box, with Prevent sleep in it; the status asked through the photo review\'s name', async () => {
+    const title = all(byId.modalBox, 'h2')[0].textContent, hasSwitch = all(byId.modalBox, 'button').some(b => b.className === 'switch');
+    await runTimers();
+    return [title === 'Removing duplicates…' && hasSwitch && calls.some(c => c.route === '/api/photo-dedupe-status') && byId.sleepBtnModal.attrs['aria-checked'] === 'true' && byId.sleepBtnModal.disabled === false, title];
+  });
+  await check('Prevent sleep: the switch changes it through the photo review\'s name', async () => {
+    all(byId.modalBox, 'button').find(b => b.className === 'switch').click(); await settle();
+    const post = calls.find(c => c.route === '/api/photo-prevent-sleep');
+    return [!!post && post.method === 'POST' && JSON.stringify(post.body) === JSON.stringify({ on: false }), JSON.stringify(post && post.body)];
+  });
+  await check('Done: what went, the report and CSV, and Back to Visual compare only: no Scan again (scanning is on the organizer\'s page)', async () => {
+    await runTimers(); await runTimers();
+    const t = byId.modalBox.textContent;
+    return [all(byId.modalBox, 'h2')[0].textContent === 'Done' && t.includes('2 moved to the Recycle Bin, 0 left alone. The list is up to date') && t.includes('Report: R:\\Reports\\removal.log')
+      && JSON.stringify(modalButtons()) === JSON.stringify(['Back to Visual compare']), JSON.stringify(modalButtons()) + ' ' + t.slice(0, 200)];
+  });
+  await check('own removal: no "results changed" box when it ends, though the results changed with it', async () => {
+    sandbox.__busy = 'Duplicates are being removed: the photo review waits until that finishes.'; await ping();
+    sandbox.__busy = null; sandbox.__photosReply = () => reply(200, Object.assign({}, rphotos, { Rv: 8 }));
+    calls.length = 0; await ping();
+    sandbox.__photosReply = null;
+    return [ev('stale') === false && document.getElementById('staleBox').textContent === '' && !calls.some(c => c.route === '/api/photos'), calls.map(c => c.route).join(' ')];
+  });
+  await check('Back to Visual compare: loads the tab again (new photos and ticks; the size range stays in the address)', async () => {
+    const before = sandbox.__reloaded || 0;
+    modalButton('Back to Visual compare').click(); await settle();
+    return [sandbox.__reloaded === before + 1 && byId.modal.hidden === true, String(sandbox.__reloaded)];
+  });
+
+  openPage(rphotos, [K.r1, K.r2b, K.d7], RANGE); await settle();
+  await check('Done, the list not brought up to date: says to scan again on the organizer\'s page, with Back only', async () => {
+    await removeAll(Object.assign({}, RESULT, { Updated: false })); await runTimers(); await runTimers(); await runTimers();
+    const t = byId.modalBox.textContent;
+    return [t.includes('The list could not be brought up to date (the log says why), so scan again on the organizer\'s page.') && JSON.stringify(modalButtons()) === JSON.stringify(['Back to Visual compare']), JSON.stringify(modalButtons()) + ' ' + t.slice(0, 200)];
+  });
+  openPage(rphotos, [K.r1, K.r2b, K.d7], RANGE); await settle();
+  await check('empty folders after it: offered, and moved through the photo review\'s name; then Back only', async () => {
+    const sentNow = await removeAll(Object.assign({}, RESULT, { EmptyAfter: ['Z:\\Backup'] })); await runTimers(); await runTimers(); await runTimers();
+    const offered = modalButtons().includes('Move ticked empty folders to Recycle Bin');
+    modalButton('Move ticked empty folders to Recycle Bin').click(); await settle();
+    const post = sentNow.find(c => c.route === '/api/photo-remove-empty');
+    return [offered && !!post && JSON.stringify(post.body) === JSON.stringify({ paths: ['Z:\\Backup'] }) && all(byId.modalBox, 'h2')[0].textContent === 'Empty folders'
+      && JSON.stringify(modalButtons()) === JSON.stringify(['Back to Visual compare']), JSON.stringify(modalButtons())];
+  });
+  openPage(rphotos, [K.r1, K.r2b, K.d7], RANGE); await settle();
+  await check('a removal the organizer refuses: the box closes, its words are shown, and the results are checked as after a busy time', async () => {
+    sandbox.__routes = { '/api/photo-dedupe': () => reply(409, { Error: 'Wait until the current task has finished.' }) };
+    sandbox.__photosReply = () => reply(200, Object.assign({}, rphotos, { Rv: 8 }));
+    btn('recycleBtn').click(); await settle();
+    calls.length = 0; modalButton('Confirm: move to Recycle Bin').click(); await settle();
+    sandbox.__photosReply = null;
+    return [byId.modal.hidden === true && /Wait until the current task has finished/.test(byId.notice.textContent) && calls.some(c => c.route === '/api/photos') && ev('stale') === true && /Reload this page to see them/.test(document.getElementById('staleBox').textContent), byId.notice.textContent];
+  });
+  openPage(rphotos, [K.r1, K.r2b, K.d7], RANGE); await settle();
+  await check('results changed since the tab was loaded: the red button, Tick all and Untick all say to reload, and change nothing', async () => {
+    ev('showStale()');
+    calls.length = 0; const modal = document.getElementById('modal'), shownBefore = modal.hidden;
+    for (const id of ['recycleBtn', 'tickAllBtn', 'untickAllBtn']) btn(id).click();
+    await settle();
+    return [!calls.some(c => c.method === 'POST' || c.route.startsWith('/api/photo-ticks')) && modal.hidden === shownBefore && byId.notice.textContent === '⟳ The results changed since this page was loaded (a new scan, or copies removed). Reload this page to see them.',
+      byId.notice.textContent];
   });
 }

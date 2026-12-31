@@ -17,7 +17,7 @@ if ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'THIS CO
 
 # The version: on the console, on the page, in the log and in the testing data. A test release changes it here, together
 # with the version README.md and CONTRIBUTING.md name at their top (a test checks that the three are the same).
-$script:OrganizerVersion = '2.0-beta.20'
+$script:OrganizerVersion = '2.0-beta.21'
 
 # ================================ SETTINGS ================================
 $Settings = @{
@@ -116,6 +116,7 @@ $Settings = @{
         ua = @('весна', 'літо', 'осінь', 'зима', 'день народження', 'весілля', 'відпустка', 'канікули', 'свято', 'поїздка', 'подорож', 'вечірка', 'різдво', 'новий рік', 'випускний', 'практика')
         ru = @('весна', 'лето', 'осень', 'зима', 'день рождения', 'свадьба', 'отпуск', 'каникулы', 'праздник', 'поездка', 'путешествие', 'вечеринка', 'рождество', 'новый год', 'выпускной', 'практика')
     }
+    # A year in a name (1950 to 2049, not part of a longer number) makes the name descriptive, as those words do.
     YearPattern            = '(?<!\d)(19[5-9]\d|20[0-4]\d)(?!\d)'
     # Names a camera, a phone or a website made up (IMG_1234, IMG_20190101_123456, IMG-20190101-WA0001,
     # 20161219_182622...).
@@ -180,11 +181,12 @@ $Settings = @{
 
 $ErrorActionPreference = 'Stop'
 
-# ---------------------------------------------------------------- the parts of the organizer (step 19)
+# ---------------------------------------------------------------- the parts of the organizer
 # This file starts the organizer. Its code is in src\*.ps1, read here one after the other at the top level of this
 # script, so every function and $script: variable is where it was when the organizer was one file. Three pieces of C#
 # are in csharp\*.cs (each is loaded by the part that uses it) and the pages are web\index.html and web\review.html (the
-# photo review), read by src\Server.ps1.
+# photo review), read by src\Server.ps1 with the styles and the page code they share (web\common.css, web\common.js) put
+# into each.
 $script:AppScript = $PSCommandPath
 $script:AppRoot = $PSScriptRoot
 # Everything the organizer makes goes into its own folder. Run as text (pasted, or a selection run in an editor), it
@@ -197,7 +199,7 @@ if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
     exit 1
 }
 $script:SourceParts = @('Settings', 'Protection', 'Storage', 'Scan', 'Duplicates', 'Organize', 'TesterZip', 'Moving', 'Duplicates-Removal', 'Remover', 'Removal', 'Photos', 'Server') | ForEach-Object { Join-Path $script:AppRoot "src\$_.ps1" }
-$script:PartFiles = @($script:SourceParts) + @('OrganizerJson', 'OrganizerPhysical', 'OrganizerNameCoder' | ForEach-Object { Join-Path $script:AppRoot "csharp\$_.cs" }) + @('index', 'review' | ForEach-Object { Join-Path $script:AppRoot "web\$_.html" })
+$script:PartFiles = @($script:SourceParts) + @('OrganizerJson', 'OrganizerPhysical', 'OrganizerNameCoder' | ForEach-Object { Join-Path $script:AppRoot "csharp\$_.cs" }) + @('index', 'review' | ForEach-Object { Join-Path $script:AppRoot "web\$_.html" }) + @('common.css', 'common.js' | ForEach-Object { Join-Path $script:AppRoot "web\$_" })
 # `exit` inside a part ends only that part, so a part that must stop the organizer sets ExitNow (a settings file that is broken).
 $script:ExitNow = 0
 foreach ($partFile in $script:PartFiles) {
@@ -239,7 +241,7 @@ try {
 }
 
 try {
-    # Partition types are read in the background from the start (step 20), so the first browse finds them read.
+    # Partition types are read in the background from the start, so the first browse finds them read.
     Sync-PartitionTypes 0
     $script:Token = [Guid]::NewGuid().ToString('N')
     $script:Html = $script:Html.Replace('__SESSION__', $script:Token)
@@ -278,47 +280,28 @@ try {
         Sync-PreventSleep
         # The page closed, or no sign of it for five minutes: the reason goes to the console and the log.
         if (Test-SelfStop) { break }
-        if (-not $script:Listener.Pending()) {
+        # Requests held while the organizer waited for Windows (Invoke-WindowsQuery) are answered first, in order.
+        $held = if ($script:HeldRequests.Count) { $script:HeldRequests.Dequeue() } else { $null }
+        if (-not $held -and -not $script:Listener.Pending()) {
             # Background work runs between requests in short slices so the page stays responsive.
             $worked = $false
-            if ($script:ApplyJob -and $script:ApplyJob.Phase -eq 'moving') { $worked = Invoke-ApplyStep }
-            elseif (Test-DedupeRunning) { $worked = Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) 150 }
-            elseif (Test-ScanRunning) { $worked = Invoke-ScanSlice 150 }
+            switch (Get-RunningWork) {
+                'move' { if ($script:ApplyJob.Phase -eq 'moving') { $worked = Invoke-ApplyStep } }
+                'removal' { $worked = Invoke-DedupeStep ([Diagnostics.Stopwatch]::StartNew()) 150 }
+                'scan' { $worked = Invoke-ScanSlice 150 }
+            }
             if (-not $worked) { Start-Sleep -Milliseconds 60 }
             continue
         }
-        $client = $script:Listener.AcceptTcpClient()
-        $client.ReceiveTimeout = 5000
-        try {
-            $request = Read-HttpRequest $client
-            if ($null -eq $request) { continue }
-            $rawPath = ($request.Target -split '\?', 2)[0]
-            $decodedPath = [Uri]::UnescapeDataString($rawPath)
-            $prefix = '/' + $script:Token
-            if (-not $decodedPath.StartsWith($prefix, [StringComparison]::Ordinal) -or
-                ($decodedPath.Length -gt $prefix.Length -and $decodedPath[$prefix.Length] -ne '/')) {
-                Write-HttpResponse $request.Stream 404 'application/json; charset=utf-8' '{"error":"Not found"}'
-                continue
-            }
-            $route = $decodedPath.Substring($prefix.Length)
-            if ([string]::IsNullOrEmpty($route)) { $route = '/' }
-            try {
-                $response = Get-ApiResponse $route $request.Method $request.Body
-                Write-HttpResponse $request.Stream $response.Status $response.Type $response.Body $response.Policy
-            } catch {
-                $message = $_.Exception.Message
-                Write-Host "Request failed: $message"
-                Write-Log "Request $route failed: $message"
-                Write-HttpResponse $request.Stream 400 'application/json; charset=utf-8' (ConvertTo-JsonResponse ([pscustomobject]@{ Error = $message; Fatal = [bool]$script:SettingsFatal }))
-            }
-        } catch {
-            Write-Host "Local request error: $($_.Exception.Message)"
-            try { Write-HttpResponse $client.GetStream() 400 'application/json; charset=utf-8' '{"error":"Bad request"}' } catch {}
-        } finally {
-            $client.Close()
-            $client = $null
-            $script:LastHeartbeat = Get-Date
+        $client = if ($held) { $held.Client } else { $script:Listener.AcceptTcpClient() }
+        $request = if ($held) { $held.Request } else { $null }
+        $readError = $null
+        if ($null -eq $request) {
+            $client.ReceiveTimeout = 5000
+            try { $request = Read-HttpRequest $client } catch { $readError = $_ }
         }
+        Complete-HttpRequest $client $request $readError
+        $client = $null
     }
 } catch {
     # An error that ends the server: its text goes to the log too, then on as before (the console shows it, exit code 1).
@@ -328,6 +311,7 @@ try {
     # A second start from now on waits for this one to stop (src\Server.ps1).
     Publish-OrganizerPage 'stopping'
     if ($client) { $client.Close() }
+    Close-HeldConnections
     if ($script:Listener) { $script:Listener.Stop(); $script:Listener = $null }
     Stop-OrganizerWork
     Write-Host 'File Organizer server stopped.'

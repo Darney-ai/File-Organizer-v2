@@ -1,4 +1,4 @@
-﻿# ---------------------------------------------------------------- the state as the page gets it (step 12)
+﻿# ---------------------------------------------------------------- the state as the page gets it
 # The page asks for the whole state often (GET /api/state, and the replies of /api/update, /api/scan,
 # /api/scan-cancel, /api/settings-ack, /api/keep-in-place): on a big scan about 5 MB of JSON, and about a second to
 # build. Most of it comes from the results alone and changes only when the results do: the duplicate rows with their
@@ -68,6 +68,7 @@ function Get-ResultsPart([switch]$Fresh) {
             Between = $betweenShown.Contains([string]$group.Id) -or ($group.ParentId -and $betweenShown.Contains([string]$group.ParentId))
             Pct = $group.Pct; PctB = $group.PctB; Full = $group.Full; Tie = [bool]$group.Tie; Note = $group.Note
             KeepReason = $group.KeepReason; Alias = $group.Alias; Badges = @($group.Badges); Freed = [long]$group.Freed; ParentId = [string]$group.ParentId; ChildCount = [int]$group.ChildCount
+            NotFullyRead = [int]$group.NotFullyRead
             # Every copy in cloud sync roots: where to delete the extra ones (worked out here, so saved results get it too).
             SyncNote = (Get-SyncedGroupNote $group)
             Differing = @($group.Differing); DifferingCount = $group.DifferingCount; DifferingBytes = $group.DifferingBytes
@@ -455,7 +456,7 @@ function Complete-ApplyJob {
     [void](Save-OrganizerReport 'Moves')
     [void](Save-DecisionsCsv 'Moves' $job.Csv)
     Write-Log "Moving finished: $($job.Moved) moved, $($job.Copied) copied with the original kept, $($job.LeftAlone) left alone."
-    # A hand edit of the list of folders not to move made while moving counts from now on (step 11).
+    # A hand edit of the list of folders not to move made while moving counts from now on.
     Sync-KeepInPlace
 }
 
@@ -554,7 +555,7 @@ function Update-MovedScanRoot([string]$Old, [string]$New) {
     Write-Log "The list of folders to scan follows the folder that moved: $from -> $to"
 }
 
-# ---------------------------------------------------------------- moving to another drive (step 9)
+# ---------------------------------------------------------------- moving to another drive
 # Windows' own move to another drive (Move-Item) copies file by file and deletes each original for good as it goes:
 # a failure midway leaves the folder split between the drives, a crash can leave a full-size file that is only
 # partly written, and nothing goes to the Recycle Bin. So a move to another volume is done here, in stages:
@@ -579,7 +580,6 @@ $script:MoveJournalPath = Join-Path (Split-Path $script:HashCachePath) 'moving.j
 $script:MoveNote = $null
 # The ScanId of the results shown when the cut-off move was found: the page leaves out DRY RUN on those results only.
 $script:MoveNoteScanId = $null
-$script:ClusterBytes = @{}
 
 # True when both paths are on one volume: the same drive letter and the same volume serial. A move there is a
 # rename. Two drive letters for one volume (subst) count as two: Move-Item would copy between them too.
@@ -590,18 +590,7 @@ function Test-SameVolume([string]$Path, [string]$Folder) {
 }
 
 # The cluster size of a drive (what one small file takes at least), 4096 when it cannot be read.
-function Get-ClusterBytes([string]$Path) {
-    $root = Get-VolumeRoot $Path
-    if (-not $script:ClusterBytes.ContainsKey($root)) {
-        [long]$size = 4096
-        try {
-            $volume = @(Get-CimInstance Win32_Volume -Filter ("DriveLetter='{0}'" -f $root.TrimEnd('\')) -ErrorAction Stop)
-            if ($volume.Count -and [long]$volume[0].BlockSize -gt 0) { $size = [long]$volume[0].BlockSize }
-        } catch {}
-        $script:ClusterBytes[$root] = $size
-    }
-    return [long]$script:ClusterBytes[$root]
-}
+function Get-ClusterBytes([string]$Path) { return [long](Get-VolumeFacts (Get-VolumeRoot $Path) 'ClusterBytes').ClusterBytes }
 
 # Writes one piece of a copy. A function of its own, so that the tests can make a drive look full.
 function Write-CopyChunk([IO.Stream]$Stream, [byte[]]$Buffer, [int]$Count) { $Stream.Write($Buffer, 0, $Count) }
@@ -648,6 +637,9 @@ function Step-CopyListing($Listing, [string]$Source, [Diagnostics.Stopwatch]$Wat
         # A link, a synced item or an online-only one stops the move: it would be followed, synced or downloaded.
         $kinds = Get-ListingKinds $folder $children
         foreach ($child in $children) {
+            # A folder you excluded from the scan (one that came back after it, say): never read, and the move stops, as
+            # the move check on one drive does (Get-FolderSize).
+            if (($child -is [IO.DirectoryInfo]) -and $script:ScanExcludedSet.Count -and $script:ScanExcludedSet.Contains($child.FullName)) { throw "Holds $($child.FullName), which you excluded from the scan" }
             if ($kinds.Count -and $kinds.ContainsKey($child.Name)) { throw (Get-KindStop $kinds[$child.Name] $child.FullName) }
             # A name Windows would trim, or one it reserves for a device: copying it could copy another item or the device
             # (Test-LeftOutName), so the move stops. Not "scan again": in a folder the scan does not look into (a dot
@@ -697,12 +689,40 @@ function New-CopyMove([string]$Source, [bool]$IsDirectory, [string]$Target, [lon
     }
 }
 
+# One process by its ID, read at once: Name, StartTime (local time, $null when Windows does not say), StartTicks (when it
+# started as UTC ticks in text, or 'unreadable': one that runs as administrator or for another account, or has just
+# ended), MemoryBytes and PeakMemoryBytes. The process object is let go of right after (Dispose), whatever happens. $null
+# when no process has that ID now. ProcessById stands in for Windows in the tests.
+$script:ProcessById = $null
+function Get-ProcessInfo([int]$Id) {
+    try { $process = if ($script:ProcessById) { & $script:ProcessById $Id } else { [Diagnostics.Process]::GetProcessById($Id) } } catch { return $null }
+    if (-not $process) { return $null }
+    try {
+        $start = try { $process.StartTime } catch { $null }
+        return [pscustomobject]@{
+            Id = $Id
+            Name = $(try { [string]$process.ProcessName } catch { $null })
+            StartTime = $start
+            StartTicks = $(if ($null -ne $start) { [string]$start.ToUniversalTime().Ticks } else { 'unreadable' })
+            MemoryBytes = $(try { [long]$process.WorkingSet64 } catch { $null })
+            PeakMemoryBytes = $(try { [long]$process.PeakWorkingSet64 } catch { $null })
+        }
+    } finally { $process.Dispose() }
+}
+
 # When a process started, as UTC ticks in text: with its ID, it names the organizer a record of a move belongs to (Windows
 # gives an ID to another process later). $null when no process has that ID now; 'unreadable' when one has, but Windows does
 # not say when it started (one that runs as administrator or for another account).
 function Get-ProcessStartText([int]$Id) {
-    try { $process = [Diagnostics.Process]::GetProcessById($Id) } catch { return $null }
-    try { return [string]$process.StartTime.ToUniversalTime().Ticks } catch { return 'unreadable' } finally { $process.Dispose() }
+    $info = Get-ProcessInfo $Id
+    if (-not $info) { return $null }
+    return $info.StartTicks
+}
+
+# Waits up to $Milliseconds for the process with that ID to end, and lets go of it; nothing when there is none.
+function Wait-ProcessEnd([int]$Id, [int]$Milliseconds) {
+    try { $process = [Diagnostics.Process]::GetProcessById($Id) } catch { return }
+    try { [void]$process.WaitForExit($Milliseconds) } catch {} finally { $process.Dispose() }
 }
 
 # Writes the record whole: to moving.json.tmp first, onto the disk itself (not only into Windows' cache, so a power cut
@@ -1099,7 +1119,7 @@ function Read-InterruptedMove([switch]$NoWait) {
             # one kept for a drive since the start: the verdict stays, with or without the mutex.
             if ($script:InstanceMutex -and -not $NoWait -and $since -and $since -ne 'unreadable' -and $since -eq [string]$record.ProcessStarted) {
                 Write-Host "The organizer that ran before this one from this folder (process $owner) is still ending, and its record of a move to another drive is here. This start waits for it (up to $([int]($script:MoveOwnerWaitMs / 1000)) seconds)..."
-                try { $process = [Diagnostics.Process]::GetProcessById($owner); try { [void]$process.WaitForExit($script:MoveOwnerWaitMs) } finally { $process.Dispose() } } catch {}
+                Wait-ProcessEnd $owner $script:MoveOwnerWaitMs
                 $since = Get-ProcessStartText $owner
             }
             $seenStamp = if ($seen -and $seen.Tmp) { $fromTmp } else { $fileStamp }
@@ -1408,7 +1428,7 @@ function Step-CopyFiles($Copy, [Diagnostics.Stopwatch]$Watch, [int]$Milliseconds
             continue
         }
         [void]$part.Sha.TransformFinalBlock($c.Buffer, 0, 0)
-        $hash = ([BitConverter]::ToString($part.Sha.Hash)).Replace('-', '')
+        $hash = Get-HashText $part.Sha.Hash
         if ($part.Phase -eq 'write') {
             # The whole original is read: its copy goes to the disk, and the original must not have changed meanwhile.
             $part.Out.Flush($true)

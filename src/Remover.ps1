@@ -1,4 +1,4 @@
-﻿# ---------------------------------------------------------------- removing the organizer's own folder (step C)
+﻿# ---------------------------------------------------------------- removing the organizer's own folder
 # These functions use nothing of the organizer's state, so the same text runs in two places: in the organizer (to say
 # whether its folder may be removed: Get-RemovalPlan) and, as a script of its own in a new folder under %TEMP%, after the
 # organizer has quit (Invoke-OrganizerRemoval). The script is this file plus one line that calls it, so the file holds
@@ -22,15 +22,15 @@ $script:RemovalRunFolders = @('Data', 'Reports')
 # file of a friend's in src, csharp or web, whatever its kind, is not one of them and stays.
 $script:RemovalCodeFiles = @('src\Settings.ps1', 'src\Protection.ps1', 'src\Storage.ps1', 'src\Scan.ps1', 'src\Duplicates.ps1', 'src\Organize.ps1', 'src\TesterZip.ps1', 'src\Moving.ps1',
     'src\Duplicates-Removal.ps1', 'src\Remover.ps1', 'src\Removal.ps1', 'src\Photos.ps1', 'src\Server.ps1', 'csharp\OrganizerJson.cs', 'csharp\OrganizerPhysical.cs', 'csharp\OrganizerNameCoder.cs',
-    'web\index.html', 'web\review.html')
+    'web\index.html', 'web\review.html', 'web\common.css', 'web\common.js')
 # The names the organizer writes in Data and Reports, as paths relative to its folder (a person's own file there, such as
 # notes.txt or budget.json, is not one of them and stays). From the code that writes them: the hash cache, the last scan,
-# the list of folders not to move, the record of a move to another drive (with its temporary files, and one set aside as
+# the list of folders not to move (and its exceptions), the record of a move to another drive (with its temporary files, and one set aside as
 # damaged), the saved results and the scan state (folders,
 # with the tables and JSON inside), the logs, the reports and lists of a scan, of removing and of moving, the testing data
 # (with the half-written files of its zip), and the saved copies of a scan (Baselines).
 $script:RemovalRunFiles = @(
-    '^Data\\hash-cache\.tsv(\.tmp)?$', '^Data\\last-scan\.json(\.tmp)?$', '^Data\\keep-in-place\.json(\.bak|\.tmp)?$', '^Data\\moving\.json(\.tmp|\.mend|\.damaged-\d{8}-\d{6})?$',
+    '^Data\\hash-cache\.tsv(\.tmp)?$', '^Data\\last-scan\.json(\.tmp)?$', '^Data\\keep-in-place(-except)?\.json(\.bak|\.tmp)?$', '^Data\\moving\.json(\.tmp|\.mend|\.damaged-\d{8}-\d{6})?$',
     '^Reports\\FileOrganizer-\d{8}-\d{6}\.log$', '^Reports\\FileOrganizer-[A-Za-z]+-\d{8}-\d{6}\.txt$', '^Reports\\Decisions-[A-Za-z]+-\d{8}-\d{6}\.csv$',
     '^Reports\\Selected-Duplicates-\d{8}-\d{6}\.csv$', '^Reports\\Scan-Report-\d{8}-\d{4}(-duplicates\.csv|\.html)$',
     '^Reports\\Testing data\\Testing-data-\d{8}-\d{6}(-\d+)?(\.zip| - KEY, keep it, do not send\.txt|\.[0-9a-f]{8}\.partial(\.key)?)$')

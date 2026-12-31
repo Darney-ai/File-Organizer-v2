@@ -18,13 +18,17 @@ class El {
   addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
   dispatch(t, e = {}) { for (const f of this.listeners[t] || []) f(Object.assign({ target: this, preventDefault() {} }, e)); }
   click() { this.dispatch('click'); }
-  _adopt(n) { if (!(n instanceof El)) { const t = new El('#text'); t._text = String(n); n = t; } if (n.parent) n.parent.children.splice(n.parent.children.indexOf(n), 1); n.parent = this; return n; }
+  // A browser shows null or undefined given as a child as the text "null" or "undefined", and so does this stand-in;
+  // each one given is also recorded (El.strayKids: the element it went into), for the checks that none was.
+  _adopt(n) { if (n === null || n === undefined) El.strayKids.push(this.tagName.toLowerCase() + (this.id ? '#' + this.id : '') + (this.className ? '.' + this.className.trim().split(/\s+/).join('.') : '')); if (!(n instanceof El)) { const t = new El('#text'); t._text = String(n); n = t; } if (n.parent) n.parent.children.splice(n.parent.children.indexOf(n), 1); n.parent = this; return n; }
   append(...ns) { for (const n of ns) this.children.push(this._adopt(n)); }
   appendChild(n) { this.append(n); return n; }
   replaceChildren(...ns) { this._detachAll(); this.append(...ns); }
   after(...ns) { const p = this.parent; let i = p.children.indexOf(this); for (const n of ns) { const a = p._adopt(n); i = p.children.indexOf(this) + 1 + ns.indexOf(n); p.children.splice(i, 0, a); } }
   remove() { if (this.parent) { this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; } }
   replaceWith(...ns) { const p = this.parent; const i = p.children.indexOf(this); this.remove(); const adopted = ns.map(n => p._adopt(n)); p.children.splice(i, 0, ...adopted); }
+  get parentElement() { return this.parent; }
+  contains(n) { for (let e = n; e; e = e.parent) if (e === this) return true; return false; }
   closest(sel) { let e = this; const tag = sel.toUpperCase(); while (e) { if (e.tagName === tag) return e; e = e.parent; } return null; }
   // Simple selectors ('tag', '.class', 'tag.class'), and several of them for descendants ('.modal-actions button.primary').
   querySelectorAll(sel) {
@@ -37,4 +41,22 @@ class El {
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
   scrollIntoView() {} focus() {} select() {}
 }
-module.exports = { El };
+El.strayKids = [];
+// The focus as a browser keeps it, for the dialog checks: focus() moves it there and runs the document's focusin
+// listeners, and once the element with the focus leaves the page (drawn again, say), the focus is on the body. Returns
+// the function that puts the stand-in's own focus() back.
+function trackFocus(document) {
+  const own = El.prototype.focus; let focused = null;
+  El.prototype.focus = function () { focused = this; for (const f of document.listeners.focusin || []) f({ target: this }); };
+  Object.defineProperty(document, 'activeElement', { configurable: true, get: () => focused && focused.isConnected ? focused : document.body || null, set: v => { focused = v; } });
+  return () => { El.prototype.focus = own; delete document.activeElement; };
+}
+// A page as the organizer serves it, as Read-PageText (src\Server.ps1) makes it: what both pages share, next to the
+// page, put in at its markers: the styles (web\common.css) where its stylesheet says /*__COMMON_CSS__*/, then the page
+// helpers (web\common.js) where its script says __COMMON__.
+function servedPage(file) {
+  const fs = require('fs'), path = require('path'), dir = path.dirname(file);
+  return fs.readFileSync(file, 'utf8').split('/*__COMMON_CSS__*/').join(fs.readFileSync(path.join(dir, 'common.css'), 'utf8'))
+    .split('__COMMON__').join(fs.readFileSync(path.join(dir, 'common.js'), 'utf8'));
+}
+module.exports = { El, servedPage, trackFocus };

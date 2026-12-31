@@ -20,9 +20,13 @@ button.primary{background:var(--blue);border-color:var(--blue);color:#fff}button
 input[type=checkbox]{width:16px;height:16px;cursor:pointer;accent-color:var(--red);vertical-align:-3px}
 .notice{margin:12px 0 0;padding:9px 12px;border-radius:6px;background:var(--blue-soft);color:#174a7c}
 .notice.error{background:var(--red-soft);color:var(--red)}.notice.warn{background:var(--amber-soft);color:var(--amber)}
+.notice.fatal{white-space:pre-wrap;font-weight:600;border:1px solid var(--red)}
 .box{border-radius:6px;padding:9px 12px;margin:10px 0}.box.amber{background:var(--amber-soft);color:var(--amber)}.box.red{background:var(--red-soft);color:var(--red)}
 .summary{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:10px 0}
 .summary .spacer{flex:1}
+.size-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 14px;margin:10px 0}.size-bar label{display:inline-flex;gap:6px;align-items:center;font-weight:600}
+.size-box{display:inline-flex;gap:4px;align-items:center}.size-box input,.size-box select{font:inherit;font-weight:400;border:1px solid #b8c4cf;border-radius:6px;padding:5px 8px;background:#fff;color:var(--ink)}.size-box input{width:5.5em}
+.size-box input.bad{border-color:var(--red);box-shadow:0 0 0 1px var(--red)}.size-note.bad{color:var(--red)}
 .pager{display:flex;gap:8px;align-items:center;margin:10px 0}.pager .spacer{flex:1}
 .group{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:12px 0}
 .group-head{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin-bottom:8px}.group-head b{font-size:14.5px}
@@ -42,12 +46,13 @@ input[type=checkbox]{width:16px;height:16px;cursor:pointer;accent-color:var(--re
 .fold{font-size:12.5px;padding:3px 9px}.folder-photos .tiles{margin-top:8px}.more{margin-top:8px}
 .viewer .marks{display:flex;gap:6px;flex-wrap:wrap}
 details.between{margin-top:18px;border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:var(--panel)}details.between summary{cursor:pointer;font-weight:600}
-.viewer{position:fixed;inset:0;background:#0d1d2bf0;z-index:20;display:flex;flex-direction:column;color:#fff}
-.viewer .bar{display:flex;gap:8px;align-items:center;padding:8px 14px;flex-wrap:wrap}.viewer .bar .spacer{flex:1}
-.viewer .bar button{background:#1d4369;color:#fff;border-color:#47698a}.viewer .bar button:hover{background:#285a8a}
+.viewer{position:fixed;inset:0;background:#0d1d2bf0;z-index:20;display:flex;flex-direction:column;color:#fff}.viewer:focus{outline:none}
+.viewer .viewer-bar{display:flex;gap:8px;align-items:center;padding:8px 14px;flex-wrap:wrap}.viewer .viewer-bar .spacer{flex:1}
+.viewer .viewer-bar button{background:#1d4369;color:#fff;border-color:#47698a}.viewer .viewer-bar button:hover{background:#285a8a}
 .viewer .stage{flex:1;overflow:auto;display:grid;place-items:center;padding:6px}
 .viewer .stage img{max-width:100%;max-height:100%;object-fit:contain}.viewer .stage.full img{max-width:none;max-height:none}
 .viewer .facts{padding:8px 14px 12px;font-size:13px;color:#dbe7f3}.viewer .facts .path{color:#dbe7f3}.viewer .changed{color:#ffd27a;font-weight:600}
+/*__COMMON_CSS__*/
 </style>
 </head>
 <body>
@@ -57,18 +62,20 @@ details.between{margin-top:18px;border:1px solid var(--line);border-radius:8px;p
 </header>
 <main>
   <div id="notice" class="notice" hidden></div>
-  <div id="goneBox" class="box red" hidden>The organizer is closed, so this tab shows nothing more. You can close it.</div>
+  <div id="fatalBox" class="notice error fatal" hidden></div>
+  <div id="goneBox" class="box red" hidden></div>
   <div id="staleBox" class="box red" hidden></div>
   <div id="busyBox" class="box amber" hidden></div>
-  <p class="muted">Every copy of each group of identical photos (the same file, byte for byte) from the Duplicates page, as pictures. The marks are the Duplicates page's: <b>KEEP</b> stays, <b>REMOVE</b> is ticked for removal, and 🔒 cannot be removed here, with the reason. The ticks here and on the Duplicates tab are the same ticks. A whole folder of photos that is the same as another, or inside another, is one line with its folders, as on the Duplicates page, ticked as a whole: open it to see its photos, each once, from the folder that stays. Nothing is removed from this tab: the removal is confirmed on the Duplicates tab, whose red button shows the Final summary of exactly what is ticked. Copies in rows that tab's filters hide stay ticked but are not removed while hidden.</p>
+  <p class="muted">Every copy of each group of identical photos (the same file, byte for byte) from the Duplicates page, as pictures. The marks are the Duplicates page's: <b>KEEP</b> stays, <b>REMOVE</b> is ticked for removal, and 🔒 cannot be removed here, with the reason. The ticks here and on the organizer's page are the same ticks. A whole folder of photos that is the same as another, or inside another, is one line with its folders, as on the Duplicates page, ticked as a whole: open it to see its photos, each once, from the folder that stays. 🗑 Move selected to Recycle Bin… under the totals shows the Final summary of exactly the ticked copies of the groups shown here, as on the Duplicates page, and nothing is removed until you confirm it there; Tick all and Untick all work on the groups shown. Ticked copies this tab does not show (in groups outside its size range, or in the Duplicates page's other rows) stay ticked and are not removed from here. The size range under the totals comes from the Duplicates page each time 🖼 Visual compare is clicked there; changing it here only chooses the groups this tab shows.</p>
   <div id="summary" class="summary" hidden></div>
+  <div id="sizeBar" class="size-bar" hidden></div>
   <div id="pagerTop" class="pager"></div>
   <div id="groups"></div>
   <div id="pagerBottom" class="pager"></div>
   <details id="betweenBox" class="between" hidden><summary id="betweenTitle"></summary><div id="betweenList"></div></details>
 </main>
 <div id="viewer" class="viewer" hidden role="dialog" aria-modal="true" aria-label="Photo, large">
-  <div class="bar">
+  <div class="viewer-bar">
     <span id="viewerMark" class="mark"></span><span id="viewerName" class="name"></span><span class="spacer"></span>
     <button type="button" id="vPrevGroup" title="The group before (Page Up)">⇞ Group</button>
     <button type="button" id="vPrev" title="The copy before (←)">← Copy</button>
@@ -82,6 +89,7 @@ details.between{margin-top:18px;border:1px solid var(--line);border-radius:8px;p
   <div id="viewerStage" class="stage"></div>
   <div class="facts"><div id="viewerPath" class="path"></div><div id="viewerInfo"></div></div>
 </div>
+<div id="modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div id="modalBox" class="dialog"></div></div>
 <script>
 (() => {
 'use strict';
@@ -92,7 +100,10 @@ const PAGE_SIZES = [25, 50, 100, 200];
 let pageSize = 50;
 // The tab's own id, for the organizer's count of open review tabs (it keeps running while one is open).
 const tabId = (() => { const a = new Uint8Array(12); try { crypto.getRandomValues(a); } catch (_) { for (let i = 0; i < a.length; i++) a[i] = Math.floor(Math.random() * 256); } return Array.from(a, b => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join(''); })();
-let data = null, page = 0, closed = false, stale = false, busy = null, pingFailures = 0;
+let data = null, page = 0, closed = false, stale = false, busy = null, pingFailures = 0, lastSleep = null;
+// The route through which the Prevent sleep switch (in the removal's progress box, web\common.js) changes the
+// organizer's state.
+const SLEEP_ROUTE = '/api/photo-prevent-sleep';
 // The ticks: the organizer holds them (the Duplicates tab ticks the same ones); seq is their version.
 const ticks = { keys: new Set(), seq: -1, chain: Promise.resolve() };
 // Every tile shown, by the copy's number: its parts, to change its mark without loading the picture again.
@@ -104,43 +115,11 @@ let viewerList = [], viewerAt = -1, viewerFull = false;
 const openFolders = new Set(), folderPhotos = new Map(), folderViews = new Map();
 let folderRows = [];
 
-function h(tag, props, ...kids) {
-  const el = document.createElement(tag);
-  if (props) for (const [k, v] of Object.entries(props)) {
-    if (v === undefined || v === null || v === false) continue;
-    if (k === 'class') el.className = v;
-    else if (k === 'text') el.textContent = v;
-    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-    else if (k === 'checked' || k === 'disabled' || k === 'value') el[k] = v;
-    else el.setAttribute(k, v === true ? '' : v);
-  }
-  for (const kid of kids.flat()) {
-    if (kid === null || kid === undefined || kid === false) continue;
-    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
-  }
-  return el;
-}
-function bytes(v) { let n = Number(v || 0), u = ['B','KB','MB','GB','TB'], i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return (i ? n.toFixed(n >= 100 ? 0 : 1) : n.toFixed(0)) + ' ' + u[i]; }
-function num(v) { return Number(v || 0).toLocaleString(); }
-function plural(n, word) { return num(n) + ' ' + word + (Number(n) === 1 ? '' : 's'); }
+__COMMON__
 function copiesText(n) { return num(n) + (Number(n) === 1 ? ' copy' : ' copies'); }
 // 2019-07-14 18:03 → 19-07-14
 function shortDate(t) { const m = /^\d{2}(\d{2})-(\d{2})-(\d{2})/.exec(String(t || '')); return m ? m[1] + '-' + m[2] + '-' + m[3] : ''; }
 let noticeTimer = null;
-function notify(text, kind = 'info') {
-  const el = $('notice'); el.textContent = text; el.className = 'notice ' + (kind === 'info' ? '' : kind); el.hidden = false;
-  clearTimeout(noticeTimer); if (kind !== 'error') noticeTimer = setTimeout(() => { el.hidden = true; }, 7000);
-}
-async function api(route, method = 'GET', payload = null) {
-  if (closed) throw new Error('The organizer is closed.');
-  const opts = { method, headers: {}, cache: 'no-store' };
-  if (payload !== null) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(payload); }
-  const response = await fetch(base + route, opts);
-  let d = null; try { d = await response.json(); } catch (_) {}
-  if (response.status === 409 && d && d.Stale) showStale();
-  if (!response.ok) throw new Error((d && d.Error) || ('Request failed (' + response.status + ').'));
-  return d;
-}
 const keyOf = (g, m) => g.Id + '|' + m.Path;
 function markOf(g, m) {
   if (m.Locked) return { cls: 'lock', text: '🔒 LOCKED' };
@@ -194,16 +173,89 @@ async function load() {
   render();
 }
 const mainGroups = () => data.Groups.filter(g => !g.Between);
+/* ---------- the size range ---------- */
+// The groups shown can be limited by size, read as on the Duplicates page: a number with a dot or a comma times its
+// unit, 1024-based, each limit in the range, exact bytes compared, an empty box no limit, anything else not applied.
+// The range comes from the Duplicates page after "#" in the address; the boxes here change only this tab.
+const SIZE_UNITS = { KB: 1024, MB: 1048576, GB: 1073741824 };
+let sizeSet = { min: '', minUnit: 'MB', max: '', maxUnit: 'MB' };
+function sizeBytes(text, unit) {
+  const t = String(text || '').trim();
+  if (!t) return { bytes: null, bad: false };
+  if (!/^(\d+([.,]\d*)?|[.,]\d+)$/.test(t)) return { bytes: null, bad: true };
+  return { bytes: Math.round(parseFloat(t.replace(',', '.')) * (SIZE_UNITS[unit] || SIZE_UNITS.MB)), bad: false };
+}
+function sizeRange() {
+  const lo = sizeBytes(sizeSet.min, sizeSet.minUnit), hi = sizeBytes(sizeSet.max, sizeSet.maxUnit);
+  return { min: lo.bytes, max: hi.bytes, badMin: lo.bad, badMax: hi.bad, on: lo.bytes !== null || hi.bytes !== null, crossed: lo.bytes !== null && hi.bytes !== null && lo.bytes > hi.bytes };
+}
+function sizeIn(g, r) { const s = Number(g.Size || 0); return !r.on || (!r.crossed && (r.min === null || s >= r.min) && (r.max === null || s <= r.max)); }
+// The range in the address, as the Duplicates page writes it: "#min=1%2C5&minUnit=GB&max=&maxUnit=MB&n=…".
+function takeHash() {
+  const hash = String((typeof location !== 'undefined' && location.hash) || '').replace(/^#/, ''), got = {};
+  for (const part of hash.split('&')) { const i = part.indexOf('='); if (i > 0) { try { got[part.slice(0, i)] = decodeURIComponent(part.slice(i + 1)); } catch (_) {} } }
+  if (!('min' in got) && !('max' in got)) return;
+  const unit = u => SIZE_UNITS[u] ? u : 'MB';
+  sizeSet = { min: String(got.min || '').trim(), minUnit: unit(got.minUnit), max: String(got.max || '').trim(), maxUnit: unit(got.maxUnit) };
+}
+takeHash();
+// A new click on 🖼 Visual compare changes only the part after "#", which the browser does not load again by itself: the
+// tab loads again, as it did before the range came with it, and takes the new range.
+window.addEventListener('hashchange', () => location.reload());
+// The groups in the range, of every page.
+const shownGroups = () => { const r = sizeRange(); return mainGroups().filter(g => sizeIn(g, r)); };
+function setSize(change) { Object.assign(sizeSet, change); page = 0; render(); }
+// A box or unit changed: the tab is drawn again once the focus has moved (to the other box after a click or Tab, say),
+// and what has it then gets it back, by its id. Left with a click, the box changes at the press: the tab is drawn only
+// once the press is let go and its click has landed on the button pressed, and not at all when that click drew the tab
+// already, with the new size (✕ Clear, a page button).
+function sizeChanged(change) {
+  Object.assign(sizeSet, change);
+  const drawsAt = draws;
+  whenReleased(() => {
+    if (draws !== drawsAt) return;
+    const id = document.activeElement && document.activeElement.id; setSize({}); const el = id ? $(id) : null; if (el && el.focus) el.focus();
+  });
+}
+// A press of the mouse, a finger or a pen not let go yet (also ended when the window loses the focus, as by Alt+Tab).
+// whenReleased(f): f runs right after the press ends and its click is done, or at once (after this event) with none.
+let pointerDown = false, onRelease = [];
+function pointerReleased() { pointerDown = false; const due = onRelease; onRelease = []; for (const f of due) setTimeout(f, 0); }
+document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, pointerReleased, true);
+window.addEventListener('blur', pointerReleased);
+function whenReleased(f) { if (pointerDown) onRelease.push(f); else setTimeout(f, 0); }
+function renderSizeBar() {
+  const r = sizeRange(), bar = $('sizeBar'), all = mainGroups().length;
+  bar.hidden = !all;
+  const box = (which, label, bad) => h('span', { class: 'size-box' },
+    h('input', { type: 'text', inputmode: 'decimal', id: which === 'min' ? 'sizeMin' : 'sizeMax', class: bad ? 'bad' : null, value: sizeSet[which], placeholder: 'no limit', 'aria-label': label,
+      title: 'A number, such as 1.5 or 1,5; empty for no limit. The limit itself is in the range, and exact bytes are compared.',
+      onchange: e => sizeChanged({ [which]: String(e.target.value || '').trim() }) }),
+    (() => { const u = h('select', { id: which === 'min' ? 'sizeMinUnit' : 'sizeMaxUnit', 'aria-label': label + ', unit', onchange: e => sizeChanged({ [which + 'Unit']: e.target.value }) }, ...Object.keys(SIZE_UNITS).map(x => h('option', { value: x, text: x }))); u.value = sizeSet[which + 'Unit']; return u; })());
+  const bad = [r.badMin ? 'smallest' : '', r.badMax ? 'largest' : ''].filter(Boolean), parts = [];
+  if (bad.length) parts.push('Type a number, such as 1.5 or 1,5: ' + (bad.length > 1 ? 'the smallest and the largest sizes are' : 'the ' + bad[0] + ' size is') + ' not applied.');
+  if (r.crossed) parts.push('⛔ The smallest size is larger than the largest: no group can match.');
+  else if (r.on) parts.push('Outside this size: ' + plural(all - shownGroups().length, 'group') + ' hidden.');
+  setKids(bar, h('span', { class: 'muted small', text: 'Size of a group:' }),
+    h('label', null, 'Smallest', box('min', 'Smallest size', r.badMin)), h('label', null, 'Largest', box('max', 'Largest size', r.badMax)),
+    h('button', { type: 'button', id: 'sizeClear', text: '✕ Clear', title: 'Shows groups of every size again', disabled: !sizeSet.min && !sizeSet.max, onclick: () => setSize({ min: '', max: '' }) }),
+    parts.length ? h('span', { id: 'sizeNote', class: 'small size-note' + (bad.length || r.crossed ? ' bad' : ' muted'), text: parts.join(' ') }) : null);
+}
 const betweenGroups = () => data.Groups.filter(g => g.Between);
 // The groups of the page shown, at the rows per page chosen.
-const pageGroups = () => mainGroups().slice(page * pageSize, (page + 1) * pageSize);
+const pageGroups = () => shownGroups().slice(page * pageSize, (page + 1) * pageSize);
+// How many times the groups were drawn (a size change waits to draw them: sizeChanged).
+let draws = 0;
 function render() {
+  draws++;
   tiles.clear(); queue.length = 0; built = []; folderRows = []; folderViews.clear();
-  const groups = mainGroups(), pages = Math.max(1, Math.ceil(groups.length / pageSize));
+  const groups = shownGroups(), pages = Math.max(1, Math.ceil(groups.length / pageSize));
   page = Math.min(page, pages - 1);
-  renderSummary();
+  renderSummary(); renderSizeBar();
   const host = $('groups'); host.replaceChildren();
-  if (!groups.length) host.append(h('div', { class: 'box amber', text: 'No group of identical photos can be changed here: none of the duplicates is a group of photos only, or every one is between photo sets (below).' }));
+  if (!mainGroups().length) host.append(h('div', { class: 'box amber', text: 'No group of identical photos can be changed here: none of the duplicates is a group of photos only, or every one is between photo sets (below).' }));
+  else if (!groups.length) host.append(h('div', { id: 'sizeEmpty', class: 'box amber', text: 'No group is in this size range. ✕ Clear shows every group again.' }));
   for (const g of pageGroups()) host.append(groupBox(g, false));
   for (const id of ['pagerTop', 'pagerBottom']) {
     const p = $(id); p.replaceChildren();
@@ -230,8 +282,12 @@ function goPage(p) { page = p; render(); window.scrollTo(0, 0); }
 // other one (its different files are not counted there either).
 const freedBy = (g, m) => g.Kind === 'contained' ? Number(g.Size || 0) - Number(g.DifferingBytes || 0) : Number(m.Size || 0);
 function renderSummary() {
-  let n = 0, size = 0, copies = 0, groups = 0, folders = 0, foldersTicked = 0;
+  let n = 0, size = 0, copies = 0, groups = 0, folders = 0, foldersTicked = 0, outside = 0;
+  const r = sizeRange();
   for (const g of mainGroups()) {
+    const shown = sizeIn(g, r);
+    for (const m of g.Members) if (!shown && !m.Locked && ticks.keys.has(keyOf(g, m))) outside++;
+    if (!shown) continue;
     if (isFolder(g)) folders++; else groups++;
     for (const m of g.Members) {
       if (!isFolder(g)) copies++;
@@ -239,9 +295,15 @@ function renderSummary() {
     }
   }
   const s = $('summary'); s.hidden = false;
-  s.replaceChildren(h('span', { text: plural(groups, 'group') + ' of identical photos · ' + copiesText(copies) + (folders ? ' · ' + plural(folders, 'folder group') + ' of photos' : '') }),
+  setKids(s, h('span', { text: plural(groups, 'group') + ' of identical photos · ' + copiesText(copies) + (folders ? ' · ' + plural(folders, 'folder group') + ' of photos' : '') }),
     h('span', { id: 'tickedText', class: n ? '' : 'muted', text: n ? num(n) + ' ticked for removal' + (foldersTicked ? ' (' + plural(foldersTicked, 'folder') + ')' : '') + ' · frees ' + bytes(size) : 'Nothing ticked for removal' }),
-    h('span', { class: 'spacer' }), h('span', { class: 'muted small', text: 'Confirm the removal on the Duplicates tab.' }));
+    h('span', { class: 'spacer' }),
+    // The Duplicates page's buttons, for the groups shown (in the size range, on every page).
+    h('button', { type: 'button', id: 'tickAllBtn', text: 'Tick all', title: 'Ticks the suggested copies of the groups shown, on every page (never a locked copy, and one copy of every group stays)', onclick: () => { if (notStale()) tickAllCopies(RV_PAGE); } }),
+    h('button', { type: 'button', id: 'untickAllBtn', text: 'Untick all', title: r.on ? 'Unticks every copy of the groups shown, on every page (the ticks in groups outside this size stay)' : 'Unticks every copy of the groups in this tab (the ticks in the Duplicates page\'s other rows stay)', onclick: () => { if (notStale()) untickAllCopies(RV_PAGE); } }),
+    h('button', { type: 'button', id: 'recycleBtn', class: 'danger-solid', text: '🗑 Move selected to Recycle Bin…', disabled: !n, onclick: () => { if (notStale()) RV_PAGE.confirm(); } }),
+    // Ticked copies in groups outside the size here: they stay ticked, and the red button does not remove them.
+    outside ? h('span', { id: 'outsideText', class: 'muted small', text: num(outside) + ' more ticked ' + (outside === 1 ? 'copy is' : 'copies are') + ' in groups outside this size. ' + (outside === 1 ? 'It stays' : 'They stay') + ' ticked and ' + (outside === 1 ? 'is' : 'are') + ' not removed from here.' }) : null);
 }
 function groupBox(g, viewOnly) {
   if (isFolder(g)) return folderBox(g, viewOnly);
@@ -290,9 +352,11 @@ const outerOf = g => g.Members.find(m => m.Role === 'container') || g.Members[1]
 const sourceOf = g => g.Members.find(m => m.Path === g.Source) || (g.Kind === 'contained' ? outerOf(g) : g.Members.find(m => m.Keep) || g.Members[0]);
 function folderTitle(g) {
   const names = g.Members.map(m => '“' + m.Name + '”');
-  if (g.Kind === 'folders') return g.Relation === 'SAME_CONTENT' ? '📁 Same content, different inner names: ' + names.join(' ≈ ') : '📁 Identical folders: ' + names.join(' = ');
-  return g.Relation === 'SAME_FILES' ? '📁 “' + innerOf(g).Name + '” has the same files, arranged differently, as “' + outerOf(g).Name + '”'
-    : '📁 “' + innerOf(g).Name + '” is fully inside “' + outerOf(g).Name + '”';
+  // The Duplicates page's words, also for a folder the scan did not read fully ("as far as the scan read").
+  const far = g.NotFullyRead ? ', as far as the scan read' : '';
+  if (g.Kind === 'folders') return g.Relation === 'SAME_CONTENT' ? '📁 Same content, different inner names' + far + ': ' + names.join(' ≈ ') : '📁 Identical folders' + far + ': ' + names.join(' = ');
+  return g.Relation === 'SAME_FILES' ? '📁 “' + innerOf(g).Name + '” has the same files, arranged differently, as “' + outerOf(g).Name + '”' + far
+    : '📁 “' + innerOf(g).Name + '” is ' + (g.NotFullyRead ? 'inside' : 'fully inside') + ' “' + outerOf(g).Name + '”' + far;
 }
 function folderBox(g, viewOnly) {
   const box = h('section', { class: 'group folder', 'data-group': g.Id });
@@ -349,7 +413,7 @@ function fillFolder(g, photos) {
 function folderFoot(g, view) {
   const got = folderPhotos.get(g.Id) || { photos: [], loading: true };
   const left = Number(g.PhotoCount || 0) - got.photos.length;
-  view.foot.replaceChildren(
+  setKids(view.foot,
     got.loading ? h('span', { class: 'muted small', text: got.photos.length ? 'Reading the next photos…' : 'Reading the list of its photos…' }) : null,
     got.error ? h('span', { class: 'note', text: '⚠ ' + got.error }) : null,
     got.error ? h('button', { type: 'button', text: 'Try again', onclick: () => loadFolder(g) }) : null,
@@ -439,6 +503,37 @@ function adopt(r) {
   refreshMarks();
 }
 
+/* ---------- removing the ticked copies: the Duplicates page's Final summary and removal (web\common.js) ---------- */
+// This tab as a removal page object: the groups of identical photos (not those between photo sets), the size range as
+// its filter, and the organizer's ticks. Tick all and Untick all change the ticks here first and send them as one
+// change (redraw). keys(): the ticked copies of this tab's groups only, so Untick all never reaches the Duplicates
+// page's other rows; otherTicks(): how many of those are ticked, said in the Final summary.
+let rvChanges = [];
+const RV_PAGE = {
+  rows: () => mainGroups(), filtersOn: () => sizeRange().on, rowFilter: () => { const r = sizeRange(); return { shown: g => sizeIn(g, r) }; }, key: (g, m) => keyOf(g, m),
+  ticked: k => ticks.keys.has(k), tick: (k, on) => { if (ticks.keys.has(k) === on) return; if (on) ticks.keys.add(k); else ticks.keys.delete(k); rvChanges.push({ key: k, on }); },
+  keys: () => { const out = []; for (const g of mainGroups()) for (const m of g.Members) if (ticks.keys.has(keyOf(g, m))) out.push(keyOf(g, m)); return out; },
+  tier: () => 'All', tierOf: () => 'All', redraw: () => { const c = rvChanges; rvChanges = []; if (c.length) sendTicks(c); else refreshMarks(); },
+  hiddenPlace: () => 'in groups outside this size', otherTab: 'the Duplicates tab', current: () => null, selectionOf: () => selectedCopies(RV_PAGE),
+  sync: full => syncTicks(full), summary: () => renderSummary(), useToDelete: () => !!(data && data.UseToDelete),
+  selected: hiddenOnly => selectedCopies(RV_PAGE, hiddenOnly), confirm: changed => confirmRemoval(RV_PAGE, changed), remove: sel => removeTicked(sel),
+  backLabel: () => 'Visual compare', back: () => location.reload(), scanAgain: null,
+  routes: { dedupe: '/api/photo-dedupe', status: '/api/photo-dedupe-status', removeEmpty: '/api/photo-remove-empty' },
+  sleepState: () => lastSleep, renderSleep: s => renderSleep(s), sleepSwitch: () => sleepSwitch(),
+  otherTicks: () => { const mine = new Set(); for (const g of mainGroups()) for (const m of g.Members) mine.add(keyOf(g, m)); let n = 0; for (const k of ticks.keys) if (!mine.has(k)) n++; return n; }
+};
+// Its own removal changes the results, which is no news here (Back to Visual compare loads the tab again), so the
+// stale box does not show for it. One that stopped with an error closes its box: then the tab checks the results, as
+// after any busy time.
+let ownRemoval = false;
+async function removeTicked(sel) {
+  ownRemoval = true;
+  await doRemoval(RV_PAGE, sel, null);
+  if ($('modal').hidden) { ownRemoval = false; checkResults(); }
+}
+// While the tab says the results changed, its buttons say it again instead of acting on a list that is out of date.
+function notStale() { if (stale) notify(STALE_TEXT, 'warn'); return !stale; }
+
 /* ---------- File Explorer and the photo app ---------- */
 async function openPhoto(m, how) {
   try {
@@ -460,9 +555,9 @@ function openViewer(g, m) {
     for (const y of (folderPhotos.get(x.Id) || { photos: [] }).photos) viewerList.push({ g: x, m: y, src });
   }
   viewerAt = viewerList.findIndex(v => v.m === m); viewerFull = false;
-  $('viewer').hidden = false; showViewer();
+  openDialog($('viewer'), $('viewer'), closeViewer); showViewer();
 }
-function closeViewer() { $('viewer').hidden = true; $('viewerStage').replaceChildren(); }
+function closeViewer() { closeDialog($('viewer')); $('viewerStage').replaceChildren(); }
 // A photo of a folder row: the mark of each folder of the row, the one it is in first.
 function showViewerMark() {
   const v = viewerList[viewerAt]; if (!v) return;
@@ -519,11 +614,12 @@ $('vFull').addEventListener('click', () => { viewerFull = !viewerFull; showViewe
 $('vClose').addEventListener('click', closeViewer);
 $('vFolder').addEventListener('click', () => { const v = viewerList[viewerAt]; if (v) openPhoto(v.m, 'folder'); });
 $('vApp').addEventListener('click', () => { const v = viewerList[viewerAt]; if (v) openPhoto(v.m, 'app'); });
+// The large view's keys: the arrows go through the photos, Page Up and Page Down through the groups. Escape presses its
+// ✕ Close, as in any dialog (common.js).
 document.addEventListener('keydown', e => {
   if ($('viewer').hidden) return;
   const k = e.key;
-  if (k === 'Escape') closeViewer();
-  else if (k === 'ArrowRight') stepViewer(1);
+  if (k === 'ArrowRight') stepViewer(1);
   else if (k === 'ArrowLeft') stepViewer(-1);
   else if (k === 'PageDown') stepGroup(1);
   else if (k === 'PageUp') stepGroup(-1);
@@ -537,15 +633,18 @@ function setBusy(reason) {
   const was = busy; busy = reason || null;
   const b = $('busyBox'); b.hidden = !busy; b.textContent = busy ? '⏸ ' + busy + ' The pictures wait until then.' : '';
   // Done: the results may have changed with it (a scan, a removal), so the list is checked before more pictures load.
-  if (was && !busy) api('/api/photos').then(d => { if (d && data && d.Rv !== data.Rv) showStale(); else pump(); }).catch(() => {});
+  // Not after this tab's own removal (removeTicked).
+  if (was && !busy && !ownRemoval) checkResults();
 }
+function checkResults() { api('/api/photos').then(d => { if (d && data && d.Rv !== data.Rv) showStale(); else pump(); }).catch(() => {}); }
+const STALE_TEXT = '⟳ The results changed since this page was loaded (a new scan, or copies removed). Reload this page to see them.';
 function showStale() {
-  if (stale) return; stale = true; queue.length = 0;
+  if (stale || ownRemoval) return; stale = true; queue.length = 0;
   const b = $('staleBox'); b.hidden = false;
-  b.replaceChildren(h('span', { text: '⟳ The results changed since this page was loaded (a new scan, or copies removed). Reload this page to see them. ' }),
+  b.replaceChildren(h('span', { text: STALE_TEXT + ' ' }),
     h('button', { type: 'button', text: 'Reload', onclick: () => location.reload() }));
 }
-function showGone() { closed = true; queue.length = 0; $('goneBox').hidden = false; clearInterval(pingTimer); }
+function showGone() { closed = true; queue.length = 0; const box = $('goneBox'); box.textContent = GONE_TEXT; box.hidden = false; clearInterval(pingTimer); }
 async function ping() {
   if (closed) return;
   try {

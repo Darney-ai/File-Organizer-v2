@@ -4,7 +4,7 @@ This guide is for friends who test the File Organizer: how to download and start
 
 You got this link from a friend who is building it. Thank you for testing it. No programming, installation or setting changes are needed.
 
-**This is test version 2.0-beta.20.** What is new in it is [at the end of this page](#8-new-in-this-version).
+**This is test version 2.0-beta.21.** What is new in it is [at the end of this page](#8-new-in-this-version).
 
 **The short version**
 
@@ -104,9 +104,9 @@ When you send the archive, a few words help:
 
 - **In the archive:**
   - the logs of the organizer's ten most recent sessions, and the report and the list of duplicates of every scan in them;
-  - the saved results of the last scan, and the folders chosen for it;
+  - the saved results of the last scan, and the folders chosen and excluded for it;
   - the saved state of an unfinished scan;
-  - your **Folders not to move** list;
+  - your **Folders not to move** list, with its exceptions;
   - the lists of what was removed, moved or exported in the sessions whose logs it holds, and the record of a move to another drive that is under way or was cut off;
   - its settings;
   - facts about your computer: the Windows, PowerShell and .NET versions, language and time zone, processor and memory, the drives involved (type, model, bus, media type such as SSD, size and free space), and your browser and window size.
@@ -147,7 +147,7 @@ When you send the archive, a few words help:
 - **When there is a new test version,** first collect and send the testing data from the old one. Then download the new version and extract it to a new folder, as in section 2.
 - **To remove the organizer,** press **Quit**, tick **Also remove the organizer from this PC**, and press **Quit and remove**. There is nothing to uninstall.
   - This deletes the organizer's folder permanently, not to the Recycle Bin, so it can't be undone. An outer folder of the same name goes too, if nothing else is in it (Extract All makes one). The ZIP archive you downloaded (`File-Organizer-v2-main.zip`, usually in your Downloads folder) is not touched: delete it yourself.
-  - The box can be ticked once a verified copy of your testing data is in your Downloads folder (section 4), or after you tick **I don't need the testing data**. It is not offered while a scan, a move or a removal is running, or when a move to another drive was cut off; the dialog says why.
+  - The box can be ticked once a verified copy of your testing data is in your Downloads folder (section 4), or after you tick **I don't need the testing data (it is deleted with the organizer)**. It is not offered while a scan, a move or a removal is running, or when a move to another drive was cut off; the dialog says why.
   - It is not offered when the organizer's folder is in OneDrive: delete that folder by hand.
   - Only the organizer's own files go: the files that came in the ZIP archive, its settings, and the files it wrote in `Data` and `Reports`. Anything else in its folder stays, and so does the folder; the dialog lists those items before you quit.
   - The removal starts once the organizer has closed. If another program has one of its files open (an open File Explorer window, a backup program, a virus scanner, or a Command Prompt or PowerShell window whose current folder is in the organizer's folder), a message box names what is left: close that program and delete the folder yourself.
@@ -157,6 +157,30 @@ When you send the archive, a few words help:
 - **If you moved or removed anything,** those items are in the Windows Recycle Bin. A folder named `_to_delete` may also be on a drive. Delete these yourself when you no longer need them.
 
 ## 8. New in this version
+
+**2.0-beta.21:**
+
+- **Folders can be left out of a scan.** In the folder chooser, open a ticked drive or folder and untick a folder in it: it is excluded from the scan. The scan doesn't read it at all, so nothing in it is compared, moved or removed, however big it is. Tick it again to include it.
+  - The chooser works as a tree: what is in a ticked folder is ticked with it, a box with a dash is partly ticked, and hovering over a box says what a click does. A folder ticked inside an excluded one is scanned as a folder of its own, but nothing in it is moved or removed: a game or program in the excluded folder above it can't be recognised.
+  - Under a ticked Windows drive, a **Sort** box on each folder sorts what is in it by category; the rest of that drive is only searched for duplicates, as before.
+  - The list of what to scan shows **· N excluded ▾** on such an entry, and so do the chooser's list, the progress line, the question before a scan of Windows, **Continue unfinished scan** and the Duplicates page. **Not touched** lists each excluded folder.
+  - The item that holds an excluded folder never moves, the folder that holds one is never removed as a whole, and nothing in it is removed, empty folders included, unless you chose it to scan: a game's files may sit in the part that wasn't read.
+  - A category's destination may be in a folder you excluded. A note under its chooser and in **Review & move** then says that the next scan with the same list won't see what is moved there.
+  - Results and unfinished scans of earlier versions load with nothing excluded. An earlier version doesn't know the list: its **Scan again** of results made by this one, and its **Continue unfinished scan** of a scan this one started, read the excluded folders too.
+- **A folder the scan didn't read fully is never called whole.** A folder that holds something the scan doesn't read (a folder you excluded, a name starting with a dot, a link, an online-only item, a name Windows would change) still makes its Duplicates row with the folder that holds every file it read, locked as before, now in true words: **“A” is inside “B”, as far as the scan read** instead of **fully inside**, **Identical folders, as far as the scan read**, the keep reason **holds every file of '…' that the scan read**, and **… so this folder was not fully compared** on its 🔒. Visual compare and the scan report say the same. What is matched and ticked doesn't change.
+- **Exceptions in your folders not to move.** Open a kept folder in the chooser and untick a folder in it: what is in that folder may be moved again (marked **may be moved**). The exceptions are saved in `Data\keep-in-place-except.json`, next to the list, with the list they were made for: an exception counts only while the kept folder it was made in is still the nearest one above it. An earlier version doesn't read that file, so it keeps the whole folder.
+- **The chooser opens on the drives.** Choosing folders to scan or not to move opens on **This PC**, with the drives only. It no longer opens on the Desktop, which looked chosen while nothing was. **⬆ Up** from a drive goes back to the drives. The button names the open folder, such as **Tick “Desktop”**, and is greyed out when that folder is included already.
+- **Each category page shows its own duplicates.** On top of a category page (Movies, say) come that category's duplicates, with the Duplicates page's tools: most of its filters, **Tick all**, **Untick all**, the totals, **Export** and the red button. The items to sort follow below. A category page counts, exports and removes only the copies of its own category.
+- **A size filter.** On **Duplicates** and the category pages, **Smallest** and **Largest** show only the rows between two sizes, in KB, MB or GB (a dot or a comma both work in the number). A row's size is what its tick frees. It holds on the category pages too, and **Tick all**, the totals, the CSV and the removal follow it: ticks in hidden rows stay, but aren't counted or removed. **🖼 Visual compare** opens with the same range.
+- **Leave out categories.** Next to the Category filter on **Duplicates**, a **Leave out** button for each category hides its rows, and another click brings them back. Several can be left out at once, such as everything but Pictures and Music. Each row goes by its own category, also under a pair of folders filed under another one. A new scan or a reload brings every category back.
+- **After a removal, back to the list.** The box at the end of a removal, and of removing empty folders, now offers **Back to Duplicates** (or to the category page the removal came from) besides **Scan again**. The list is brought up to date with no new scan: what went is no longer in it, a row left with one copy goes, and a folder row the removal changed is locked until the next scan ("Changed by the last removal: scan again to compare this row again"). A reload or a restart shows the same list.
+- **Which copy stays when all else is equal.** When nothing else decides and the copies' paths score the same, the copy closer to the top of its drive now stays; the newer copy decides only at the same depth. The keep reason says "closer to the top of its drive". A copy on a network share (`\\server\share\…`) counts three folders deeper than the same folders at the top of a drive.
+- **Visual compare removes the ticked copies it shows.** Its red button opens the same Final summary as on **Duplicates**, for exactly the ticked copies of the groups shown, and nothing goes until you confirm there. Ticks in groups the tab doesn't show stay ticked and aren't removed; the summary says how many. After a removal there, the **Duplicates** tab says its list is out of date, and **Show the list as it is now** brings it up to date.
+- **A Location opens File Explorer.** Click a row's Location on **Duplicates**, a category page, **Needs review**, **Not touched** or **Names starting with a dot**, or reach it with Tab and press Enter: File Explorer opens in that folder with the file or folder selected, as Windows' "Open file location" does. The path can still be selected and copied: a click opens it only after the time of a double-click, and not when you have selected text in it. When it can't be shown, the notice says why, such as: it was moved or removed since the scan, its drive isn't connected, it is a link or junction or lies behind one, or its path is too long for File Explorer.
+- **Dialogs keep the keyboard.** A dialog takes the focus when it opens, **Tab** stays inside it, and the focus goes back to what opened it when it closes. **Escape** now does what the dialog's **Cancel**, **Back** or **Close** does; a box without one (the progress, **Done**) stays open.
+- **No silent wait for Windows.** When Windows is slow to list the running programs or describe the drives, the page now says so, such as "Waiting for Windows to list the running programs... 12 s", and the organizer gives up after 2 minutes with a message, where it used to wait in silence.
+- **Clearer words in five places.** The **Quit** dialog says what the testing data is and why removing the organizer waits for it. A category page with extra copies but nothing to move says so and shows where they are. **Needs review** says what the score is and when a folder's category is unclear: its best score is under 60, or less than 20 points ahead of the next (the numbers come from the settings). The introduction on **Duplicates** comes in three short paragraphs, and the help on tiers speaks of copies.
+- **Visual compare answers as the Duplicates page does.** A request that fails shows the organizer's own words instead of "Request failed (404).", a broken settings file shows the same stop box, and when the organizer no longer answers, the tab says how to go on. The stray text "null" no longer shows in Visual compare or in the removal's progress box.
 
 **2.0-beta.20:**
 

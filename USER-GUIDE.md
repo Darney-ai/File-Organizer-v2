@@ -39,13 +39,15 @@ Started again while it runs, the organizer doesn't start a second time from the 
 - **Sizes** count in units of 1,024: 1 KB is 1,024 bytes, 1 MB is 1,024 KB, and so on, as File Explorer counts them (strictly KiB, MiB, GiB and TiB). Under 100 they show one decimal, such as 3.2 GB; from 100 on, none, such as 125 GB; bytes have none, such as 512 B.
 - **Counts** mostly use your browser's number format, such as 1,234 or 1 234; a few, such as the ticked counts, show plain digits.
 - **In this guide,** in a quoted text N and M stand for a number, L for a limit, P and Q for a percentage, and X, Y and Z for a size.
-- **DRY RUN · nothing changed yet** shows on Duplicates and Visual compare, and on Review & move until a move starts (and not for the results a move was cut off on). It is a reminder that nothing on your disk changes until you confirm it in a Final summary.
+- **DRY RUN · nothing changed yet** shows on Duplicates, on the duplicates of each category page and on Visual compare, and on Review & move until a move starts (and not for the results a move was cut off on). It is a reminder that nothing on your disk changes until you confirm it in a Final summary.
 - **Notices** appear under the top bar:
   - blue: information; it goes after 7 seconds;
   - amber: a warning; it goes after 7 seconds;
   - red: an error; it stays until the next notice.
   - A notice with a button in it stays until you click it or the next notice comes.
+  - "Waiting for Windows to list the running programs... N s" (or "to describe the drives"), amber, while the organizer waits for Windows' management service (WMI), which can be busy; it goes when the answer comes. After 2 minutes the organizer gives up, and what you asked for is refused with "Windows did not list the running programs within 2 minutes: its management service (WMI) is busy or stuck. Nothing was changed; try again later, or restart Windows if it keeps happening." For the next 2 minutes, and for as long as that question still runs, Windows is not asked again: anything that needs its answer is refused at once with "Windows did not answer the organizer's last question within 2 minutes: its management service (WMI) is busy or stuck, so it is not asked again for now. Nothing was changed; try again in a few minutes, or restart Windows if it keeps happening." So a removal of many empty folders waits once, not once per folder.
 - **Hover** over a button, a badge, a tier or a column header: many of them say more in a tooltip.
+- **A Location opens File Explorer.** Click a row's Location (blue, underlined with dots), or reach it with Tab and press Enter or Space: File Explorer opens in that folder with the file or folder selected, as Windows' "Open file location" does. A click opens it after the time of a double-click (half a second), so selecting the path to copy it, by dragging, with a double or triple click or with Shift, opens nothing. Notices: "Shown in File Explorer: …", or "⚠ Not shown in File Explorer: …" with the reason: it was moved, renamed or removed since the scan; its drive isn't connected; it is a link or junction, or the way to it leads through one; its path is longer than File Explorer can show (259 characters); it is a whole drive (open it from This PC); a scan, move or removal is running; or the results changed since the page was loaded (**Show the list as it is now** reads them again). On Duplicates and the category pages, Needs review, Not touched and Names starting with a dot; not in the list while a scan runs, in Visual compare (it has **📂 Show in folder**) or in the Final summary.
 - **Icons:**
   - 🔒 can't be removed or ticked; the reason follows;
   - ⚠ look at this before you go on;
@@ -56,7 +58,7 @@ Started again while it runs, the organizer doesn't start a second time from the 
   - 💽 a whole drive, 📁 a folder, 📄 a file.
 - **Long lists come in pages.** Above a table with more than 25 rows (and below it): **‹ Previous**, the page numbers near the one shown, **Next ›**, which rows are shown ("1–50 of 640 rows"), and **Rows per page:** 25, 50, 100 or 200. Filters and sorting apply to the whole list before it is cut into pages, and a change of filter or sort goes back to page 1. Plain lists of paths show 200 at a time.
 - **Sorting.** Click a column header with a tooltip "Sort by …" to sort by it, and again to reverse it; ▲ or ▼ shows the order. **Size** and **Modified** start with the biggest and the newest. Without a sort, the duplicates come biggest savings first.
-- **▸ and ▾** open and close what is inside a folder, or a list under a row. A folder's contents show its subfolders with their size and file count, then its files; "Loading…" while they come, "Empty folder" when there is nothing; a long folder shows 500 entries and then "▸ show the next N of M more entries".
+- **▸ and ▾** open and close what is inside a folder, or a list under a row. A folder's contents show its subfolders with their size and file count, then its files; "Loading…" while they come, "Empty folder" when there is nothing; a long folder shows 500 entries and then "▸ show the next N of M more entries". A folder you excluded from the scan shows "excluded from this scan: not listed" and doesn't open.
 
 ## The top bar and the boxes under it
 
@@ -74,30 +76,31 @@ Under the top bar, a box can show on every screen:
 
 - **⛔ … The organizer has stopped. Fix the settings file, then start the organizer again (Start File Organizer.bat).** The settings file, `Organize-Files.settings.json`, has a mistake; the text names it. The README explains [the settings file](README.md#the-settings-file).
 - **⚠ The settings file has names the organizer does not know.** Each one is listed as "Unknown setting '…' was ignored. Did you mean '…'?". They are ignored, and no scan starts until you press **Acknowledge** or fix the file. After Acknowledge, a short line keeps them in view.
-- **⛔ … No scan starts and nothing is moved until the file is fixed.** The list of **Folders not to move** (`Data\keep-in-place.json`) can't be read. The text says what is wrong (for a JSON mistake, the line and position; otherwise the entry or the unknown name) and where the copy from before its last change is, and ends "…, then reload this page."
+- **⛔ … No scan starts and nothing is moved until the file is fixed.** The list of **Folders not to move** (`Data\keep-in-place.json`), or the exceptions in them (`Data\keep-in-place-except.json`), can't be read. The text says what is wrong (for a JSON mistake, the line and position; otherwise the entry or the unknown name) and where the copy from before its last change is, and ends "…, then reload this page."
 - **⚠ Real-path lookup is not available (…): nothing is removed or moved, and links are not recognised.** The part of the organizer that finds where a path really leads (through links, junctions and `subst` drives) didn't load when it started. Restart the organizer; the details are in the log.
 - **☁ This organizer's folder is in OneDrive: ….** OneDrive uploads to your account what the organizer keeps in its folder: the hash cache (`Data\hash-cache.tsv`, every scanned file with its hash), the logs, and the testing data with its key. **Quit and remove** isn't offered there. To keep these on your PC only: Quit, move the folder out of OneDrive (for example to `C:\File Organizer`), and start it from there. **Got it** hides the box until the next start, also after a reload of the page.
 
 ## The first screen: what to scan
 
 - **Choose folders or drives to scan**, with a line on what a scan does: it reads every subfolder at any depth, and changes nothing.
-- **Effective settings** (click to open): every setting the organizer uses now, one per line. A `*` marks one that differs from the built-in default.
-- **⏯ A scan did not finish** shows when an earlier scan stopped before its end. It says when it started and what it scanned, then one of these:
+- **Effective settings** (click to open): every setting the organizer uses now, one per line. A `*` marks one that differs from the built-in default. What each setting does is said next to its default, at the top of `Organize-Files.ps1` ([the settings file](README.md#the-settings-file)).
+- **⏯ A scan did not finish** shows when an earlier scan stopped before its end. It says when it started, what it scanned and how many folders were excluded from it, then one of these:
   - "Finding files was finished (N files); continuing goes straight to comparing them, and files already checked are not read again."
   - "N files were found before it stopped (saved …); continuing picks up from there."
   - "Nothing was saved yet, so it starts again from the beginning."
   - "Its progress was saved by an older version of the organizer, so continuing starts again from the beginning (files already checked are not read again)."
 
-  **▶ Continue unfinished scan** continues it.
-- **The list of what to scan**: one entry per drive (💽) or folder (📁). **×** takes one out. Before anything is chosen: "Nothing chosen yet. Use “Choose folders or drives…”."
+  **▶ Continue unfinished scan** continues it, with the same folders excluded.
+- **The list of what to scan**: one entry per drive (💽) or folder (📁). **×** takes one out. Before anything is chosen: "Nothing chosen yet. Use “Choose folders or drives…”." An entry with folders excluded inside it says **· N excluded ▾**: a click lists them (🚫), and **×** on one includes it in the scan again. Taking an entry out takes its excluded folders with it, unless a ticked drive or folder above it holds them too (a folder sorted on its own under a ticked Windows drive, say): then they stay excluded, now under that one.
 - Lines under the list:
   - **🪟 … holds Windows**: on a drive or folder with Windows, the scan leaves out Windows, Program Files, ProgramData, Recovery, the page file and every AppData, and nothing right in it is moved. A folder in it that you choose as well is sorted as usual.
   - **🔒 … is a boot or recovery partition**: a drive or folder that holds the files that start Windows (Boot, EFI, Recovery, bootmgr and the like) but isn't on a real boot partition, such as a copy of one. Those files are left out, and nothing right in it is moved.
   - **🔒 … is on a boot or recovery partition**: the partition itself, or a folder on it. The boot files are left out, everything else is searched for duplicates, and nothing on that partition is moved or removed.
 - **✕ Clear** empties the list. **📁 Choose folders or drives…** opens [the folder chooser](#the-folder-chooser). **Start scan** starts the scan; it is greyed out while the list is empty, while unknown settings wait for **Acknowledge**, or while the Folders not to move list is broken.
-- Before a scan of a drive or folder with Windows, or of a boot or recovery partition, the browser asks once, with the same explanation, and "Start the scan?".
+- Before a scan of a drive or folder with Windows, or of a boot or recovery partition, the browser asks once, with the same explanation, and "Start the scan?". When folders are excluded, it also says how many: "2 folders are excluded from the scan: not read, so nothing in them is compared, moved or removed."
 - **Folders not to move · still searched for duplicates**: your own list of folders and drives whose contents are never moved. Nothing in them, and no item that holds one, moves. Their copies are still found and listed as duplicates. From the next scan on, a copy in one of them is preferred as the one to keep, and is never ticked for you.
   - Each entry has a **×** ("Take out of the list"); with none: "None yet: every folder can be moved."
+  - **Exceptions**: in the folder chooser, open a kept folder and untick a folder in it. What is in that folder may be moved again, and its copies are no longer preferred as the one to keep. The entry then says **· N exceptions ▾**: a click lists them (↪), and **×** on one keeps it again. The exceptions are saved in `Data\keep-in-place-except.json`, next to the list, with the list they were made for. An exception counts only while the kept folder it was made in is still the nearest one above it: if that folder leaves the list some other way (an older version of the organizer, or the file edited by hand), the folder that keeps it now keeps all of it, and the log says "Exception not used: …". An older version doesn't read that file, so it keeps the whole folder.
   - **✕ Clear** takes every folder off the list, after a question.
   - **📁 Choose folders not to move…** opens the folder chooser. Any folder or drive can be chosen, the Windows drive too.
   - While a move runs or is paused, the list can't change: "Finish or stop the move to change this list".
@@ -107,17 +110,22 @@ Under the top bar, a box can show on every screen:
 
 The same dialog has three uses, each with its own title and hint:
 
-- **Choose folders or drives to scan**: tick any number of drives and folders, then **OK**.
-- **Choose folders not to move**: the same, for the list of folders not to move.
+- **Choose folders or drives to scan**: tick any number of drives and folders, then **OK**. Open a ticked folder and untick a folder in it to exclude it from the scan.
+- **Choose folders not to move**: the same, for the list of folders not to move. Untick a folder inside a kept one to let what is in it be moved.
 - **Choose where** (a category) **should go**: open the folder you want, then **Choose this folder**.
+
+The first two open on **This PC**, which lists only the drives: open one to see its folders, or tick a whole drive. The third opens at the folder chosen for that category now.
 
 What it shows:
 
 - **Drives** at the top: the drive letter and label, its free space, and "· holds Windows" or "· boot or recovery partition". A drive whose tick box is greyed out ("This cannot be scanned as a whole") can't be scanned whole: open it and choose folders on it. For the folders not to move, every drive can be ticked.
-- **⬆ Up** and the path of the folder that is open.
-- **Folders** in the open folder: click a name to open it; tick its box to choose it. "No subfolders here." when there are none. A red line says what went wrong, such as a folder that can't be read or chosen.
-- **Your list (untick a folder above or press × to take it out):** what is ticked now, including what was ticked before the dialog opened. "Nothing ticked: pressing OK leaves the list empty."
-- **N selected** (or "Nothing selected"), **✕ Clear selection**, **Tick the open folder** (ticks the folder that is open), and **OK (N)**, which makes the ticked folders the list. In the destination mode, the button is **Choose this folder** instead.
+- **⬆ Up** and the path of the folder that is open, or **This PC** for the list of drives. From a drive, **⬆ Up** goes back to the drives.
+- **Folders** in the open folder: click a name to open it; tick its box to choose it. "No subfolders here." when there are none; on **This PC**, "Open a drive to see its folders, or tick a whole drive." A red line says what went wrong, such as a folder that can't be read or chosen.
+- **The ticks work as a tree.** What is in a ticked drive or folder is ticked with it. Untick a folder inside it, and that folder is **excluded**: the scan doesn't read it (except a check by name for Windows system files, which only protects more), so nothing in it is compared, moved or removed. For the folders not to move it is an exception instead, marked **may be moved**. Tick it again to include it. A folder ticked inside an excluded one is a folder of its own on the list: it is searched for duplicates, but nothing in it is moved or removed, as a game or program in the excluded folder above it can't be recognised. A box with a dash is partly ticked: a folder in it is excluded, or a folder in it is ticked; a click ticks all of it. Hover over a box to see what it means and what a click does, such as "Scanned with D:\. Click to exclude it from the scan."
+- **Sort**: under a ticked drive or folder with Windows, or a boot or recovery partition, each folder has a **Sort** box (not for the folders not to move). Ticked, the folder becomes a folder of its own on the list, and what is in it is moved by category. Without it, it is only searched for duplicates, like the rest of that drive, where nothing right in it is moved.
+- **Your list (untick a folder above or press × to take it out):** what is ticked now, including what was ticked before the dialog opened, each with **· N excluded ▾** (or **· N exceptions ▾**) as on the first screen. "Nothing ticked: pressing OK leaves the list empty."
+- **N selected** (or "Nothing selected"), with " · N excluded" (or " · N exceptions") after it, **✕ Clear selection**, **Tick “name”**, which ticks the open folder, and **OK (N)**, which makes the ticked folders the list. The button names the open folder or drive, such as **Tick “Desktop”**; a name over 24 characters is shortened, with the full path in its tooltip. It is greyed out on **This PC** ("Open a folder first") and when the open folder is included already ("Already included with D:\", or "Already kept with D:\"); on an excluded folder it includes it again. In the destination mode, the button is **Choose this folder** instead, greyed out on **This PC**.
+- **The keyboard** starts on the first drive when the dialog opens. After **⬆ Up** it is on the folder you came from, and after a folder opens, on the first folder in it (or on **⬆ Up** when there is none).
 - **Close** leaves without changes; so does a click outside the dialog.
 
 ## While a scan runs
@@ -130,7 +138,7 @@ What it shows:
   - step 3: "N of M possible duplicates · X of Y" (the bar follows the bytes read);
   - step 4: what it compares now, then "N of M".
   - In step 1 the total isn't known yet, so the bar only moves.
-- **"N files in N folders · X"**: what step 1 has found so far, and its size. Under it, the path being read now.
+- **"N files in N folders · X"**: what step 1 has found so far, and its size; " · N folders excluded" when folders are excluded from the scan. Under it, the path being read now.
 - **The table**:
   - **Files found** and **Size of files**: every file found so far, by its own type (a game's .dll counts as Other).
   - **Duplicate files** and **Size of duplicate files**: the files found to be copies so far, counted one by one in step 3: of three identical files, two count. Folders aren't compared yet, so these numbers are usually bigger than the results', which count rows and extra copies in another way.
@@ -165,7 +173,7 @@ Each entry has a name, a number on the right and a line under it. The entries si
 - **☁ Not counted above: X in N rows whose copies are all in OneDrive or another synced folder. Delete those extra copies in the provider.** Those rows are listed, but the organizer removes none of their copies, so their space isn't in "to free".
 - **❓ Needs review** (only when there are any): the number of items it asks you about, with "folders to review" under it; it counts the groups that move as one too.
 - **Categories**: Movies, Music, Pictures, Documents, Books, Games, Applications, Other. The number is how many items it found in that category: the items right inside the folders you chose (a folder counts as one item, judged as a whole), including those that stay or are blocked (they are under Not touched too). The line under it is the first of these that applies:
-  - **N extra copies**: the extra copies in that category's rows of the duplicates list (a duplicate folder counts as one copy, however many files it holds);
+  - **N extra copies**: the extra copies in that category's rows of the duplicates list (a duplicate folder counts as one copy, however many files it holds); its page lists those rows on top ([A category](#a-category));
   - **stays in place**: you chose to leave this category where it is;
   - **→** a folder: its destination.
 - **Finish**:
@@ -180,17 +188,23 @@ Each entry has a name, a number on the right and a line under it. The entries si
 
 The heading has the **DRY RUN** badge. Under it:
 
-- **The intro.** Folders are judged as a whole and matched by their contents, never by their own names. Only the highest matching folder is listed. Projects, games, programs, labs, versions, photo sets and music albums are only ever removed whole. One copy in every group always stays. The README explains [how the copies match and which one stays](README.md#duplicates-and-how-sure-each-one-is).
-- **↔ Removing duplicates and moving are separate jobs: nothing here moves anything.** It goes on with your folders not to move ("Kept in place: …" or "No folder is kept in place."), that they are still searched for duplicates, and "This scan was for duplicates only" after a scan for duplicates only, which earlier versions offered.
+- **The intro**, in three short paragraphs: each row lists files or folders with the same contents, matched by their contents, never by their names, and when whole folders match only the highest one is listed; one copy in every row always stays (the suggested keeper is marked, the others are the extra copies you can tick), and projects, games, programs, labs, versions, photo sets and music albums are only removed whole; nothing is removed until you press the red button and confirm. The README explains [how the copies match and which one stays](README.md#duplicates-and-how-sure-each-one-is).
+- **↔ Removing duplicates and moving are separate jobs: nothing here moves anything.** It goes on with your folders not to move ("Kept in place: …", with "(except …)" after a folder with exceptions, or "No folder is kept in place."), that they are still searched for duplicates, and "This scan was for duplicates only" after a scan for duplicates only, which earlier versions offered.
+- **"N folders were excluded from this scan: copies in them are not seen, and nothing in them is touched. See Not touched."** after a scan with excluded folders. **Not touched** opens that list.
 - **No duplicates found. 🎉** when there are none.
-- **The amber box "Showing the N biggest of M duplicate groups (up to L per category, biggest savings first)…"**: the page lists at most L rows per category (`MaxGroupsShownPerCategory`, 1,000 by default). M is all of them. After removing the ones shown, scan again to see the next ones; the CSV next to the scan report lists them all.
+- **The amber box "Showing the N biggest of M duplicate groups (up to L per category, biggest savings first)…"**: the page lists at most L rows per category (`MaxGroupsShownPerCategory`, 1,000 by default). M is all of them. After you remove some, the next ones show here without a new scan; the CSV next to the scan report lists them all.
+- **The same rows on each category's page.** Each category's page lists its own rows on top, with the tools below but without the Category filter ([A category](#a-category)).
 
 ### Filters
 
-Each filter has a small heading that says what it does. They work together: a row shows when it passes all of them.
+Each filter has a small heading that says what it does. They work together: a row shows when it passes all of them. All of them but Category and Leave out are shared with the category pages: a filter chosen on one page holds on the others, and so does the column the table is sorted by. "No rows match the filters." when they leave no row.
 
-- **Category** · what kind of files: **All categories**, or one category. A row's category is the row's own; a row under a pair goes with the pair's.
-  - With **🖼️ Pictures** chosen, **🖼 Visual compare** shows next to it ([Visual compare](#visual-compare)).
+- **Category** · what kind of files: **All categories**, or one category. A row's category is the row's own; a row under a pair goes with the pair's. This filter is the Duplicates page's own: a category page always shows its own rows.
+  - With **🖼️ Pictures** chosen, **🖼 Visual compare** shows next to it ([Visual compare](#visual-compare)). The Pictures page has it too, when Pictures has duplicates.
+- **Leave out** · click to hide, again to bring back: one button per category in the list, such as **✕ 🖼️ Pictures**. A click hides that category's rows, and the button shows **↺** with the name struck through; another click brings them back. You can leave out more than one, for example everything but Pictures and Music. Like Category, it is the Duplicates page's own.
+  - Unlike the Category filter, Leave out goes by each row's own category, as its **Category** column shows: leaving out Pictures also hides a Pictures row under a pair of folders filed under Other, so no Pictures copy is counted or removed. A pair whose rows are all left out is hidden too.
+  - The latest click wins between the two: choosing a category in the Category filter brings it back if it was left out, and leaving out the category chosen there sets the filter back to **All categories**. While one category is chosen, the other buttons keep their state; they count again once you choose **All categories**.
+  - A category with no rows left has no button. A new scan brings every category back, as it sets Category back to All categories, and so does reloading the page.
 - **Match** · how the copies match: **All relations**, or one of the badges (all of them but ZIPPED). Only the badges that some row has are offered (their meanings are under [The table](#the-table)).
 - **Drive** · rows with a copy on it: **All drives**, a drive letter such as **D:**, or **network** for a network path.
   - As its tooltip says, the copy ticked for removal in such a row can be on another drive: choosing **D:** shows the rows with *a* copy on D:, and doesn't mean "remove only from D:". The **Location** column, and the list in the Final summary, show where each ticked copy is.
@@ -202,13 +216,17 @@ Each filter has a small heading that says what it does. They work together: a ro
   - A row shows when at least one of its copies has the chosen tier.
   - Under a chosen tier, the text also says what the totals count: **Tick all** ticks only that tier's copies, but the total, the per-tier sums, the CSV and the red button count *every* ticked copy in the rows shown, of any tier, such as a copy you ticked earlier.
 - **Games and programs** · rows that have them or not: **All rows**, **🎮 Only rows with a game or program** (at least one copy is a game or program, or inside one), **Only rows without games or programs**.
+- **Smallest** and **Largest** · size of a row: a number in each box (such as **1.5** or **1,5**) with its unit, **KB**, **MB** or **GB** (1 MB is 1,024 KB, as every size on the page); an empty box is no limit. A box takes effect when you leave it or press Enter. **✕ Clear** empties both.
+  - A row's size is what its tick removes: the file's size (for **SAME BOOK**, the smallest copy's, the zip), or the folder's size in its title (for **A INSIDE B**, the folder inside). Both limits are in the range, and exact bytes are compared: a size shown rounded, such as 2.0 MB, can be just under 2 MB.
+  - A pair of folders has no tick of its own: with a size set, it shows only the rows under it that are in the range. Under an overlap too, only the rows in the range show.
+  - The line under the filters: "Outside this size: N rows hidden." (the rows the other filters show that the size hides); "⛔ The smallest size is larger than the largest: no row can match."; or, in red with the box marked, "Type a number, such as 1.5 or 1,5: the smallest size is not applied."
 
 ### Buttons and totals
 
 The buttons and numbers here cover the ticked copies in **the rows the filters show, on every page**, not only the page shown. Ticks in rows the filters hide are remembered, but are not counted, exported or removed while hidden.
 
 - **Tick all**: ticks the suggested copies in every row the filters show, on every page. With a tier chosen, only the copies of that tier. Copies already ticked stay ticked, also in hidden rows. A locked copy is never ticked, Review copies are never ticked for you, and one copy of every group always stays.
-- **Untick all**: unticks every copy in the rows the filters show, on every page. With every filter on All, it unticks everything.
+- **Untick all**: unticks every copy in the rows the filters show, on every page. With every filter on All, no size set and no category left out, it unticks everything.
 - **N selected · frees X** (or "Nothing selected"):
   - N: the ticked copies in the rows shown, on every page. A copy is one file or one folder.
   - X: what removing them frees: the size of each ticked copy; for a folder inside another, only the part also found in the other folder.
@@ -219,7 +237,8 @@ The buttons and numbers here cover the ticked copies in **the rows the filters s
 - **N more ticked copies are in rows the filters hide. They are not counted and won't be removed while hidden.** It shows when a filter is on and some ticked copies are in rows it hides.
   - **Why there are any:** when the results load, the suggested copies of every row are ticked already (the copies **Tick all** would tick). A filter only hides rows; it doesn't untick them.
   - Example: with the Category filter on Pictures, the suggested copies in every other category are still ticked; those are the ones this line counts. They stay ticked, and the red button doesn't remove them while they are hidden.
-  - To remove only what a filter shows, you don't need to do anything. To clear the other ticks, set every filter to All and press **Untick all**, then filter and tick again.
+  - To remove only what a filter shows, you don't need to do anything. To clear the other ticks, set every filter to All, bring back every category you left out, and press **Untick all**, then filter and tick again.
+  - On a category page it reads "N more ticked copies are in other categories or in rows the filters hide. They are not counted and won't be removed from this page."
 - **Ticks stay when you change pages. …** (under the page buttons, when the list has pages): the same rule again, and "N ticked, N of them on this page."
 
 Ticks are kept by the organizer, so the Duplicates page and the Visual compare tab show the same ticks, and a reload keeps them. If the organizer refuses a tick (from the other tab, say): "⚠ N ticks could not be kept: at least one copy in every group must stay, and a locked copy is never ticked." If tick changes can't be passed on to the organizer (it refuses them, or can't be reached three times running), they are dropped, with "⚠ N changes of the ticks could not be shared with the photo review (…). The ticks the organizer holds are shown." Both tabs then show the same ticks again; tick again anything you still want changed.
@@ -237,6 +256,7 @@ Columns: **Remove**, **Tier**, **Name**, **Location**, **Category**, **Size**, *
 - **📁 “A” overlaps: P% of it is in “B” · … · Q% of the other is in it · never removed automatically**: two folders partly the same.
 - **📁 “A” has the same files, arranged differently, as “B”**: the same files in other subfolders.
 - **📁 “A” is fully inside “B”**: every file of A is also in B. "· the other has N more files; Q% of it is in this one" says how much of B is in A.
+- **, as far as the scan read** after the names (and **is inside** for **is fully inside**): the scan didn't read all of a folder in this row: it holds a name starting with a dot, a link or junction, an online-only item, a name ending in a dot or a space or one Windows reserves for a device, a folder you excluded, or one you chose to scan on its own. The row compares only what was read. That folder is 🔒 ("… so this folder was not fully compared") and stays; the keep reason says "holds every file of '…' that the scan read". Visual compare and the scan report use the same words.
 - **· TIE: either copy is fine** at the end: the copies are equally good.
 
 **The line under a title:**
@@ -254,7 +274,7 @@ Columns: **Remove**, **Tier**, **Name**, **Location**, **Category**, **Size**, *
 - **A in B P% · B in A Q%** (for a folder inside another, an overlap or a pair): how much of each folder is in the other; A and B are named in its tooltip.
 - **· frees X**: what removing the suggested copies of this row frees. It doesn't follow your ticks.
 - **· keep “name”: reason** (for files, "keep “name” in" its folder): which copy stays and why ([the keep reasons](#keep-reasons)).
-- **▸ only in A / only in B** (overlaps and ties): the files that are in one folder and not the other, or "Nothing is only in one of them…".
+- **▸ only in A / only in B** (overlaps and ties): the files that are in one folder and not the other, or "Nothing is only in one of them…". For identical folders the scan didn't read fully: "Nothing the scan read is only in one of them; the folder it didn’t read fully stays (🔒)".
 - **Removing the unzipped copy leaves the book only as a zip.**: under a SAME BOOK row with a plain copy.
 - **☁** a note when every copy is in OneDrive or another synced folder: the organizer removes none of them; delete the extra copies in the provider, which syncs the deletion to your other devices.
 
@@ -311,7 +331,7 @@ Next to a path in the list:
 - "(the book stays only as a zip)";
 - "⚠ " and the copy's note.
 
-Also: "N more ticked copies are in rows the filters hide, and are not removed now." **Cancel** leaves everything as it is; **Confirm: move to Recycle Bin** starts. The ticks are read again first: if they changed in Visual compare, a new summary shows instead, with "⚠ The ticks changed in the photo review since the last summary. This is the new list."; if nothing is ticked any more, the notice "The ticks changed in the photo review: nothing is ticked now."
+Also: "N more ticked copies are in rows the filters hide, and are not removed now." (on a category page: "… in other categories or in rows the filters hide, and are not removed now."). **Cancel** leaves everything as it is; **Confirm: move to Recycle Bin** starts. The ticks are read again first: if they changed in Visual compare, a new summary shows instead, with "⚠ The ticks changed in the photo review since the last summary. This is the new list."; if nothing is ticked any more, the notice "The ticks changed in the photo review: nothing is ticked now."
 
 **Removing duplicates…** shows "Done N of M · N files hashed again" and the path in progress, with its own **Prevent sleep** switch.
 
@@ -322,20 +342,22 @@ Also: "N more ticked copies are in rows the filters hide, and are not removed no
 - "It is not the item that was checked any more (replaced or moved since): …" or "Is a link or junction (not followed): …": something else is at that path now;
 - "This session has no desktop, where Windows would delete it for good instead of using the Recycle Bin": the organizer runs without a desktop (from a scheduled task, say), so nothing goes to the Recycle Bin; with `UseToDeleteFolder` on, the item is moved to `_to_delete` instead.
 
+The list is brought up to date when the removal ends, with no new scan: "The list is up to date: what went is no longer in it, and rows this removal changed are locked until the next scan." A row left with one copy goes, and the next biggest rows come in. A row whose folder held something that went, or with a copy that (or whose kept copy) changed since the scan, stays in the list locked, with "Changed by the last removal: scan again to compare this row again": comparing it again takes a scan. The copies the removal tried are unticked, gone or left alone (tick one left alone again to retry it); other ticks stay, also those in rows the filters hid. A top item that went leaves Review & move, and one that held what went shows that much less. A reload or a restart shows the same list. If the list could not be brought up to date: "The list could not be brought up to date (the log says why), so scan again.", and only **Scan again**.
+
 Then:
 
-- **📭 N folders left empty by this removal**: "Nothing is left in them (apart from junk files such as Thumbs.db). Untick any you want to keep." **Move ticked empty folders to Recycle Bin** shows **Empty folders** with what was done, then **Scan again**; **Keep them and scan again** scans without removing them.
-- With no empty folders: "The folders are scanned again so the lists are up to date.", and **Scan again**.
-
-**Scan again** scans the same folders again, so the lists match the disk.
+- **Back to Duplicates** (from a category page: **Back to** that category) shows the list again, with the filters and the page you had.
+- **Scan again** scans the same folders again, so the lists match the disk. After a removal from a category page, that page opens again when the scan is done.
+- **📭 N folders left empty by this removal**: "Nothing is left in them (apart from junk files such as Thumbs.db). Untick any you want to keep." They are added to **📭 Empty folders** under the list. **Move ticked empty folders to Recycle Bin** shows **Empty folders** with what was done, then **Back to Duplicates** and **Scan again**; Back or Scan again without it keeps them all.
 
 ## Visual compare
 
-**🖼 Visual compare** (with the Category filter on Pictures) opens a tab of its own: every copy of each group of identical photos, as pictures. If the browser blocks the tab: "⚠ The browser blocked the new tab. Allow pop-ups for this page, then click Visual compare again."
+**🖼 Visual compare** (on the Pictures page, or on Duplicates with the Category filter on Pictures) opens a tab of its own: every copy of each group of identical photos, as pictures. If the browser blocks the tab: "⚠ The browser blocked the new tab. Allow pop-ups for this page, then click Visual compare again."
 
 - **🖼 Visual compare: identical photos**, with **DRY RUN · nothing changed yet** and "Scan of" the date.
-- **The intro**: the marks are the Duplicates page's: **KEEP** stays, **REMOVE** is ticked for removal, and 🔒 can't be removed here, with the reason. The ticks here and on the Duplicates tab are the same ticks. A whole folder of photos that is the same as another, or inside another, is one line, ticked as a whole (a folder group, below). Nothing is removed from this tab: the removal is confirmed on the Duplicates tab.
-- **The line at the top**: "N groups of identical photos · N copies", then "· N folder groups of photos" when there are any, "N ticked for removal · frees X" (with "(N folders)" when folders are ticked, or "Nothing ticked for removal"), and "Confirm the removal on the Duplicates tab." It counts every group here, whatever the Duplicates page's filters show; the Duplicates page removes only the ticked copies of the rows its filters show. A ticked folder counts what the Duplicates page counts for it: its size, or for a folder inside another the size of its files that are in the other one.
+- **The intro**: the marks are the Duplicates page's: **KEEP** stays, **REMOVE** is ticked for removal, and 🔒 can't be removed here, with the reason. The ticks here and on the organizer's page are the same ticks. A whole folder of photos that is the same as another, or inside another, is one line, ticked as a whole (a folder group, below). Nothing is removed from this tab: the removal is confirmed on the organizer's page (Duplicates, or the Pictures page).
+- **The line at the top**: "N groups of identical photos · N copies", then "· N folder groups of photos" when there are any, "N ticked for removal · frees X" (with "(N folders)" when folders are ticked, or "Nothing ticked for removal"), and "Confirm the removal on the organizer's page." It counts the groups in the size range below it, whatever the Duplicates page's filters show; the Duplicates page removes only the ticked copies of the rows its filters show. "N more ticked copies are in groups outside this size. They stay ticked: what goes is decided on the organizer's page, by its own filters." when some are. A ticked folder counts what the Duplicates page counts for it: its size, or for a folder inside another the size of its files that are in the other one.
+- **Size of a group:** **Smallest** and **Largest**, read as on the Duplicates page, with **✕ Clear** and the same line ("Outside this size: N groups hidden."). Each click on **🖼 Visual compare** fills them with the Duplicates page's sizes, and an open tab loads again to take them; changing them here changes only which groups this tab shows. The pages and the large view go by the groups in the range; the photo sets section shows all of its groups. "No group is in this size range. ✕ Clear shows every group again." when none is.
 - With more than 25 groups: **Rows per page:** 25 · 50 · 100 · 200, above and below the list (50 at first, kept while the tab is open; the group shown first stays on the page when you change it). With more than one page: **◀ Previous**, "Page N of M · N groups", **Next ▶**. A folder group counts as one group, however many photos it has.
 - **A group**: the first copy's name (the copies' names can differ), "N copies · X each", **TIE** when the choice of the copy to keep was a close call, and **☁** with a note when every copy is in a cloud sync root.
 - **A copy**:
@@ -390,19 +412,36 @@ The table:
 
 - **Folder**: ▸, the name, its folder, and a note for a group.
 - **Size**: the size and number of files.
-- **Best guess and reasons**: the guessed category and its score from 0 to 100, "(unclear)" when it isn't sure, and the reasons, such as "pictures files (85% of size)" or "no file type stands out".
-- **Your choice**: a button per likely category, with its score (hover for its reasons), and **⏸ Leave it where it is**. Your choice puts the item in that category; it moves when that category has a destination.
+- **Best guess and reasons**: the guessed category and "score N of 100", "(unclear)" when it isn't sure, and the reasons, such as "pictures files (85% of size)" or "no file type stands out".
+- **Your choice**: a button per likely category, with its score ("score 67"; hover for its reasons), and **⏸ Leave it where it is**. Your choice puts the item in that category; it moves when that category has a destination.
 
 "Nothing left to review. ✔" when nothing is left.
 
 ## A category
 
-Each category (Movies, Music, Pictures, Documents, Books, Games, Applications, Other) has a page.
+Each category (Movies, Music, Pictures, Documents, Books, Games, Applications, Other) has a page: its duplicates on top, then the items to sort.
 
-- **The line under the heading**: "N items · X · every folder moves as one unit": the items to sort in this category and their total size. Then **N extra copies in this category**, a link that opens Duplicates with the Category filter on this category.
+- **The line under the heading**: "N items · X · every folder moves as one unit": the items to sort in this category and their total size. Then "N extra copies in this category" when it has duplicates. The count is of the duplicate rows of this kind wherever they sit, also in folders sorted elsewhere as a whole: the rows listed under "Duplicates in (category)".
+
+### Duplicates in (category)
+
+The heading has the **DRY RUN** badge. Under it: "The same rows, ticks, filters and sort as on the Duplicates page, for (category) only. Removing copies here moves nothing; moving is under “Items to sort” below."
+
+- **The tools** are [the Duplicates page's](#duplicates), for this category's rows only: the filters but Category, **Tick all**, **Untick all**, the total, **⬇ Export selected to CSV**, **🗑 Move selected to Recycle Bin…**, the per-tier sums, the pages and the table. They count, export and remove only this category's ticked copies; the ticks in other categories stay as they are. A row under a pair goes with the pair's category, as with the Category filter. **Untick all** with every filter on All unticks this category's rows only.
+- **Shared with Duplicates:** the ticks, the filters but Category, and the sort. A filter chosen here holds on Duplicates and on the other category pages too. Each page keeps its own page number.
+- **N more ticked copies are in other categories or in rows the filters hide. They are not counted and won't be removed from this page.** The ticked copies this page leaves out; the Final summary says the same.
+- **🖼 Visual compare**: on the Pictures page ([Visual compare](#visual-compare)).
+- **The amber box "Showing the N biggest of M duplicate groups in (category) (biggest savings first)…"**: the category has more rows than the page lists (see the amber box on [Duplicates](#duplicates)).
+- "No duplicates in (category)." when it has none.
+- After a removal from here, **Back to** (this category) and **Scan again** open this page again.
+- The three sections under the table (matches between different games, empty folders, games and programs found) are on Duplicates only.
+
+### Items to sort
+
 - **Move** (category) **to**: the destination folder, or "No folder chosen — items stay where they are". **📁 Browse…** chooses it, and **Clear** takes it away.
 - **Leave this category where it is**: nothing in it moves, whatever its destination.
 - **Drive** (letter) **· X free · Y comes from other drives**: the destination drive's free space, and how much of this category would come to it from other drives (a move on the same drive is a rename, which needs no space). "· free space unknown" when it can't be read.
+- "In a folder excluded from this scan: the next scan with this list won't see what is moved there." when the destination is in a folder you excluded from the scan. Such a destination is allowed (you may exclude what is already sorted); **Review & move** shows the note by it too.
   - **This drive looks too full: about X short (incl. a safety margin). Moving will pause there and ask you, instead of skipping.** It shows only when this category brings something from another drive, and the shortfall counts every category going to that drive. The margin is 200 MB (`FreeSpaceMarginBytes`).
   - **Free space could not be checked: …**
 - **The table**:
@@ -416,16 +455,18 @@ Each category (Movies, Music, Pictures, Documents, Books, Games, Applications, O
     - **→** a path: where it will go; if that name is taken there, " (1)", " (2)"… is added to it, before the extension;
     - **Already in place**: it is already in the destination;
     - **Choose a destination above**;
-    - **⛔** a reason: it never moves, such as "Shortcut: stays where it is", "Empty folder (no files found in it): stays where it is" or "Is or contains a destination folder";
+    - **⛔** a reason: it never moves, such as "Shortcut: stays where it is", "Empty folder (no files found in it): stays where it is", "Is or contains a destination folder", "Holds …, which you excluded from the scan" or "Inside …, which you excluded from the scan: a game or program there can't be recognised, so it stays where it is";
     - **📌 Stays: you chose not to move it** (in a folder not to move) or, after a scan for duplicates only that an earlier version started, **📌 Stays: this scan was for duplicates only**;
     - **❓ Unclear — choose a category**, with the choice buttons;
     - other reasons as they are, such as "Unticked by you" or "Category '…' stays where it is";
     - for an archive next to a folder of the same name, which goes where that folder goes: "Goes with the folder '…' next to it, once you choose for that folder", "Stays with the folder '…' next to it", or "⛔ Stays with the folder '…' next to it, which is not moved".
-- "Nothing in this category." when it is empty.
+- "Nothing in this category." when it is empty. With extra copies counted but no item to move: "No item moves into Pictures. The N extra copies counted above are files of this kind inside folders that are sorted elsewhere as a whole, or not moved; they are listed above, under “Duplicates in Pictures”."
 
 ## Not touched
 
-"These items are never moved, for the reason shown: protected Windows folders, running programs, installed apps, files in use, links." The table: **Name**, **Location** (its full path) and **Why**. It holds what the scan left out (protected folders, online-only files, links, what couldn't be read) and the items that never move (📌 for your own choice). "Nothing was left out." when it is empty.
+"These items are never moved, for the reason shown: protected Windows folders, running programs, installed apps, files in use, links." The table: **Name**, **Location** (its full path) and **Why**. It holds what the scan left out (protected folders, online-only files, links, the folders you excluded, what couldn't be read) and the items that never move (📌 for your own choice). "Nothing was left out." when it is empty.
+
+Each folder you excluded from the scan is listed with "Excluded from this scan: not read, so nothing in it is compared, moved or removed", or with "Excluded from this scan (not found when the scan started)" when it wasn't there. The item that holds one is never moved. Nothing is removed in a folder that holds one, empty folders included, unless you chose that folder to scan: a game or program there may not be recognised, as its files may sit in the part that wasn't read. A folder you tick inside an excluded one is scanned, but for the same reason nothing in it is moved or removed, and its empty folders are not listed.
 
 A name that ends in a dot or a space (such as `a.jpg.`, often made on a Mac, on Linux or by an archive tool) is left out too: Windows drops that dot or space when a program opens the name, so reading it could reach another item (`a.jpg` for `a.jpg.`). Such a file or folder is never compared, moved or removed, nor anything inside it. The item that holds one is never moved, also when the name sits in a folder whose name starts with a dot, which the scan doesn't look into; a folder that holds one is never removed as a whole nor taken for an empty folder. Its reason starts "Name ends in a dot or a space". The folder chooser and the folder lists leave such names out, and a folder typed with one is refused as a scan folder, a destination or a folder not to move. So is a short name (8.3, such as `HOLIDA~1` for `Holiday Photos.`) that leads to such a folder.
 
@@ -505,7 +546,7 @@ On the results, these are at the bottom of the list on the left. On the first sc
 **Also remove the organizer from this PC** (off): ticked, Quit deletes the organizer's folder permanently, not to the Recycle Bin, so it can't be undone; the amber text under it names the folder.
 
 - Only the organizer's own files go: "These items are not the organizer’s own and stay, so the folder stays too: …" lists anything else in it.
-- It can be ticked once a verified copy of the testing data exists, or after you tick **I don’t need the testing data**. Otherwise "Removing the organizer is not offered now: …" with the reason, such as:
+- It can be ticked once a verified copy of the testing data exists, or after you tick **I don’t need the testing data (it is deleted with the organizer)**. Otherwise "Removing the organizer is not offered now: …" with the reason, such as:
   - a scan, a move or a removal runs, or a move to another drive was cut off (on a drive that is not connected now, the reason names it and points to **Forget this move**);
   - the folder is in OneDrive, is a whole drive, is (or holds) a user or Windows folder, has a link on its way, or is a git checkout;
   - a newer testing zip than the copied one is in `Reports\Testing data`.
@@ -535,11 +576,13 @@ A 🔒 copy can't be ticked; it stays where it is. The common kinds of reason:
 - "a Windows user folder (or holds one): never removed as a whole": your profile folder and its Desktop, Documents, Downloads, Music, Pictures and Videos; the same for every other account in this Windows' Users folder (Public and Default too); or a folder that holds one, such as Users itself. A Users folder copied to another drive is an ordinary folder. The files inside can still be removed as duplicates;
 - "inside a running program or installed app (…): never removed", or "holds a running program or installed app (…)";
 - "inside the … at …: only the whole … can be removed": inside a game, program, project, photo set or music album;
+- "inside …, which holds …, a folder you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed" for an item in such a folder (the folder itself says "holds …, which you excluded from the scan, so this folder was not fully compared", below), or "inside …, which you excluded from the scan: …" for a folder you ticked inside an excluded one;
 - "in the … sync root '…': never moved or removed, because … would sync the change to the cloud and to your other devices", or "holds the … sync root '…': …" for a folder that holds one. It names OneDrive or another provider, or says "a cloud sync root" and "the cloud provider";
-- a folder that wasn't fully compared, so it is never removed as a whole: "holds '…' (…), which is never removed", "holds a folder named '…' (…), and nothing in a folder with that name is removed", "holds a folder you chose to scan on its own, so this folder was not compared as a whole: …", or "holds …, so this folder was not fully compared" (a name starting with a dot, a link or junction, an online-only item, a name ending in a dot or a space, or a name Windows reserves for a device);
+- a folder that wasn't fully compared, so it is never removed as a whole: "holds '…' (…), which is never removed", "holds a folder named '…' (…), and nothing in a folder with that name is removed", "holds a folder you chose to scan on its own in …, so this folder was not fully compared", "holds …, which you excluded from the scan, so this folder was not fully compared", or "holds …, so this folder was not fully compared" (a name starting with a dot, a link or junction, an online-only item, a name ending in a dot or a space, or a name Windows reserves for a device);
 - "a name in '…' ends in a dot or a space, which Windows drops, so the scan that found this row could have read another item in its place: the row cannot be trusted, and nothing in it is removed. Scan again", or "a name in '…' is one Windows reserves for a device, so the organizer can't check it: the row cannot be trusted, and nothing in it is removed. Scan again": every copy of a row from results saved before such names were left out, when the row holds one (see the end of this section);
 - "ALIAS: '…' and '…' are the same item on disk (…)", or "ALIAS: '…' is really inside '…' (…)": two paths lead to the same place, through a link, a junction or a `subst` drive;
 - "not a duplicate folder: N of its M files are not in the other folder. …": a folder only partly inside another; tick the duplicate files under its row instead.
+- "Changed by the last removal: scan again to compare this row again": every copy of a row that a removal changed (see [Removing: the Final summary, and after](#removing-the-final-summary-and-after)); a new scan compares it again.
 
 When moving or removing, the organizer checks each item on the disk again. It can then still leave an item alone, with "kept in sync by a cloud provider: …", "online-only (not stored on this PC): never opened, moved or removed, so nothing is downloaded" or "inside '…', which a cloud provider keeps in sync: …". The log and the report say so. Results saved before names ending in a dot or a space and names Windows reserves for a device were left out can still hold one: such a row is locked (every copy 🔒 with the reason above, nothing in it ticked); such an item or empty folder is left alone, and such a photo is not shown or opened. Scan again to get results without them. A scan paused before then starts again from the beginning when you continue it (files already checked are not read again).
 
@@ -560,10 +603,10 @@ After "· keep": why that copy stays.
 - "part of a project, game or program; the other copy is loose";
 - "better described by its name or drive (score N against M)": its path scores higher (a year, an event, a descriptive name, a preferred drive);
 - "the zipped copy: the same book, smaller, and the copies are otherwise equal";
-- "newer copy", "closer to the top of its drive", "shorter path": the next rules, when the scores are the same;
+- "closer to the top of its drive", "newer copy", "shorter path": the next rules, in that order, when the scores are the same (closer to the top: fewer folders in its path as the scan saw it, so a copy on a drive letter made with subst, or mapped to a network folder, counts from that letter, and a copy on a network share reached as `\\server\share\…` counts three folders deeper than the same folders at the top of a drive);
 - "TIE: names score the same; …": a tie, decided by the rule that follows;
-- "the only copy left to keep"; and "none: every copy sits inside a folder suggested for removal";
-- for two folders: "holds every file of '…'" (the bigger folder stays), "only part of this folder is in the other one, so neither folder is removed; its duplicate files are listed under it", and "folders stay; the keeper is chosen for each duplicate file under it" (a pair).
+- "the only copy left to keep";
+- for two folders: "holds every file of '…'" (the bigger folder stays; "holds every file of '…' that the scan read" when the scan didn't read all of the other folder, which is then locked with one of the reasons above), "only part of this folder is in the other one, so neither folder is removed; its duplicate files are listed under it", and "folders stay; the keeper is chosen for each duplicate file under it" (a pair).
 
 ### Category reasons
 
