@@ -42,6 +42,15 @@ class El {
   scrollIntoView() {} focus() {} select() {}
 }
 El.strayKids = [];
+// The focus as a browser keeps it, for the dialog checks: focus() moves it there and runs the document's focusin
+// listeners, and once the element with the focus leaves the page (drawn again, say), the focus is on the body. Returns
+// the function that puts the stand-in's own focus() back.
+function trackFocus(document) {
+  const own = El.prototype.focus; let focused = null;
+  El.prototype.focus = function () { focused = this; for (const f of document.listeners.focusin || []) f({ target: this }); };
+  Object.defineProperty(document, 'activeElement', { configurable: true, get: () => focused && focused.isConnected ? focused : document.body || null, set: v => { focused = v; } });
+  return () => { El.prototype.focus = own; delete document.activeElement; };
+}
 // A page as the organizer serves it, as Read-PageText (src\Server.ps1) makes it: what both pages share, next to the
 // page, put in at its markers: the styles (web\common.css) where its stylesheet says /*__COMMON_CSS__*/, then the page
 // helpers (web\common.js) where its script says __COMMON__.
@@ -50,4 +59,4 @@ function servedPage(file) {
   return fs.readFileSync(file, 'utf8').split('/*__COMMON_CSS__*/').join(fs.readFileSync(path.join(dir, 'common.css'), 'utf8'))
     .split('__COMMON__').join(fs.readFileSync(path.join(dir, 'common.js'), 'utf8'));
 }
-module.exports = { El, servedPage };
+module.exports = { El, servedPage, trackFocus };

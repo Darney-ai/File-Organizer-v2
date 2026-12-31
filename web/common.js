@@ -109,12 +109,17 @@ function sleepSwitch() {
 // when the page drew that again. A dialog opened over another shows on top of it, and each goes back in turn. While the
 // stop box or the gone box shows (the organizer stopped, or no longer runs), nothing in a dialog can act any more, and
 // the dialogs keep no hold on the keyboard. Escape presses the Cancel, Back or Close of the one on top (its cancel).
+// A dialog that opens only after a reply may be given what had the focus when it was asked for (from): if the page drew
+// that control again on the way, the focus fell to the body, and that control is the opener then (its id finds it).
 const dialogs = [];
-function openDialog(el, box, cancel) {
+function openDialog(el, box, cancel, from) {
   let d = dialogs.find(x => x.el === el);
   // Hidden, but not by its own button for its next step (stepDialog): it starts afresh, from what has the focus now.
   if (d && el.hidden && !d.step) { dialogs.splice(dialogs.indexOf(d), 1); d = null; }
-  if (!d) { const opener = document.activeElement || null; d = { el, opener, openerId: (opener && opener.id) || '' }; dialogs.push(d); }
+  if (!d) {
+    const now = document.activeElement, opener = now && now !== document.body ? now : from || now || null;
+    d = { el, opener, openerId: (opener && opener.id) || '' }; dialogs.push(d);
+  }
   else if (el.hidden) { dialogs.splice(dialogs.indexOf(d), 1); dialogs.push(d); }
   d.step = false;
   if (el.hidden) { const under = dialogs.filter(x => x !== d && !x.el.hidden && x.el.isConnected).length; el.style.zIndex = under ? String(20 + under) : ''; }
@@ -181,8 +186,8 @@ document.addEventListener('keydown', e => {
 });
 // #modal: its title, its parts, its buttons. A button closes it, then its action runs; the focus goes back to what
 // opened it once the action is done, unless the action showed it again (its next step: the progress, Done). The button
-// marked cancel (Cancel, Back) is the one Escape presses.
-function openModal(title, body, buttons) {
+// marked cancel (Cancel, Back) is the one Escape presses. from: as for openDialog.
+function openModal(title, body, buttons, from) {
   const m = $('modal');
   let cancel = null;
   const els = buttons.map(b => {
@@ -194,7 +199,7 @@ function openModal(title, body, buttons) {
     return el;
   });
   setKids($('modalBox'), h('h2', { id: 'modalTitle', text: title }), ...body.filter(Boolean), els.length ? h('div', { class: 'modal-actions' }, ...els) : null);
-  openDialog(m, $('modalBox'), cancel && (() => cancel.click()));
+  openDialog(m, $('modalBox'), cancel && (() => cancel.click()), from);
 }
 function closeModal() { const m = $('modal'); if (m) closeDialog(m); }
 
@@ -254,8 +259,9 @@ function hasPlainCopy(g) { return g.Relation === 'SAME_BOOK' && g.Members.some(m
 function selectionText(sel) { return sel.map(s => s.group.Id + '\u0001' + s.members.map(m => m.Path).join('\u0001')).join('\u0002'); }
 async function confirmRemoval(rp, changed) {
   // The page this summary is for. Another page opened while the ticks were read: no summary, since it would be that
-  // page's.
-  const page = rp.current();
+  // page's. The red button as pressed: reading the ticks may draw it again (the photo review does), and the summary's
+  // Cancel gives the focus back to it as drawn then.
+  const page = rp.current(), from = document.activeElement;
   await rp.sync(true);
   if (rp.current() !== page) return;
   const sel = rp.selected(); if (!sel.length) { rp.summary(); if (changed) notify('The ticks changed in ' + rp.otherTab + ': nothing is ticked now.', 'warn'); return; }
@@ -291,7 +297,7 @@ async function confirmRemoval(rp, changed) {
         return;
       }
       return rp.remove(sel, page);
-    } }]);
+    } }], from);
 }
 // The list the user confirmed is the list that is removed: it is passed on from the dialog, with the page it was
 // confirmed on (null: the Duplicates page).

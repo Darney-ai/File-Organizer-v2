@@ -4,7 +4,7 @@
 // answers are stood in for.
 'use strict';
 const fs = require('fs');
-const { El, servedPage } = require('./dom.js');
+const { El, servedPage, trackFocus } = require('./dom.js');
 if (!process.env.REVIEW_FILE) { console.log('FAIL  REVIEW_FILE is not set: run run-page-tests.ps1'); process.exit(1); }
 const pageText = servedPage(process.env.REVIEW_FILE);
 const scriptStart = pageText.indexOf('<script>'), scriptEnd = pageText.lastIndexOf('</script>');
@@ -590,8 +590,7 @@ async function errorChecks() {
 async function dialogChecks() {
   const keys = []; for (const g of photos.Groups) for (const m of g.Members) if (m.Delete && !m.Locked) keys.push(g.Id + '|' + m.Path);
   openPage(photos, keys); await settle();
-  const ownFocus = El.prototype.focus;
-  El.prototype.focus = function () { document.activeElement = this; for (const f of document.listeners.focusin || []) f({ target: this }); };
+  const untrack = trackFocus(document);
   const key = (k, extra) => { const e = Object.assign({ key: k, shiftKey: false, isComposing: false, prevented: false, preventDefault() { this.prevented = true; } }, extra); for (const f of document.listeners.keydown || []) f(e); return e.prevented; };
   const byIdNow = id => document.getElementById(id), at = () => document.activeElement, viewer = byIdNow('viewer'), modal = byIdNow('modal'), modalBox = byIdNow('modalBox');
   try {
@@ -612,7 +611,7 @@ async function dialogChecks() {
     const opened = modal.hidden === false && at() === modalBox && all(modalBox, 'h2')[0].attrs.id === 'modalTitle';
     const redNow = all(byId.summary, 'button').find(b => b.id === 'recycleBtn'); byId.recycleBtn = redNow;
     all(modalBox, 'button').find(b => b.textContent === 'Cancel').click(); await settle();
-    ok('Final summary here too: it takes the focus on its box, and Cancel gives it back to the red button (as the tab draws it now)', opened && modal.hidden === true && at() === redNow && (red === redNow || !red.isConnected) && /<div id="modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle">/.test(pageText), opened + ' ' + (at() && at().id));
+    ok('Final summary here too: it takes the focus on its box; the ticks read on the way draw the red button again (the focus falls to the body, as in a browser), and Cancel gives the focus back to it as drawn now', opened && modal.hidden === true && at() === redNow && red !== redNow && !red.isConnected && /<div id="modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle">/.test(pageText), opened + ' ' + (at() && at().id));
     // Escape presses its Cancel: nothing is sent to the organizer.
     redNow.focus(); redNow.click(); await settle();
     const redThen = all(byId.summary, 'button').find(b => b.id === 'recycleBtn'); byId.recycleBtn = redThen;
@@ -635,7 +634,7 @@ async function dialogChecks() {
     const goneEscape = key('Escape') && viewer.hidden === true;
     ok('the gone box: Escape still closes the large view, as before', goneEscape, String(goneEscape));
   } catch (e) { ok('dialogs: exception', false, e.stack); }
-  finally { El.prototype.focus = ownFocus; delete document.activeElement; }
+  finally { untrack(); }
 }
 
 // 18. Removing the ticked copies from this tab: Tick all, Untick all and the red button under the totals, with the

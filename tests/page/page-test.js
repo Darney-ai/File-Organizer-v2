@@ -16,7 +16,7 @@ const end = js.lastIndexOf('})();');
 js = js.slice(0, end) + hook + js.slice(end);
 const state = JSON.parse(fs.readFileSync(path.join(dir, 'fixture-state.json'), 'utf8'));
 
-const { El } = require('./dom.js');
+const { El, trackFocus } = require('./dom.js');
 const byId = {};
 const document = {
   createElement: t => new El(t), createTextNode: t => { const e = new El('#text'); e._text = String(t); return e; },
@@ -1284,8 +1284,7 @@ async function testersBar() {
 async function dialogKeys() {
   const settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
   const ev = s => t.ev(s), box = byId.modalBox, modal = byId.modal;
-  const ownFocus = El.prototype.focus;
-  El.prototype.focus = function () { document.activeElement = this; for (const f of document.listeners.focusin || []) f({ target: this }); };
+  const untrack = trackFocus(document);
   const key = (k, extra) => { const e = Object.assign({ key: k, shiftKey: false, isComposing: false, prevented: false, preventDefault() { this.prevented = true; } }, extra); for (const f of document.listeners.keydown || []) f(e); return e.prevented; };
   const at = () => document.activeElement, button = label => box.querySelectorAll('button').find(b => b.textContent === label);
   modal.append(box); byId.folderModal.append(byId.browserBox);
@@ -1382,7 +1381,7 @@ async function dialogKeys() {
     byId.fatalBox.hidden = true; byId.fatalBox.textContent = '';
     ok('Escape: while the stop box shows, it still closes the dialog, out of the way', underStop, String(underStop));
   } catch (e) { ok('dialogs: exception', false, e.stack); }
-  finally { El.prototype.focus = ownFocus; delete document.activeElement; modal.hidden = true; byId.folderModal.hidden = true; byId.fatalBox.hidden = fatalWas.hidden; byId.fatalBox.textContent = fatalWas.text; }
+  finally { untrack(); modal.hidden = true; byId.folderModal.hidden = true; byId.fatalBox.hidden = fatalWas.hidden; byId.fatalBox.textContent = fatalWas.text; }
 }
 async function sleepAndQuit() {
   const settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
