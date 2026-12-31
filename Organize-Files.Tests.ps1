@@ -39,58 +39,113 @@ function Test-TestRunGone([string]$RunFolder, [datetime]$Now) {
     if (-not [datetime]::TryParseExact($matches[1], 'yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$started)) { return $false }
     return ($Now - $started).TotalHours -gt 2
 }
-# The letters (without the colon) of $SubstLines (as subst.exe prints them) that lead into a test folder right in one of
-# $TempRoots whose run is gone (Test-TestRunGone).
-function Get-StaleTestLetters([string[]]$SubstLines, [string[]]$TempRoots, [datetime]$Now = (Get-Date)) {
+# Where drive letters lead, as Windows itself has it (QueryDosDevice, in Unicode). subst.exe prints the same list on the
+# console, but in the console's code page: a folder name with letters outside it (Cyrillic ones, on a PC whose user name
+# and so %TEMP% are in Cyrillic) comes out with '?' there, and would match no folder of these tests.
+if (-not ('OrganizeFilesTests.DriveLetters' -as [type])) {
+    Add-Type -Namespace OrganizeFilesTests -Name DriveLetters -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern uint QueryDosDeviceW(string deviceName, System.Text.StringBuilder targetPath, int size);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern uint GetLongPathNameW(string shortPath, System.Text.StringBuilder longPath, int size);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern uint GetShortPathNameW(string longPath, System.Text.StringBuilder shortPath, int size);
+'@
+}
+# What Windows answers for $Device (such as 'X:'): for a letter subst mapped, \??\ and the folder; nothing for a free one.
+function Get-DosDeviceTarget([string]$Device) {
+    $buffer = New-Object Text.StringBuilder 32768
+    if ([OrganizeFilesTests.DriveLetters]::QueryDosDeviceW($Device, $buffer, $buffer.Capacity) -gt 0) { return $buffer.ToString() }
+}
+# The letters from A to Z that lead to a folder, in that order, each (upper case, without the colon) with that folder. A
+# letter of a volume (\Device\...), of a network share or of nothing is not among them. $Query stands in for
+# Get-DosDeviceTarget in a test.
+function Get-TestDriveTargets([scriptblock]$Query = { param($Device) Get-DosDeviceTarget $Device }) {
+    $targets = [ordered]@{}
+    foreach ($code in 65..90) {
+        $letter = [string][char]$code
+        if ([string](& $Query "$($letter):") -match '^\\\?\?\\([A-Za-z]:[\\/].*)$') { $targets[$letter] = $matches[1] }
+    }
+    return $targets
+}
+# $Path in the one form these tests compare: the full path (GetFullPath: forward slashes as backslashes), with a short
+# (8.3) name read as its long one as far as the path exists (GetFullPath alone can leave one short when the rest of the
+# path does not exist), without a trailing backslash. Empty when $Path is not a full path with a drive letter.
+function Get-ComparablePath([string]$Path) {
+    $text = ([string]$Path).Trim()
+    if ($text -notmatch '^[A-Za-z]:[\\/]') { return '' }
+    try { $full = [IO.Path]::GetFullPath($text).TrimEnd('\') } catch { return '' }
+    $head = $full; $tail = ''
+    while ($head.Contains('\')) {
+        $buffer = New-Object Text.StringBuilder 32768
+        $length = [OrganizeFilesTests.DriveLetters]::GetLongPathNameW($head, $buffer, $buffer.Capacity)
+        if ($length -gt 0 -and $length -lt $buffer.Capacity) { return $buffer.ToString().TrimEnd('\') + $tail }
+        $cut = $head.LastIndexOf('\'); $tail = $head.Substring($cut) + $tail; $head = $head.Substring(0, $cut)
+    }
+    return $full
+}
+# The short (8.3) form Windows has for $Path, which exists; $Path itself when it has none (a volume can have them off).
+function Get-ShortFolderPath([string]$Path) {
+    $buffer = New-Object Text.StringBuilder 32768
+    if ([OrganizeFilesTests.DriveLetters]::GetShortPathNameW($Path, $buffer, $buffer.Capacity) -gt 0) { return $buffer.ToString() }
+    return $Path
+}
+# The letters (without the colon) of $Targets (as Get-TestDriveTargets gives them) that lead into a test folder right in
+# one of $TempRoots whose run is gone (Test-TestRunGone). Paths are compared as Get-ComparablePath has them.
+function Get-StaleTestLetters([Collections.IDictionary]$Targets, [string[]]$TempRoots, [datetime]$Now = (Get-Date)) {
     $stale = New-Object 'System.Collections.Generic.List[string]'
-    foreach ($line in @($SubstLines)) {
-        if ([string]$line -notmatch '^([A-Za-z]):\\: => (.+)$') { continue }
-        $letter = $matches[1].ToUpperInvariant(); $target = $matches[2].Trim()
+    if ($null -eq $Targets) { return ,$stale }
+    foreach ($entry in @($Targets.GetEnumerator())) {
+        $target = Get-ComparablePath $entry.Value
+        if (-not $target) { continue }
         foreach ($temp in @($TempRoots)) {
-            if (-not $temp) { continue }
-            $prefix = $temp.TrimEnd('\') + '\'
+            $root = Get-ComparablePath $temp
+            if (-not $root) { continue }
+            $prefix = $root + '\'
             if (-not $target.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
             $folder = ($target.Substring($prefix.Length) -split '\\')[0]
-            if ($folder -like 'organize-files-tests-*' -and (Test-TestRunGone ($prefix + $folder) $Now)) { [void]$stale.Add($letter) }
+            if ($folder -like 'organize-files-tests-*' -and (Test-TestRunGone ($prefix + $folder) $Now)) { [void]$stale.Add(([string]$entry.Key).ToUpperInvariant()) }
             break
         }
     }
     return ,$stale
 }
-# The letters (without the colon) of $SubstLines (as subst.exe prints them) that lead into $Folder or a folder inside
-# it, compared by whole names: a folder whose name only starts the same way is another one. None with no $Folder. This
-# run's own letters are those into $runRoot: they are released when its setup stops, and again at its end.
-function Get-OwnTestLetters([string[]]$SubstLines, [string]$Folder) {
+# The letters (without the colon) of $Targets (as Get-TestDriveTargets gives them) that lead into $Folder or a folder
+# inside it, compared as Get-ComparablePath has them and by whole names: a folder whose name only starts the same way is
+# another one. None with no $Folder. This run's own letters are those into $runRoot: they are released when its setup
+# stops, and again at its end.
+function Get-OwnTestLetters([Collections.IDictionary]$Targets, [string]$Folder) {
     $own = New-Object 'System.Collections.Generic.List[string]'
-    $root = ([string]$Folder).Trim().TrimEnd('\')
-    if (-not $root) { return ,$own }
-    foreach ($line in @($SubstLines)) {
-        if ([string]$line -notmatch '^([A-Za-z]):\\: => (.+)$') { continue }
-        $letter = $matches[1].ToUpperInvariant(); $target = $matches[2].Trim().TrimEnd('\')
-        if ($target.Equals($root, [StringComparison]::OrdinalIgnoreCase) -or $target.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { [void]$own.Add($letter) }
+    $root = Get-ComparablePath $Folder
+    if (-not $root -or $null -eq $Targets) { return ,$own }
+    foreach ($entry in @($Targets.GetEnumerator())) {
+        $target = Get-ComparablePath $entry.Value
+        if ($target -and ($target.Equals($root, [StringComparison]::OrdinalIgnoreCase) -or $target.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase))) {
+            [void]$own.Add(([string]$entry.Key).ToUpperInvariant())
+        }
     }
     return ,$own
 }
 # This run takes and releases its drive letters only through these two ($Letter with or without its colon; $Subst stands
-# in for subst.exe in a test). Add-TestLetter maps $Letter to $Target, a folder in this run's folder, and stops unless
-# subst.exe then shows it there: when another program took the letter after Get-FreeDriveLetter found it free, subst.exe
-# only prints a message, and the run must neither use that program's drive nor release it later. Remove-TestLetter
-# releases $Letter only while it leads into this run's folder: a letter this run never got, or let go of already and
-# another program has taken since, is not this run's to release.
-function Add-TestLetter([string]$Letter, [string]$Target, [scriptblock]$Subst = { & subst.exe @args }) {
+# in for subst.exe, and $Read for Get-TestDriveTargets, in a test). Add-TestLetter maps $Letter to $Target, a folder in
+# this run's folder, and stops unless Windows then has it lead there: when another program took the letter after
+# Get-FreeDriveLetter found it free, subst.exe only prints a message, and the run must neither use that program's drive
+# nor release it later. Remove-TestLetter releases $Letter only while it leads into this run's folder: a letter this run
+# never got, or let go of already and another program has taken since, is not this run's to release.
+function Add-TestLetter([string]$Letter, [string]$Target, [scriptblock]$Subst = { & subst.exe @args }, [scriptblock]$Read = { Get-TestDriveTargets }) {
     $name = $Letter.Substring(0, 1).ToUpperInvariant()
     [void](& $Subst "$($name):" $Target)
-    if ((Get-OwnTestLetters @(& $Subst) $Target) -notcontains $name) {
+    if ((Get-OwnTestLetters (& $Read) $Target) -notcontains $name) {
         throw "Drive letter $($name): could not be mapped to $Target (another program may have taken it)."
     }
 }
-function Remove-TestLetter([string]$Letter, [scriptblock]$Subst = { & subst.exe @args }) {
+function Remove-TestLetter([string]$Letter, [scriptblock]$Subst = { & subst.exe @args }, [scriptblock]$Read = { Get-TestDriveTargets }) {
     if (-not $Letter) { return }
     $name = $Letter.Substring(0, 1).ToUpperInvariant()
-    if ((Get-OwnTestLetters @(& $Subst) $runRoot) -contains $name) { [void](& $Subst "$($name):" /D) }
+    if ((Get-OwnTestLetters (& $Read) $runRoot) -contains $name) { [void](& $Subst "$($name):" /D) }
 }
 [IO.File]::WriteAllText((Join-Path $runRoot $runOwnerName), (Get-RunOwnerText))
-foreach ($staleLetter in (Get-StaleTestLetters @(& subst.exe) @($env:TEMP, [IO.Path]::GetTempPath()))) {
+foreach ($staleLetter in (Get-StaleTestLetters (Get-TestDriveTargets) @($env:TEMP, [IO.Path]::GetTempPath()))) {
     [void](& subst.exe "$($staleLetter):" /D)
     Write-Host "Released $($staleLetter): it was left mapped into the folder of a test run that did not end cleanly."
 }
@@ -467,7 +522,7 @@ try {
         return , $hits.ToArray()
     }
 } catch {
-    foreach ($ownLetter in (Get-OwnTestLetters @(& subst.exe) $runRoot)) { Remove-TestLetter $ownLetter }
+    foreach ($ownLetter in (Get-OwnTestLetters (Get-TestDriveTargets) $runRoot)) { Remove-TestLetter $ownLetter }
     throw
 }
 
@@ -13394,9 +13449,10 @@ Read-InterruptedMove
             $again.Id | Should Be $id
         }
         It 'releases at its start the subst letters a run that did not end cleanly left, and no other (B11)' {
-            # Made-up subst lines into made-up test folders: one whose owner is this run, one whose owner is gone (a
+            # Made-up drive targets into made-up test folders: one whose owner is this run, one whose owner is gone (a
             # process ID with another start), two with no owner (made 10 minutes and 3 hours ago), one with no owner
-            # and no time in its name, one more letter of the gone one, and other places.
+            # and no time in its name, three more letters of the gone one (by its short 8.3 name, in upper case, and with
+            # forward slashes), and other places. %TEMP% is given with a trailing backslash, and by its short name.
             $temp = Join-Path $runRoot 'b11-temp'
             $now = Get-Date
             $young = 'organize-files-tests-' + $now.AddMinutes(-10).ToString('yyyyMMdd-HHmmss') + '-aaaaaa'
@@ -13404,36 +13460,48 @@ Read-InterruptedMove
             foreach ($name in 'organize-files-tests-live', 'organize-files-tests-gone', $young, $old, 'organize-files-tests-none') { [void][IO.Directory]::CreateDirectory((Join-Path $temp $name)) }
             [IO.File]::WriteAllText((Join-Path $temp "organize-files-tests-live\$runOwnerName"), (Get-RunOwnerText))
             [IO.File]::WriteAllText((Join-Path $temp "organize-files-tests-gone\$runOwnerName"), "$PID 1")
-            $lines = @(
-                "P:\: => $temp\organize-files-tests-live\fixture",
-                "Q:\: => $temp\organize-files-tests-gone\fixture",
-                "r:\: => $temp\$young\fixture",
-                "S:\: => $temp\$old\move\src",
-                "T:\: => $temp\organize-files-tests-none",
-                "V:\: => $($temp.ToUpperInvariant())\organize-files-tests-gone\move\src",
-                "W:\: => $temp\other-folder\organize-files-tests-x",
-                "X:\: => C:\Data",
-                'not a subst line')
-            ((Get-StaleTestLetters $lines @('', "$temp\") $now).ToArray() -join '|') | Should Be 'Q|S|V'
+            $targets = [ordered]@{
+                P = "$temp\organize-files-tests-live\fixture"
+                Q = "$temp\organize-files-tests-gone\fixture"
+                r = "$temp\$young\fixture"
+                S = "$temp\$old\move\src"
+                T = "$temp\organize-files-tests-none"
+                U = "$(Get-ShortFolderPath "$temp\organize-files-tests-gone")\fixture"
+                V = "$($temp.ToUpperInvariant())\organize-files-tests-gone\move\src"
+                W = "$temp\other-folder\organize-files-tests-x"
+                X = 'C:\Data'
+                Y = "$($temp.Replace('\', '/'))/organize-files-tests-gone/fixture/"
+            }
+            ((Get-StaleTestLetters $targets @('', "$temp\", (Get-ShortFolderPath $temp)) $now).ToArray() -join '|') | Should Be 'Q|S|U|V|Y'
             # This run's own folder is owned by this run.
             Test-RunOwnerLive $runRoot | Should Be $true
         }
         It 'knows its own letters: those into its folder or a folder in it, by whole names, and no other' {
             $parent = Join-Path $runRoot 'own-letters-names'
             $own = Join-Path $parent 'organize-files-tests-20261230-221051-78d9cd'
-            $lines = @(
-                "M:\: => $own",
-                "N:\: => $own\fixture",
-                "o:\: => $($own.ToUpperInvariant())\move\src",
-                "P:\: => $parent\organize-files-tests-20261230-215402-781071\fixture",
-                "Q:\: => $($own)x\fixture",
-                "R:\: => $parent",
-                "S:\: => C:\Data",
-                'not a subst line',
-                '')
-            ((Get-OwnTestLetters $lines $own).ToArray() -join '|') | Should BeExactly 'M|N|O'
-            ((Get-OwnTestLetters $lines "$own\").ToArray() -join '|') | Should BeExactly 'M|N|O'
-            (Get-OwnTestLetters $lines '').Count | Should Be 0
+            [void][IO.Directory]::CreateDirectory("$own\fixture")
+            # Windows' made-up answers: folders subst mapped (\??\ and the folder), among them this one by its short (8.3)
+            # name and with forward slashes; a volume, a network share, and nothing for the other letters.
+            $answers = @{
+                'C:' = '\Device\HarddiskVolume3'
+                'M:' = "\??\$own"
+                'N:' = "\??\$own\fixture"
+                'O:' = "\??\$($own.ToUpperInvariant())\move\src"
+                'P:' = "\??\$parent\organize-files-tests-20261230-215402-781071\fixture"
+                'Q:' = "\??\$($own)x\fixture"
+                'R:' = "\??\$parent"
+                'S:' = '\??\C:\Data'
+                'T:' = "\??\$($own.Replace('\', '/'))/fixture/"
+                'U:' = "\??\$(Get-ShortFolderPath "$own\fixture")"
+                'Y:' = '\??\UNC\server\share\folder'
+                'Z:' = '\Device\LanmanRedirector\;Z:0000000000012345\server\share'
+            }
+            $targets = Get-TestDriveTargets { param($Device) $answers[$Device] }
+            (@($targets.Keys) -join '|') | Should BeExactly 'M|N|O|P|Q|R|S|T|U'
+            foreach ($folder in $own, "$own\", $own.Replace('\', '/'), (Get-ShortFolderPath $own)) {
+                ((Get-OwnTestLetters $targets $folder).ToArray() -join '|') | Should BeExactly 'M|N|O|T|U'
+            }
+            (Get-OwnTestLetters $targets '').Count | Should Be 0
         }
         It 'releases the letters its setup took when it stops for want of a free letter, and touches no other letter' {
             # A second run of these tests, in a process of its own whose TEMP is a folder of this test. Its setup needs as
@@ -13449,7 +13517,7 @@ Read-InterruptedMove
                 if (-not @('Z', 'Y', 'X', 'W', 'V', 'U', 'T', 'S', 'R', 'Q', 'P', 'O', 'N', 'M' | Where-Object { $used -notcontains $_ }).Count) {
                     throw 'No free letter to test with: every letter from M to Z is taken.'
                 }
-                $mappedBefore = @(& subst.exe)
+                $mappedBefore = Get-TestDriveTargets
                 $testsFile = (Join-Path $projectRoot 'Organize-Files.Tests.ps1').Replace("'", "''")
                 $tempText = $secondTemp.Replace("'", "''")
                 $command = "`$env:TEMP = '$tempText'; `$env:TMP = '$tempText'; Import-Module Pester -RequiredVersion 3.4.0; Invoke-Pester -Script '$testsFile' -TestName 'no test has this name'"
@@ -13465,31 +13533,46 @@ Read-InterruptedMove
                 Test-Path -LiteralPath (Join-Path $secondRun[0].FullName 'games') -PathType Container | Should Be $true
                 # No letter is left mapped into the second run's folder, and every letter mapped before it started still
                 # is, the same way.
-                $after = @(& subst.exe)
+                $after = Get-TestDriveTargets
                 (Get-OwnTestLetters $after $secondTemp).Count | Should Be 0
-                (@($mappedBefore | Where-Object { $after -notcontains $_ }) -join '; ') | Should Be ''
+                (@($mappedBefore.Keys | Where-Object { $after[$_] -ne $mappedBefore[$_] } | ForEach-Object { "$($_): $($mappedBefore[$_])" }) -join '; ') | Should Be ''
             } finally {
-                foreach ($letter in (Get-OwnTestLetters @(& subst.exe) $secondTemp)) { Remove-TestLetter $letter }
+                foreach ($letter in (Get-OwnTestLetters (Get-TestDriveTargets) $secondTemp)) { Remove-TestLetter $letter }
             }
         }
         It 'maps a drive letter only if it then leads into its folder, and releases one only while it leads into its run''s' {
-            # Made-up subst lines: M into this run's folder, N into another folder whose name only starts the same way, O
-            # into another program's folder; P is not mapped. The stand-in for subst.exe gives these lines when asked for
-            # the list, and notes every other call (a mapping or a release) without making it.
+            # Made-up targets: M into this run's folder, N into another folder whose name only starts the same way, O into
+            # another program's folder; P leads nowhere. The stand-in for subst.exe notes every call (a mapping or a
+            # release) without making it; the one for Get-TestDriveTargets gives these targets.
             $made = New-Object 'System.Collections.Generic.List[string]'
-            $lines = @(
-                "M:\: => $runRoot\fixture",
-                "N:\: => $($runRoot)x\fixture",
-                'O:\: => C:\Data')
-            $standIn = { if ($args.Count) { [void]$made.Add($args -join ' ') } else { $lines } }
-            foreach ($letter in 'M:', 'm', 'N:', 'O', 'P:', '') { Remove-TestLetter $letter $standIn }
+            $madeUp = [ordered]@{ M = "$runRoot\fixture"; N = "$($runRoot)x\fixture"; O = 'C:\Data' }
+            $standIn = { [void]$made.Add($args -join ' ') }
+            $read = { $madeUp }
+            foreach ($letter in 'M:', 'm', 'N:', 'O', 'P:', '') { Remove-TestLetter $letter $standIn $read }
             ($made.ToArray() -join '|') | Should BeExactly 'M: /D|M: /D'
             $made.Clear()
-            { Add-TestLetter 'M' "$runRoot\fixture" $standIn } | Should Not Throw
-            { Add-TestLetter 'O:' "$runRoot\games" $standIn } | Should Throw 'Drive letter O: could not be mapped'
-            { Add-TestLetter 'p' "$runRoot\games" $standIn } | Should Throw 'Drive letter P: could not be mapped'
+            { Add-TestLetter 'M' "$runRoot\fixture" $standIn $read } | Should Not Throw
+            { Add-TestLetter 'O:' "$runRoot\games" $standIn $read } | Should Throw 'Drive letter O: could not be mapped'
+            { Add-TestLetter 'p' "$runRoot\games" $standIn $read } | Should Throw 'Drive letter P: could not be mapped'
             # Each was tried, and none released: a letter that did not map into this run's folder is not this run's.
             ($made.ToArray() -join '|') | Should BeExactly "M: $runRoot\fixture|O: $runRoot\games|P: $runRoot\games"
+        }
+        It 'reads a letter into a folder named in Cyrillic as Windows has it, and maps and releases it through the helpers' {
+            # On a PC whose user name is in Cyrillic, %TEMP% and so every folder of these tests has Cyrillic letters, which
+            # subst.exe's console list may show as '?'. This folder in this run's folder stands in for that.
+            $folder = Join-Path $runRoot 'Диск теки з літерами ґ є ї'
+            [void][IO.Directory]::CreateDirectory($folder)
+            $letter = Get-FreeDriveLetter
+            Add-TestLetter $letter $folder
+            try {
+                ([string](Get-TestDriveTargets)[$letter]).TrimEnd('\') | Should BeExactly $folder
+                (Get-OwnTestLetters (Get-TestDriveTargets) $runRoot) -contains $letter | Should Be $true
+                [IO.File]::WriteAllText("$($letter):\мітка.txt", 'ґ')
+                [IO.File]::Exists((Join-Path $folder 'мітка.txt')) | Should Be $true
+            } finally {
+                Remove-TestLetter $letter
+            }
+            (Get-TestDriveTargets).Contains($letter) | Should Be $false
         }
         It 'takes and releases the drive letters of a run only through Add-TestLetter and Remove-TestLetter' {
             # Any other call of subst.exe with arguments (a mapping or a release by letter alone) would take or release a
@@ -13499,7 +13582,8 @@ Read-InterruptedMove
             $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $projectRoot 'Organize-Files.Tests.ps1'), [ref]$tokens, [ref]$errors)
             @($errors).Count | Should Be 0
             $calls = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and [string]$node.GetCommandName() -match '^subst(\.exe)?$' }, $true))
-            $calls.Count | Should BeGreaterThan 5
+            # At least the two helpers' calls and the start-of-run cleanup's.
+            $calls.Count | Should BeGreaterThan 2
             $outside = foreach ($call in $calls) {
                 if ($call.CommandElements.Count -lt 2) { continue }
                 $allowed = $false
@@ -14243,6 +14327,6 @@ Read-InterruptedMove
     # Every letter still mapped into this run's folder: those its setup took (all its folders are in it), a cloud, photo
     # or album letter a Describe did not get to release, and any a test took for itself and did not get to release. A
     # letter that no longer leads there (this run let go of it, and another program has taken it since) stays as it is.
-    foreach ($ownLetter in (Get-OwnTestLetters @(& subst.exe) $runRoot)) { Remove-TestLetter $ownLetter }
+    foreach ($ownLetter in (Get-OwnTestLetters (Get-TestDriveTargets) $runRoot)) { Remove-TestLetter $ownLetter }
     foreach ($oneDriveVariable in $savedOneDriveVariables.Keys) { [Environment]::SetEnvironmentVariable($oneDriveVariable, $savedOneDriveVariables[$oneDriveVariable]) }
 }
