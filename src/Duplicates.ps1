@@ -773,6 +773,10 @@ function Get-LockReason([string]$Path, [bool]$IsFolder, [bool]$WithSync = $true)
         $prefix = $Path.TrimEnd('\') + '\'
         foreach ($lockRoot in $script:LockRootSet) { if ($lockRoot.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return "holds a running program or installed app ($lockRoot): never removed" } }
     }
+    # A folder that itself holds one you excluded was not fully compared, and says so in the words every such folder
+    # ends with (Get-SubtreeBlock); an item in it is inside it (Get-ExcludedNearReason).
+    $ownPath = if ($IsFolder) { $Path.TrimEnd('\') } else { '' }
+    if ($ownPath -and $script:ExcludedHolders.ContainsKey($ownPath)) { return "holds $($script:ExcludedHolders[$ownPath]), which you excluded from the scan, so this folder was not fully compared" }
     $excluded = Get-ExcludedNearReason $(if ($IsFolder) { $Path } else { [IO.Path]::GetDirectoryName($Path) })
     if ($excluded) { return $excluded }
     $unit = if ($IsFolder) { Get-EnclosingUnit $Path $false } else { Get-EnclosingUnit ([IO.Path]::GetDirectoryName($Path)) $true }
@@ -814,7 +818,7 @@ function Get-SubtreeBlock($DirRecord) {
         if ($record -ne $DirRecord -and $script:NeverRemoveSet.Contains($record.Name)) { return "holds '$($record.Name)' ($($record.Path)), which is never removed" }
         # A folder that only has a protected name (Unity's Editor\Windows) is scanned, but nothing with one is removed.
         if ($record -ne $DirRecord -and (Test-ProtectedFolderName $record.Name)) { return "holds a folder named '$($record.Name)' ($($record.Path)), and nothing in a folder with that name is removed" }
-        if ($script:NestedParents.Contains($record.Path)) { return "holds a folder you chose to scan on its own, so this folder was not fully compared: $($record.Path)" }
+        if ($script:NestedParents.Contains($record.Path)) { return "holds a folder you chose to scan on its own in $($record.Path), so this folder was not fully compared" }
         if ($record.Dots) { return "holds '$($record.Dots.Split('|')[0])' in $($record.Path): names starting with a dot are not scanned, so this folder was not fully compared" }
         if ($record.Links) { return "holds a link or junction ($($record.Links)) that is not followed, so this folder was not fully compared" }
         if ($record.Online) { return "holds an online-only item ($($record.Online)) that is not downloaded, so this folder was not fully compared" }
@@ -1636,6 +1640,8 @@ function Invoke-FolderStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                     $group.Members = @(); continue
                 }
                 $group.Members = $kept
+                # A folder the scan did not read fully may be one that left: the row's words count those that stay.
+                $group.NotFullyRead = @($kept | Where-Object { $keptRecord = $script:Dirs[[string]$_.Path]; $keptRecord -and $keptRecord.HasDots }).Count
                 Set-GroupKeeper $group $null ($group.Relation -eq 'IDENTICAL')
                 Update-ClusterMarks $group
             }

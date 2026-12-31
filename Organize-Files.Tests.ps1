@@ -12777,9 +12777,37 @@ Read-InterruptedMove
                 @((Get-PhotoTable).Groups | Where-Object { $_.Id -eq $trip.Id })[0].NotFullyRead | Should Be 1
                 # The scan report says the same.
                 [IO.File]::ReadAllText($script:ScanReportPath) | Should Match ([regex]::Escape('Folder inside another, as far as the scan read (100% of the 1 files it read)'))
+                # Witcher, which holds the excluded bin itself, wholly in Keep (Games is not): its lock says so in the same
+                # words. Identical folders: the row counts a folder the scan did not read fully (On1\G); in Off, P\G leaves
+                # its row (P is matched as a whole), and the row of what stays counts none.
+                [IO.File]::Delete("$exBase\Games\Witcher\data\own.txt"); & $exFile 'Games\own.txt' 'hotel'
+                & $exFile 'Twin\On1\G\x.jpg' 'xray'; & $exFile 'Twin\On1\G\y.jpg' 'yank'; & $exFile 'Twin\On1\G\.cache\z.jpg' 'zulu'; & $exFile 'Twin\On1\o1.txt' 'oone'
+                & $exFile 'Twin\On2\G\x.jpg' 'xray'; & $exFile 'Twin\On2\G\y.jpg' 'yank'; & $exFile 'Twin\On2\o2.txt' 'otwo'
+                & $exFile 'Twin\Off\P\G\k.jpg' 'kilo'; & $exFile 'Twin\Off\P\G\l.jpg' 'lima'; & $exFile 'Twin\Off\P\G\.thumbs\t.jpg' 'tdot'; & $exFile 'Twin\Off\P\c.txt' 'cnov'; & $exFile 'Twin\Off\P\d.txt' 'dnov'
+                & $exFile 'Twin\Off\Q\G\k.jpg' 'kilo'; & $exFile 'Twin\Off\Q\G\l.jpg' 'lima'; & $exFile 'Twin\Off\Q\q.txt' 'qown'
+                & $exFile 'Twin\Off\T\G\k.jpg' 'kilo'; & $exFile 'Twin\Off\T\G\l.jpg' 'lima'; & $exFile 'Twin\Off\T\t.txt' 'town'
+                & $exFile 'Twin\Off\S\c.txt' 'cnov'; & $exFile 'Twin\Off\S\d.txt' 'dnov'
+                & $exScan @($exBase, $exSaves) $exList
+                $witcherRow = & $exGroupOf "$exBase\Games\Witcher"
+                "$($witcherRow.Relation) $($witcherRow.NotFullyRead) $($witcherRow.KeepReason)" | Should BeExactly "INSIDE 1 holds every file of 'Witcher' that the scan read"
+                @($witcherRow.Members | Where-Object { $_.Role -eq 'inside' })[0].LockReason | Should BeExactly "holds $exBase\Games\Witcher\bin, which you excluded from the scan, so this folder was not fully compared"
+                $on = & $exGroupOf "$exBase\Twin\On1\G"
+                "$($on.Kind) $($on.Relation) $($on.NotFullyRead)" | Should Be 'folders IDENTICAL 1'
+                $off = & $exGroupOf "$exBase\Twin\Off\Q\G"
+                "$($off.Kind) $($off.Relation) $($off.NotFullyRead) $((@($off.Members | ForEach-Object { $_.Path.Substring($exBase.Length + 1) }) | Sort-Object) -join '|')" | Should Be 'folders IDENTICAL 0 Twin\Off\Q\G|Twin\Off\T\G'
+                $pageRows = @((Get-ResultsPart).Fields.Duplicates)
+                (@($on, $off) | ForEach-Object { $id = $_.Id; [string]@($pageRows | Where-Object { $_.Id -eq $id })[0].NotFullyRead }) -join ' ' | Should Be '1 0'
+                $report = [IO.File]::ReadAllText($script:ScanReportPath)
+                ([regex]::Matches($report, 'Identical folders, as far as the scan read &middot;')).Count | Should Be 1
+                ([regex]::Matches($report, 'Identical folders &middot;')).Count | Should Be 1
+                # A folder that holds one you chose to scan on its own: the same words, ending the same way.
+                [void]$script:NestedParents.Add("$exBase\Twin\On2")
+                try { Get-SubtreeBlock $script:Dirs["$exBase\Twin\On2"] | Should BeExactly "holds a folder you chose to scan on its own in $exBase\Twin\On2, so this folder was not fully compared" }
+                finally { [void]$script:NestedParents.Remove("$exBase\Twin\On2") }
             } finally {
-                [IO.File]::Delete("$exBase\Games\Witcher\data\own.txt"); [IO.File]::Delete("$exBase\Photos\own.txt")
+                [IO.File]::Delete("$exBase\Games\Witcher\data\own.txt"); [IO.File]::Delete("$exBase\Photos\own.txt"); [IO.File]::Delete("$exBase\Games\own.txt")
                 [IO.Directory]::Delete("$exBase\Shots", $true)
+                if ([IO.Directory]::Exists("$exBase\Twin")) { [IO.Directory]::Delete("$exBase\Twin", $true) }
                 # The results the next Its read back.
                 & $exScan @($exBase, $exSaves) $exList
             }
