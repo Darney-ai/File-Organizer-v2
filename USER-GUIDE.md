@@ -211,8 +211,8 @@ Each filter has a small heading that says what it does. They work together: a ro
 - **Tier** · how sure the removal is: **All**, **Sure**, **Tie** or **Review**. The text under the filters says what the chosen one means:
   - **All**: "Choose Sure, Tie or Review to see only those rows and what they mean."
   - **Sure** (tier A): an exact duplicate, and the copy to keep is clearly the better one by its name, place or drive. **Tick all** ticks these.
-  - **Tie** (tier B): an exact duplicate, but the copies are equally good by name, place and drive, so either one can stay. **Tick all** ticks all but one copy; check which one you'd rather keep.
-  - **Review** (tier R): never ticked for you. Look yourself first: the same files under other names, a folder that only partly matches, something inside project, game or program internals (`bin`, `saves`, `src`…), or what looks like personal papers (passport, taxes…). It also covers a copy in a folder you keep in place, and a copy whose kept copy is in OneDrive or another synced folder.
+  - **Tie** (tier B): an exact duplicate, but the copies are equally good by name, place and drive, so either one can stay; copies side by side in one folder go to Review instead. **Tick all** ticks all but one copy; check which one you'd rather keep.
+  - **Review** (tier R): never ticked for you. Look yourself first: the same files under other names, a copy next to another copy in the same folder under another name (save slots, numbered autosaves, files a program looks for by name), a folder that only partly matches, something inside project, game or program internals (`bin`, `saves`, `src`…), or what looks like personal papers (passport, taxes…). It also covers a copy in a folder you keep in place, and a copy whose kept copy is in OneDrive or another synced folder.
   - A row shows when at least one of its copies has the chosen tier.
   - Under a chosen tier, the text also says what the totals count: **Tick all** ticks only that tier's copies, but the total, the per-tier sums, the CSV and the red button count *every* ticked copy in the rows shown, of any tier, such as a copy you ticked earlier.
 - **Games and programs** · rows that have them or not: **All rows**, **🎮 Only rows with a game or program** (at least one copy is a game or program, or inside one), **Only rows without games or programs**.
@@ -592,6 +592,7 @@ A note marks a copy you can still tick by hand, but that is never ticked for you
 
 - "personal papers? ('…' in the path): review by hand, not ticked for you": a name like passport, taxes or resume in the path; "personal papers inside? (…): review by hand, not ticked for you" when a file in the folder has such a name;
 - "project, game or program internals ('…'): review by hand, not ticked for you": `bin`, `saves`, `src`, `node_modules` and the like;
+- "the same file is in this folder as '…' too, and a program may need each by its name: review by hand, not ticked for you" ("the same folder …" in a row of folders): another copy of the row is in the same folder under another name, and both paths score the same, as a game's save slots or numbered autosaves, or files a program looks for by name. A copy whose name is marked as a copy (`- Copy`, `(2)`) is ticked as before, and copies of one book (a zip and its plain copy) are not side by side in this sense;
 - "the kept copy is in the … sync root, so this copy is not ticked for you: …" (or "the kept copy holds the … sync root, …"): the copy that stays is in OneDrive (or the like), which can make it online-only or delete it from another device.
 
 ### Keep reasons

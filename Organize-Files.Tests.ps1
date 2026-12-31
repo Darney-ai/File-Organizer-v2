@@ -9938,7 +9938,9 @@ Read-InterruptedMove
                 $holds = "holds the Dropbox sync root '$dropboxRoot': never moved or removed, because Dropbox would sync the change to the cloud and to your other devices"
                 "$($holder.Keep) $($holder.Locked) $($holder.Synced) | $($holder.LockReason)" | Should Be "True True Dropbox | $holds"
                 "$($plain.Keep) $($plain.Delete) $($plain.Tier)" | Should Be 'False False R'
-                $plain.Note | Should Be 'the kept copy holds the Dropbox sync root, so this copy is not ticked for you: Dropbox can make what is in it online-only on this PC, and deleting it on another device deletes it here too. Tick it by hand to remove this copy'
+                # The two folders sit side by side under other names: the note says that too.
+                $plain.Note | Should Be ('the kept copy holds the Dropbox sync root, so this copy is not ticked for you: Dropbox can make what is in it online-only on this PC, and deleting it on another device deletes it here too. Tick it by hand to remove this copy' +
+                    "; the same folder is in this folder as 'В' too, and a program may need each by its name: review by hand, not ticked for you")
                 @($script:Tops | Where-Object { $_.Path -eq "$pairs\В" })[0].UnsafeReason | Should Be (& $upper $holds)
                 # a: refused, also without the lock.
                 $holder.Locked = $false; $holder.LockReason = $null
@@ -14624,6 +14626,117 @@ Read-InterruptedMove
             $bad = Invoke-SettingsCase '{"OldCopyWords": {"en": ["(old"]}}'
             $bad.ExitCode | Should Be 1
             $bad.Output | Should Match "invalid setting 'OldCopyWords' \(en\) regex '\(old'"
+        }
+    }
+
+    # Copies side by side (Get-BesideNames): a copy next to another copy of its row in the same folder, under another name
+    # and with a path that scores the same, is reviewed by hand and never ticked for you: a program may need each by its
+    # name (save slots, numbered autosaves). Real files in this run's folder: the last checks of a row open the kept copy.
+    Describe 'Copies side by side in one folder: reviewed by hand, never ticked for you' {
+        $sideRoot = Join-Path $runRoot 'side-by-side'
+        $sideFile = {
+            param([string]$Relative, [int]$Seed)
+            $path = Join-Path $sideRoot $Relative
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+            $bytes = New-Object byte[] 2048
+            (New-Object Random $Seed).NextBytes($bytes)
+            [IO.File]::WriteAllBytes($path, $bytes)
+        }
+        $sideMember = {
+            param([string]$Relative, [long]$Ticks, [bool]$IsFolder)
+            $path = Join-Path $sideRoot $Relative
+            [pscustomobject]@{ Path = $path; Name = [IO.Path]::GetFileName($path); Location = [IO.Path]::GetDirectoryName($path); Category = 'Other'; Size = [long]2048
+                Score = (Get-PathScore $path $IsFolder); Ticks = $Ticks; Depth = (Get-PathDepth $path); Locked = $false; LockReason = $null; KeptIn = $null; Protected = $false
+                Synced = $false; Note = $null; Keep = $false; Tie = $false; Delete = $false; Tier = ''; Role = 'copy' }
+        }
+        # Each copy as "path below this test's folder: kept, ticked or not ticked, its tier; its note".
+        $sideView = { param($Group) @($Group.Members | ForEach-Object { "$($_.Path.Substring($sideRoot.Length + 1)): $(if ($_.Keep) { 'kept' } elseif ($_.Delete) { 'ticked' } else { 'not ticked' }) $($_.Tier)$(if ($_.Note) { '; ' + $_.Note })" }) -join ' | ' }
+        $sideNote = { param([string]$Kind, [string]$Name) "the same $Kind is in this folder as '$Name' too, and a program may need each by its name: review by hand, not ticked for you" }
+        It 'leaves a copy next to another copy of its row unticked for review and says why; the copy elsewhere is still ticked' {
+            foreach ($relative in 'Quest\Profile\slot1.sav', 'Quest\Profile\slot2.sav', 'Elsewhere\Profile\slot1.sav') { & $sideFile $relative 4701 }
+            $files = New-DupGroup 'files' 'IDENTICAL' @((& $sideMember 'Elsewhere\Profile\slot1.sav' 100 $false), (& $sideMember 'Quest\Profile\slot2.sav' 200 $false), (& $sideMember 'Quest\Profile\slot1.sav' 300 $false))
+            Set-GroupKeeper $files $true
+            Complete-Group $files
+            & $sideView $files | Should Be ("Quest\Profile\slot1.sav: kept B | Quest\Profile\slot2.sav: not ticked R; $(& $sideNote 'file' 'slot1.sav') | Elsewhere\Profile\slot1.sav: ticked B")
+            ($files.Badges -join ',') | Should Be 'IDENTICAL,TIE,REVIEW'
+            # A row of folders: "Slot B" sits next to "Slot A", which stays.
+            foreach ($relative in 'Slots\Slot A', 'Slots\Slot B', 'Elsewhere\Slot A') { & $sideFile "$relative\state.dat" 4702 }
+            $folders = New-DupGroup 'folders' 'IDENTICAL' @((& $sideMember 'Elsewhere\Slot A' 100 $true), (& $sideMember 'Slots\Slot B' 200 $true), (& $sideMember 'Slots\Slot A' 300 $true))
+            Set-GroupKeeper $folders $true
+            Complete-Group $folders
+            & $sideView $folders | Should Be ("Slots\Slot A: kept B | Slots\Slot B: not ticked R; $(& $sideNote 'folder' 'Slot A') | Elsewhere\Slot A: ticked B")
+        }
+        It 'needs the same folder, the same score and a name not marked as a copy; reads a folder''s whole name' {
+            $copies = foreach ($c in @(@('Q:\Run\slot1.sav', 2), @('Q:\Run\slot1 - Copy.sav', 2), @('Q:\Run\Autosave (2).sav', 2), @('Q:\Run\quick.sav', 1), @('Q:\Other\slot1.sav', 2), @('Q:\RUN\Spare.sav', 1))) { [pscustomobject]@{ Path = $c[0]; Score = $c[1] } }
+            # A name marked as a copy is ticked as before (it still counts as the copy next to another); folders in any case.
+            # The list comes back whole, as one object: kept in a variable, never in @( ).
+            $names = Get-BesideNames $copies $false
+            ($names | ForEach-Object { "$_" }) -join '|' | Should Be 'slot1 - Copy.sav|||Spare.sav||quick.sav'
+            # "v1.0 - Copy" is a folder's whole name; as a file's, ".0 - Copy" would be its extension.
+            $dotted = foreach ($path in 'Q:\Run\v1.0 - Copy', 'Q:\Run\v1.0') { [pscustomobject]@{ Path = $path; Score = 1 } }
+            $asFolders = Get-BesideNames $dotted $true; $asFiles = Get-BesideNames $dotted $false
+            "$(($asFolders | ForEach-Object { "$_" }) -join '|') / $(($asFiles | ForEach-Object { "$_" }) -join '|')" | Should Be '|v1.0 - Copy / v1.0|v1.0 - Copy'
+            # No list when no copy is next to another: one copy; two in two folders, with two scores, or both marked as a copy.
+            $copy = { param([string]$Path, [int]$Score) [pscustomobject]@{ Path = $Path; Score = $Score } }
+            $none = @(
+                $null -eq (Get-BesideNames @((& $copy 'Q:\Run\one.sav' 0)) $false)
+                $null -eq (Get-BesideNames @((& $copy 'Q:\Run\a.sav' 0), (& $copy 'Q:\Away\a.sav' 0)) $false)
+                $null -eq (Get-BesideNames @((& $copy 'Q:\Run\a.sav' 0), (& $copy 'Q:\Run\b.sav' 1)) $false)
+                $null -eq (Get-BesideNames @((& $copy 'Q:\Run\a - Copy.sav' 0), (& $copy 'Q:\Run\a (2).sav' 0)) $false))
+            ($none -join ',') | Should Be 'True,True,True,True'
+            # Two copies in one folder, its name in two cases.
+            ((Get-BesideNames @((& $copy 'Q:\RUN\a.sav' 0), (& $copy 'Q:\run\b.sav' 0)) $false) -join '|') | Should Be 'b.sav|a.sav'
+        }
+        It 'works it out again each time the keeper is chosen: a copy no longer next to another is ticked again' {
+            foreach ($relative in 'Rows\Slot A', 'Rows\Slot B', 'Away\Slot A') { & $sideFile "$relative\state.dat" 4703 }
+            $group = New-DupGroup 'folders' 'IDENTICAL' @((& $sideMember 'Rows\Slot A' 300 $true), (& $sideMember 'Rows\Slot B' 200 $true), (& $sideMember 'Away\Slot A' 250 $true))
+            Set-GroupKeeper $group $true
+            (@($group.Members | ForEach-Object { "$($_.Path.Substring($sideRoot.Length + 1)) $([bool]$_.Delete) $($_.Beside)" }) -join ', ') | Should Be 'Rows\Slot A False , Away\Slot A True , Rows\Slot B False Slot A'
+            # As the step that reports only the highest matching folders does: a copy leaves the row and the keeper is chosen again.
+            $group.Members = @($group.Members | Where-Object { $_.Name -ne 'Slot A' -or $_.Path -notlike '*\Rows\*' })
+            Set-GroupKeeper $group $true
+            (@($group.Members | ForEach-Object { "$($_.Path.Substring($sideRoot.Length + 1)) $([bool]$_.Delete) $($_.Beside)" }) -join ', ') | Should Be 'Away\Slot A False , Rows\Slot B True '
+        }
+        It 'leaves the rest as it was: a book''s zip next to its plain copy, a name that scores lower, folders with the same files under other names' {
+            # The zip stays and the plain copy next to it is ticked, as before: copies of one book are not the same file.
+            $book = New-DupGroup 'files' 'SAME_BOOK' @((& $sideMember 'Books\novel.fb2' 100 $false), (& $sideMember 'Books\novel.zip' 100 $false))
+            Set-GroupKeeper $book $true
+            (@($book.Members | ForEach-Object { "$($_.Name) $($_.Keep) $($_.Delete) $([bool]$_.Beside)" }) -join ', ') | Should Be 'novel.zip True False False, novel.fb2 False True False'
+            # A name a camera made scores lower than a word: the copy under it is ticked, as before.
+            $named = New-DupGroup 'files' 'IDENTICAL' @((& $sideMember 'Harbour\IMG_1234.jpg' 200 $false), (& $sideMember 'Harbour\Lighthouse.jpg' 100 $false))
+            Set-GroupKeeper $named $true
+            (@($named.Members | ForEach-Object { "$($_.Name) $($_.Keep) $($_.Delete) $([bool]$_.Beside)" }) -join ', ') | Should Be 'Lighthouse.jpg True False False, IMG_1234.jpg False True False'
+            # The same files under other names: reviewed already, with no second note.
+            $content = New-DupGroup 'folders' 'SAME_CONTENT' @((& $sideMember 'Rows\Slot A' 300 $true), (& $sideMember 'Rows\Slot B' 200 $true))
+            Set-GroupKeeper $content $false
+            @($content.Members | Where-Object { $_.Beside -or $_.Delete }).Count | Should Be 0
+        }
+        It 'says the same under the copy in the duplicates listed while a scan runs' {
+            $saved = @{ Job = $script:Job; Files = $script:Files; Keep = $script:ScanKeepFolders }
+            try {
+                # Paths only, on no folder of this run: the list reads no file, and this run's folder is under AppData,
+                # where every copy is locked (a row with every copy locked is not listed).
+                $script:Files = New-Object 'System.Collections.Generic.List[object]'
+                foreach ($c in @(@('Quest\Profile\slot1.sav', 300), @('Quest\Profile\slot2.sav', 200), @('Elsewhere\Profile\slot1.sav', 100))) {
+                    $path = 'Q:\' + $c[0]
+                    [void]$script:Files.Add([pscustomobject]@{ Path = $path; Name = [IO.Path]::GetFileName($path); Dir = [IO.Path]::GetDirectoryName($path); Size = [long]2048; Ticks = [long]$c[1]; Hash = 'H-side'; Category = 'Other' })
+                }
+                $count = New-Object 'System.Collections.Generic.Dictionary[string,int]'; $count['H-side'] = 3
+                $script:ScanKeepFolders = @()
+                $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveTotals = $null; LiveSorted = $null }
+                $live = Get-LiveDuplicates ([pscustomobject]@{ category = 'All'; offset = 0; limit = 100; sort = ''; desc = $false })
+                (@($live.Groups[0].Members | ForEach-Object { "$($_.Path.Substring(3))|$($_.Keep)|$($_.Note)" }) -join ' / ') |
+                    Should Be "Quest\Profile\slot1.sav|True| / Quest\Profile\slot2.sav|False|$(& $sideNote 'file' 'slot1.sav') / Elsewhere\Profile\slot1.sav|False|"
+            } finally { $script:Job = $saved.Job; $script:Files = $saved.Files; $script:ScanKeepFolders = $saved.Keep }
+        }
+        It 'works out thousands of copies in one folder in one pass' {
+            $many = foreach ($k in 1..5000) { [pscustomobject]@{ Path = "Q:\Autosaves\auto$k.sav"; Score = 2 } }
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            $names = Get-BesideNames $many $false
+            $watch.Stop()
+            "$($names.Count) $(@($names | Where-Object { $_ }).Count) $($names[0]) $($names[4999])" | Should Be '5000 5000 auto2.sav auto1.sav'
+            # Copy by copy against every other, 5000 copies are 25 million comparisons: minutes in PowerShell. One pass: well under a second.
+            $watch.Elapsed.TotalSeconds | Should BeLessThan 10
         }
     }
 } finally {

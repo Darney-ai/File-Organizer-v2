@@ -1047,7 +1047,8 @@ function Get-KeepReason($Keeper, $Next, [bool]$Tie, [bool]$Book = $false, [bool]
 # Get-KeptCopyPlan (Duplicates-Removal.ps1): the copy that stays is never one ticked or inside a folder taken in the same
 # removal, and with no such copy left the row is left alone. When the best two are equally locked, kept and protected
 # and score the same, the group is a TIE: either copy is fine. A copy in a folder you keep in place that is not the
-# keeper is never ticked for you (tier R, see Complete-Group).
+# keeper is never ticked for you (tier R, see Complete-Group); nor is a copy next to another copy of the row in the same
+# folder under another name (Beside, Get-BesideNames).
 function Set-GroupKeeper($Group, [bool]$Suggest) {
     # Copies of one book, zipped or not: after the guards and the path score, a zip is kept over a plain file.
     $isBook = $Group.Relation -eq 'SAME_BOOK'
@@ -1064,9 +1065,74 @@ function Set-GroupKeeper($Group, [bool]$Suggest) {
         foreach ($member in $ranked) { if (& $same $member $keeper) { $member.Tie = $true } }
     }
     $Group.KeepReason = Get-KeepReason $keeper $(if ($ranked.Count -ge 2) { $ranked[1] } else { $null }) $Group.Tie $isBook ($Group.Kind -ne 'files')
+    # Copies side by side in one folder under other names, in a row of identical files or folders (not copies of one book:
+    # the zip stays over its plain copy, side by side or not). Worked out again on every call, as the copies of a row of
+    # folders can change between calls. A member gets the field only when it first needs it, so the data the page
+    # reads grows by those copies only.
+    $beside = if ($Group.Relation -eq 'IDENTICAL') { Get-BesideNames $ranked ($Group.Kind -ne 'files') } else { $null }
+    if ($null -eq $beside) {
+        # No copy next to another, as in most rows: only a field an earlier call set is cleared.
+        foreach ($member in $ranked) { if ($member.Beside) { $member.Beside = $null } }
+    } else {
+        for ($i = 0; $i -lt $ranked.Count; $i++) {
+            $value = if ($ranked[$i].Keep) { $null } else { $beside[$i] }
+            $field = $ranked[$i].PSObject.Properties['Beside']
+            if ($field) { $field.Value = $value }
+            elseif ($value) { $ranked[$i].PSObject.Properties.Add([Management.Automation.PSNoteProperty]::new('Beside', $value)) }
+        }
+    }
     # A kept copy in a cloud provider's sync root: the other copies are never ticked for you (Complete-Group says why).
-    if ($Suggest -and -not $keeper.Synced) { foreach ($member in $ranked) { if (-not $member.Keep -and -not $member.Locked -and -not $member.Note -and -not $member.KeptIn) { $member.Delete = $true } } }
+    if ($Suggest -and -not $keeper.Synced) { foreach ($member in $ranked) { if (-not $member.Keep -and -not $member.Locked -and -not $member.Note -and -not $member.KeptIn -and -not $member.Beside) { $member.Delete = $true } } }
     $Group.Members = @($ranked)
+}
+
+# Copies side by side: for each of $Copies (objects with Path and Score), the name of another copy in the same folder whose
+# path scores the same, or $null; one item per copy, in their order. $null instead of the list when no copy is next to
+# another. A program often keeps the same bytes under several names in one folder (save slots, numbered autosaves, files
+# it looks for by name), and removing one of them breaks it, so such copies are never ticked for you. A copy whose own
+# name is marked as a copy ("- Copy", "(2)", "Copy of") is not one: the mark says which to remove. One pass over the copies
+# with a dictionary keyed by folder and score, so a folder with thousands of copies takes no longer per copy than one
+# with two; and two copies in two folders, most rows, need no dictionary.
+function Get-BesideNames($Copies, [bool]$IsFolder) {
+    $list = @($Copies)
+    if ($list.Count -lt 2) { return $null }
+    if ($list.Count -eq 2) {
+        $a = [string]$list[0].Path; $b = [string]$list[1].Path
+        $cut = $a.LastIndexOf('\')
+        if ($cut -ne $b.LastIndexOf('\') -or [double]$list[0].Score -ne [double]$list[1].Score -or [string]::Compare($a, 0, $b, 0, [Math]::Max(0, $cut), [StringComparison]::OrdinalIgnoreCase) -ne 0) { return $null }
+    }
+    $names = [object[]]::new($list.Count)
+    $found = $false
+    $keys = [string[]]::new($list.Count)
+    # The first two copies of each folder and score: one of them is "another copy" of any copy with that key.
+    $first = [Collections.Generic.Dictionary[string,int]]::new([StringComparer]::OrdinalIgnoreCase)
+    $second = [Collections.Generic.Dictionary[string,int]]::new([StringComparer]::OrdinalIgnoreCase)
+    for ($i = 0; $i -lt $list.Count; $i++) {
+        $path = [string]$list[$i].Path
+        $cut = $path.LastIndexOf('\')
+        $keys[$i] = ([double]$list[$i].Score).ToString([Globalization.CultureInfo]::InvariantCulture) + '|' + $(if ($cut -ge 0) { $path.Substring(0, $cut) } else { '' })
+        if (-not $first.ContainsKey($keys[$i])) { $first[$keys[$i]] = $i }
+        elseif (-not $second.ContainsKey($keys[$i])) { $second[$keys[$i]] = $i }
+    }
+    for ($i = 0; $i -lt $list.Count; $i++) {
+        if (-not $second.ContainsKey($keys[$i])) { continue }
+        $path = [string]$list[$i].Path
+        $own = $path.Substring($path.LastIndexOf('\') + 1)
+        # The name without its extension, as the score reads a file's name; a folder's whole name has none to lose.
+        $plain = if ($IsFolder) { $own } else { [IO.Path]::GetFileNameWithoutExtension($own) }
+        if ($script:CopyNameRegex.IsMatch($plain.Trim())) { continue }
+        $other = if ($first[$keys[$i]] -eq $i) { $second[$keys[$i]] } else { $first[$keys[$i]] }
+        $otherPath = [string]$list[$other].Path
+        $names[$i] = $otherPath.Substring($otherPath.LastIndexOf('\') + 1)
+        $found = $true
+    }
+    if (-not $found) { return $null }
+    return ,$names
+}
+
+# The note on a copy next to another copy of its row in the same folder (Get-BesideNames, Complete-Group).
+function Get-BesideNote([string]$Name, [bool]$IsFolder) {
+    return "the same $(if ($IsFolder) { 'folder' } else { 'file' }) is in this folder as '$Name' too, and a program may need each by its name: review by hand, not ticked for you"
 }
 
 # Marks the folders of a group of matching folders for the steps that follow.
@@ -1336,6 +1402,15 @@ function Complete-Group($Group) {
                 if ($member.Keep -or $member.Locked -or $member.Role -in @('container', 'pairA', 'pairB')) { continue }
                 $member.Delete = $false
                 $member.Note = if ($member.Note) { $member.Note + '; ' + $syncNote } else { $syncNote }
+            }
+        }
+        # A copy next to another copy of the row in the same folder under another name (Set-GroupKeeper did not tick it):
+        # it says so under its name, and is reviewed by hand.
+        if (-not $Group.Alias) {
+            foreach ($member in $Group.Members) {
+                if ($member.Keep -or $member.Locked -or -not $member.Beside) { continue }
+                $besideNote = Get-BesideNote ([string]$member.Beside) $isFolder
+                $member.Note = if ($member.Note) { $member.Note + '; ' + $besideNote } else { $besideNote }
             }
         }
     }

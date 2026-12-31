@@ -887,8 +887,8 @@ const TIERS = [{ v: 'All', label: 'All' }, { v: 'A', label: 'Sure' }, { v: 'B', 
 const TIER_HELP = {
   All: 'Choose Sure, Tie or Review to see only those rows and what they mean.',
   A: 'Sure: the copies are exact (the same files, or a folder that is fully inside another), and the copy to keep is clearly the better one by its name, place or drive. “Tick all” ticks these. Tier A in the CSV and in the per-tier sums.',
-  B: 'Tie: the copies are exact, but equally good by name, place and drive, so either one can stay. “Tick all” ticks all but one copy; check which one you would rather keep. Tier B in the CSV and in the per-tier sums.',
-  R: 'Review: never ticked for you. Look at it yourself first: the same files under other names, a folder that only partly matches, something inside project, game or program internals (bin, saves, src…), or what looks like personal papers (passport, taxes…); also a copy in a folder you keep in place, and a copy whose kept copy is in OneDrive or another synced folder. Tier R in the CSV and in the per-tier sums.'
+  B: 'Tie: the copies are exact, but equally good by name, place and drive, so either one can stay; copies side by side in one folder go to Review instead. “Tick all” ticks all but one copy; check which one you would rather keep. Tier B in the CSV and in the per-tier sums.',
+  R: 'Review: never ticked for you. Look at it yourself first: the same files under other names, a copy next to another copy in the same folder under another name (save slots, numbered autosaves, files a program looks for by name), a folder that only partly matches, something inside project, game or program internals (bin, saves, src…), or what looks like personal papers (passport, taxes…); also a copy in a folder you keep in place, and a copy whose kept copy is in OneDrive or another synced folder. Tier R in the CSV and in the per-tier sums.'
 };
 // Under a chosen tier's text only (not in each row's tooltip): what the totals count.
 const TIER_TOTALS = 'With a tier chosen, “Tick all” ticks only its copies, but the totals, the per-tier sums, the CSV and the red button count every ticked copy in the rows shown, of any tier.';

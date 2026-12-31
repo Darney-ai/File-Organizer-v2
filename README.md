@@ -62,8 +62,8 @@ Every step runs in short slices, so the page keeps answering. **⏸ Pause** and 
   A copy inside a folder that is itself suggested for removal never stays.
 - **Tiers.** Every copy that can go gets one:
   - **Sure** (tier A): an exact duplicate, and the copy that stays is clearly the better one. **Tick all** ticks these.
-  - **Tie** (tier B): an exact duplicate, but the copies are equally good, so either one can stay. **Tick all** ticks all but one copy.
-  - **Review** (tier R): never ticked for you. The same files under other names, a folder that only partly matches, a copy in one of your **Folders not to move**, a copy inside the internals of a project, game or program, what looks like personal papers (passport, taxes…), or a copy whose kept copy is in OneDrive or another synced folder.
+  - **Tie** (tier B): an exact duplicate, but the copies are equally good, so either one can stay; copies side by side in one folder go to Review instead. **Tick all** ticks all but one copy.
+  - **Review** (tier R): never ticked for you. The same files under other names, a copy next to another copy in the same folder under another name (save slots, numbered autosaves, files a program looks for by name), a folder that only partly matches, a copy in one of your **Folders not to move**, a copy inside the internals of a project, game or program, what looks like personal papers (passport, taxes…), or a copy whose kept copy is in OneDrive or another synced folder.
 
   A locked copy has no tier and can't be ticked. When two paths lead to the same item on disk (through a junction, a link, a `subst` drive or a mount point), the row is marked `ALIAS` and blocked.
 - **What you see is what you remove.** **Tick all** and **Untick all** act on the rows the filters show, and the total, **Export selected to CSV** and **🗑 Move selected to Recycle Bin…** count only ticked copies in those rows. Next to the Category filter, **Leave out** hides one category or more, such as everything but Pictures and Music.

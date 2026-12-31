@@ -1513,7 +1513,7 @@ setTimeout(async () => {
       const second = count(); more().dispatch('click', { target: more() });
       const third = count();
       ok('folder listing: every entry, 500 at a time', first === 500 && second === 1000 && third === 1234 && !more(), `${first} -> ${second} -> ${third}`);
-      testersBar().then(walkthroughWords).then(excludedTree).then(notFullyReadRows).then(syncedRows).then(oneDriveAndIcon).then(ticksShared).then(rowsBox).then(locationRows).then(dialogKeys).then(sleepAndQuit).then(() => { const s = El.strayKids; ok('no "null" text: nothing in these checks gave an element null or undefined as a child (a browser shows it as text)', s.length === 0, s.length ? s.length + ' times, into: ' + [...new Set(s)].join(', ') : ''); }).then(() => console.log('END  page-test.js: the last check ran')).catch(e => console.log('FAIL  exception: ' + e.stack));
+      testersBar().then(walkthroughWords).then(excludedTree).then(notFullyReadRows).then(syncedRows).then(oneDriveAndIcon).then(ticksShared).then(rowsBox).then(locationRows).then(dialogKeys).then(sleepAndQuit).then(sideBySideHelp).then(() => { const s = El.strayKids; ok('no "null" text: nothing in these checks gave an element null or undefined as a child (a browser shows it as text)', s.length === 0, s.length ? s.length + ' times, into: ' + [...new Set(s)].join(', ') : ''); }).then(() => console.log('END  page-test.js: the last check ran')).catch(e => console.log('FAIL  exception: ' + e.stack));
     });
   } catch (e) { console.log('FAIL  exception: ' + e.stack); }
 }, 50);
@@ -2296,4 +2296,11 @@ async function ticksShared() {
   ok('ticks: new results: the suggested ticks first, then the organizer\'s are read for those results', ev('tickSync.scanId') === '2' && sandbox.__tickCalls.length === 1 && sandbox.__tickCalls[0].url === '/api/ticks/0' && ev('tickSync.seq') === 3, JSON.stringify(sandbox.__tickCalls));
   sandbox.__ticksReply = null;
   ev('dupFilter = ' + JSON.stringify(keep.filter) + '; view = ' + JSON.stringify(keep.view) + '; listPages.clear(); renderNav(); renderView()');
+}
+
+// ---------- Copies side by side in one folder: the Review tier names them, and the Tie tier says they go to Review ----------
+async function sideBySideHelp() {
+  const r = t.ev('TIER_HELP.R'), b = t.ev('TIER_HELP.B');
+  ok('tier Review names a copy next to another copy in the same folder under another name', /the same files under other names, a copy next to another copy in the same folder under another name \(save slots, numbered autosaves, files a program looks for by name\), a folder that only partly matches/.test(r), r.slice(0, 300));
+  ok('tier Tie says that copies side by side in one folder go to Review instead', /so either one can stay; copies side by side in one folder go to Review instead\. “Tick all” ticks all but one copy/.test(b), b.slice(0, 220));
 }
