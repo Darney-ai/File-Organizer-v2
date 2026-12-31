@@ -2,9 +2,11 @@
 // script at its marker as it reads the pages (Read-PageText, src\Server.ps1), so each page stays one file and its
 // security policy (scripts inside the page only) stays as it is. The first helpers need nothing of a page; the requests,
 // the notices and the stop box use what both pages have: base, closed, $, noticeTimer, #notice and #fatalBox. The
-// Prevent sleep switch uses lastSleep and the page's route, SLEEP_ROUTE. The last section, removing ticked copies (the
-// red button's Final summary, the removal, its progress and Done boxes), works for the page it is given as a removal
-// page object and uses #modal and #modalBox: the Duplicates page's is DUP_PAGE, the photo review's RV_PAGE.
+// Prevent sleep switch uses lastSleep and the page's route, SLEEP_ROUTE. The dialogs keep the keyboard inside the one on
+// top (openDialog, closeDialog; openModal for #modal), and stand down while #fatalBox or #goneBox shows. The last
+// section, removing ticked copies (the red button's Final summary, the removal, its progress and Done boxes), works for
+// the page it is given as a removal page object and uses #modal and #modalBox: the Duplicates page's is DUP_PAGE, the
+// photo review's RV_PAGE.
 function h(tag, props, ...kids) {
   const el = document.createElement(tag);
   if (props) for (const [k, v] of Object.entries(props)) {
@@ -98,6 +100,85 @@ function sleepSwitch() {
   return h('p', { class: 'small' }, h('button', { type: 'button', id: 'sleepBtnModal', class: 'switch', role: 'switch', 'aria-checked': 'false', onclick: toggleSleep },
     h('span', { class: 'knob', 'aria-hidden': 'true' }), 'Prevent sleep'), ' ', h('span', { id: 'sleepNoteModal', class: 'muted', text: 'keeping the PC awake', hidden: true }));
 }
+
+/* ---------- Dialogs: the keyboard stays in the one on top ---------- */
+// The open dialogs (#modal, the Duplicates page's folder chooser, the photo review's large view), the newest last, each
+// with what had the focus when it opened: its opener, and the opener's id. A dialog takes the focus on its own box
+// (tabindex -1, so a stray Enter or Space presses nothing); Tab and Shift+Tab go round its own controls; focus that lands
+// outside it is brought back; and when it closes, the focus goes back to its opener, or to the control with the same id
+// when the page drew that again. A dialog opened over another shows on top of it, and each goes back in turn. While the
+// stop box or the gone box shows (the organizer stopped, or no longer runs), nothing in a dialog can act any more, and
+// the dialogs keep no hold on the keyboard.
+const dialogs = [];
+function openDialog(el, box) {
+  let d = dialogs.find(x => x.el === el);
+  // Hidden, but not by its own button for its next step (stepDialog): it starts afresh, from what has the focus now.
+  if (d && el.hidden && !d.step) { dialogs.splice(dialogs.indexOf(d), 1); d = null; }
+  if (!d) { const opener = document.activeElement || null; d = { el, opener, openerId: (opener && opener.id) || '' }; dialogs.push(d); }
+  else if (el.hidden) { dialogs.splice(dialogs.indexOf(d), 1); dialogs.push(d); }
+  d.step = false;
+  if (el.hidden) { const under = dialogs.filter(x => x !== d && !x.el.hidden && x.el.isConnected).length; el.style.zIndex = under ? String(20 + under) : ''; }
+  d.box = box; box.setAttribute('tabindex', '-1');
+  el.hidden = false; box.focus();
+}
+// A dialog's button hides it while its action runs: the action may show its next step (openDialog again, with the
+// same opener), or not (closeDialog then).
+function stepDialog(el) { const d = dialogs.find(x => x.el === el); if (d) d.step = true; el.hidden = true; }
+function closeDialog(el) {
+  el.hidden = true; el.style.zIndex = '';
+  const i = dialogs.findIndex(x => x.el === el);
+  if (i < 0) return;
+  const d = dialogs.splice(i, 1)[0];
+  // A dialog opened from inside this one goes back, when it closes, to where this one came from.
+  for (const x of dialogs.slice(i)) if (x.opener && el.contains(x.opener)) { x.opener = d.opener; x.openerId = d.openerId; }
+  if (i < dialogs.length) return;
+  const usable = e => { if (!e || !e.isConnected || e.disabled) return false; for (let x = e; x; x = x.parentElement) if (x.hidden) return false; return true; };
+  const back = usable(d.opener) ? d.opener : d.openerId && usable($(d.openerId)) ? $(d.openerId) : null;
+  if (back) back.focus();
+}
+function topDialog() {
+  if (['fatalBox', 'goneBox'].some(id => { const b = $(id); return b && !b.hidden && b.textContent; })) return null;
+  for (let i = dialogs.length - 1; i >= 0; i--) if (!dialogs[i].el.hidden && dialogs[i].el.isConnected) return dialogs[i];
+  return null;
+}
+// The controls of a dialog that Tab reaches, in order: shown, not disabled, not taken out of the order (tabindex -1).
+function tabStops(root) {
+  const out = [];
+  const walk = el => {
+    for (const c of el.children) {
+      if (c.hidden || (c.getClientRects && !c.getClientRects().length)) continue;
+      const t = c.getAttribute ? c.getAttribute('tabindex') : null;
+      const own = ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA'].includes(c.tagName) ? !c.disabled && c.type !== 'hidden' : c.tagName === 'A' ? c.getAttribute('href') != null : t != null;
+      if (own && t !== '-1') out.push(c);
+      walk(c);
+    }
+  };
+  walk(root);
+  return out;
+}
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Tab' || e.isComposing || e.keyCode === 229) return;
+  const d = topDialog(); if (!d) return;
+  const stops = tabStops(d.el), at = document.activeElement;
+  if (!stops.length) { e.preventDefault(); d.box.focus(); return; }
+  const first = stops[0], last = stops[stops.length - 1];
+  if (!d.el.contains(at) || at === d.box) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+  else if (e.shiftKey && at === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+});
+document.addEventListener('focusin', e => { const d = topDialog(); if (d && !d.el.contains(e.target)) d.box.focus(); });
+// #modal: its title, its parts, its buttons. A button closes it, then its action runs; the focus goes back to what
+// opened it once the action is done, unless the action showed it again (its next step: the progress, Done).
+function openModal(title, body, buttons) {
+  const m = $('modal');
+  setKids($('modalBox'), h('h2', { id: 'modalTitle', text: title }), ...body.filter(Boolean),
+    buttons.length ? h('div', { class: 'modal-actions' }, ...buttons.map(b => h('button', { type: 'button', class: b.cls || '', text: b.label, onclick: async () => {
+      stepDialog(m);
+      try { if (b.action) await b.action(); } finally { if (m.hidden || !m.isConnected) closeDialog(m); }
+    } }))) : null);
+  openDialog(m, $('modalBox'));
+}
+function closeModal() { const m = $('modal'); if (m) closeDialog(m); }
 
 /* ---------- removing ticked copies: the red button, its Final summary, the removal (both pages) ---------- */
 // These take the page they work for as a removal page object (rp), which says what the page lists, shows and has
@@ -250,9 +331,3 @@ async function doRemoval(rp, sel, page = null) {
       onward(r.Updated).concat(empties.length ? [{ label: 'Move ticked empty folders to Recycle Bin', cls: 'danger-solid', action: removeEmpty }] : []));
   } catch (e) { closeModal(); notify(e.message, 'error'); }
 }
-function openModal(title, body, buttons) {
-  setKids($('modalBox'), h('h2', { text: title }), ...body.filter(Boolean),
-    buttons.length ? h('div', { class: 'modal-actions' }, ...buttons.map(b => h('button', { type: 'button', class: b.cls || '', text: b.label, onclick: async () => { closeModal(); if (b.action) await b.action(); } }))) : null);
-  $('modal').hidden = false;
-}
-function closeModal() { const m = $('modal'); if (m) m.hidden = true; }

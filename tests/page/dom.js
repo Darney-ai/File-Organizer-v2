@@ -27,6 +27,8 @@ class El {
   after(...ns) { const p = this.parent; let i = p.children.indexOf(this); for (const n of ns) { const a = p._adopt(n); i = p.children.indexOf(this) + 1 + ns.indexOf(n); p.children.splice(i, 0, a); } }
   remove() { if (this.parent) { this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; } }
   replaceWith(...ns) { const p = this.parent; const i = p.children.indexOf(this); this.remove(); const adopted = ns.map(n => p._adopt(n)); p.children.splice(i, 0, ...adopted); }
+  get parentElement() { return this.parent; }
+  contains(n) { for (let e = n; e; e = e.parent) if (e === this) return true; return false; }
   closest(sel) { let e = this; const tag = sel.toUpperCase(); while (e) { if (e.tagName === tag) return e; e = e.parent; } return null; }
   // Simple selectors ('tag', '.class', 'tag.class'), and several of them for descendants ('.modal-actions button.primary').
   querySelectorAll(sel) {

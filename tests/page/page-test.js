@@ -1212,7 +1212,7 @@ setTimeout(async () => {
       const second = count(); more().dispatch('click', { target: more() });
       const third = count();
       ok('folder listing: every entry, 500 at a time', first === 500 && second === 1000 && third === 1234 && !more(), `${first} -> ${second} -> ${third}`);
-      testersBar().then(syncedRows).then(oneDriveAndIcon).then(ticksShared).then(rowsBox).then(sleepAndQuit).then(() => { const s = El.strayKids; ok('no "null" text: nothing in these checks gave an element null or undefined as a child (a browser shows it as text)', s.length === 0, s.length ? s.length + ' times, into: ' + [...new Set(s)].join(', ') : ''); }).then(() => console.log('END  page-test.js: the last check ran')).catch(e => console.log('FAIL  exception: ' + e.stack));
+      testersBar().then(syncedRows).then(oneDriveAndIcon).then(ticksShared).then(rowsBox).then(dialogKeys).then(sleepAndQuit).then(() => { const s = El.strayKids; ok('no "null" text: nothing in these checks gave an element null or undefined as a child (a browser shows it as text)', s.length === 0, s.length ? s.length + ' times, into: ' + [...new Set(s)].join(', ') : ''); }).then(() => console.log('END  page-test.js: the last check ran')).catch(e => console.log('FAIL  exception: ' + e.stack));
     });
   } catch (e) { console.log('FAIL  exception: ' + e.stack); }
 }, 50);
@@ -1277,6 +1277,77 @@ async function testersBar() {
 }
 
 // ---------- Notices with a button, Prevent sleep, Quit and a closed console window (last: Quit ends the page) ----------
+// The dialogs keep the keyboard (S40). The stand-in has no focus of its own: here focus() sets document.activeElement
+// and tells the document's focusin listeners, as a browser does; a key is a keydown the check sends (the stand-in does
+// not move the focus on a Tab the page lets through). The stand-in does not read the markup, so each dialog's box is
+// put inside its dialog here, as it is there.
+async function dialogKeys() {
+  const settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
+  const ev = s => t.ev(s), box = byId.modalBox, modal = byId.modal;
+  const ownFocus = El.prototype.focus;
+  El.prototype.focus = function () { document.activeElement = this; for (const f of document.listeners.focusin || []) f({ target: this }); };
+  const key = (k, extra) => { const e = Object.assign({ key: k, shiftKey: false, isComposing: false, prevented: false, preventDefault() { this.prevented = true; } }, extra); for (const f of document.listeners.keydown || []) f(e); return e.prevented; };
+  const at = () => document.activeElement, button = label => box.querySelectorAll('button').find(b => b.textContent === label);
+  modal.append(box); byId.folderModal.append(byId.browserBox);
+  // The stop box of an earlier check is put away meanwhile (a check below shows it on purpose).
+  const fatalWas = { hidden: byId.fatalBox.hidden, text: byId.fatalBox.textContent }; byId.fatalBox.hidden = true;
+  const opener = byId.quitBtn;
+  const open = () => ev("openModal('Two steps', [h('input', { type: 'checkbox', id: 'dlgOff', disabled: true }), h('label', null, h('input', { type: 'checkbox', id: 'dlgTick' }), ' A tick')], [{ label: 'Cancel' }, { label: 'Next', cls: 'primary', action: () => openModal('Second step', [h('p', { text: 'The second.' })], [{ label: 'Back' }]) }])");
+  try {
+    opener.focus(); open();
+    const h2 = box.querySelectorAll('h2')[0], tick = box.querySelectorAll('input').find(i => i.attrs.id === 'dlgTick');
+    ok('dialogs: one opens with the focus on its own box, out of the Tab order (a stray Enter presses nothing), and named by its title', at() === box && box.attrs.tabindex === '-1' && modal.hidden === false
+      && h2.attrs.id === 'modalTitle' && h2.textContent === 'Two steps' && /<div id="modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle">/.test(servedPage(process.env.PAGE_FILE)), at() && (at().attrs.id || at().id));
+    const fromBox = key('Tab') && at() === tick;
+    box.focus(); const backFromBox = key('Tab', { shiftKey: true }) && at() === button('Next');
+    const lastToFirst = key('Tab') && at() === tick;
+    const firstToLast = key('Tab', { shiftKey: true }) && at() === button('Next');
+    button('Cancel').focus(); const middle = !key('Tab') && at() === button('Cancel');
+    ok('dialogs: Tab and Shift+Tab go round its own controls (a disabled one is passed by) and wrap at both ends; in between the browser moves on', fromBox && backFromBox && lastToFirst && firstToLast && middle, [fromBox, backFromBox, lastToFirst, firstToLast, middle].join(' '));
+    opener.focus(); const pulled = at() === box;
+    document.activeElement = opener; const tabIn = key('Tab') && at() === tick;
+    ok('dialogs: focus that lands on the page behind goes back to the dialog, and a Tab from there comes into it', pulled && tabIn, pulled + ' ' + tabIn);
+    button('Next').focus(); const composing = !key('Tab', { isComposing: true }) && at() === button('Next');
+    ok('dialogs: a Tab while an input method is composing is left alone', composing, String(composing));
+    button('Next').click(); await settle();
+    const next = modal.hidden === false && box.querySelectorAll('h2')[0].textContent === 'Second step' && at() === box;
+    button('Back').click(); await settle();
+    ok('dialogs: its next step takes the focus on the box again; when it closes, the focus goes back to what opened it', next && modal.hidden === true && at() === opener, next + ' ' + modal.hidden + ' ' + (at() && at().id));
+    // The opener drawn again by the page meanwhile: the control with its id has the focus then.
+    const was = new El('button'); was.id = 'dlgOpener'; document.body.append(was); byId.dlgOpener = was;
+    was.focus(); open();
+    const now = new El('button'); now.id = 'dlgOpener'; was.remove(); document.body.append(now); byId.dlgOpener = now;
+    button('Cancel').click(); await settle();
+    ok('dialogs: Cancel closes it; the opener drawn again meanwhile, the control with its id gets the focus', modal.hidden === true && at() === now, at() && at().id);
+    now.remove(); delete byId.dlgOpener;
+    // A button whose action draws the page again (as Done, then Back, draws the list again): once the action is done,
+    // the focus goes to what opened the dialog as drawn now.
+    const first = new El('button'); first.id = 'dlgOpener'; document.body.append(first); byId.dlgOpener = first;
+    let drawn = null;
+    sandbox.__redraw = () => { drawn = new El('button'); drawn.id = 'dlgOpener'; first.remove(); document.body.append(drawn); byId.dlgOpener = drawn; };
+    first.focus(); ev("openModal('Done', [], [{ label: 'Back', action: () => globalThis.__redraw() }])");
+    button('Back').click(); await settle();
+    ok('dialogs: a button whose action draws the page again: once it is done, the focus goes to what opened the dialog, as drawn now', modal.hidden === true && !!drawn && at() === drawn, at() && at().id);
+    drawn.remove(); delete byId.dlgOpener; delete sandbox.__redraw;
+    // The stop box: the organizer has stopped, nothing in a dialog can act, and the dialog keeps no hold.
+    opener.focus(); open(); ev('showFatal("A stand-in stop.")');
+    byId.content.focus(); const stays = at() === byId.content;
+    button('Next').focus(); const free = !key('Tab');
+    byId.fatalBox.hidden = true; byId.fatalBox.textContent = '';
+    button('Cancel').click(); await settle();
+    ok('dialogs: while the stop box shows, the dialog keeps no hold: focus elsewhere stays, a Tab is not turned', stays && free, stays + ' ' + free);
+    // The folder chooser over a dialog: on top of it, with the keyboard; each goes back in turn.
+    opener.focus(); open();
+    ev('openBrowser({ kind: "keep" }, "C:\\\\")'); await settle();
+    const top = byId.folderModal.hidden === false && byId.folderModal.style.zIndex === '21' && at() === byId.browserBox && byId.browserBox.attrs.tabindex === '-1';
+    tick.focus(); const held = at() === byId.browserBox;
+    byId.closeBrowser.click(); await settle();
+    const back1 = byId.folderModal.hidden === true && byId.folderModal.style.zIndex === '' && at() === box && modal.hidden === false;
+    button('Cancel').click(); await settle();
+    ok('dialogs: the folder chooser opened over one shows on top, holds the keyboard, and closing each gives the focus back in turn', top && held && back1 && at() === opener, [top, held, back1, at() && at().id].join(' '));
+  } catch (e) { ok('dialogs: exception', false, e.stack); }
+  finally { El.prototype.focus = ownFocus; delete document.activeElement; modal.hidden = true; byId.folderModal.hidden = true; byId.fatalBox.hidden = fatalWas.hidden; byId.fatalBox.textContent = fatalWas.text; }
+}
 async function sleepAndQuit() {
   const settle = async () => { for (let k = 0; k < 6; k++) await new Promise(r => setTimeout(r, 0)); };
   const pageText = servedPage(process.env.PAGE_FILE);

@@ -144,10 +144,10 @@ details.empty-folders{margin-top:14px;border:1px solid var(--line);border-radius
 </section>
 <div id="testingBar" class="testing-bar" hidden></div>
 
-<div id="modal" class="modal" hidden role="dialog" aria-modal="true"><div id="modalBox" class="dialog"></div></div>
+<div id="modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div id="modalBox" class="dialog"></div></div>
 
 <div id="folderModal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="browserTitle">
-  <div class="dialog">
+  <div id="browserBox" class="dialog">
     <div class="row" style="justify-content:space-between"><h2 id="browserTitle">Choose folders</h2><button id="closeBrowser" type="button">Close</button></div>
     <p id="browserHint" class="muted small"></p>
     <div id="driveList" class="drive-grid"></div>
@@ -1552,8 +1552,10 @@ function openBrowser(target, start) {
   $('addSelected').hidden = !multi; $('selCount').hidden = !multi; $('clearSelected').hidden = !multi; $('selPanel').hidden = !multi;
   $('chooseCurrent').textContent = multi ? 'Tick the open folder' : 'Choose this folder';
   $('chooseCurrent').className = multi ? '' : 'primary';
-  $('browserError').hidden = true; $('folderModal').hidden = false; loadBrowser(start || state.Desktop);
+  $('browserError').hidden = true; openDialog($('folderModal'), $('browserBox')); loadBrowser(start || state.Desktop);
 }
+// The folder chooser goes (Close, a click beside it, or a choice made), and the focus goes back to what opened it.
+function closeBrowser() { closeDialog($('folderModal')); }
 async function loadBrowser(path) {
   try { browserState = await api('/api/browse', 'POST', { path: path || '' }); renderBrowser(); }
   catch (e) { $('browserError').textContent = e.message; $('browserError').hidden = false; }
@@ -1606,7 +1608,7 @@ async function addKeepPaths() {
   if (bad.length) { $('browserError').textContent = bad.map(b => b.Input + ': ' + b.Error).join(' · '); $('browserError').hidden = false; for (const b of bad) browserSel.delete(String(b.Input).toLowerCase()); renderBrowser(); return; }
   const resolved = new Map(r.Results.filter(x => x.Path).map(x => [String(x.Input).toLowerCase(), x.Path]));
   const folders = ticked.map(p => known.has(p.toLowerCase()) ? p : resolved.get(p.toLowerCase())).filter(Boolean);
-  if (await saveKeep(folders, browserBase)) $('folderModal').hidden = true;
+  if (await saveKeep(folders, browserBase)) closeBrowser();
 }
 async function addSelected() {
   if (browserTarget.kind === 'keep') { try { await addKeepPaths(); } catch (e) { $('browserError').textContent = e.message; $('browserError').hidden = false; } return; }
@@ -1615,7 +1617,7 @@ async function addSelected() {
     scanPaths = [];
     const bad = browserSel.size ? await addScanPaths([...browserSel.values()]) : (renderSetup(), []);
     if (bad.length) { $('browserError').textContent = bad.map(b => b.Input + ': ' + b.Error).join(' · '); $('browserError').hidden = false; for (const b of bad) browserSel.delete(String(b.Input).toLowerCase()); renderBrowser(); return; }
-    $('folderModal').hidden = true;
+    closeBrowser();
   } catch (e) { $('browserError').textContent = e.message; $('browserError').hidden = false; }
 }
 async function chooseCurrent() {
@@ -1630,7 +1632,7 @@ async function chooseCurrent() {
     } else {
       const r = await api('/api/validate', 'POST', { purpose: 'destination', paths: [path] });
       if (r.Results[0].Error) throw new Error(r.Results[0].Error);
-      $('folderModal').hidden = true; await setDestination(browserTarget.name, r.Results[0].Path);
+      closeBrowser(); await setDestination(browserTarget.name, r.Results[0].Path);
     }
   } catch (e) { $('browserError').textContent = e.message; $('browserError').hidden = false; }
 }
@@ -1776,13 +1778,13 @@ function showGone() {
   closePage(GONE_TEXT,
     fatal ? h('div', { class: 'notice error fatal', text: fatal }) : null);
 }
-$('closeBrowser').addEventListener('click', () => { $('folderModal').hidden = true; });
+$('closeBrowser').addEventListener('click', closeBrowser);
 $('browseUp').addEventListener('click', () => { if (browserState && browserState.Parent) loadBrowser(browserState.Parent); });
 $('chooseCurrent').addEventListener('click', chooseCurrent);
 $('addSelected').addEventListener('click', addSelected);
 $('clearSelected').addEventListener('click', () => { browserSel.clear(); renderBrowser(); });
 $('clearScan').addEventListener('click', () => { scanPaths = []; renderSetup(); });
-$('folderModal').addEventListener('click', e => { if (e.target.id === 'folderModal') $('folderModal').hidden = true; });
+$('folderModal').addEventListener('click', e => { if (e.target.id === 'folderModal') closeBrowser(); });
 window.addEventListener('pagehide', () => { if (closed) return; try { navigator.sendBeacon(base + '/close', new Blob([''], { type: 'text/plain' })); } catch (_) {} });
 // Back in this tab (from the photo review, say): its ticks are read again.
 window.addEventListener('focus', () => { if (tickSync.scanId !== null) syncTicks(true); });

@@ -245,7 +245,8 @@ const posts = () => calls.filter(c => c.method === 'POST' && c.route === '/api/p
   await rangeChecks();
   await errorChecks();
   await removalChecks();
-  // 19. No "null" text anywhere: the stand-in records each null or undefined the page gave an element as a child.
+  await dialogChecks();
+  // 20. No "null" text anywhere: the stand-in records each null or undefined the page gave an element as a child.
   (() => { const s = El.strayKids; ok('no "null" text: nothing in these checks gave an element null or undefined as a child (a browser shows it as text)', s.length === 0, s.length ? s.length + ' times, into: ' + [...new Set(s)].join(', ') : ''); })();
   console.log('END  review-test.js: the last check ran');
 })();
@@ -582,6 +583,46 @@ async function errorChecks() {
   ev("notify('a notice after the organizer went')");
   ok('organizer gone: no notice shows after that', notice.hidden === true && notice.textContent !== 'a notice after the organizer went', notice.textContent);
 }
+// 19. The dialogs keep the keyboard (S40): the large view and #modal, as on the Duplicates page (web\common.js). The
+// stand-in has no focus of its own: here focus() sets document.activeElement and tells the document's focusin listeners,
+// as a browser does; a key is a keydown the check sends. The stand-in does not read the markup, so the large view's
+// eight buttons are made here, inside it, in the page's order, and #modalBox is put inside #modal.
+async function dialogChecks() {
+  const keys = []; for (const g of photos.Groups) for (const m of g.Members) if (m.Delete && !m.Locked) keys.push(g.Id + '|' + m.Path);
+  openPage(photos, keys); await settle();
+  const ownFocus = El.prototype.focus;
+  El.prototype.focus = function () { document.activeElement = this; for (const f of document.listeners.focusin || []) f({ target: this }); };
+  const key = (k, extra) => { const e = Object.assign({ key: k, shiftKey: false, isComposing: false, prevented: false, preventDefault() { this.prevented = true; } }, extra); for (const f of document.listeners.keydown || []) f(e); return e.prevented; };
+  const byIdNow = id => document.getElementById(id), at = () => document.activeElement, viewer = byIdNow('viewer'), modal = byIdNow('modal'), modalBox = byIdNow('modalBox');
+  try {
+    modal.append(modalBox);
+    const bar = ['vPrevGroup', 'vPrev', 'vNext', 'vNextGroup', 'vFull', 'vFolder', 'vApp', 'vClose'].map(id => { const b = new El('button'); b.id = id; viewer.append(b); return b; });
+    const thumb = all(byId.groups, 'button').find(b => b.className === 'thumb');
+    thumb.focus(); thumb.click(); await settle();
+    ok('large view: it opens with the focus on itself, out of the Tab order', viewer.hidden === false && at() === viewer && viewer.attrs.tabindex === '-1', at() && (at().id || at().className));
+    const fromView = key('Tab') && at() === bar[0];
+    const lastToFirst = (bar[7].focus(), key('Tab')) && at() === bar[0];
+    const firstToLast = key('Tab', { shiftKey: true }) && at() === bar[7];
+    thumb.focus(); const pulled = at() === viewer;
+    ok('large view: Tab goes round its own buttons (⇞ Group first, ✕ Close last) and back, never to the photos behind', fromView && lastToFirst && firstToLast && pulled, [fromView, lastToFirst, firstToLast, pulled].join(' '));
+    key('Escape'); await settle();
+    ok('large view: Escape closes it, as before, and the focus goes back to the photo it was opened from', viewer.hidden === true && at() === thumb, at() && (at().id || at().className));
+    const red = all(byId.summary, 'button').find(b => b.id === 'recycleBtn');
+    red.focus(); red.click(); await settle();
+    const opened = modal.hidden === false && at() === modalBox && all(modalBox, 'h2')[0].attrs.id === 'modalTitle';
+    const redNow = all(byId.summary, 'button').find(b => b.id === 'recycleBtn'); byId.recycleBtn = redNow;
+    all(modalBox, 'button').find(b => b.textContent === 'Cancel').click(); await settle();
+    ok('Final summary here too: it takes the focus on its box, and Cancel gives it back to the red button (as the tab draws it now)', opened && modal.hidden === true && at() === redNow && (red === redNow || !red.isConnected) && /<div id="modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle">/.test(pageText), opened + ' ' + (at() && at().id));
+    // The organizer gone: nothing in a dialog can act any more, and the large view keeps no hold on the keyboard.
+    thumb.focus(); thumb.click(); await settle();
+    ev('showGone()');
+    thumb.focus(); const stays = at() === thumb;
+    bar[7].focus(); const free = !key('Tab');
+    ok('the gone box: once it shows, the large view keeps no hold: focus on the page behind stays, a Tab is not turned', byIdNow('goneBox').hidden === false && stays && free, stays + ' ' + free);
+  } catch (e) { ok('dialogs: exception', false, e.stack); }
+  finally { El.prototype.focus = ownFocus; delete document.activeElement; }
+}
+
 // 18. Removing the ticked copies from this tab: Tick all, Untick all and the red button under the totals, with the
 // Duplicates page's Final summary, removal, progress and Done boxes (web\common.js), through the photo review's own
 // names for them. Groups of 3 MB, 1 MB, 2 KB, 4 KB (one copy locked) and 5 KB (both copies suggested), one between photo

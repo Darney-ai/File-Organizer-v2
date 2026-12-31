@@ -46,7 +46,7 @@ input[type=checkbox]{width:16px;height:16px;cursor:pointer;accent-color:var(--re
 .fold{font-size:12.5px;padding:3px 9px}.folder-photos .tiles{margin-top:8px}.more{margin-top:8px}
 .viewer .marks{display:flex;gap:6px;flex-wrap:wrap}
 details.between{margin-top:18px;border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:var(--panel)}details.between summary{cursor:pointer;font-weight:600}
-.viewer{position:fixed;inset:0;background:#0d1d2bf0;z-index:20;display:flex;flex-direction:column;color:#fff}
+.viewer{position:fixed;inset:0;background:#0d1d2bf0;z-index:20;display:flex;flex-direction:column;color:#fff}.viewer:focus{outline:none}
 .viewer .viewer-bar{display:flex;gap:8px;align-items:center;padding:8px 14px;flex-wrap:wrap}.viewer .viewer-bar .spacer{flex:1}
 .viewer .viewer-bar button{background:#1d4369;color:#fff;border-color:#47698a}.viewer .viewer-bar button:hover{background:#285a8a}
 .viewer .stage{flex:1;overflow:auto;display:grid;place-items:center;padding:6px}
@@ -89,7 +89,7 @@ details.between{margin-top:18px;border:1px solid var(--line);border-radius:8px;p
   <div id="viewerStage" class="stage"></div>
   <div class="facts"><div id="viewerPath" class="path"></div><div id="viewerInfo"></div></div>
 </div>
-<div id="modal" class="modal" hidden role="dialog" aria-modal="true"><div id="modalBox" class="dialog"></div></div>
+<div id="modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div id="modalBox" class="dialog"></div></div>
 <script>
 (() => {
 'use strict';
@@ -553,9 +553,9 @@ function openViewer(g, m) {
     for (const y of (folderPhotos.get(x.Id) || { photos: [] }).photos) viewerList.push({ g: x, m: y, src });
   }
   viewerAt = viewerList.findIndex(v => v.m === m); viewerFull = false;
-  $('viewer').hidden = false; showViewer();
+  openDialog($('viewer'), $('viewer')); showViewer();
 }
-function closeViewer() { $('viewer').hidden = true; $('viewerStage').replaceChildren(); }
+function closeViewer() { closeDialog($('viewer')); $('viewerStage').replaceChildren(); }
 // A photo of a folder row: the mark of each folder of the row, the one it is in first.
 function showViewerMark() {
   const v = viewerList[viewerAt]; if (!v) return;
