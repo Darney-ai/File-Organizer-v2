@@ -295,7 +295,7 @@ function Get-GroupFolderBlock([string]$Path, $LocalRoots) {
             if (Get-ScanSkip $context.Folder $entry.Name $true $context) { return "Contains a protected Windows folder: $($entry.FullName)" }
             if (Test-SystemDotFolder $entry.FullName $entry.Name) { return "Holds a dot folder that was not scanned: $($entry.FullName)" }
         }
-    } catch { return "Could not be read: $($_.Exception.Message)" }
+    } catch { return "Could not be read: $(Get-ErrorWords $_)" }
     return $null
 }
 
@@ -339,7 +339,7 @@ function Set-RootRoles {
             if (-not $group.UnsafeReason) { $group.UnsafeReason = Get-GroupFolderBlock $rootPath $localRoots }
             if (-not $group.UnsafeReason) {
                 # It moves whole, so the size checked just before moving is all of it, what the scan skips included.
-                try { $group.MoveSize = Get-FolderSize $rootPath } catch { $group.UnsafeReason = $_.Exception.Message }
+                try { $group.MoveSize = Get-FolderSize $rootPath } catch { $group.UnsafeReason = (Get-ErrorWords $_) }
             }
             [void]$script:GroupTops.Add($group); $script:TopById[$group.Id] = $group; $info.GroupId = $group.Id
         }
@@ -405,7 +405,7 @@ function Save-RootRoles([string]$Folder = $script:ResultsPath) {
         if (-not (Test-Path -LiteralPath $Folder)) { return }
         $roles = @(foreach ($entry in $script:RoleOverrides.GetEnumerator()) { [pscustomobject]@{ Path = [string]$entry.Key; Role = [string]$entry.Value } })
         [IO.File]::WriteAllText((Join-Path $Folder 'roles.json'), (ConvertTo-Json -InputObject ([pscustomobject]@{ Roles = $roles }) -Depth 4 -Compress), (New-Object System.Text.UTF8Encoding($false)))
-    } catch { Write-Log "The roles of the chosen folders could not be saved: $($_.Exception.Message)" }
+    } catch { Write-Log "The roles of the chosen folders could not be saved: $(Get-ErrorWords $_ -Log)" }
 }
 
 function Read-RootRoles {
@@ -420,7 +420,7 @@ function Read-RootRoles {
                 if ($root.CanSwitch -and ([string]$root.Path).Equals([string]$entry.Path, [StringComparison]::OrdinalIgnoreCase) -and [string]$entry.Role -ne $root.AutoRole) { $script:RoleOverrides[[string]$root.Path] = [string]$entry.Role }
             }
         }
-    } catch { Write-Log "The roles of the chosen folders could not be read, so each has its own again: $($_.Exception.Message)" }
+    } catch { Write-Log "The roles of the chosen folders could not be read, so each has its own again: $(Get-ErrorWords $_ -Log)" }
 }
 
 # Rule 2 of zipped books (a look inside), and the copies of one book, for every zip the scan found (in any folder, however
@@ -555,7 +555,8 @@ function Invoke-ZipLookStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 # Each file that could not be read has a line of its own, as in steps 2 and 3, the path in quotes so
                 # that the testing zip codes it whole. A file that is only online is left unread on purpose: counted,
                 # with no line, as the scan writes none for what it leaves alone (step 1's links and placeholders).
-                if (@('online-only', 'the zip is online-only') -cnotcontains [string]$_.Exception.Message) { Write-Log "Could not read '$($file.Path)': $($_.Exception.Message)" }
+                # The raw message on purpose in the test: those two are the organizer's own words for this case.
+                if (@('online-only', 'the zip is online-only') -cnotcontains [string]$_.Exception.Message) { Write-Log "Could not read '$($file.Path)': $(Get-ErrorWords $_ -Log)" }
             }
         }
         # Copies of one book: the same hash, at least one of them a zip (plain copies are step 3's own), and not only
@@ -621,7 +622,7 @@ function Complete-Scan {
         Write-Log "Scan report saved: $($script:ScanReportPath)"
     } catch {
         $script:ScanReportPath = $null
-        Write-Log "Scan report could not be saved: $($_.Exception.Message)"
+        Write-Log "Scan report could not be saved: $(Get-ErrorWords $_ -Log)"
     }
     Save-ScanResults
 }
@@ -985,11 +986,12 @@ function Invoke-ScanSlice([int]$Milliseconds) {
             }
         }
     } catch {
-        $job.Error = $_.Exception.Message
+        $job.Error = (Get-ErrorWords $_)
+        $failedWhy = Get-ErrorWords $_ -Log
         $job.Phase = 'failed'
         Close-HashStream
         Save-HashCache
-        Write-Log "Scan failed: $($job.Error)"
+        Write-Log "Scan failed: $failedWhy"
     }
     return $true
 }
@@ -1069,7 +1071,7 @@ function Read-KeepListFile([string]$Path, [string]$ListName, [string]$Lead, [str
     catch {
         $problem = $_.Exception.GetBaseException()
         # In use by another program for a moment (an editor saving it, say), or not readable at all.
-        $result.Error = if ($problem -is [IO.IOException]) { "$lead is in use; try again ($($problem.Message))" } else { "$lead could not be read: $($problem.Message)" }
+        $result.Error = if ($problem -is [IO.IOException]) { "$lead is in use; try again ($(Get-ErrorWords $problem))" } else { "$lead could not be read: $(Get-ErrorWords $problem)" }
         $result.ReadFailed = $true
         return $result
     }
@@ -1704,7 +1706,7 @@ function Invoke-LocationOpen($Payload) {
         Write-Log "Location: shown in File Explorer: $path"
         return (New-JsonResponse ([pscustomobject]@{ ok = $true; Name = $name }))
     } catch {
-        $why = [string]$_.Exception.Message
+        $why = (Get-ErrorWords $_)
         Write-Log "Location: not shown in File Explorer ($why): $path"
         return (New-JsonResponse ([pscustomobject]@{ Error = "Not shown in File Explorer: $why." }))
     } finally {

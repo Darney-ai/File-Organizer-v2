@@ -38,13 +38,13 @@ function Complete-HttpRequest($Client, $Request, $ReadError = $null) {
             $response = Get-ApiResponse $route $Request.Method $Request.Body
             Write-HttpResponse $Request.Stream $response.Status $response.Type $response.Body $response.Policy
         } catch {
-            $message = $_.Exception.Message
+            $message = (Get-ErrorWords $_)
             Write-Host "Request failed: $message"
             Write-Log "Request $route failed: $message"
             Write-HttpResponse $Request.Stream 400 'application/json; charset=utf-8' (ConvertTo-JsonResponse ([pscustomobject]@{ Error = $message; Fatal = [bool]$script:SettingsFatal }))
         }
     } catch {
-        Write-Host "Local request error: $($_.Exception.Message)"
+        Write-Host "Local request error: $(Get-ErrorWords $_)"
         try { Write-HttpResponse $Client.GetStream() 400 'application/json; charset=utf-8' '{"error":"Bad request"}' } catch {}
     } finally {
         $Client.Close()
@@ -192,7 +192,7 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
                 $offer = Get-OrganizerRemovalOffer ([bool]$payload.noData)
                 if (-not $offer.Available) { return New-JsonResponse ([pscustomobject]@{ Error = 'The organizer was not removed and is still open: ' + (@($offer.Reasons) -join ' ') }) 409 }
                 try { [void](Start-OrganizerRemoval ([bool]$payload.noData)); $removing = $true }
-                catch { return New-JsonResponse ([pscustomobject]@{ Error = "The organizer was not removed and is still open: the remover could not be started ($($_.Exception.Message))" }) 409 }
+                catch { return New-JsonResponse ([pscustomobject]@{ Error = "The organizer was not removed and is still open: the remover could not be started ($(Get-ErrorWords $_))" }) 409 }
             }
             $script:StopServer = $true; $script:QuitPressed = $true; Write-Log 'Organizer closed.'
             return New-JsonResponse ([pscustomobject]@{ ok = $true; Removing = $removing })
@@ -222,7 +222,7 @@ function Get-ApiResponse([string]$Route, [string]$Method, [string]$Body) {
                     # itself, the folder or one above it (the page notes that nothing on it moves).
                     $kind = Get-InstallKind $resolved
                     [pscustomobject]@{ Input = [string]$path; Path = $resolved; Error = $null; HoldsWindows = ($kind -eq 'Windows'); BootFiles = ($kind -eq 'Boot'); BootPartition = [bool](Find-BootPartition $resolved) }
-                } catch { [pscustomobject]@{ Input = [string]$path; Path = $null; Error = $_.Exception.Message; HoldsWindows = $false; BootFiles = $false; BootPartition = $false } }
+                } catch { [pscustomobject]@{ Input = [string]$path; Path = $null; Error = (Get-ErrorWords $_); HoldsWindows = $false; BootFiles = $false; BootPartition = $false } }
             }
             return New-JsonResponse ([pscustomobject]@{ Results = @($results) })
         }
@@ -329,7 +329,7 @@ function Test-SelfStop {
     return $true
 }
 function Invoke-StopPart([string]$What, [scriptblock]$Part) {
-    try { & $Part } catch { Write-Log "While the server stopped, $What failed: $($_.Exception.Message)" }
+    try { & $Part } catch { Write-Log "While the server stopped, $What failed: $(Get-ErrorWords $_ -Log)" }
 }
 function Stop-OrganizerWork {
     if (-not ($script:StopReason -or $script:QuitPressed -or $script:SettingsFatal)) { Write-Log 'The server was stopped from its console window (Ctrl+C or Ctrl+Break, or the window was closed).' }
@@ -345,7 +345,7 @@ function Stop-OrganizerWork {
     Invoke-StopPart 'writing the moves report' { Stop-ApplyJobAtExit $(if ($script:QuitPressed) { 'Quit' } else { 'the organizer stopping' }) }
     if (Test-DedupeRunning) {
         try { Stop-DedupeJob $(if ($script:QuitPressed) { 'Quit' } else { 'the organizer stopping' }) }
-        catch { Write-Log "Removing duplicates stopped; its report could not be written: $($_.Exception.Message)" }
+        catch { Write-Log "Removing duplicates stopped; its report could not be written: $(Get-ErrorWords $_ -Log)" }
     }
     # Its own record of a move that is left is one cut off now (src\Moving.ps1), before the folder's mutex is let go.
     Invoke-StopPart 'marking the record of the move as cut off' { Set-MoveJournalCutOff }
@@ -361,8 +361,8 @@ $script:OpenBrowserCall = { param([string]$Url) Start-Process $Url }
 function Open-BrowserPage([string]$Url) {
     try { & $script:OpenBrowserCall $Url }
     catch {
-        Write-Host "The browser did not open ($($_.Exception.Message)). Open this address in your browser: $Url" -ForegroundColor Yellow
-        Write-Log "The browser did not open: $($_.Exception.Message)"
+        Write-Host "The browser did not open ($(Get-ErrorWords $_)). Open this address in your browser: $Url" -ForegroundColor Yellow
+        Write-Log "The browser did not open: $(Get-ErrorWords $_ -Log)"
     }
 }
 
@@ -431,14 +431,14 @@ function Enter-OrganizerInstance([string]$Name, [int]$WaitMs = 0) {
     catch {
         $inner = Get-InnerException $_.Exception
         if ($inner -is [UnauthorizedAccessException]) { $result.Held = $true; $result.Denied = $true }
-        else { $result.Runs = $true; $result.Error = $inner.Message }
+        else { $result.Runs = $true; $result.Error = Get-ErrorWords $inner }
         return $result
     }
     try { $result.Owned = $mutex.WaitOne($WaitMs) }
     catch {
         $inner = Get-InnerException $_.Exception
         if ($inner -is [Threading.AbandonedMutexException]) { $result.Owned = $true; $result.Abandoned = $true }
-        else { $mutex.Dispose(); $result.Runs = $true; $result.Error = $inner.Message; return $result }
+        else { $mutex.Dispose(); $result.Runs = $true; $result.Error = Get-ErrorWords $inner; return $result }
     }
     if ($result.Owned) { $script:InstanceMutex = $mutex; $script:InstanceName = $Name; $result.Runs = $true }
     else { $mutex.Dispose(); $result.Held = $true }
@@ -476,7 +476,7 @@ function Publish-OrganizerPage([string]$State, [string]$Url = '') {
         $view = $script:InstancePage.CreateViewAccessor()
         # The length last: a reader that comes in between reads 0 and tries again.
         try { $view.Write(0, [int]0); $view.WriteArray(4, $bytes, 0, $bytes.Length); $view.Write(0, [int]$bytes.Length) } finally { $view.Dispose() }
-    } catch { Write-Log "The page of this organizer could not be left for a second start from this folder: $($_.Exception.Message)" }
+    } catch { Write-Log "The page of this organizer could not be left for a second start from this folder: $(Get-ErrorWords $_ -Log)" }
 }
 # Read, with the right to read the memory's security: whose it is is checked before the page is read (Read-OrganizerPage).
 function Open-OrganizerPage([string]$Name) { return [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting((Get-InstancePageName $Name), ([IO.MemoryMappedFiles.MemoryMappedFileRights]::Read -bor [IO.MemoryMappedFiles.MemoryMappedFileRights]::ReadPermissions)) }

@@ -29,7 +29,7 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false, [string[]]$Excl
     foreach ($rawPath in @($Paths)) {
         if ([string]::IsNullOrWhiteSpace($rawPath)) { continue }
         try { $resolved = Resolve-SafeScanRoot $rawPath $protected }
-        catch { throw "Invalid scan folder '$rawPath': $($_.Exception.Message)" }
+        catch { throw "Invalid scan folder '$rawPath': $(Get-ErrorWords $_)" }
         if ($seen.Add($resolved)) { [void]$roots.Add($resolved) }
     }
     if ($roots.Count -eq 0) { throw 'Choose at least one folder or drive to scan.' }
@@ -124,7 +124,7 @@ function Start-ScanJob([string[]]$Paths, [bool]$Resume = $false, [string[]]$Excl
     $restored = $false
     if ($Resume) {
         try { $restored = Start-ScanStateRestore }
-        catch { Write-Log "Saved step 1 progress could not be loaded, so step 1 starts again: $($_.Exception.Message)" }
+        catch { Write-Log "Saved step 1 progress could not be loaded, so step 1 starts again: $(Get-ErrorWords $_ -Log)" }
         if (-not $restored) {
             # Start clean if nothing (or only part) was loaded.
             if ($script:Job.Reader) { $script:Job.Reader.Dispose(); $script:Job.Reader = $null }
@@ -439,7 +439,7 @@ function Add-TopLevelEntries([string]$Root) {
         return
     }
     try { $entries = ([IO.DirectoryInfo]$Root).GetFileSystemInfos() }
-    catch { throw "Cannot list '$Root': $($_.Exception.Message)" }
+    catch { throw "Cannot list '$Root': $(Get-ErrorWords $_)" }
     $rootLength = $Root.TrimEnd('\').Length
     $isDriveRoot = $Root.Equals([IO.Path]::GetPathRoot($Root), [StringComparison]::OrdinalIgnoreCase)
     # Where this chosen folder sits: a drive, the root of a Windows installation (or of a boot or recovery
@@ -506,7 +506,7 @@ function Add-TopLevelEntries([string]$Root) {
         if (-not $isDirectory) {
             if ($blocked) { Add-SkippedEntry $entry.Name $path $blocked; continue }
             try { if (Test-FileInUse $path) { Add-SkippedEntry $entry.Name $path 'File is in use'; continue } }
-            catch { Add-SkippedEntry $entry.Name $path $_.Exception.Message; continue }
+            catch { Add-SkippedEntry $entry.Name $path (Get-ErrorWords $_); continue }
         }
         if (-not $blocked) { $blocked = $stay }
         $job.NextTop += 1
@@ -615,9 +615,9 @@ function Invoke-EnumerateStep {
     catch {
         if (-not $top.UnsafeReason) { $top.UnsafeReason = "A subfolder could not be read: $($frame.Path)" }
         $job.UnreadableFolders += 1
-        Add-SkippedEntry ([IO.Path]::GetFileName($frame.Path)) $frame.Path "Folder could not be read, so it was not compared: $($_.Exception.Message)"
+        Add-SkippedEntry ([IO.Path]::GetFileName($frame.Path)) $frame.Path "Folder could not be read, so it was not compared: $(Get-ErrorWords $_)"
         # A line of its own, like steps 2 and 3 write for a file; the path in quotes, so the testing zip codes it whole.
-        Write-Log "Could not read the folder '$($frame.Path)': $($_.Exception.Message)"
+        Write-Log "Could not read the folder '$($frame.Path)': $(Get-ErrorWords $_ -Log)"
         # Nothing in it is listed: no folder of covers or disc of a music album (Test-AlbumArtFolder, Get-MusicShare).
         $frame.Dir.Unlisted = 1
         return
@@ -802,11 +802,12 @@ function Invoke-PartialStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             $job.PartialBytes += [Math]::Min($file.Size, $small)
         } catch {
             # Made online-only since step 1: left unread on purpose (nothing is downloaded), so no "Could not read" line.
+            # The raw message on purpose: 'online-only' is the organizer's own word for this case (Get-ErrorWords is for people).
             if ([string]$_.Exception.Message -ceq 'online-only') { $job.OnlineOnly += 1; Add-SkippedEntry $file.Name $file.Path $script:OnlineFileReason; continue }
             $job.HashFailed += 1
             $job.PartialFailed += 1
-            Write-Log "Could not read '$($file.Path)': $($_.Exception.Message)"
-            Add-SkippedEntry $file.Name $file.Path "File could not be read, so it was not compared: $($_.Exception.Message)"
+            Write-Log "Could not read '$($file.Path)': $(Get-ErrorWords $_ -Log)"
+            Add-SkippedEntry $file.Name $file.Path "File could not be read, so it was not compared: $(Get-ErrorWords $_)"
         }
     }
 }
@@ -857,11 +858,12 @@ function Invoke-HashStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 $job.Current = @{ File = $file; Stream = (Open-ReadStream $file.Path); Sha = [Security.Cryptography.SHA256]::Create(); Read = [long]0 }
             } catch {
                 $job.HashDone += $file.Size
+                # The raw message on purpose: 'online-only' is the organizer's own word for this case (Get-ErrorWords is for people).
                 if ([string]$_.Exception.Message -ceq 'online-only') { $job.OnlineOnly += 1; Add-SkippedEntry $file.Name $file.Path $script:OnlineFileReason; continue }
                 $job.HashFailed += 1
                 $job.FullFailed += 1
-                Write-Log "Could not read '$($file.Path)': $($_.Exception.Message)"
-                Add-SkippedEntry $file.Name $file.Path "File could not be read, so it was not compared: $($_.Exception.Message)"
+                Write-Log "Could not read '$($file.Path)': $(Get-ErrorWords $_ -Log)"
+                Add-SkippedEntry $file.Name $file.Path "File could not be read, so it was not compared: $(Get-ErrorWords $_)"
                 continue
             }
         }
@@ -885,8 +887,8 @@ function Invoke-HashStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
             $job.HashFailed += 1
             $job.FullFailed += 1
             $job.HashDone += [Math]::Max([long]0, $current.File.Size - $current.Read)
-            Write-Log "Could not hash '$($current.File.Path)': $($_.Exception.Message)"
-            Add-SkippedEntry $current.File.Name $current.File.Path "File could not be read, so it was not compared: $($_.Exception.Message)"
+            Write-Log "Could not hash '$($current.File.Path)': $(Get-ErrorWords $_ -Log)"
+            Add-SkippedEntry $current.File.Name $current.File.Path "File could not be read, so it was not compared: $(Get-ErrorWords $_)"
             Close-HashStream
         }
     }

@@ -186,7 +186,7 @@ function Save-OrganizerReport([string]$Kind) {
         $script:LastReportPath = $reportPath
         return $reportPath
     } catch {
-        Write-Log "Could not save report: $($_.Exception.Message)"
+        Write-Log "Could not save report: $(Get-ErrorWords $_ -Log)"
         return $null
     }
 }
@@ -200,7 +200,7 @@ function Save-DecisionsCsv([string]$Kind, $Rows) {
         Write-Log "Decisions written to $csvPath"
         return $csvPath
     } catch {
-        Write-Log "Could not write decisions CSV: $($_.Exception.Message)"
+        Write-Log "Could not write decisions CSV: $(Get-ErrorWords $_ -Log)"
         return $null
     }
 }
@@ -263,8 +263,8 @@ function Start-ApplyJob {
                 if ($member) { [void]$moving.Add([pscustomobject]@{ Top = $member; Category = $entry.Category; Status = 'move'; Reason = $null; Destination = $folder }) }
             }
         } catch {
-            Add-Report "Left alone (the folder for them could not be made: $($_.Exception.Message)): $($entry.Top.Path)"
-            [void]$csv.Add([pscustomobject]@{ Time = (Get-Date -Format 's'); Decision = 'Move'; Item = $entry.Top.Path; Category = $entry.Category; Score = $entry.Top.Class.Score; Target = ''; Result = "Left alone: $($_.Exception.Message)"; Undo = '' })
+            Add-Report "Left alone (the folder for them could not be made: $(Get-ErrorWords $_)): $($entry.Top.Path)"
+            [void]$csv.Add([pscustomobject]@{ Time = (Get-Date -Format 's'); Decision = 'Move'; Item = $entry.Top.Path; Category = $entry.Category; Score = $entry.Top.Class.Score; Target = ''; Result = "Left alone: $(Get-ErrorWords $_)"; Undo = '' })
         }
     }
     $script:ApplyJob = @{
@@ -333,8 +333,8 @@ function Invoke-ApplyStep([Diagnostics.Stopwatch]$Watch = $null, [int]$Milliseco
         $job.Moved++
         if ($top.Kind -eq 'group') { Update-MovedScanRoot $top.Path $target }
     } catch {
-        Add-Report "Left alone ($($_.Exception.Message)): $($top.Path)"
-        Add-MoveResult $entry '' "Left alone: $($_.Exception.Message)"
+        Add-Report "Left alone ($(Get-ErrorWords $_)): $($top.Path)"
+        Add-MoveResult $entry '' "Left alone: $(Get-ErrorWords $_)"
         $job.LeftAlone++
     }
     $job.Index++
@@ -486,7 +486,7 @@ function Stop-ApplyJobAtExit([string]$Why) {
             $target = $lastLine.Substring($movedLine.Length)
             Add-MoveResult $entry $target 'Moved' "move '$target' back to '$($entry.Top.Path)'"
             $job.Moved++; $job.Index++
-            if ($entry.Top.Kind -eq 'group') { try { Update-MovedScanRoot $entry.Top.Path $target } catch { Write-Log "The list of folders to scan could not follow the folder that moved ($($_.Exception.Message)): $($entry.Top.Path) -> $target" } }
+            if ($entry.Top.Kind -eq 'group') { try { Update-MovedScanRoot $entry.Top.Path $target } catch { Write-Log "The list of folders to scan could not follow the folder that moved ($(Get-ErrorWords $_ -Log)): $($entry.Top.Path) -> $target" } }
         }
     }
     # Every item may have ended already (after "Stop moving", say), with only the slice that writes the report to come.
@@ -501,7 +501,7 @@ function Stop-ApplyJobAtExit([string]$Why) {
             Add-Report "Moved to another drive (copied and checked; the original is no longer where it was: if the organizer was removing it when it stopped, look for it in the Recycle Bin or in _to_delete on its drive): $($c.Source) -> $($c.Target)"
             Add-MoveResult $entry $c.Target 'Moved: copied and checked; the original is no longer where it was (if the organizer was removing it when it stopped, look in the Recycle Bin or in _to_delete)' "move '$($c.Target)' back to '$($c.Source)' (the original may also be in the Recycle Bin or in _to_delete)"
             $job.Moved++
-            if ($entry.Top.Kind -eq 'group') { try { Update-MovedScanRoot $c.Source $c.Target } catch { Write-Log "The list of folders to scan could not follow the folder that moved ($($_.Exception.Message)): $($c.Source) -> $($c.Target)" } }
+            if ($entry.Top.Kind -eq 'group') { try { Update-MovedScanRoot $c.Source $c.Target } catch { Write-Log "The list of folders to scan could not follow the folder that moved ($(Get-ErrorWords $_ -Log)): $($c.Source) -> $($c.Target)" } }
         } elseif ($placed) {
             Add-Report "Copied to another drive and checked, but the original stays where it was ($stopped): $($c.Source) -> $($c.Target)"
             Add-MoveResult $entry $c.Target "Copied and checked; the original stays where it was: $stopped" "delete the copy '$($c.Target)'; the original was not removed"
@@ -551,7 +551,7 @@ function Update-MovedScanRoot([string]$Old, [string]$New) {
             $text = $text.Substring(0, $found[0].Index) + '"ScanRoots":' + $list + $text.Substring($found[0].Index + $found[0].Length)
             [IO.File]::WriteAllText($metaPath, $text, (New-Object System.Text.UTF8Encoding($false)))
         }
-    } catch { Write-Log "The saved results still list the chosen folder at its old place ($($_.Exception.Message)): $metaPath" }
+    } catch { Write-Log "The saved results still list the chosen folder at its old place ($(Get-ErrorWords $_ -Log)): $metaPath" }
     Write-Log "The list of folders to scan follows the folder that moved: $from -> $to"
 }
 
@@ -760,7 +760,7 @@ function Write-MoveJournalFile($Record) {
         try { $there = [IO.File]::ReadAllBytes($temporary) } catch {}
         # Byte for byte (Base64 compared with case, as its letters are the bytes).
         if ($null -eq $there -or [Convert]::ToBase64String($there) -cne [Convert]::ToBase64String($bytes)) {
-            throw "the record could not take its place after 5 tries ($($last.Message)), and its temporary file, which a program holds, holds another record or cannot be read, so the record is not written in place either (a start could take that file for the newest record): $temporary"
+            throw "the record could not take its place after 5 tries ($(Get-ErrorWords $last)), and its temporary file, which a program holds, holds another record or cannot be read, so the record is not written in place either (a start could take that file for the newest record): $temporary"
         }
     }
     # A link at the record's name is removed by that name first: the record is never written through it.
@@ -769,12 +769,12 @@ function Write-MoveJournalFile($Record) {
     # its names. One whose names cannot be counted is not written in place either.
     if ([IO.File]::Exists($script:MoveJournalPath)) {
         $names = [OrganizerPhysical]::Links($script:MoveJournalPath)
-        if ($names -ne 1) { throw "the record could not take its place after 5 tries ($($last.Message)), and $(if ($names -gt 1) { "its file has $names names (hard links), so it is not written in place either: that would change the file under each of them" } else { 'how many names its file has could not be read, so it is not written in place either: it could change the file under another name' }): $($script:MoveJournalPath)" }
+        if ($names -ne 1) { throw "the record could not take its place after 5 tries ($(Get-ErrorWords $last)), and $(if ($names -gt 1) { "its file has $names names (hard links), so it is not written in place either: that would change the file under each of them" } else { 'how many names its file has could not be read, so it is not written in place either: it could change the file under another name' }): $($script:MoveJournalPath)" }
     }
     # Shared for reading, as File.WriteAllBytes does, so a holder that lets others write does not stop it either.
     Write-FlushedFile $script:MoveJournalPath $bytes ([IO.FileShare]::Read)
     try { [IO.File]::Delete($temporary) } catch {}
-    Write-MoveJournalWay 'InPlace' "in place, not whole, as it could not take the record's place after 5 tries ($($last.Message))"
+    Write-MoveJournalWay 'InPlace' "in place, not whole, as it could not take the record's place after 5 tries ($(Get-ErrorWords $last))"
 }
 # The write and the rename that replaces the record whole (csharp\OrganizerPhysical.cs): 'posix', or 'movefileex:<Windows
 # error>' when the drive did not take that rename and a plain one did the same. A function of its own, so a test can stand
@@ -814,7 +814,7 @@ function Write-MoveJournal($Copy, [string]$Stage) {
             # for the start, which removes the link itself.
             $temporary = $script:MoveJournalPath + '.tmp'
             if ([IO.File]::Exists($temporary) -and -not ([IO.File]::GetAttributes($temporary) -band [IO.FileAttributes]::ReparsePoint)) {
-                try { [IO.File]::Delete($temporary) } catch { Write-Log "The temporary file of the record of the move that ended could not be removed ($($_.Exception.Message)), so the next start may report that move as cut off: $temporary" }
+                try { [IO.File]::Delete($temporary) } catch { Write-Log "The temporary file of the record of the move that ended could not be removed ($(Get-ErrorWords $_ -Log)), so the next start may report that move as cut off: $temporary" }
             }
             $script:MoveJournalLeft = $null
             return $true
@@ -823,7 +823,7 @@ function Write-MoveJournal($Copy, [string]$Stage) {
         $script:MoveJournalLeft = $null
         return $true
     } catch {
-        Write-Log "The record of the move under way could not be $(if ($Copy) { 'written' } else { 'removed' }): $($_.Exception.Message)"
+        Write-Log "The record of the move under way could not be $(if ($Copy) { 'written' } else { 'removed' }): $(Get-ErrorWords $_ -Log)"
         # That of a move that ended, left: this organizer's own, which the next move writes over (Test-OtherMoveRecord).
         # Not one that names another organizer: that one wrote its record meanwhile (a known limit), and it holds moves
         # back here as always.
@@ -884,7 +884,7 @@ function Remove-MoveJournalTemporary([switch]$AnyAge) {
         try {
             if ($attributes -band [int][IO.FileAttributes]::Directory) { [IO.Directory]::Delete($temporary) } else { [IO.File]::Delete($temporary) }
             Write-Log "A link at the name of the record's temporary file was removed (only the link): $temporary"
-        } catch { Write-Log "A link at the name of the record's temporary file could not be removed ($($_.Exception.Message)): $temporary" }
+        } catch { Write-Log "A link at the name of the record's temporary file could not be removed ($(Get-ErrorWords $_ -Log)): $temporary" }
         return
     }
     if (-not $info.Exists) { return }
@@ -898,8 +898,8 @@ function Remove-MoveJournalTemporary([switch]$AnyAge) {
     catch {
         $inner = Get-InnerException $_.Exception
         if ($inner -isnot [IO.FileNotFoundException] -and $inner -isnot [IO.DirectoryNotFoundException]) {
-            if ($AnyAge) { Write-Log "The temporary file of a record of a move to another drive, left by a write that was cut off, could not be removed ($($inner.Message)), so a later start may report that move again: $temporary" }
-            else { Write-Log "A record of a move left half written could not be removed ($($inner.Message)): $temporary" }
+            if ($AnyAge) { Write-Log "The temporary file of a record of a move to another drive, left by a write that was cut off, could not be removed ($(Get-ErrorWords $inner -Log)), so a later start may report that move again: $temporary" }
+            else { Write-Log "A record of a move left half written could not be removed ($(Get-ErrorWords $inner -Log)): $temporary" }
         }
         return
     }
@@ -949,7 +949,7 @@ function Restore-MoveJournalFromTemporary {
         try { $whole = Get-WholeMoveJournalTemporary; break }
         catch {
             if ([IO.File]::Exists($script:MoveJournalPath)) { return $true }
-            if ($try -ge 5) { $problem = (Get-InnerException $_.Exception).Message; break }
+            if ($try -ge 5) { $problem = Get-ErrorWords (Get-InnerException $_.Exception); break }
             Start-Sleep -Milliseconds 200
         }
     }
@@ -981,7 +981,7 @@ function Restore-MoveJournalFromTemporary {
         }
         $script:MoveRecordUnread = $true; $script:MoveUnderWay = $false; $script:MoveNoteScanId = $script:ScanId
         $script:MoveNote = "A record of a move to another drive that was cut off is in the organizer's Data folder only in its temporary file, and it could not take the record's place just now (the log says why), so no move to another drive starts until it can: a new move's record would be written in its place. Close the program that holds it, or start the organizer again later. The file: $temporary"
-        Write-Log "There is no record of a move to another drive, and its temporary file holds one whole, but that could not take the record's place ($((Get-InnerException $_.Exception).Message)), so it stays and moves to another drive wait for it: $temporary"
+        Write-Log "There is no record of a move to another drive, and its temporary file holds one whole, but that could not take the record's place ($(Get-ErrorWords (Get-InnerException $_.Exception) -Log)), so it stays and moves to another drive wait for it: $temporary"
         return $false
     }
     $script:MoveJournalRestoredText = (New-Object Text.UTF8Encoding($false)).GetString($whole.Bytes)
@@ -1041,7 +1041,7 @@ function Read-InterruptedMove([switch]$NoWait) {
         try { $text = [IO.File]::ReadAllText($script:MoveJournalPath) }
         catch {
             if (-not [IO.File]::Exists($script:MoveJournalPath)) { $script:MoveKeptDrives = $null; $script:MoveRecordUnread = $false; return }
-            if ($try -ge 5) { $problem = $_.Exception.Message } else { Start-Sleep -Milliseconds 200 }
+            if ($try -ge 5) { $problem = (Get-ErrorWords $_) } else { Start-Sleep -Milliseconds 200 }
         }
     }
     # The file just read (or not), before a mend below makes another in its place; $null when it changed meanwhile.
@@ -1057,7 +1057,7 @@ function Read-InterruptedMove([switch]$NoWait) {
         $record = ConvertFrom-MoveRecordText $text
         if (-not $record) {
             $damaged = $true; $whole = $null
-            try { $whole = Get-WholeMoveJournalTemporary } catch { $problem = "it is damaged, and its temporary file, which may hold it whole, could not be read: $($_.Exception.Message)" }
+            try { $whole = Get-WholeMoveJournalTemporary } catch { $problem = "it is damaged, and its temporary file, which may hold it whole, could not be read: $(Get-ErrorWords $_)" }
             if ($whole) {
                 # Written whole as every record is (WriteReplacing), through a temporary name of its own, so the .tmp is
                 # not touched: until the rename, a power cut leaves the same two for the next start. The rename replaces
@@ -1072,7 +1072,7 @@ function Read-InterruptedMove([switch]$NoWait) {
                     $text = (New-Object Text.UTF8Encoding($false)).GetString($whole.Bytes)
                 } catch {
                     try { if ([IO.File]::Exists($mend)) { [IO.File]::Delete($mend) } } catch {}
-                    $problem = "it is damaged, and the whole record in its temporary file could not take its place: $((Get-InnerException $_.Exception).Message)"
+                    $problem = "it is damaged, and the whole record in its temporary file could not take its place: $(Get-ErrorWords (Get-InnerException $_.Exception))"
                 }
             } elseif (-not $problem) {
                 $aside = $script:MoveJournalPath + '.damaged-' + (Get-Date).ToString('yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture)
@@ -1083,7 +1083,7 @@ function Read-InterruptedMove([switch]$NoWait) {
                     $script:MoveNoteScanId = $script:ScanId; $script:MoveUnderWay = $false
                     Write-Log "The record of an interrupted move is damaged ($($text.Length) characters that are not a whole record), so it was set aside: $aside"
                     return
-                } catch { $problem = "it is damaged, and could not be set aside: $($_.Exception.Message)" }
+                } catch { $problem = "it is damaged, and could not be set aside: $(Get-ErrorWords $_)" }
             }
         }
     }
@@ -1197,11 +1197,11 @@ function Read-InterruptedMove([switch]$NoWait) {
         Remove-MoveJournalTemporary -AnyAge
         try { Remove-MoveJournalFile }
         catch {
-            Write-Log "The record of an interrupted move was read, but could not be removed ($($_.Exception.Message)), so the next start reads it again: $($script:MoveJournalPath)"
+            Write-Log "The record of an interrupted move was read, but could not be removed ($(Get-ErrorWords $_ -Log)), so the next start reads it again: $($script:MoveJournalPath)"
             # Reported now: a move to another drive in this run writes over it rather than reporting it again.
             $script:MoveJournalLeft = New-MoveJournalLeft $text
         }
-    } catch { Write-Log "The record of an interrupted move could not be read ($($_.Exception.Message)): $($script:MoveJournalPath)" }
+    } catch { Write-Log "The record of an interrupted move could not be read ($(Get-ErrorWords $_ -Log)): $($script:MoveJournalPath)" }
 }
 
 # Whether the item at a path has the file ID given (Get-PhysicalId); false when either is not known. A file index of
@@ -1308,7 +1308,7 @@ function Clear-KeptMoveRecord {
     if (-not $script:MoveKeptDrives) { return 'unread' }
     # What it said, as the start read it (it is not written again while it waits), in plain words like the other lines of
     # the log, which the testing data codes: also when a program holds it just now so that it cannot be read again.
-    try { Remove-MoveJournalFile } catch { throw "The record of the cut-off move could not be removed: $($_.Exception.Message)" }
+    try { Remove-MoveJournalFile } catch { throw "The record of the cut-off move could not be removed: $(Get-ErrorWords $_)" }
     Remove-MoveJournalTemporary -AnyAge
     Write-Log "The record of a move to another drive that was cut off on a drive that is not connected ($($script:MoveKeptDrives -join ', ')) was forgotten, as asked on the page. No file was touched. The record said: $($script:MoveKeptWas)"
     $script:MoveKeptDrives = $null; $script:MoveKeptWas = $null; $script:MoveNote = $null; $script:MoveNoteScanId = $null
@@ -1334,7 +1334,7 @@ function Test-DiskFull($Exception) { $code = $Exception.HResult -band 0xFFFF; re
 function Get-CopyFailure($Copy, $Exception) {
     $code = $Exception.HResult -band 0xFFFF
     if (($code -eq 0x20 -or $code -eq 0x21) -and $Copy.Current) { return "file is in use: $($Copy.Current)" }
-    return $Exception.Message
+    return (Get-ErrorWords $Exception)
 }
 
 # The pause for a full destination drive: what the files still to copy need (in whole clusters, plus the margin)
@@ -1494,9 +1494,9 @@ function Save-CopyName($Copy) {
     $why = New-Object 'System.Collections.Generic.List[string]'
     foreach ($try in @(@{ Path = [IO.Path]::GetDirectoryName($Copy.Target); What = 'its folder' }, @{ Path = $Copy.Target; What = 'the copy' })) {
         $code = $null
-        try { $code = [int](Invoke-PhysicalFlush $try.Path) } catch { $why.Add("$($try.What): $((Get-InnerException $_.Exception).Message)"); continue }
+        try { $code = [int](Invoke-PhysicalFlush $try.Path) } catch { $why.Add("$($try.What): $(Get-ErrorWords (Get-InnerException $_.Exception))"); continue }
         if ($code -eq 0) { return }
-        $why.Add("$($try.What): Windows error $code, $((New-Object ComponentModel.Win32Exception($code)).Message.TrimEnd('.'))")
+        $why.Add("$($try.What): Windows error $code, $((Get-ErrorWords (New-Object ComponentModel.Win32Exception($code))).TrimEnd('.'))")
     }
     if ($script:CopyNameFlushLogged) { return }
     $script:CopyNameFlushLogged = $true
@@ -1601,7 +1601,7 @@ function Stop-CopyMove($Copy, [string]$Reason) {
                 elseif ($sent.How) { $c.LeftoverShort = "what was copied was moved to $($sent.Target)"; $c.Leftover = "What was copied of it was moved to _to_delete: $($c.Temp) -> $($sent.Target)" }
                 else { $c.LeftoverShort = "what was copied stays in $($c.Temp)"; $c.Leftover = "What was copied of it stays, delete it yourself ($($sent.Reason)): $($c.Temp)" }
             } catch {
-                $c.LeftoverShort = "what was copied stays in $($c.Temp)"; $c.Leftover = "What was copied of it stays, delete it yourself ($($_.Exception.Message)): $($c.Temp)"
+                $c.LeftoverShort = "what was copied stays in $($c.Temp)"; $c.Leftover = "What was copied of it stays, delete it yourself ($(Get-ErrorWords $_)): $($c.Temp)"
             }
         }
     }

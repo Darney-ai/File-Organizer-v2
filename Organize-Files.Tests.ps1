@@ -4307,7 +4307,9 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 @($tdLines | Where-Object { $_ -like 'Scan finished in *' -and $_ -like '* 1 folders unreadable,*' }).Count | Should Be 1
                 $tdSkipped = @($script:Skipped | Where-Object { $_.Path -eq $tdClosed })
                 $tdSkipped.Count | Should Be 1
-                $tdSkipped[0].Reason | Should Match ('^Folder could not be read, so it was not compared: .*' + [regex]::Escape("'$tdClosed'"))
+                # The reason in plain words (S43): the list shows the path in a column of its own; Windows' message, with the
+                # path in it, stays in the log line below.
+                $tdSkipped[0].Reason | Should BeExactly 'Folder could not be read, so it was not compared: access denied: this Windows account may not open it'
                 # One line for it, the path in quotes, with the reason.
                 $tdRead = @($tdLines | Where-Object { $_ -like 'Could not read*' })
                 $tdRead.Count | Should Be 1
@@ -14629,6 +14631,142 @@ Read-InterruptedMove
             } finally { $script:Job = $stSaved.Job; $script:ScanStatePath = $stSaved.StatePath }
         }
         [IO.Directory]::Delete($stRoot, $true)
+    }
+
+    Describe 'Read errors in plain words, one line each (S43)' {
+        # A friend's log said: Could not read '...': Exception calling ".ctor" with "5" argument(s): "Operation did not
+        # complete successfully because the file contains a virus or potentially unwanted software." and the line broke
+        # in two at the message's own line break. The words now come from Windows' error code, the message only last.
+        # The error as PowerShell hands it on when a .NET call throws it: wrapped, the error itself inside.
+        $ewWrap = { param($Inner) try { [Runtime.ExceptionServices.ExceptionDispatchInfo]::Capture($Inner).Throw() } catch { $_.Exception } }
+        $ewError = { param([int]$Code, [string]$Message) New-Object IO.IOException($Message, (0x80070000 -bor $Code)) }
+        $ewVirus = $script:ErrorWords[225]
+        $ewInUse = 'in use by another program, which does not let others open it (sharing violation)'
+        $ewRoot = Join-Path $runRoot 'read-errors'
+        [void][IO.Directory]::CreateDirectory($ewRoot)
+
+        It 'names each known cause by Windows'' error code, not by its text, under PowerShell''s wrapper' {
+            # The text is in Windows' own language: a German one here, with the line break a Windows message ends with.
+            $other = "Der Vorgang wurde nicht erfolgreich beendet.`r`n"
+            foreach ($case in @(
+                    @(225, 'blocked as a threat by Windows Security or another antivirus; it may be in quarantine now: see Windows Security > Virus & threat protection > Protection history'),
+                    @(226, 'removed as a threat by Windows Security or another antivirus: see Windows Security > Virus & threat protection > Protection history'),
+                    @(32, $ewInUse), @(33, 'part of it is locked by another program (lock violation)'),
+                    @(5, 'access denied: this Windows account may not open it'),
+                    @(2, 'not found: moved, renamed or deleted in the meantime'), @(3, 'not found: moved, renamed or deleted in the meantime'),
+                    @(21, 'the drive is not ready or not connected'), @(1167, 'the drive is not ready or not connected'), @(1006, 'the drive is not ready or not connected'),
+                    @(23, 'a read error on the disk (data or device error); the file or the disk may be damaged'), @(1392, 'a read error on the disk (data or device error); the file or the disk may be damaged'),
+                    @(53, 'the network location could not be reached'), @(1231, 'the network location could not be reached'),
+                    @(121, 'the drive or network location did not answer in time'), @(206, 'the path is too long for Windows to open'),
+                    @(112, 'not enough free space on the drive'), @(362, 'its cloud provider (OneDrive or the like) could not supply it'),
+                    @(389, 'its cloud provider (OneDrive or the like) could not supply it'))) {
+                $inner = & $ewError $case[0] $other
+                $caught = try { throw (& $ewWrap $inner) } catch { $_ }
+                "$($case[0]) $(Get-ErrorWords $caught)" | Should BeExactly "$($case[0]) $($case[1])"
+                "$($case[0]) $(Get-ErrorWords $caught -Log)" | Should BeExactly "$($case[0]) $($case[1]). System message: Der Vorgang wurde nicht erfolgreich beendet."
+                "$($case[0]) $(Get-ErrorWords $inner)" | Should BeExactly "$($case[0]) $($case[1])"
+            }
+            # Windows' own errors, as the scan meets them: a file another program holds with no sharing, a folder that is
+            # not there, and the error a Win32 call gives, or a drive PowerShell does not know.
+            $held = Join-Path $ewRoot 'held.bin'
+            [IO.File]::WriteAllBytes($held, [byte[]](1, 2, 3))
+            $lock = New-Object IO.FileStream($held, 'Open', 'ReadWrite', 'None')
+            try {
+                $caught = try { New-Object IO.FileStream($held, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite, 65536) } catch { $_ }
+                $caught.Exception.GetType().Name | Should Be 'MethodInvocationException'
+                Get-ErrorWords $caught | Should BeExactly $ewInUse
+                Get-ErrorWords $caught -Log | Should Match ('^' + [regex]::Escape("$ewInUse. System message: ") + '.*' + [regex]::Escape("'$held'"))
+            } finally { $lock.Dispose() }
+            $caught = try { New-Object IO.FileStream((Join-Path $ewRoot 'gone\x.bin'), [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite, 65536) } catch { $_ }
+            Get-ErrorWords $caught | Should BeExactly 'not found: moved, renamed or deleted in the meantime'
+            Get-ErrorWords (New-Object ComponentModel.Win32Exception(5)) | Should BeExactly 'access denied: this Windows account may not open it'
+            $caught = try { Get-ChildItem -LiteralPath 'QQ:\nothing' -ErrorAction Stop } catch { $_ }
+            Get-ErrorWords $caught | Should BeExactly 'the drive is not ready or not connected'
+        }
+        It 'keeps the organizer''s own words and any other error''s message, on one line' {
+            $caught = try { throw 'folder changed since the scan' } catch { $_ }
+            Get-ErrorWords $caught | Should BeExactly 'folder changed since the scan'
+            Get-ErrorWords $caught -Log | Should BeExactly 'folder changed since the scan'
+            # An own text of several lines (a broken settings file's list) stays as it is: the page shows it line by line.
+            $caught = try { throw "must be fixed first:`n  - line 2, position 25: a stray comma" } catch { $_ }
+            Get-ErrorWords $caught | Should BeExactly "must be fixed first:`n  - line 2, position 25: a stray comma"
+            # Codes that are not Windows' own errors are never read as one, even where their last digits are: COM 0x80040040
+            # ends in 64 (a network error's number), a picture decoder's 0x88982F50; nor is the local web server's error.
+            Get-ErrorWords (New-Object IO.IOException('stand-in COM', [int]0x80040040)) | Should BeExactly 'stand-in COM'
+            Get-ErrorWords (New-Object Runtime.InteropServices.COMException('The component cannot be found.', [int]0x88982F50)) | Should BeExactly 'The component cannot be found.'
+            Get-ErrorWords (New-Object Net.HttpListenerException(64)) | Should Not Match 'network location'
+            # Any other message: one line, its line breaks a space each, as Windows' message under a wrapper.
+            $caught = try { throw (& $ewWrap (New-Object IO.IOException("first part`r`nsecond part`r`n"))) } catch { $_ }
+            Get-ErrorWords $caught | Should BeExactly 'first part second part'
+            Get-ErrorWords 'a plain text' | Should BeExactly 'a plain text'
+        }
+        It 'writes each log line and each line of a removal report as one line, still seen as a problem' {
+            $ewSaved = @{ Log = $script:LogPath; Problem = $script:LogProblem; OpLog = $script:OpLog }
+            try {
+                $script:LogPath = Join-Path $ewRoot 'one-line.log'
+                $script:OpLog = New-Object 'System.Collections.Generic.List[string]'
+                $script:LogProblem = $false
+                Write-Log '  * NeverRemoveNames = ["failed"]'
+                $script:LogProblem | Should Be $false
+                Write-Log "Could not read 'X:\a.bin': blocked.`r`n"
+                Write-Log ("`r`nCould not hash 'X:\b.bin': first" + [char]0x2028 + 'second')
+                $script:LogProblem = $false
+                Write-Log "`nCould not read 'X:\c.bin': x"
+                $script:LogProblem | Should Be $true
+                Add-Report "Left alone (one`r`ntwo): X:\d.bin"
+                $lines = @([IO.File]::ReadAllLines($script:LogPath) | ForEach-Object { $_ -replace '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  ', '' })
+                $lines -join '|' | Should BeExactly ('  * NeverRemoveNames = ["failed"]|Could not read ''X:\a.bin'': blocked.|Could not hash ''X:\b.bin'': first second|' +
+                    'Could not read ''X:\c.bin'': x|Left alone (one two): X:\d.bin')
+                @($script:OpLog) -join '|' | Should BeExactly 'Left alone (one two): X:\d.bin'
+            } finally { $script:LogPath = $ewSaved.Log; $script:LogProblem = $ewSaved.Problem; $script:OpLog = $ewSaved.OpLog }
+        }
+        It 'logs a file steps 2 and 3 could not read in plain words, Windows'' message last, and lists the words only; the testing zip codes the path whole' {
+            # Four files, two sizes, so step 2 reads them all. An antivirus blocks one in step 2 (a stand-in: Windows does
+            # this only to real threats); another program holds one of two equal files when step 3 opens it.
+            $ewFolder = Join-Path $fixtureRoot 'Читанка Остапа'
+            $ewBlocked = "$($fixtureLetter):\Читанка Остапа\Зошит Ярини.bin"
+            $ewHeld = "$($fixtureLetter):\Читанка Остапа\Щоденник Тараса.bin"
+            [void][IO.Directory]::CreateDirectory($ewFolder)
+            $same = New-Object byte[] 300000; (New-Object Random 43).NextBytes($same)
+            [IO.File]::WriteAllBytes((Join-Path $ewFolder 'Щоденник Тараса.bin'), $same)
+            [IO.File]::WriteAllBytes((Join-Path $ewFolder 'Щоденник Тараса копія.bin'), $same)
+            $other = New-Object byte[] 300001; (New-Object Random 44).NextBytes($other)
+            [IO.File]::WriteAllBytes((Join-Path $ewFolder 'Зошит Ярини.bin'), $other); $other[7] = [byte](($other[7] + 1) % 256)
+            [IO.File]::WriteAllBytes((Join-Path $ewFolder 'Зошит Ярини 2.bin'), $other)
+            $script:ewBlocked = $ewBlocked; $script:ewHeld = $ewHeld; $script:ewOpens = @{}; $script:ewWrap = $ewWrap; $script:ewError = $ewError
+            $ewRealOpen = ${function:Open-ReadStream}
+            function Open-ReadStream([string]$Path) {
+                $script:ewOpens[$Path] = [int]$script:ewOpens[$Path] + 1
+                if ($Path -eq $script:ewBlocked) { throw (& $script:ewWrap (& $script:ewError 225 "Operation did not complete successfully because the file contains a virus or potentially unwanted software.`r`n")) }
+                if ($Path -eq $script:ewHeld -and $script:ewOpens[$Path] -ge 2) { throw (& $script:ewWrap (& $script:ewError 32 "The process cannot access the file '$Path' because it is being used by another process.")) }
+                & $ewRealOpen $Path
+            }
+            try {
+                $before = if (Test-Path -LiteralPath $script:LogPath) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 }
+                $script:LogProblem = $false
+                Invoke-TestScan @("$($fixtureLetter):\Читанка Остапа")
+                $script:ewOpens[$ewHeld] | Should Be 2
+                $logged = [IO.File]::ReadAllText($script:LogPath).Substring($before)
+                # Every line starts with its time: none broke in two.
+                @($logged -split "`r`n" | Where-Object { $_ -and $_ -notmatch '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  ' }).Count | Should Be 0
+                $read = @($logged -split "`r`n" | ForEach-Object { $_ -replace '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  ', '' } | Where-Object { $_ -like 'Could not read*' })
+                $read -join '|' | Should BeExactly ("Could not read '$ewBlocked': $ewVirus. System message: Operation did not complete successfully because the file contains a virus or potentially unwanted software.|" +
+                    "Could not read '$ewHeld': $ewInUse. System message: The process cannot access the file '$ewHeld' because it is being used by another process.")
+                $script:LogProblem | Should Be $true
+                @($script:Skipped | Where-Object { $_.Path -eq $ewBlocked } | ForEach-Object { $_.Reason }) -join '|' | Should BeExactly "File could not be read, so it was not compared: $ewVirus"
+                @($script:Skipped | Where-Object { $_.Path -eq $ewHeld } | ForEach-Object { $_.Reason }) -join '|' | Should BeExactly "File could not be read, so it was not compared: $ewInUse"
+            } finally {
+                if (Test-ScanRunning) { Stop-ScanJob }
+            }
+            # The testing zip: no name of the folder or the files, in any form; the line stays readable, and the file has
+            # one code in it: the one in Windows' message after the words.
+            $texts = Read-ZipTexts (New-TestingDataZip $null).Path
+            (Find-NamesInZip $texts @('Читанка Остапа', 'Зошит Ярини', 'Щоденник Тараса', 'Остапа', 'Ярини', 'Тараса') -AnyCase) -join "`n" | Should BeNullOrEmpty
+            ($texts.Values -join "`n") | Should Match ('\d\d  Could not read ''([A-Z]:\\N\d+\\N\d+\.bin)'': ' + [regex]::Escape("$ewInUse. System message: ") + '[^\r\n]*''\1''')
+            ($texts.Values -join "`n") | Should Match ('\d\d  Could not read ''[A-Z]:\\N\d+\\N\d+\.bin'': ' + [regex]::Escape("$ewVirus. System message: "))
+            [IO.Directory]::Delete($ewFolder, $true)
+        }
+        [IO.Directory]::Delete($ewRoot, $true)
     }
 } finally {
     if (Test-ScanRunning) { Stop-ScanJob }

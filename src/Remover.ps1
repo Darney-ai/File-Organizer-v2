@@ -156,7 +156,7 @@ function Get-RemovalPlan([string]$Folder, [string]$ExpectedReal = '', [string[]]
                 }
             }
         }
-    } catch { $plan.Refusal = "The folder could not be looked through: $($_.Exception.Message)" }
+    } catch { $plan.Refusal = "The folder could not be looked through: $(Get-ErrorWords $_)" }
     return $plan
 }
 
@@ -300,7 +300,7 @@ function Invoke-OrganizerRemoval([string]$PlanPath) {
                 }
             } catch {
                 $inner = $_.Exception; while ($inner.InnerException) { $inner = $inner.InnerException }
-                & $finish 'refused' "The organizer was not removed: whether it was started again from this folder could not be checked ($($inner.Message)). Nothing was changed." $true; return
+                & $finish 'refused' "The organizer was not removed: whether it was started again from this folder could not be checked ($(Get-ErrorWords $inner)). Nothing was changed." $true; return
             }
             if (-not $hold.Owned) { & $finish 'refused' 'The organizer was not removed: it was started again from this folder. Nothing was changed.' $true; return }
         }
@@ -318,7 +318,7 @@ function Invoke-OrganizerRemoval([string]$PlanPath) {
         $folder = $found.Folder
         $markerPath = Join-Path $folder $script:RemovalMarkerName
         try { [IO.File]::WriteAllText($markerPath, $script:RemovalMarkerText + "`r`n", (New-Object Text.UTF8Encoding($false))) }
-        catch { & $finish 'refused' "The organizer was not removed: the folder could not be marked ($($_.Exception.Message)). Nothing was changed." $true; return }
+        catch { & $finish 'refused' "The organizer was not removed: the folder could not be marked ($(Get-ErrorWords $_)). Nothing was changed." $true; return }
 
         $notRemoved = New-Object 'System.Collections.Generic.List[string]'
         foreach ($file in @($found.Files)) {
@@ -376,7 +376,7 @@ function Invoke-OrganizerRemoval([string]$PlanPath) {
             & $finish $(if ($notRemoved.Count) { 'partly-removed' } else { 'kept-unknown' }) $text $true
         }
     } catch {
-        & $finish 'failed' "The organizer could not be removed: $($_.Exception.Message)" $true
+        & $finish 'failed' "The organizer could not be removed: $(Get-ErrorWords $_)" $true
     } finally {
         & $letGo
         # Nothing of the remover stays: this script and its folder go, from a command that outlives it. It starts before the

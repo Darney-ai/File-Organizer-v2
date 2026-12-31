@@ -314,7 +314,7 @@ function Test-FileInUse([string]$Path) {
     } catch [IO.IOException] {
         return $true
     } catch {
-        throw "Cannot safely check whether '$Path' is in use: $($_.Exception.Message)"
+        throw "Cannot safely check whether '$Path' is in use: $(Get-ErrorWords $_)"
     }
 }
 
@@ -372,7 +372,8 @@ function Get-VolumeId([string]$Path) {
 
 # Where a path really is on disk: volume serial + file ID, and the real path with every junction, link,
 # subst drive and mount point resolved. Two paths with the same ID are one and the same item.
-# Why it could not be loaded is kept for the start-up warning (Test-PhysicalLookup).
+# Why it could not be loaded is kept for the start-up warning (Test-PhysicalLookup). The raw message on purpose: the
+# compiler's own lines, which Test-PhysicalLookup and Get-CodeBlockedText read themselves.
 $script:PhysicalLoadError = $null
 try {
     Add-Type -LiteralPath (Join-Path $script:AppRoot 'csharp\OrganizerPhysical.cs')
@@ -757,7 +758,7 @@ function Test-Readable([string]$Path, [bool]$IsFolder) {
 function Get-FreeBytes([string]$Path) {
     $root = Get-VolumeRoot $Path
     try { return [long](New-Object System.IO.DriveInfo($root)).AvailableFreeSpace }
-    catch { throw "Cannot determine free space for '$root': $($_.Exception.Message)" }
+    catch { throw "Cannot determine free space for '$root': $(Get-ErrorWords $_)" }
 }
 
 # Only fixed drives with an enabled Recycle Bin that is big enough qualify; anything else is left
@@ -939,7 +940,7 @@ function Get-BrowseState([string]$Path, [string]$View) {
             [void]$folders.Add([pscustomobject]@{ Name = $entry.Name; Path = $entry.FullName })
         }
     } catch {
-        $listingError = $_.Exception.Message
+        $listingError = (Get-ErrorWords $_)
     }
     $parent = [IO.Directory]::GetParent($current)
     return [pscustomobject]@{
@@ -1014,7 +1015,7 @@ function Read-HashCache {
                 $parts = $line.Split("`t")
                 if ($parts.Count -ge 5) { $cache[$parts[0]] = $parts }
             }
-        } catch { Write-Log "Hash cache could not be read, starting fresh: $($_.Exception.Message)" }
+        } catch { Write-Log "Hash cache could not be read, starting fresh: $(Get-ErrorWords $_ -Log)" }
     }
     return ,$cache
 }
@@ -1050,7 +1051,7 @@ function Save-HashCache([switch]$Final) {
         if (Test-Path -LiteralPath $script:HashCachePath) { [IO.File]::Replace($temporary, $script:HashCachePath, [NullString]::Value) }
         else { [IO.File]::Move($temporary, $script:HashCachePath) }
         if ($script:Job) { $script:Job.SavedAt = Get-Date; $script:Job.LastCheckpoint = Get-Date }
-    } catch { Write-Log "Hash cache could not be saved: $($_.Exception.Message)" }
+    } catch { Write-Log "Hash cache could not be saved: $(Get-ErrorWords $_ -Log)" }
 }
 
 # ---------------------------------------------------------------- unfinished scans and sleep
@@ -1061,7 +1062,7 @@ function Save-LastScan([bool]$Completed) {
     try {
         $record = [pscustomobject]@{ Roots = @($script:ScanRoots); Excluded = @($script:ScanExcluded); Started = $script:ScanStarted; Completed = $Completed }
         [IO.File]::WriteAllText($script:LastScanPath, (ConvertTo-Json -InputObject $record -Compress), (New-Object System.Text.UTF8Encoding($false)))
-    } catch { Write-Log "Could not record the scan state: $($_.Exception.Message)" }
+    } catch { Write-Log "Could not record the scan state: $(Get-ErrorWords $_ -Log)" }
 }
 
 # The folders the last scan excluded, as last-scan.json holds them ("Continue unfinished scan" keeps them); none when it
@@ -1104,7 +1105,7 @@ $script:ScanStatePath = Join-Path (Split-Path $script:HashCachePath) 'scan-state
 function Remove-ScanState {
     foreach ($folder in @($script:ScanStatePath, ($script:ScanStatePath + '.tmp'))) {
         if (Test-Path -LiteralPath $folder) {
-            try { Remove-Item -LiteralPath $folder -Recurse -Force } catch { Write-Log "Could not remove saved scan progress: $($_.Exception.Message)" }
+            try { Remove-Item -LiteralPath $folder -Recurse -Force } catch { Write-Log "Could not remove saved scan progress: $(Get-ErrorWords $_ -Log)" }
         }
     }
 }
@@ -1183,7 +1184,7 @@ function Save-ScanState([bool]$Complete) {
         $job.SavedAt = Get-Date
         $job.LastCheckpoint = Get-Date
         Write-Log "Step 1 progress saved: $($job.FilesFound) files, $($job.Stack.Count) folders still to look through$(if ($Complete) { ' (step 1 finished)' })."
-    } catch { Write-Log "Step 1 progress could not be saved: $($_.Exception.Message)" }
+    } catch { Write-Log "Step 1 progress could not be saved: $(Get-ErrorWords $_ -Log)" }
 }
 
 # ---------------------------------------------------------------- finished results kept on disk
@@ -1230,7 +1231,7 @@ function Join-Tsv([object[]]$Values) {
 
 function Remove-ScanResults {
     foreach ($folder in @($script:ResultsPath, ($script:ResultsPath + '.tmp'))) {
-        if (Test-Path -LiteralPath $folder) { try { Remove-Item -LiteralPath $folder -Recurse -Force } catch { Write-Log "Could not remove saved results: $($_.Exception.Message)" } }
+        if (Test-Path -LiteralPath $folder) { try { Remove-Item -LiteralPath $folder -Recurse -Force } catch { Write-Log "Could not remove saved results: $(Get-ErrorWords $_ -Log)" } }
     }
 }
 
@@ -1293,7 +1294,7 @@ function Save-ScanResults {
         if (Test-Path -LiteralPath $script:ResultsPath) { Remove-Item -LiteralPath $script:ResultsPath -Recurse -Force }
         Rename-Item -LiteralPath $temporary -NewName (Split-Path $script:ResultsPath -Leaf)
         Write-Log "Results saved, so a restart shows them again: $($script:DupGroups.Count) duplicate groups, $($script:Tops.Count) top-level items."
-    } catch { Write-Log "Results could not be saved: $($_.Exception.Message)" }
+    } catch { Write-Log "Results could not be saved: $(Get-ErrorWords $_ -Log)" }
 }
 
 # The copies of the rows that are no longer there leave them, when saved results are loaded (Import-ScanResults: every
@@ -1551,7 +1552,7 @@ function Import-ScanResults {
         $script:Scanned = $true
         Write-Log "Loaded the results saved $($meta.Saved): $($script:DupGroups.Count) duplicate groups, $($script:Tops.Count) top-level items; $gone copies no longer exist and were left out ($([int]$watch.Elapsed.TotalSeconds) s)."
     } catch {
-        Write-Log "Saved results could not be loaded, so scan again: $($_.Exception.Message)"
+        Write-Log "Saved results could not be loaded, so scan again: $(Get-ErrorWords $_ -Log)"
         $script:DupGroups = @(); $script:Tops = New-Object 'System.Collections.Generic.List[object]'; $script:TopById = @{}; $script:EmptyFolders = @()
         $script:Skipped = New-Object 'System.Collections.Generic.List[object]'; $script:Scanned = $false
         $script:GroupTops = New-Object 'System.Collections.Generic.List[object]'; $script:RootRoles = New-Object 'System.Collections.Generic.List[object]'; $script:RoleOverrides = @{}
