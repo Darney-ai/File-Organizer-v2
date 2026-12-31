@@ -14567,6 +14567,65 @@ Read-InterruptedMove
         foreach ($link in 'Посилання', 'Посилання 2') { $linkPath = Join-Path $locRoot $link; if (Test-Path -LiteralPath $linkPath) { [IO.Directory]::Delete($linkPath) } }
         [IO.Directory]::Delete($locRoot, $true)
     }
+
+    # Old copies and backups (OldCopyWords): a folder whose name holds such a word, also inside a longer name, scores as
+    # low as a generic name, so the copy outside it stays. File names, photo sets and whole generic names read as before.
+    Describe 'A folder named for an old copy or a backup: the copy outside it stays' {
+        $oldMember = {
+            param([string]$Path, [long]$Ticks, [bool]$IsFolder)
+            [pscustomobject]@{ Path = $Path; Name = [IO.Path]::GetFileName($Path); Location = [IO.Path]::GetDirectoryName($Path); Score = (Get-PathScore $Path $IsFolder); Ticks = $Ticks; Depth = (Get-PathDepth $Path); Locked = $false; KeptIn = $null; Protected = $false; Synced = $false; Note = $null; Keep = $false; Tie = $false; Delete = $false }
+        }
+        $oldRow = {
+            param([string]$Kind, $Members)
+            $group = [pscustomobject]@{ Kind = $Kind; Relation = 'IDENTICAL'; Members = @($Members); Tie = $false; KeepReason = $null; Note = $null }
+            Set-GroupKeeper $group $true
+            "$(@($group.Members | Where-Object { $_.Keep })[0].Path) | $($group.KeepReason) | ticked: $(@($group.Members | Where-Object { $_.Delete } | ForEach-Object { $_.Path }) -join ', ') | tie: $($group.Tie)"
+        }
+        It 'scores such a folder name as low as a generic one, also inside a longer name, and a year in it still adds' {
+            (@('Saves old', 'old_saves', 'Backup 2', 'Backups', 'Backups of letters', 'Archived mail', 'Старі сейви', 'Резервна копія фото', 'Бэкапы игр', 'Архив писем', 'Saves', 'Backup 2019', 'Saves old - Copy') | ForEach-Object { "$_=$(Get-SegmentScore $_ -Folder)" }) -join '|' |
+                Should Be 'Saves old=-3|old_saves=-3|Backup 2=-3|Backups=-3|Backups of letters=-3|Archived mail=-3|Старі сейви=-3|Резервна копія фото=-3|Бэкапы игр=-3|Архив писем=-3|Saves=1|Backup 2019=-1|Saves old - Copy=-8'
+            # In a path: a folder above the copy counts once, the copy's own name (a folder) twice.
+            "$(Get-PathScore 'Q:\Quest\Saves' $true) $(Get-PathScore 'Q:\Quest\Saves old' $true) $(Get-PathScore 'Q:\Quest old\Saves' $true) $(Get-PathScore 'Q:\Quest old\slot1.sav' $false)" | Should Be '3 -5 -1 -1'
+        }
+        It 'never counts such a word inside another word, in a camelCase name, or in a file''s own name' {
+            (@('Golden', 'Bold', 'Holder', 'Behold', 'Olden', 'Oldtown', 'OldSaves', 'Backupper', 'Archivist', 'Застаріле', 'Старенькі', 'Архівіст') | Where-Object { $script:OldCopyWordRegex.IsMatch($_) -or (Get-SegmentScore $_ -Folder) -ne 1 }) -join '|' | Should Be ''
+            # A file's own name is read as before: "old notes.txt" is a descriptive name, in any folder.
+            "$(Get-SegmentScore 'old notes') $(Get-PathScore 'Q:\Quest\old notes.txt' $false) $(Get-PathScore 'Q:\Quest\new notes.txt' $false)" | Should Be '1 3 3'
+        }
+        It 'keeps the copy outside such a folder over newer and shallower ones, and names the folder in the reason' {
+            # Three copies of a folder of saves at one depth: the two newer ones are "Saves old" and the one under "Backup 2".
+            & $oldRow 'folders' @((& $oldMember 'Q:\Quest\Saves' 100 $true), (& $oldMember 'Q:\Quest\Saves old' 300 $true), (& $oldMember 'Q:\Backup 2\Saves' 200 $true)) |
+                Should Be "Q:\Quest\Saves | better described by its name or drive (score 3 against -1); the other copy's path holds 'Backup 2', a name for an old copy or a backup | ticked: Q:\Backup 2\Saves, Q:\Quest\Saves old | tie: False"
+            # A file: the copy in Documents is deeper and older, and still stays over the one in "Quest old".
+            & $oldRow 'files' @((& $oldMember 'Q:\Quest old\slot1.sav' 200 $false), (& $oldMember 'Q:\Documents\Quest\slot1.sav' 100 $false)) |
+                Should Be "Q:\Documents\Quest\slot1.sav | better described by its name or drive (score 2 against -1); the other copy's path holds 'Quest old', a name for an old copy or a backup | ticked: Q:\Quest old\slot1.sav | tie: False"
+            # Both copies under such a name: the reason names neither, and the time decides as before.
+            & $oldRow 'files' @((& $oldMember 'Q:\Backup 2\Quest\slot1.sav' 100 $false), (& $oldMember 'Q:\Saves old\Quest\slot1.sav' 200 $false)) |
+                Should Be 'Q:\Saves old\Quest\slot1.sav | TIE: names score the same; newer copy | ticked: Q:\Backup 2\Quest\slot1.sav | tie: True'
+        }
+        It 'leaves the other name rules as they were: a photo set''s name, whole generic names, and the two kinds of score apart' {
+            # Read as a folder in a path first, then as a photo set's name: each kind keeps its own score.
+            "$(Get-SegmentScore 'Old Town' -Folder) $(Get-SegmentScore 'Old Town') $(Get-SegmentScore 'Старе місто 2019')" | Should Be '-3 1 3'
+            # A folder of photos named "Old Town" is still a photo set.
+            $set = [DirRec]::new(); $set.Path = 'Q:\Trips\Old Town'; $set.Name = 'Old Town'; $set.Depth = 2
+            foreach ($k in 1..4) { [void]$set.Files.Add([pscustomobject]@{ Name = "p$k.jpg"; Extension = '.jpg'; Category = 'Pictures'; Size = [long]4096 }) }
+            [void]$script:UnitCache.Remove($set.Path)
+            try { "$((Get-UnitInfo $set).Kind)" | Should Be 'Photos' } finally { [void]$script:UnitCache.Remove($set.Path) }
+            # A whole generic name scores as before, once, as a folder or not.
+            (@('Old', 'Старе', 'Бекап', 'Backup - Copy') | ForEach-Object { "$_=$(Get-SegmentScore $_ -Folder)/$(Get-SegmentScore $_)" }) -join '|' | Should Be 'Old=-3/-3|Старе=-3/-3|Бекап=-3/-3|Backup - Copy=-8/-8'
+            # Only a folder name that scores lower for such a word is named in a reason: not a whole generic name, not a file's.
+            "$(Get-OldCopyFolderName 'Q:\Old\Backup\p.jpg' $false)|$(Get-OldCopyFolderName 'Q:\Quest\Saves old' $true)|$(Get-OldCopyFolderName 'Q:\Quest\Saves old' $false)|$(Get-OldCopyFolderName 'Q:\Backup 2 - Copy\Quest\p.jpg' $false)" |
+                Should Be '|Saves old||Backup 2 - Copy'
+        }
+        It 'reads its words from the settings file: a word of one''s own counts, and one that does not compile is named' {
+            $probe = "foreach (`$name in 'Saves spare', 'Saves old') { 'SCORE ' + `$name + '=' + (Get-SegmentScore `$name -Folder) }"
+            $own = Invoke-SettingsCase '{"OldCopyWords": {"en": ["spare"]}}' $probe
+            (@(($own.Output -split "`r?`n") | Where-Object { $_ -like 'SCORE *' }) -join '|') | Should Be 'SCORE Saves spare=-3|SCORE Saves old=1'
+            $bad = Invoke-SettingsCase '{"OldCopyWords": {"en": ["(old"]}}'
+            $bad.ExitCode | Should Be 1
+            $bad.Output | Should Match "invalid setting 'OldCopyWords' \(en\) regex '\(old'"
+        }
+    }
 } finally {
     if (Test-ScanRunning) { Stop-ScanJob }
     # Every letter still mapped into this run's folder: those its setup took (all its folders are in it), a cloud, photo

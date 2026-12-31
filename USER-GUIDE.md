@@ -601,7 +601,7 @@ After "· keep": why that copy stays.
 - "cannot be removed anyway: …": it is locked;
 - "in a folder you keep in place (…); the other copy is not";
 - "part of a project, game or program; the other copy is loose";
-- "better described by its name or drive (score N against M)": its path scores higher (a year, an event, a descriptive name, a preferred drive);
+- "better described by its name or drive (score N against M)": its path scores higher (a year, an event, a descriptive name, a preferred drive); with "; the other copy's path holds '…', a name for an old copy or a backup" when a folder in the other copy's path is named like one (`Saves old`, `old_saves`, `Backup 2`, `Старі сейви`: a word such as old, backup or archive, also inside a longer name, setting `OldCopyWords`) and none in this copy's path is;
 - "the zipped copy: the same book, smaller, and the copies are otherwise equal";
 - "closer to the top of its drive", "newer copy", "shorter path": the next rules, in that order, when the scores are the same (closer to the top: fewer folders in its path as the scan saw it, so a copy on a drive letter made with subst, or mapped to a network folder, counts from that letter, and a copy on a network share reached as `\\server\share\…` counts three folders deeper than the same folders at the top of a drive);
 - "TIE: names score the same; …": a tie, decided by the rule that follows;

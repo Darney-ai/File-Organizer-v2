@@ -14,23 +14,30 @@ function Test-GenericFolderName([string]$Name) {
 
 # How well one folder or file name describes what it holds: years, seasons and events score up;
 # "- Copy", "(1)", New folder, Downloads, Desktop, camera dumps and made-up names score down.
-function Get-SegmentScore([string]$Segment) {
+# With -Folder, the name of a folder in a copy's path (Get-PathScore): one that holds a word for an old copy or a backup
+# (OldCopyWords: "Saves old", "Backup 2") scores as low as a generic name. The other rules that read a name's score (a
+# photo set's name) leave -Folder off, so "Old Town" is still a descriptive name there.
+function Get-SegmentScore([string]$Segment, [switch]$Folder) {
+    # The two kinds of score are kept apart: a folder's under its name with a '/' before it, which no name can hold.
+    $key = if ($Folder) { '/' + $Segment } else { $Segment }
     $score = 0
-    if ($script:SegmentScores.TryGetValue($Segment, [ref]$score)) { return $score }
+    if ($script:SegmentScores.TryGetValue($key, [ref]$score)) { return $score }
     $score = 0
     $name = $Segment.Trim()
     if ($script:CopyNameRegex.IsMatch($name)) { $score -= 5; $name = $script:CopyNameRegex.Replace($name, '').Trim() }
     if (Test-GenericFolderName $name) { $score -= 3 }
+    elseif ($Folder -and $script:OldCopyWordRegex.IsMatch($name)) { $score -= 3 }
     elseif ($script:LibraryNameRegex.IsMatch($name)) { $score -= 1 }
     elseif ($script:MachineNameRegex.IsMatch($name)) { $score -= 1 }
     elseif ($name -match '\p{L}{3,}') { $score += 1 }
     if ($script:YearRegex.IsMatch($name)) { $score += 2 }
     if ($script:EventNameRegex.IsMatch($name)) { $score += 2 }
-    $script:SegmentScores[$Segment] = $score
+    $script:SegmentScores[$key] = $score
     return $score
 }
 
-# Score of a whole path (the name itself counts double), plus the preferred-drive setting.
+# Score of a whole path (the name itself counts double), plus the preferred-drive setting. The names of folders, the
+# copy's own name when it is a folder among them, are read as folder names (Get-SegmentScore -Folder); a file's name is not.
 function Get-PathScore([string]$Path, [bool]$IsFolder) {
     $parts = $Path.Split('\')
     $score = 0
@@ -38,9 +45,9 @@ function Get-PathScore([string]$Path, [bool]$IsFolder) {
         $part = $parts[$i]
         if (-not $part) { continue }
         if ($i -eq $parts.Length - 1) {
-            if (-not $IsFolder) { $part = [IO.Path]::GetFileNameWithoutExtension($part) }
-            $score += 2 * (Get-SegmentScore $part)
-        } else { $score += Get-SegmentScore $part }
+            if ($IsFolder) { $score += 2 * (Get-SegmentScore $part -Folder) }
+            else { $score += 2 * (Get-SegmentScore ([IO.Path]::GetFileNameWithoutExtension($part))) }
+        } else { $score += Get-SegmentScore $part -Folder }
     }
     $preferences = @($Settings.KeepDrivePreference)
     if ($preferences.Count) {
@@ -995,13 +1002,33 @@ function Get-KeeperSortKeys([scriptblock]$Guard, [scriptblock]$Zip, [switch]$ByL
     return , $keys.ToArray()
 }
 
-# Words for why the kept copy was chosen over the next best one.
-function Get-KeepReason($Keeper, $Next, [bool]$Tie, [bool]$Book = $false) {
+# The first folder name in $Path (its own name too, when it is a folder) that scores lower for a word for an old copy or
+# a backup in it (OldCopyWords, Get-SegmentScore -Folder), or $null. A name that is generic as a whole ("old") is not one:
+# it scored low before such words counted.
+function Get-OldCopyFolderName([string]$Path, [bool]$IsFolder) {
+    $parts = $Path.Split('\')
+    $last = if ($IsFolder) { $parts.Length - 1 } else { $parts.Length - 2 }
+    for ($i = 1; $i -le $last; $i++) {
+        $name = $parts[$i].Trim()
+        if ($script:CopyNameRegex.IsMatch($name)) { $name = $script:CopyNameRegex.Replace($name, '').Trim() }
+        if ($name -and $script:OldCopyWordRegex.IsMatch($name) -and -not (Test-GenericFolderName $name)) { return $parts[$i] }
+    }
+    return $null
+}
+
+# Words for why the kept copy was chosen over the next best one. $IsFolder: the copies are folders.
+function Get-KeepReason($Keeper, $Next, [bool]$Tie, [bool]$Book = $false, [bool]$IsFolder = $false) {
     if (-not $Next) { return 'the only copy left to keep' }
     $guard = { param($m) if ($m.Locked) { 3 } elseif ($m.KeptIn) { 2 } elseif ($m.Protected) { 1 } else { 0 } }
     $k = & $guard $Keeper; $n = & $guard $Next
     if ($k -gt $n) { return $(if ($k -eq 3) { "cannot be removed anyway: $($Keeper.LockReason)" } elseif ($k -eq 2) { "in a folder you keep in place ($($Keeper.KeptIn)); the other copy is not" } else { 'part of a project, game or program; the other copy is loose' }) }
-    if ([double]$Keeper.Score -gt [double]$Next.Score) { return "better described by its name or drive (score $($Keeper.Score) against $($Next.Score))" }
+    if ([double]$Keeper.Score -gt [double]$Next.Score) {
+        $reason = "better described by its name or drive (score $($Keeper.Score) against $($Next.Score))"
+        # The other copy's path says it is an old copy or a backup, and this one's does not: the words say which name.
+        $oldName = Get-OldCopyFolderName ([string]$Next.Path) $IsFolder
+        if ($oldName -and -not (Get-OldCopyFolderName ([string]$Keeper.Path) $IsFolder)) { $reason += "; the other copy's path holds '$oldName', a name for an old copy or a backup" }
+        return $reason
+    }
     # Copies of one book: a zip stays over a plain copy when the copies are otherwise equal.
     if ($Book -and $Keeper.Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase) -and -not $Next.Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) { return 'the zipped copy: the same book, smaller, and the copies are otherwise equal' }
     $prefix = if ($Tie) { 'TIE: names score the same; ' } else { '' }
@@ -1036,7 +1063,7 @@ function Set-GroupKeeper($Group, [bool]$Suggest) {
         $Group.Tie = $true
         foreach ($member in $ranked) { if (& $same $member $keeper) { $member.Tie = $true } }
     }
-    $Group.KeepReason = Get-KeepReason $keeper $(if ($ranked.Count -ge 2) { $ranked[1] } else { $null }) $Group.Tie $isBook
+    $Group.KeepReason = Get-KeepReason $keeper $(if ($ranked.Count -ge 2) { $ranked[1] } else { $null }) $Group.Tie $isBook ($Group.Kind -ne 'files')
     # A kept copy in a cloud provider's sync root: the other copies are never ticked for you (Complete-Group says why).
     if ($Suggest -and -not $keeper.Synced) { foreach ($member in $ranked) { if (-not $member.Keep -and -not $member.Locked -and -not $member.Note -and -not $member.KeptIn) { $member.Delete = $true } } }
     $Group.Members = @($ranked)

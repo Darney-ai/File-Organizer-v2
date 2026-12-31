@@ -116,6 +116,14 @@ $Settings = @{
         ua = @('весна', 'літо', 'осінь', 'зима', 'день народження', 'весілля', 'відпустка', 'канікули', 'свято', 'поїздка', 'подорож', 'вечірка', 'різдво', 'новий рік', 'випускний', 'практика')
         ru = @('весна', 'лето', 'осень', 'зима', 'день рождения', 'свадьба', 'отпуск', 'каникулы', 'праздник', 'поездка', 'путешествие', 'вечеринка', 'рождество', 'новый год', 'выпускной', 'практика')
     }
+    # Words that say a folder holds an old copy or a backup. A folder name that holds one, also inside a longer name, as a
+    # whole word ("Saves old", "old_saves", "Backup 2"; not "Golden" or "Holder"), scores as low as a generic name, so a
+    # copy under it is the one to remove. Only folder names count, and only for which copy stays.
+    OldCopyWords           = [ordered]@{
+        en = @('old', 'backups?', 'archive[sd]?')
+        ua = @('стар[еі]', 'резервна копія', 'бекапи?', 'архів')
+        ru = @('стар(ое|ые)', 'резервная копия', 'бэкапы?', 'бекапы?', 'архив')
+    }
     # A year in a name (1950 to 2049, not part of a longer number) makes the name descriptive, as those words do.
     YearPattern            = '(?<!\d)(19[5-9]\d|20[0-4]\d)(?!\d)'
     # Names a camera, a phone or a website made up (IMG_1234, IMG_20190101_123456, IMG-20190101-WA0001,
