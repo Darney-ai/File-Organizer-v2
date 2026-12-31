@@ -11154,8 +11154,14 @@ Read-InterruptedMove
             $info = Start-OrganizerRemoval $false @{ Folder = $m.Folder; WaitPids = @(); TempRoot = $m.Tmp; MessageFile = $m.Message; MessageHoldFile = $hold; ResultFile = $m.Result; Retries = 3; RetryDelayMs = 200; TimeoutSeconds = 30 }
             $remover = Get-Process -Id $info.ProcessId -ErrorAction SilentlyContinue
             try {
-                for ($wait = 0; $wait -lt 300 -and -not [IO.File]::Exists($m.Message); $wait++) { Start-Sleep -Milliseconds 100 }
-                [IO.File]::ReadAllText($m.Message) | Should Match 'except for these items that are not its own'
+                # The message once it is written: while the remover writes it, the file is there but open, and a read is
+                # refused (another process has it open); once the remover has closed it, the whole text reads.
+                $text = $null
+                for ($wait = 0; $wait -lt 300 -and $null -eq $text; $wait++) {
+                    if ([IO.File]::Exists($m.Message)) { try { $text = [IO.File]::ReadAllText($m.Message) } catch [IO.IOException] { } }
+                    if ($null -eq $text) { Start-Sleep -Milliseconds 100 }
+                }
+                $text | Should Match 'except for these items that are not its own'
                 # The message is up (the remover waits for an answer), and its temp folder goes meanwhile.
                 for ($wait = 0; $wait -lt 100 -and [IO.Directory]::Exists($info.Work); $wait++) { Start-Sleep -Milliseconds 200 }
                 [IO.Directory]::Exists($info.Work) | Should Be $false
