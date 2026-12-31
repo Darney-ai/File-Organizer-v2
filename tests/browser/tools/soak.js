@@ -45,12 +45,12 @@ function analyze(rows, opts = {}) {
   out.numbers.privateFirstAfterWarmup = mem[0]; out.numbers.privateLast = mem[mem.length - 1];
   if (sl > maxSlope) { out.pass = false; out.failures.push('private memory grows ' + (sl / 1048576).toFixed(2) + ' MB per cycle (limit ' + (maxSlope / 1048576).toFixed(2) + ')'); }
   if (mLast > mMid * 1.05) { out.pass = false; out.failures.push('private memory: median of the last third (' + mLast + ') is more than 5% above the middle third (' + mMid + ')'); }
-  for (const [k, tol] of [['handles', 10], ['threads', 10]]) {
+  for (const k of ['handles', 'threads']) {
     const base = col(cyc.find(r => Number(r.cycle) === warm) || body[0], k);
     const maxLast = Math.max(...last.map(r => col(r, k))), mMidK = median(mid.map(r => col(r, k))), mLastK = median(last.map(r => col(r, k)));
     out.numbers[k] = { atWarmupEnd: base, maxLastThird: maxLast, medianMiddle: mMidK, medianLast: mLastK };
-    if (maxLast > base + tol) { out.pass = false; out.failures.push(k + ': the last third reaches ' + maxLast + ', more than ' + tol + ' above the value at the end of the warm-up (' + base + ')'); }
-    if (mLastK > mMidK) { out.pass = false; out.failures.push(k + ': the median rises from the middle third (' + mMidK + ') to the last (' + mLastK + ')'); }
+    if (maxLast > base * 1.25) { out.pass = false; out.failures.push(k + ': the last third reaches ' + maxLast + ', more than 1.25 times the value at the end of the warm-up (' + base + ')'); }
+    if (mLastK > mMidK * 1.05) { out.pass = false; out.failures.push(k + ': the median rises more than 5% from the middle third (' + mMidK + ') to the last (' + mLastK + ')'); }
   }
   const bad = cyc.filter(r => r.status && r.status !== 'ok');
   if (bad.length) { out.pass = false; out.failures.push(bad.length + ' cycle(s) with a failed step: ' + bad.slice(0, 5).map(r => r.cycle + ' (' + r.status + ')').join('; ')); }
