@@ -12682,7 +12682,10 @@ Read-InterruptedMove
         & $exFile 'Steam\g.dat' 'gamma'; & $exFile 'Keep\g.dat' 'gamma'
         & $exFile 'Games\Witcher\bin\w.exe' 'witch'; & $exFile 'Games\Witcher\data\d.dat' 'delta'; & $exFile 'Keep\d.dat' 'delta'
         & $exFile 'Media\Other\o.dat' 'omega'; & $exFile 'Keep\o.dat' 'omega'
-        & $exFile 'Media\Saves\s.jpg' 'sigma'; & $exFile 'Keep\s.jpg' 'sigma'
+        # The copies of what is in the folders chosen inside excluded ones go in Copies, with a file of its own: Keep holds
+        # every file of Photos (an "inside" row), and the files of a folder that holds a whole other one are not compared
+        # again, so a copy in Keep would never be listed.
+        & $exFile 'Media\Saves\s.jpg' 'sigma'; & $exFile 'Copies\s.jpg' 'sigma'; & $exFile 'Copies\only.txt' 'unique'
         & $exFile 'Holder\Only\Секретна тека Остапа\e.dat' 'epsil'
         $exScan = { param($Roots, $Excluded, [bool]$Resume = $false)
             Start-ScanJob $Roots $Resume $Excluded
@@ -12706,7 +12709,7 @@ Read-InterruptedMove
             (@($script:Files | Where-Object { Test-InExcluded $_.Path } | ForEach-Object { $_.Path }) -join '|') | Should Be ''
             @($script:Files | Where-Object { $_.Path -eq "$exSaves\s.jpg" }).Count | Should Be 1
             foreach ($folder in @("$exBase\Steam", "$exBase\Games\Witcher\bin", "$exBase\Media", "$exBase\Media\Other", $exSecret)) { "$folder $($script:Dirs.ContainsKey($folder))" | Should Be "$folder False" }
-            (@($script:Tops | Where-Object { $_.Root -eq $exBase } | ForEach-Object { $_.Name } | Sort-Object) -join '|') | Should Be 'Games|Holder|Keep|Photos'
+            (@($script:Tops | Where-Object { $_.Root -eq $exBase } | ForEach-Object { $_.Name } | Sort-Object) -join '|') | Should Be 'Copies|Games|Holder|Keep|Photos'
             # Each one under "Not touched", once; the one not there says so.
             $listed = @($script:Skipped | Where-Object { $_.Reason -like 'Excluded from this scan*' } | ForEach-Object { "$($_.Path): $($_.Reason)" })
             ($listed -join '|') | Should Be ((@($exList | Select-Object -First 4 | ForEach-Object { "$($_): $($script:ExcludedReason)" }) + @("$exBase\Gone: $($script:ExcludedGoneReason)")) -join '|')
@@ -12715,14 +12718,22 @@ Read-InterruptedMove
             # Copies in them are not seen: Keep\g.dat and Keep\o.dat have no group.
             "$([bool](& $exGroupOf "$exBase\Keep\g.dat")) $([bool](& $exGroupOf "$exBase\Keep\o.dat"))" | Should Be 'False False'
             # A copy in the chosen folder inside Media is compared.
-            (@((& $exGroupOf "$exSaves\s.jpg").Members | ForEach-Object { $_.Path } | Sort-Object) -join '|') | Should Be "$exBase\Keep\s.jpg|$exSaves\s.jpg"
+            (@((& $exGroupOf "$exSaves\s.jpg").Members | ForEach-Object { $_.Path } | Sort-Object) -join '|') | Should Be "$exBase\Copies\s.jpg|$exSaves\s.jpg"
         }
         It 'never moves an item that holds an excluded folder, nor a chosen folder whole that holds one' {
             $script:TopById[@($script:Tops | Where-Object { $_.Path -eq "$exBase\Games" })[0].Id].UnsafeReason | Should Be "Holds $exBase\Games\Witcher\bin, which you excluded from the scan"
             @($script:Tops | Where-Object { $_.Path -eq "$exBase\Holder" })[0].UnsafeReason | Should Be "Holds $exSecret, which you excluded from the scan"
+            # Excl is a folder of its own, so it moves as one group: the group stays, for the item in it that holds one.
             $plan = @{}
             foreach ($entry in (Get-Plan)) { $plan[$entry.Top.Path] = $entry }
-            "$($plan["$exBase\Games"].Status) $($plan["$exBase\Holder"].Status)" | Should Be 'blocked blocked'
+            "$($plan[$exBase].Status) $($plan[$exBase].Reason)" | Should Be "blocked Holds an item that is never moved, Games: Holds $exBase\Games\Witcher\bin, which you excluded from the scan"
+            # Sorted item by item (as you can switch it): each item that holds one stays.
+            $script:RoleOverrides = @{ $exBase = 'container' }
+            try {
+                $plan = @{}
+                foreach ($entry in (Get-Plan)) { $plan[$entry.Top.Path] = $entry }
+                "$($plan["$exBase\Games"].Status) $($plan["$exBase\Holder"].Status)" | Should Be 'blocked blocked'
+            } finally { $script:RoleOverrides = @{} }
             Get-GroupFolderBlock $exBase @() | Should Be "Holds $exBase\Steam, which you excluded from the scan"
             Get-GroupFolderBlock "$exBase\Keep" @() | Should BeNullOrEmpty
         }
@@ -12769,7 +12780,7 @@ Read-InterruptedMove
             & $exScan @($exBase, $exSaves) $exList
             try {
                 Save-ScanState $false
-                (@(Read-LastScanExcluded) -join '|') | Should Be ($exList -join '|')
+                ((Read-LastScanExcluded) -join '|') | Should Be ($exList -join '|')
                 # The page sends none: the saved list is used, and the saved progress (this resume's own lines of the log).
                 $logStart = [IO.File]::ReadAllText($script:LogPath).Length
                 & $exScan @($exBase, $exSaves) @() $true
@@ -12833,9 +12844,10 @@ Read-InterruptedMove
             "$($folderView.AtDrives)|$([bool]@($folderView.Drives | Where-Object { $_.Root -eq "$windowsDrive\" })[0].HoldsWindows)" | Should Be 'False|True'
         }
         It 'reads nothing in an excluded folder for a folder chosen inside it, which stays where it is and keeps its files' {
-            # Kit\Thing would be a game if it were read; Saves in it is chosen on its own, with a copy of t.sav in Keep.
+            # Kit\Thing would be a game if it were read; Saves in it is chosen on its own, with a copy of t.sav in Tango (a folder no row takes in: here
+            # Media is read, and Media\Saves is wholly inside Copies).
             $thing = "$exBase\Kit\Thing"; $thingSaves = "$thing\Saves"
-            & $exFile 'Kit\Thing\steam_api.dll' 'steam'; & $exFile 'Kit\Thing\Thing.exe' 'thing'; & $exFile 'Kit\Thing\Saves\t.sav' 'tango'; & $exFile 'Keep\t.sav' 'tango'
+            & $exFile 'Kit\Thing\steam_api.dll' 'steam'; & $exFile 'Kit\Thing\Thing.exe' 'thing'; & $exFile 'Kit\Thing\Saves\t.sav' 'tango'; & $exFile 'Tango\t.sav' 'tango'; & $exFile 'Tango\own.txt' 'oscar'
             # Empty folders: in the chosen folder inside Thing, in Witcher (which holds its excluded bin), and one elsewhere.
             $emptyHere = @("$thingSaves\emptydir", "$exBase\Games\Witcher\emptylogs", "$exBase\Photos\emptyok")
             foreach ($folder in $emptyHere) { [void][IO.Directory]::CreateDirectory($folder) }
@@ -12864,7 +12876,7 @@ Read-InterruptedMove
                 Get-EmptyFolderBlock "$exBase\Photos\emptyok" | Should BeNullOrEmpty
             } finally {
                 foreach ($folder in $emptyHere) { if ([IO.Directory]::Exists($folder)) { [IO.Directory]::Delete($folder) } }
-                [IO.File]::Delete("$exBase\Keep\t.sav")
+                [IO.Directory]::Delete("$exBase\Tango", $true)
                 [IO.Directory]::Delete("$exBase\Kit", $true)
             }
         }
@@ -12999,13 +13011,20 @@ Read-InterruptedMove
             "$((& $kxItem "$kxSort\a.jpg").Status -ne 'stay') $((& $kxItem "$kxSort\x.txt").Status -ne 'stay')" | Should Be 'True True'
             (& $kxItem "$kxSort\Best").Reason | Should Be "You chose not to move $kxSort\Best"
             & $kxScan @($kxBase)
-            (& $kxItem "$kxBase\Photos").Reason | Should Be "You chose not to move $kxBase\Photos"
+            # KeepEx is a folder of its own, so it moves as one group: the group stays, as it holds Photos.
+            (& $kxItem $kxBase).Reason | Should Be "Holds $kxBase\Photos, which you chose not to move"
+            # Sorted item by item (as you can switch it): Photos stays.
+            $script:RoleOverrides = @{ $kxBase = 'container' }
+            try { (& $kxItem "$kxBase\Photos").Reason | Should Be "You chose not to move $kxBase\Photos" } finally { $script:RoleOverrides = @{} }
             & $kxScan @("$kxBase\Photos")
             (& $kxItem "$kxBase\Photos\2019").Reason | Should Be "You chose not to move $kxBase\Photos"
             # "To sort" is an exception, but holds Best, which is kept.
             (& $kxItem $kxSort).Reason | Should Be "Holds $kxSort\Best, which you chose not to move"
         }
         It 'prefers a kept copy as the keeper, never one in an exception, and ticks a copy in an exception like any other' {
+            # A file of its own in Loose, 2019 and Best: otherwise Loose and 2019 are each wholly inside "To sort", which makes
+            # two folder rows, and the copies in a folder that holds a whole other one are not compared on their own.
+            & $kxFile 'Loose\l.txt' 'lima'; & $kxFile 'Photos\2019\n.txt' 'novem'; & $kxFile 'Photos\To sort\Best\r.txt' 'romeo'
             & $kxScan @($kxBase)
             "$((& $kxMember "$kxBase\Photos\2019\a.jpg").KeptIn)|$((& $kxMember "$kxSort\a.jpg").KeptIn)|$((& $kxMember "$kxBase\Loose\a.jpg").KeptIn)" | Should Be "$kxBase\Photos||"
             "$((& $kxMember "$kxSort\Best\b.jpg").KeptIn)|$((& $kxMember "$kxBase\Loose\b.jpg").KeptIn)" | Should Be "$kxSort\Best|"
