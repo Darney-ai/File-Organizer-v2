@@ -13461,6 +13461,22 @@ Read-InterruptedMove
                 $script:WindowsQueryRunner = $saved.Runner; $script:WindowsQueryLimitMs = $saved.Limit; $script:WindowsQueryGaveUp = $null
             }
         }
+        It 'asks every question to Windows on the one thread its runspace keeps, so no ended thread and its handles are left per question' {
+            $saved = @{ Runner = $script:WindowsQueryRunner; Runspace = $script:WindowsQueryRunspace }
+            $script:WindowsQueryRunspace = $null
+            try {
+                # The thread each question ran on. The threads are held here, so the id of one that ended cannot go to a new one.
+                $script:WindowsQueryRunner = { param($ClassName, $Filter, $Seconds) [Threading.Thread]::CurrentThread }
+                $threads = @(foreach ($i in 1..3) { @(Invoke-WindowsQuery 'describe the drives' 'Win32_Volume')[0] })
+                $ids = @($threads | ForEach-Object { $_.ManagedThreadId })
+                "$($threads.Count) $(@($ids | Select-Object -Unique).Count) $($script:WindowsQueryRunspace.ThreadOptions)" | Should Be '3 1 ReuseThread'
+                # Not the server's own thread: a question that hangs never holds up the page.
+                ($ids[0] -ne [Threading.Thread]::CurrentThread.ManagedThreadId) | Should Be $true
+            } finally {
+                if ($script:WindowsQueryRunspace) { $script:WindowsQueryRunspace.Dispose() }
+                $script:WindowsQueryRunner = $saved.Runner; $script:WindowsQueryRunspace = $saved.Runspace
+            }
+        }
         It 'answers the ping and the waiting line during a wait, holds other requests in order, never waits on a silent or slow connection, and closes what it holds at a stop (S41)' {
             $saved = @{ Runner = $script:WindowsQueryRunner; Listener = $script:Listener; Token = $script:Token; ClosingAt = $script:ClosingAt; MainClosed = $script:MainClosed; Heartbeat = $script:LastHeartbeat }
             $fake = { param([string]$Text, [string]$Name)

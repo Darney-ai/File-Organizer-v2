@@ -606,6 +606,9 @@ function Invoke-WindowsQuery([string]$Task, [string]$ClassName, [string]$Filter 
     }
     if ($null -eq $script:WindowsQueryRunspace) {
         $script:WindowsQueryRunspace = [RunspaceFactory]::CreateRunspace()
+        # Every question on the one thread this runspace keeps. Left as it is, a runspace starts a new thread for each,
+        # and each ended thread leaves about two handles until .NET collects it: thousands in a long run.
+        $script:WindowsQueryRunspace.ThreadOptions = [Management.Automation.Runspaces.PSThreadOptions]::ReuseThread
         $script:WindowsQueryRunspace.Open()
     }
     $shell = [PowerShell]::Create()
