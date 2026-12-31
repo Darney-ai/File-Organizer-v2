@@ -13450,7 +13450,11 @@ Read-InterruptedMove
                 $second = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded" -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError (Join-Path $base 'second-run.err.txt')
                 if (-not $second.WaitForExit(300000)) { $second.Kill(); throw 'The second run did not end within 5 minutes.' }
                 [IO.File]::ReadAllText($out) | Should Match 'No free drive letter for the test fixture\.'
-                @(Get-ChildItem -LiteralPath $secondTemp -Directory -Filter 'organize-files-tests-*').Count | Should Be 1
+                $secondRun = @(Get-ChildItem -LiteralPath $secondTemp -Directory -Filter 'organize-files-tests-*')
+                $secondRun.Count | Should Be 1
+                # It took a letter before it stopped: its setup makes the games fixture only after taking the first one.
+                # Had another program taken the free letter first, it would have taken none, and proved nothing.
+                Test-Path -LiteralPath (Join-Path $secondRun[0].FullName 'games') -PathType Container | Should Be $true
                 # No letter is left mapped into the second run's folder, and every letter mapped before it started still
                 # is, the same way.
                 $after = @(& subst.exe)
