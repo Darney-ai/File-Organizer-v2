@@ -42,6 +42,7 @@ function Test-TestingWorth {
 function Initialize-NameCoder {
     if ('OrganizerNameCoder' -as [type]) { return }
     try { Add-Type -LiteralPath (Join-Path $script:AppRoot 'csharp\OrganizerNameCoder.cs') }
+    # The raw message on purpose: Get-CodeBlockedText reads the compiler's own words to tell what blocked the build.
     catch { throw ((Get-CodeBlockedText 'OrganizerNameCoder' $_.Exception.Message) + ' So testing data cannot be collected on this PC.') }
 }
 
@@ -414,7 +415,7 @@ function Get-DriveHardware {
             }
             foreach ($pair in (Get-DiskModel $disk).GetEnumerator()) { $result[[string][char]$letter][$pair.Key] = $pair.Value }
         }
-    } catch { $result['?'] = $_.Exception.Message }
+    } catch { $result['?'] = (Get-ErrorWords $_) }
     return $result
 }
 
@@ -432,7 +433,7 @@ function Get-TestingDrives([string[]]$Roots) {
             $info = New-Object IO.DriveInfo($root)
             $entry.Type = [string]$info.DriveType
             if ($info.IsReady) { $entry.Format = $info.DriveFormat; $entry.SizeBytes = $info.TotalSize; $entry.FreeBytes = $info.AvailableFreeSpace } else { $entry.Ready = $false }
-        } catch { $entry.Type = if ($root.StartsWith('\\')) { 'network share' } else { 'unknown' }; $entry.Error = $_.Exception.Message }
+        } catch { $entry.Type = if ($root.StartsWith('\\')) { 'network share' } else { 'unknown' }; $entry.Error = (Get-ErrorWords $_) }
         $letter = if ($root -match '^[A-Za-z]:') { $root.Substring(0, 1) } else { $null }
         if ($letter -and $hardware.ContainsKey($letter)) { foreach ($key in $hardware[$letter].Keys) { $entry[$key] = $hardware[$letter][$key] } }
         elseif ($letter) { $entry.Hardware = 'no disk partition (a subst, network or virtual drive)' }
@@ -487,7 +488,7 @@ function Get-OrganizerVersion {
 # an unfinished scan. A scan stopped after step 1 has its times only in the log.
 function Get-TestingStepTimes {
     $format = { param($Seconds, $Total, [string]$Source) [pscustomobject]@{ Source = $Source; Seconds = $Seconds; TotalSeconds = $Total; Text = (Format-StepTimes $Seconds $Total) } }
-    if ($script:Job) { return & $format (Get-StepSeconds) ([int](Get-ScanElapsed)) 'the scan in this session (pauses not counted)' }
+    if ($script:Job) { $elapsed = Get-ScanElapsed; return & $format (Get-StepSeconds $elapsed) (Get-WholeSeconds $elapsed) 'the scan in this session (pauses not counted)' }
     if ($script:ScanReportPath -and (Test-Path -LiteralPath $script:ScanReportPath)) {
         $match = [regex]::Match([OrganizerNameCoder]::ReadText($script:ScanReportPath), 'Time per step \(pauses not counted\): (.*?)</p>')
         if ($match.Success) { return [pscustomobject]@{ Source = 'the scan report'; Text = [Net.WebUtility]::HtmlDecode(($match.Groups[1].Value -replace '<[^>]+>', '')) } }
@@ -502,9 +503,9 @@ function Get-TestingStepTimes {
                 $start = $meta.StepStart.($order[$i]); if ($null -eq $start) { continue }
                 $end = [double]$meta.Elapsed
                 for ($j = $i + 1; $j -lt $order.Count; $j++) { if ($null -ne $meta.StepStart.($order[$j])) { $end = [double]$meta.StepStart.($order[$j]); break } }
-                $seconds[$order[$i]] = [int][Math]::Max(0, $end - [double]$start)
+                $seconds[$order[$i]] = Get-WholeSeconds ($end - [double]$start)
             }
-            return & $format ([pscustomobject]$seconds) ([int]$meta.Elapsed) 'the saved state of the unfinished scan'
+            return & $format ([pscustomobject]$seconds) (Get-WholeSeconds ([double]$meta.Elapsed)) 'the saved state of the unfinished scan'
         } catch {}
     }
     return [pscustomobject]@{ Source = $null; Text = 'not known (no scan in this session, no scan report and no saved state; see the logs)' }
@@ -742,7 +743,7 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
                     $output = $entry.Open()
                     try { $coder.CodeFile($source.Path, $source.Kind, $output) } finally { $output.Dispose() }
                     [void]$listed.Add(('  {0,-52} {1}' -f $source.Entry, $source.Note))
-                } catch { [void]$failed.Add("  $($source.Entry): $($coder.Code($_.Exception.Message))") }
+                } catch { [void]$failed.Add("  $($source.Entry): $($coder.Code((Get-ErrorWords $_ -Log)))") }
             }
             $writeEntry = {
                 param([string]$Entry, [string]$Text, $Encoding)
@@ -826,7 +827,7 @@ function New-TestingDataZip($Browser, [datetime]$Now = (Get-Date)) {
         [IO.File]::Move($keyPartial, $keyPath)
     } catch {
         foreach ($leftover in @($partial, ($partial + '.key'))) { if (Test-Path -LiteralPath $leftover) { Remove-Item -LiteralPath $leftover -Force -ErrorAction SilentlyContinue } }
-        throw "Could not collect the testing data: $($_.Exception.Message)"
+        throw "Could not collect the testing data: $(Get-ErrorWords $_)"
     }
     $bytes = (Get-Item -LiteralPath $target).Length
     $script:TestingZip = [pscustomobject]@{ Path = $target; Folder = $folder; KeyPath = $keyPath; Bytes = $bytes; Files = $sources.Count + 2 - $failed.Count; Codes = $coder.CodeCount }
@@ -1004,7 +1005,7 @@ function Copy-TestingDataToDownloads($Zip) {
         if (-not $unsafe) { foreach ($name in @($made)) { try { if ([IO.File]::Exists($name)) { [IO.File]::Delete($name) } } catch {} } }
         # (a folder this call made and that has since become a link is not touched: it is not the folder this call made)
         if ($createdFolder -and -not $unsafe) { try { if ((Get-PathKind $createdFolder) -ne 'link') { [IO.Directory]::Delete($createdFolder) } } catch {} }
-        $record.Error = $_.Exception.Message; $record.Verified = $false; $record.Folder = $null; $record.Zip = $null; $record.Key = $null; $record.Sha256 = $null; $record.KeySha256 = $null
+        $record.Error = (Get-ErrorWords $_); $record.Verified = $false; $record.Folder = $null; $record.Zip = $null; $record.Key = $null; $record.Sha256 = $null; $record.KeySha256 = $null
         $script:TestingCopy = [pscustomobject]$record
         Write-Log "Testing data copy not made: $($record.Error)"
     }
@@ -1028,7 +1029,7 @@ function Test-TestingCopy([string]$FolderToRemove) {
     try {
         $realRemove = Get-CopyRealPath $FolderToRemove
         foreach ($path in @($copy.Zip, $copy.Key)) { if (Test-CopyInside (Get-CopyRealPath $path) $realRemove) { return "The copy is inside the folder to be removed: $path" } }
-    } catch { return $_.Exception.Message }
+    } catch { return (Get-ErrorWords $_) }
     return $null
 }
 
@@ -1150,7 +1151,7 @@ function Get-OrganizerState($ResultsPart = $null) {
             $info.Free = Get-FreeBytes $drive
             $needed = $info.Required + $(if ($info.Required -gt 0) { [long]$Settings.FreeSpaceMarginBytes } else { 0 })
             if ($needed -gt $info.Free) { $info.Missing = $needed - $info.Free }
-        } catch { $info.Error = $_.Exception.Message }
+        } catch { $info.Error = (Get-ErrorWords $_) }
         $driveInfo[$drive] = $info
         [void]$space.Add($info)
     }

@@ -17,7 +17,7 @@ if ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'THIS CO
 
 # The version: on the console, on the page, in the log and in the testing data. A test release changes it here, together
 # with the version README.md and CONTRIBUTING.md name at their top (a test checks that the three are the same).
-$script:OrganizerVersion = '2.0-beta.21'
+$script:OrganizerVersion = '2.0-beta.22'
 
 # ================================ SETTINGS ================================
 $Settings = @{
@@ -115,6 +115,14 @@ $Settings = @{
         en = @('spring', 'summer', 'autumn', 'fall', 'winter', 'birthday', 'wedding', 'vacation', 'holiday', 'trip', 'travel', 'party', 'christmas', 'new year', 'graduation', 'internship')
         ua = @('весна', 'літо', 'осінь', 'зима', 'день народження', 'весілля', 'відпустка', 'канікули', 'свято', 'поїздка', 'подорож', 'вечірка', 'різдво', 'новий рік', 'випускний', 'практика')
         ru = @('весна', 'лето', 'осень', 'зима', 'день рождения', 'свадьба', 'отпуск', 'каникулы', 'праздник', 'поездка', 'путешествие', 'вечеринка', 'рождество', 'новый год', 'выпускной', 'практика')
+    }
+    # Words that say a folder holds an old copy or a backup. A folder name that holds one, also inside a longer name, as a
+    # whole word ("Saves old", "old_saves", "Backup 2"; not "Golden" or "Holder"), scores as low as a generic name, so a
+    # copy under it is the one to remove. Only folder names count, and only for which copy stays.
+    OldCopyWords           = [ordered]@{
+        en = @('old', 'backups?', 'archive[sd]?')
+        ua = @('стар[еі]', 'резервна копія', 'бекапи?', 'архів')
+        ru = @('стар(ое|ые)', 'резервная копия', 'бэкапы?', 'бекапы?', 'архив')
     }
     # A year in a name (1950 to 2049, not part of a longer number) makes the name descriptive, as those words do.
     YearPattern            = '(?<!\d)(19[5-9]\d|20[0-4]\d)(?!\d)'
@@ -305,7 +313,7 @@ try {
     }
 } catch {
     # An error that ends the server: its text goes to the log too, then on as before (the console shows it, exit code 1).
-    Write-StopReason "The organizer stopped after an error: $($_.Exception.Message)" -LogOnly
+    Write-StopReason "The organizer stopped after an error: $(Get-ErrorWords $_ -Log)" -LogOnly
     throw
 } finally {
     # A second start from now on waits for this one to stop (src\Server.ps1).

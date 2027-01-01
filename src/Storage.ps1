@@ -314,7 +314,7 @@ function Test-FileInUse([string]$Path) {
     } catch [IO.IOException] {
         return $true
     } catch {
-        throw "Cannot safely check whether '$Path' is in use: $($_.Exception.Message)"
+        throw "Cannot safely check whether '$Path' is in use: $(Get-ErrorWords $_)"
     }
 }
 
@@ -372,7 +372,8 @@ function Get-VolumeId([string]$Path) {
 
 # Where a path really is on disk: volume serial + file ID, and the real path with every junction, link,
 # subst drive and mount point resolved. Two paths with the same ID are one and the same item.
-# Why it could not be loaded is kept for the start-up warning (Test-PhysicalLookup).
+# Why it could not be loaded is kept for the start-up warning (Test-PhysicalLookup). The raw message on purpose: the
+# compiler's own lines, which Test-PhysicalLookup and Get-CodeBlockedText read themselves.
 $script:PhysicalLoadError = $null
 try {
     Add-Type -LiteralPath (Join-Path $script:AppRoot 'csharp\OrganizerPhysical.cs')
@@ -757,7 +758,7 @@ function Test-Readable([string]$Path, [bool]$IsFolder) {
 function Get-FreeBytes([string]$Path) {
     $root = Get-VolumeRoot $Path
     try { return [long](New-Object System.IO.DriveInfo($root)).AvailableFreeSpace }
-    catch { throw "Cannot determine free space for '$root': $($_.Exception.Message)" }
+    catch { throw "Cannot determine free space for '$root': $(Get-ErrorWords $_)" }
 }
 
 # Only fixed drives with an enabled Recycle Bin that is big enough qualify; anything else is left
@@ -939,7 +940,7 @@ function Get-BrowseState([string]$Path, [string]$View) {
             [void]$folders.Add([pscustomobject]@{ Name = $entry.Name; Path = $entry.FullName })
         }
     } catch {
-        $listingError = $_.Exception.Message
+        $listingError = (Get-ErrorWords $_)
     }
     $parent = [IO.Directory]::GetParent($current)
     return [pscustomobject]@{
@@ -1014,7 +1015,7 @@ function Read-HashCache {
                 $parts = $line.Split("`t")
                 if ($parts.Count -ge 5) { $cache[$parts[0]] = $parts }
             }
-        } catch { Write-Log "Hash cache could not be read, starting fresh: $($_.Exception.Message)" }
+        } catch { Write-Log "Hash cache could not be read, starting fresh: $(Get-ErrorWords $_ -Log)" }
     }
     return ,$cache
 }
@@ -1050,7 +1051,7 @@ function Save-HashCache([switch]$Final) {
         if (Test-Path -LiteralPath $script:HashCachePath) { [IO.File]::Replace($temporary, $script:HashCachePath, [NullString]::Value) }
         else { [IO.File]::Move($temporary, $script:HashCachePath) }
         if ($script:Job) { $script:Job.SavedAt = Get-Date; $script:Job.LastCheckpoint = Get-Date }
-    } catch { Write-Log "Hash cache could not be saved: $($_.Exception.Message)" }
+    } catch { Write-Log "Hash cache could not be saved: $(Get-ErrorWords $_ -Log)" }
 }
 
 # ---------------------------------------------------------------- unfinished scans and sleep
@@ -1061,7 +1062,7 @@ function Save-LastScan([bool]$Completed) {
     try {
         $record = [pscustomobject]@{ Roots = @($script:ScanRoots); Excluded = @($script:ScanExcluded); Started = $script:ScanStarted; Completed = $Completed }
         [IO.File]::WriteAllText($script:LastScanPath, (ConvertTo-Json -InputObject $record -Compress), (New-Object System.Text.UTF8Encoding($false)))
-    } catch { Write-Log "Could not record the scan state: $($_.Exception.Message)" }
+    } catch { Write-Log "Could not record the scan state: $(Get-ErrorWords $_ -Log)" }
 }
 
 # The folders the last scan excluded, as last-scan.json holds them ("Continue unfinished scan" keeps them); none when it
@@ -1104,24 +1105,30 @@ $script:ScanStatePath = Join-Path (Split-Path $script:HashCachePath) 'scan-state
 function Remove-ScanState {
     foreach ($folder in @($script:ScanStatePath, ($script:ScanStatePath + '.tmp'))) {
         if (Test-Path -LiteralPath $folder) {
-            try { Remove-Item -LiteralPath $folder -Recurse -Force } catch { Write-Log "Could not remove saved scan progress: $($_.Exception.Message)" }
+            try { Remove-Item -LiteralPath $folder -Recurse -Force } catch { Write-Log "Could not remove saved scan progress: $(Get-ErrorWords $_ -Log)" }
         }
     }
 }
 
 function Get-ScanElapsed { return [double]$script:Job.ElapsedOffset + $script:Job.Watch.Elapsed.TotalSeconds }
 
-# Seconds spent in each step so far (pauses not counted); a step that has not started is left out.
-function Get-StepSeconds {
+# Whole seconds, rounded down, as Format-Hms shows them: the steps and the total are all rounded the same way, so no
+# step shows more time than the whole scan, and the steps never add up to more than the total.
+function Get-WholeSeconds([double]$Seconds) { return [long][Math]::Floor([Math]::Max([double]0, $Seconds)) }
+
+# Seconds spent in each step so far (pauses not counted), in whole seconds; a step that has not started is left out.
+# $Now is the scan's time to count the running step up to: give the one a total shown with the steps is read from, so
+# both come from one reading of the clock.
+function Get-StepSeconds($Now = $null) {
     $order = @('enumerate', 'partial', 'hash', 'folders', 'done')
-    $now = Get-ScanElapsed
+    $now = if ($null -ne $Now) { [double]$Now } else { Get-ScanElapsed }
     $result = [ordered]@{}
     for ($i = 0; $i -lt 4; $i++) {
         $name = $order[$i]
         if (-not $script:Job.StepStart.ContainsKey($name)) { continue }
         $end = $now
         for ($j = $i + 1; $j -lt $order.Count; $j++) { if ($script:Job.StepStart.ContainsKey($order[$j])) { $end = $script:Job.StepStart[$order[$j]]; break } }
-        $result[$name] = [int][Math]::Max([double]0, [double]($end - $script:Job.StepStart[$name]))
+        $result[$name] = Get-WholeSeconds ([double]$end - [double]$script:Job.StepStart[$name])
     }
     return [pscustomobject]$result
 }
@@ -1153,7 +1160,7 @@ function Save-ScanState([bool]$Complete) {
         $tops = foreach ($top in $script:Tops) {
             [pscustomobject]@{
                 Id = $top.Id; Path = $top.Path; Name = $top.Name; IsDirectory = $top.IsDirectory; Size = $top.Size; MoveSize = $top.MoveSize
-                FileCount = $top.FileCount; Root = $top.Root; RootLength = $top.RootLength; UnsafeReason = $top.UnsafeReason; Modified = $top.Modified; Stats = $top.Stats
+                FileCount = $top.FileCount; Root = $top.Root; RootLength = $top.RootLength; UnsafeReason = $top.UnsafeReason; Modified = $top.Modified; Stats = $top.Stats; Unscanned = $top.Unscanned
             }
         }
         # Version 4 (Test-SavedFormat): names Windows reserves for a device left out too; 3: names ending in a dot or a
@@ -1163,7 +1170,7 @@ function Save-ScanState([bool]$Complete) {
             Version = $script:ProgressFormatVersion; Roots = @($job.Roots); Complete = $Complete; Started = $script:ScanStarted; StepStart = $job.StepStart
             InstallRoots = @($script:InstallRoots.ToArray())
             DuplicatesOnly = [bool]$script:ScanDuplicatesOnly; KeepInPlace = @($script:ScanKeepFolders); KeepExcept = @($script:ScanKeepExcept); Excluded = @($script:ScanExcluded)
-            RootIndex = $job.RootIndex; NextTop = $job.NextTop; DirsScanned = $job.DirsScanned; FilesFound = $job.FilesFound; Elapsed = [int](Get-ScanElapsed)
+            RootIndex = $job.RootIndex; NextTop = $job.NextTop; DirsScanned = $job.DirsScanned; FilesFound = $job.FilesFound; Elapsed = [double](Get-ScanElapsed)
             Stack = @($job.Stack | ForEach-Object { [pscustomobject]@{ Path = $_.Path; TopId = $_.Top.Id } })
             Tops = @($tops); Skipped = @($script:Skipped.ToArray())
             # Synced items found by their cloud tags outside the sync roots Windows lists, and the online-only files and folders left out.
@@ -1177,7 +1184,7 @@ function Save-ScanState([bool]$Complete) {
         $job.SavedAt = Get-Date
         $job.LastCheckpoint = Get-Date
         Write-Log "Step 1 progress saved: $($job.FilesFound) files, $($job.Stack.Count) folders still to look through$(if ($Complete) { ' (step 1 finished)' })."
-    } catch { Write-Log "Step 1 progress could not be saved: $($_.Exception.Message)" }
+    } catch { Write-Log "Step 1 progress could not be saved: $(Get-ErrorWords $_ -Log)" }
 }
 
 # ---------------------------------------------------------------- finished results kept on disk
@@ -1216,6 +1223,14 @@ function Read-DotItems([string]$Path) {
     }
 }
 
+# What a saved item holds that the scan did not read, by kind (TopRec.Unscanned). Saved by an earlier version, which did
+# not count the kinds: none, so the scan report names all of it "other files the scan does not read" (Get-UnscannedNote).
+function ConvertFrom-SavedUnscanned($Saved) {
+    $parts = New-UnscannedParts
+    if ($null -ne $Saved) { foreach ($kind in @($parts.Keys)) { $value = $Saved.$kind; if ($null -ne $value) { $parts[$kind] = [long]$value } } }
+    return $parts
+}
+
 function Join-Tsv([object[]]$Values) {
     $parts = New-Object 'string[]' $Values.Length
     for ($i = 0; $i -lt $Values.Length; $i++) { $parts[$i] = ([string]$Values[$i]).Replace("`t", ' ').Replace("`r", ' ').Replace("`n", ' ') }
@@ -1224,7 +1239,7 @@ function Join-Tsv([object[]]$Values) {
 
 function Remove-ScanResults {
     foreach ($folder in @($script:ResultsPath, ($script:ResultsPath + '.tmp'))) {
-        if (Test-Path -LiteralPath $folder) { try { Remove-Item -LiteralPath $folder -Recurse -Force } catch { Write-Log "Could not remove saved results: $($_.Exception.Message)" } }
+        if (Test-Path -LiteralPath $folder) { try { Remove-Item -LiteralPath $folder -Recurse -Force } catch { Write-Log "Could not remove saved results: $(Get-ErrorWords $_ -Log)" } }
     }
 }
 
@@ -1256,7 +1271,7 @@ function Save-ScanResults {
         $tops = foreach ($top in $script:Tops) {
             [pscustomobject]@{
                 Id = $top.Id; Path = $top.Path; Name = $top.Name; IsDirectory = $top.IsDirectory; Size = $top.Size; MoveSize = $top.MoveSize
-                FileCount = $top.FileCount; Root = $top.Root; RootLength = $top.RootLength; UnsafeReason = $top.UnsafeReason; Modified = $top.Modified; Class = $top.Class
+                FileCount = $top.FileCount; Root = $top.Root; RootLength = $top.RootLength; UnsafeReason = $top.UnsafeReason; Modified = $top.Modified; Class = $top.Class; Unscanned = $top.Unscanned
             }
         }
         # The role of each chosen folder and the group items (results saved before have neither).
@@ -1264,7 +1279,7 @@ function Save-ScanResults {
         foreach ($group in $script:GroupTops) {
             [void]$groups.Add([pscustomobject]@{
                 Id = $group.Id; Kind = $group.Kind; Path = $group.Path; Name = $group.Name; IsDirectory = $true; Size = $group.Size; MoveSize = $group.MoveSize
-                FileCount = $group.FileCount; Root = $group.Root; RootLength = $group.RootLength; UnsafeReason = $group.UnsafeReason; Modified = $group.Modified; Class = $group.Class
+                FileCount = $group.FileCount; Root = $group.Root; RootLength = $group.RootLength; UnsafeReason = $group.UnsafeReason; Modified = $group.Modified; Class = $group.Class; Unscanned = $group.Unscanned
                 Members = @($group.Members)
             })
         }
@@ -1287,7 +1302,7 @@ function Save-ScanResults {
         if (Test-Path -LiteralPath $script:ResultsPath) { Remove-Item -LiteralPath $script:ResultsPath -Recurse -Force }
         Rename-Item -LiteralPath $temporary -NewName (Split-Path $script:ResultsPath -Leaf)
         Write-Log "Results saved, so a restart shows them again: $($script:DupGroups.Count) duplicate groups, $($script:Tops.Count) top-level items."
-    } catch { Write-Log "Results could not be saved: $($_.Exception.Message)" }
+    } catch { Write-Log "Results could not be saved: $(Get-ErrorWords $_ -Log)" }
 }
 
 # The copies of the rows that are no longer there leave them, when saved results are loaded (Import-ScanResults: every
@@ -1461,7 +1476,7 @@ function Import-ScanResults {
             $top = [TopRec]@{
                 Id = [string]$saved.Id; Path = [string]$saved.Path; Name = [string]$saved.Name; IsDirectory = [bool]$saved.IsDirectory
                 Size = [long]$saved.Size; MoveSize = [long]$saved.MoveSize; FileCount = [int]$saved.FileCount; Root = [string]$saved.Root
-                RootLength = [int]$saved.RootLength; UnsafeReason = $saved.UnsafeReason; Stats = (New-TopStats); Class = $class; Modified = [string]$saved.Modified
+                RootLength = [int]$saved.RootLength; UnsafeReason = $saved.UnsafeReason; Stats = (New-TopStats); Class = $class; Modified = [string]$saved.Modified; Unscanned = (ConvertFrom-SavedUnscanned $saved.Unscanned)
             }
             # Its own path holds such a name: blocked, so it is never moved nor a name looked up for it at the destination.
             if (Test-LeftOutPath $top.Path) { $top.UnsafeReason = "Its path holds $(Get-LeftOutWhat $top.Path) (not compared): $($top.Path)" }
@@ -1501,7 +1516,7 @@ function Import-ScanResults {
                 $group = [pscustomobject]@{
                     Id = [string]$saved.Id; Kind = [string]$saved.Kind; Path = [string]$saved.Path; Name = [string]$saved.Name; IsDirectory = $true
                     Size = [long]$saved.Size; MoveSize = [long]$saved.MoveSize; FileCount = [int]$saved.FileCount; Root = [string]$saved.Root
-                    RootLength = [int]$saved.RootLength; UnsafeReason = $saved.UnsafeReason; Stats = (New-TopStats); Class = $class; Modified = [string]$saved.Modified
+                    RootLength = [int]$saved.RootLength; UnsafeReason = $saved.UnsafeReason; Stats = (New-TopStats); Class = $class; Modified = [string]$saved.Modified; Unscanned = (ConvertFrom-SavedUnscanned $saved.Unscanned)
                     Members = [string[]]$members
                 }
                 if (Test-LeftOutPath $group.Path) { $group.UnsafeReason = "Its path holds $(Get-LeftOutWhat $group.Path) (not compared): $($group.Path)" }
@@ -1545,7 +1560,7 @@ function Import-ScanResults {
         $script:Scanned = $true
         Write-Log "Loaded the results saved $($meta.Saved): $($script:DupGroups.Count) duplicate groups, $($script:Tops.Count) top-level items; $gone copies no longer exist and were left out ($([int]$watch.Elapsed.TotalSeconds) s)."
     } catch {
-        Write-Log "Saved results could not be loaded, so scan again: $($_.Exception.Message)"
+        Write-Log "Saved results could not be loaded, so scan again: $(Get-ErrorWords $_ -Log)"
         $script:DupGroups = @(); $script:Tops = New-Object 'System.Collections.Generic.List[object]'; $script:TopById = @{}; $script:EmptyFolders = @()
         $script:Skipped = New-Object 'System.Collections.Generic.List[object]'; $script:Scanned = $false
         $script:GroupTops = New-Object 'System.Collections.Generic.List[object]'; $script:RootRoles = New-Object 'System.Collections.Generic.List[object]'; $script:RoleOverrides = @{}
@@ -1597,7 +1612,7 @@ function Start-ScanStateRestore {
         $top = [TopRec]@{
             Id = [string]$saved.Id; Path = [string]$saved.Path; Name = [string]$saved.Name; IsDirectory = [bool]$saved.IsDirectory
             Size = [long]$saved.Size; MoveSize = [long]$saved.MoveSize; FileCount = [int]$saved.FileCount; Root = [string]$saved.Root
-            RootLength = [int]$saved.RootLength; UnsafeReason = $saved.UnsafeReason; Stats = $stats; Class = $null; Modified = [string]$saved.Modified
+            RootLength = [int]$saved.RootLength; UnsafeReason = $saved.UnsafeReason; Stats = $stats; Class = $null; Modified = [string]$saved.Modified; Unscanned = (ConvertFrom-SavedUnscanned $saved.Unscanned)
         }
         [void]$script:Tops.Add($top)
         $script:TopById[$top.Id] = $top

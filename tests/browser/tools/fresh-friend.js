@@ -104,11 +104,15 @@ function extract(name) {
   const dir = W + name;
   fs.mkdirSync(dir, { recursive: true });
   const r = psFile('extract.ps1', `$sh = New-Object -ComObject Shell.Application; $dst = $sh.NameSpace($env:FF_DIR); $dst.CopyHere($sh.NameSpace($env:FF_ZIP).Items(), 4 + 16 + 1024)
-$t = 0; while ($t -lt 90 -and -not (Test-Path -LiteralPath (Join-Path $env:FF_DIR '*\\Organize-Files.ps1'))) { Start-Sleep 1; $t++ }; Start-Sleep 3
-$top = Get-ChildItem -LiteralPath $env:FF_DIR | Select-Object -First 1
+$bat = 'Start File Organizer.bat'; $t = 0
+function Find-Prog { if (Test-Path -LiteralPath (Join-Path $env:FF_DIR $bat)) { return Get-Item -LiteralPath $env:FF_DIR }; Get-ChildItem -LiteralPath $env:FF_DIR -Directory | ? { Test-Path -LiteralPath (Join-Path $_.FullName $bat) } | Select-Object -First 1 }
+while ($t -lt 90 -and -not (Find-Prog)) { Start-Sleep 1; $t++ }; Start-Sleep 3
+$top = Find-Prog
+if (-not $top) { 'NOBAT|0|0'; return }
 $files = @(Get-ChildItem -LiteralPath $top.FullName -Recurse -File -Force)
 $marked = @($files | ? { (Get-Item -LiteralPath $_.FullName -Stream *).Stream -contains 'Zone.Identifier' })
-"$($top.Name)|$($files.Count)|$($marked.Count)"`, { FF_DIR: dir, FF_ZIP: ZIP_TO_EXTRACT });
+"$(if ($top.FullName -eq (Get-Item -LiteralPath $env:FF_DIR).FullName) { '.' } else { $top.Name })|$($files.Count)|$($marked.Count)"`, { FF_DIR: dir, FF_ZIP: ZIP_TO_EXTRACT });
+  if (/^NOBAT/.test(r) || !r) throw new Error('the ZIP holds no "Start File Organizer.bat" (at the top or one folder down): is it the right ZIP?');
   const [top, files, marked] = r.split('|');
   report.steps['extract ' + name] = { dir, top, files: Number(files), withMark: Number(marked) };
   if (files !== marked) note('medium', `extracted into "${name}": ${files} files, only ${marked} carry the Mark of the Web`);
@@ -218,7 +222,7 @@ async function runCopy(copy, label, steps, opts = {}) {
     if (short) await runCopy(short, 'short: 50% off! (copy)', ['first', 'quit']);
     if (clm) {
       const s = await runCopy(clm, 'Constrained Language (simulated)', [], { clm: true });
-      if (!s.started) note('medium', 'Constrained Language Mode: the start fails with a raw PowerShell error: ' + String(s.consoleAtFailure || '').replace(/\s+/g, ' ').slice(0, 300));
+      if (!s.started) { const t = String(s.consoleAtFailure || '').replace(/\s+/g, ' ').slice(0, 300); if (/can.t run on this PC/i.test(t)) report.steps['Constrained Language (simulated)'].friendlyMessage = true; else note('medium', 'Constrained Language Mode: the start fails with a raw PowerShell error: ' + t); }
     }
     if (flag('defender')) {
       const mp = path.join(process.env.ProgramFiles, 'Windows Defender', 'MpCmdRun.exe');

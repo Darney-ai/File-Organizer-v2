@@ -1075,12 +1075,13 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             # Per category: rows, extra copies and space to free say the same as the page.
             $checked = 0
             foreach ($category in $pageState.Categories) {
-                $row = [regex]::Match($summary, "<tr><td>$([regex]::Escape($category.Name))</td>((?:<td[^>]*>[^<]*</td>){6})</tr>")
+                # Seven cells since "Size of these items" came after "Items to sort" (S46).
+                $row = [regex]::Match($summary, "<tr><td>$([regex]::Escape($category.Name))</td>((?:<td[^>]*>[^<]*</td>){7})</tr>")
                 $row.Success | Should Be $true
                 $cells = @([regex]::Matches($row.Groups[1].Value, '<td[^>]*>([^<]*)</td>') | ForEach-Object { $_.Groups[1].Value })
-                $cells[3] | Should Be (Format-Count ([int]$pageState.DupSummary.TotalsByCategory.($category.Name)))
-                $cells[4] | Should Be (Format-Count $category.DupCount)
-                $cells[5] | Should Be (Format-Bytes $totals[$category.Name].Bytes)
+                $cells[4] | Should Be (Format-Count ([int]$pageState.DupSummary.TotalsByCategory.($category.Name)))
+                $cells[5] | Should Be (Format-Count $category.DupCount)
+                $cells[6] | Should Be (Format-Bytes $totals[$category.Name].Bytes)
                 if ($category.DupCount) { $checked++ }
             }
             $checked | Should BeGreaterThan 0
@@ -4307,7 +4308,9 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 @($tdLines | Where-Object { $_ -like 'Scan finished in *' -and $_ -like '* 1 folders unreadable,*' }).Count | Should Be 1
                 $tdSkipped = @($script:Skipped | Where-Object { $_.Path -eq $tdClosed })
                 $tdSkipped.Count | Should Be 1
-                $tdSkipped[0].Reason | Should Match ('^Folder could not be read, so it was not compared: .*' + [regex]::Escape("'$tdClosed'"))
+                # The reason in plain words (S43): the list shows the path in a column of its own; Windows' message, with the
+                # path in it, stays in the log line below.
+                $tdSkipped[0].Reason | Should BeExactly 'Folder could not be read, so it was not compared: access denied by Windows: this account may not open it, it is read-only, or another program holds it'
                 # One line for it, the path in quotes, with the reason.
                 $tdRead = @($tdLines | Where-Object { $_ -like 'Could not read*' })
                 $tdRead.Count | Should Be 1
@@ -9938,7 +9941,9 @@ Read-InterruptedMove
                 $holds = "holds the Dropbox sync root '$dropboxRoot': never moved or removed, because Dropbox would sync the change to the cloud and to your other devices"
                 "$($holder.Keep) $($holder.Locked) $($holder.Synced) | $($holder.LockReason)" | Should Be "True True Dropbox | $holds"
                 "$($plain.Keep) $($plain.Delete) $($plain.Tier)" | Should Be 'False False R'
-                $plain.Note | Should Be 'the kept copy holds the Dropbox sync root, so this copy is not ticked for you: Dropbox can make what is in it online-only on this PC, and deleting it on another device deletes it here too. Tick it by hand to remove this copy'
+                # The two folders sit side by side under other names: the note says that too.
+                $plain.Note | Should Be ('the kept copy holds the Dropbox sync root, so this copy is not ticked for you: Dropbox can make what is in it online-only on this PC, and deleting it on another device deletes it here too. Tick it by hand to remove this copy' +
+                    "; the same folder is in this folder as 'В' too, and a program may need each by its name: review by hand, not ticked for you")
                 @($script:Tops | Where-Object { $_.Path -eq "$pairs\В" })[0].UnsafeReason | Should Be (& $upper $holds)
                 # a: refused, also without the lock.
                 $holder.Locked = $false; $holder.LockReason = $null
@@ -14076,10 +14081,12 @@ Read-InterruptedMove
             # Media is read, and Media\Saves is wholly inside Copies).
             $thing = "$exBase\Kit\Thing"; $thingSaves = "$thing\Saves"
             & $exFile 'Kit\Thing\steam_api.dll' 'steam'; & $exFile 'Kit\Thing\Thing.exe' 'thing'; & $exFile 'Kit\Thing\Saves\t.sav' 'tango'; & $exFile 'Tango\t.sav' 'tango'; & $exFile 'Tango\own.txt' 'oscar'
-            # Empty folders: in the chosen folder inside Thing, in Witcher (which holds its excluded bin), and one elsewhere.
+            # Empty folders: in the chosen folder inside Thing, in Witcher (which holds its excluded bin, and is one game
+            # for sitting right inside Games), and one elsewhere.
             $emptyHere = @("$thingSaves\emptydir", "$exBase\Games\Witcher\emptylogs", "$exBase\Photos\emptyok")
             foreach ($folder in $emptyHere) { [void][IO.Directory]::CreateDirectory($folder) }
             try {
+                $logStart = if ([IO.File]::Exists($script:LogPath)) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 }
                 & $exScan @($exBase, $thingSaves) @($thing, "$exBase\Games\Witcher\bin")
                 (@($script:ScanRoots) -join '|') | Should Be "$exBase|$thingSaves"
                 Get-UnitOfFolder $thing | Should BeNullOrEmpty
@@ -14097,10 +14104,13 @@ Read-InterruptedMove
                 (@((Get-LiveSnapshot "$exBase\Games\Witcher" $true).Keys) -join '|') | Should Be 'data\d.dat'
                 (Get-ErrorText { Get-LiveSnapshot "$exBase\Games\Witcher" $false }) | Should Be "Holds $exBase\Games\Witcher\bin, which you excluded from the scan, so it is not read"
                 # Nothing in them is removed, empty folders included: not listed, and refused with the reason of the lock.
+                # Witcher's is inside a game, and an empty folder's unit comes before what was excluded.
                 (@($script:EmptyFolders | Where-Object { $_.Path -like "$exBase\*" } | ForEach-Object { $_.Path }) -join '|') | Should Be "$exBase\Photos\emptyok"
-                [IO.File]::ReadAllText($script:LogPath) | Should Match ([regex]::Escape('Empty folders inside a folder you excluded from the scan, or inside one that holds it, are not listed: 2.'))
+                $scanLog = [IO.File]::ReadAllText($script:LogPath).Substring($logStart)
+                $scanLog | Should Match ([regex]::Escape('Empty folders inside games, programs and other units are not listed: 1.'))
+                $scanLog | Should Match ([regex]::Escape('Empty folders inside a folder you excluded from the scan, or inside one that holds it, are not listed: 1.'))
                 Get-EmptyFolderBlock "$thingSaves\emptydir" | Should Be $member.LockReason
-                Get-EmptyFolderBlock "$exBase\Games\Witcher\emptylogs" | Should Be "inside $exBase\Games\Witcher, which holds $exBase\Games\Witcher\bin, a folder you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed"
+                Get-EmptyFolderBlock "$exBase\Games\Witcher\emptylogs" | Should Be "inside the game (a folder right inside 'Games', kept whole like a game) at $exBase\Games\Witcher: only the whole game can be removed"
                 Get-EmptyFolderBlock "$exBase\Photos\emptyok" | Should BeNullOrEmpty
             } finally {
                 foreach ($folder in $emptyHere) { if ([IO.Directory]::Exists($folder)) { [IO.Directory]::Delete($folder) } }
@@ -14566,6 +14576,756 @@ Read-InterruptedMove
         # The links are removed one by one, never with what they point to, before the folder goes.
         foreach ($link in 'Посилання', 'Посилання 2') { $linkPath = Join-Path $locRoot $link; if (Test-Path -LiteralPath $linkPath) { [IO.Directory]::Delete($linkPath) } }
         [IO.Directory]::Delete($locRoot, $true)
+    }
+
+    # Old copies and backups (OldCopyWords): a folder whose name holds such a word, also inside a longer name, scores as
+    # low as a generic name, so the copy outside it stays. File names, photo sets and whole generic names read as before.
+    Describe 'A folder named for an old copy or a backup: the copy outside it stays' {
+        $oldMember = {
+            param([string]$Path, [long]$Ticks, [bool]$IsFolder)
+            [pscustomobject]@{ Path = $Path; Name = [IO.Path]::GetFileName($Path); Location = [IO.Path]::GetDirectoryName($Path); Score = (Get-PathScore $Path $IsFolder); Ticks = $Ticks; Depth = (Get-PathDepth $Path); Locked = $false; KeptIn = $null; Protected = $false; Synced = $false; Note = $null; Keep = $false; Tie = $false; Delete = $false }
+        }
+        $oldRow = {
+            param([string]$Kind, $Members)
+            $group = [pscustomobject]@{ Kind = $Kind; Relation = 'IDENTICAL'; Members = @($Members); Tie = $false; KeepReason = $null; Note = $null }
+            Set-GroupKeeper $group $true
+            "$(@($group.Members | Where-Object { $_.Keep })[0].Path) | $($group.KeepReason) | ticked: $(@($group.Members | Where-Object { $_.Delete } | ForEach-Object { $_.Path }) -join ', ') | tie: $($group.Tie)"
+        }
+        It 'scores such a folder name as low as a generic one, also inside a longer name, and a year in it still adds' {
+            (@('Saves old', 'old_saves', 'Backup 2', 'Backups', 'Backups of letters', 'Archived mail', 'Старі сейви', 'Резервна копія фото', 'Бэкапы игр', 'Архив писем', 'Saves', 'Backup 2019', 'Saves old - Copy') | ForEach-Object { "$_=$(Get-SegmentScore $_ -Folder)" }) -join '|' |
+                Should Be 'Saves old=-3|old_saves=-3|Backup 2=-3|Backups=-3|Backups of letters=-3|Archived mail=-3|Старі сейви=-3|Резервна копія фото=-3|Бэкапы игр=-3|Архив писем=-3|Saves=1|Backup 2019=-1|Saves old - Copy=-8'
+            # In a path: a folder above the copy counts once, the copy's own name (a folder) twice.
+            "$(Get-PathScore 'Q:\Quest\Saves' $true) $(Get-PathScore 'Q:\Quest\Saves old' $true) $(Get-PathScore 'Q:\Quest old\Saves' $true) $(Get-PathScore 'Q:\Quest old\slot1.sav' $false)" | Should Be '3 -5 -1 -1'
+        }
+        It 'never counts such a word inside another word, in a camelCase name, or in a file''s own name' {
+            (@('Golden', 'Bold', 'Holder', 'Behold', 'Olden', 'Oldtown', 'OldSaves', 'Backupper', 'Archivist', 'Застаріле', 'Старенькі', 'Архівіст') | Where-Object { $script:OldCopyWordRegex.IsMatch($_) -or (Get-SegmentScore $_ -Folder) -ne 1 }) -join '|' | Should Be ''
+            # A file's own name is read as before: "old notes.txt" is a descriptive name, in any folder.
+            "$(Get-SegmentScore 'old notes') $(Get-PathScore 'Q:\Quest\old notes.txt' $false) $(Get-PathScore 'Q:\Quest\new notes.txt' $false)" | Should Be '1 3 3'
+        }
+        It 'keeps the copy outside such a folder over newer and shallower ones, and names the folder in the reason' {
+            # Three copies of a folder of saves at one depth: the two newer ones are "Saves old" and the one under "Backup 2".
+            & $oldRow 'folders' @((& $oldMember 'Q:\Quest\Saves' 100 $true), (& $oldMember 'Q:\Quest\Saves old' 300 $true), (& $oldMember 'Q:\Backup 2\Saves' 200 $true)) |
+                Should Be "Q:\Quest\Saves | better described by its name or drive (score 3 against -1); the other copy's path holds 'Backup 2', a name for an old copy or a backup | ticked: Q:\Backup 2\Saves, Q:\Quest\Saves old | tie: False"
+            # A file: the copy in Documents is deeper and older, and still stays over the one in "Quest old".
+            & $oldRow 'files' @((& $oldMember 'Q:\Quest old\slot1.sav' 200 $false), (& $oldMember 'Q:\Documents\Quest\slot1.sav' 100 $false)) |
+                Should Be "Q:\Documents\Quest\slot1.sav | better described by its name or drive (score 2 against -1); the other copy's path holds 'Quest old', a name for an old copy or a backup | ticked: Q:\Quest old\slot1.sav | tie: False"
+            # Both copies under such a name: the reason names neither, and the time decides as before.
+            & $oldRow 'files' @((& $oldMember 'Q:\Backup 2\Quest\slot1.sav' 100 $false), (& $oldMember 'Q:\Saves old\Quest\slot1.sav' 200 $false)) |
+                Should Be 'Q:\Saves old\Quest\slot1.sav | TIE: names score the same; newer copy | ticked: Q:\Backup 2\Quest\slot1.sav | tie: True'
+        }
+        It 'leaves the other name rules as they were: a photo set''s name, whole generic names, and the two kinds of score apart' {
+            # Read as a folder in a path first, then as a photo set's name: each kind keeps its own score.
+            "$(Get-SegmentScore 'Old Town' -Folder) $(Get-SegmentScore 'Old Town') $(Get-SegmentScore 'Старе місто 2019')" | Should Be '-3 1 3'
+            # A folder of photos named "Old Town" is still a photo set.
+            $set = [DirRec]::new(); $set.Path = 'Q:\Trips\Old Town'; $set.Name = 'Old Town'; $set.Depth = 2
+            foreach ($k in 1..4) { [void]$set.Files.Add([pscustomobject]@{ Name = "p$k.jpg"; Extension = '.jpg'; Category = 'Pictures'; Size = [long]4096 }) }
+            [void]$script:UnitCache.Remove($set.Path)
+            try { "$((Get-UnitInfo $set).Kind)" | Should Be 'Photos' } finally { [void]$script:UnitCache.Remove($set.Path) }
+            # A whole generic name scores as before, once, as a folder or not.
+            (@('Old', 'Старе', 'Бекап', 'Backup - Copy') | ForEach-Object { "$_=$(Get-SegmentScore $_ -Folder)/$(Get-SegmentScore $_)" }) -join '|' | Should Be 'Old=-3/-3|Старе=-3/-3|Бекап=-3/-3|Backup - Copy=-8/-8'
+            # Only a folder name that scores lower for such a word is named in a reason: not a whole generic name, not a file's.
+            "$(Get-OldCopyFolderName 'Q:\Old\Backup\p.jpg' $false)|$(Get-OldCopyFolderName 'Q:\Quest\Saves old' $true)|$(Get-OldCopyFolderName 'Q:\Quest\Saves old' $false)|$(Get-OldCopyFolderName 'Q:\Backup 2 - Copy\Quest\p.jpg' $false)" |
+                Should Be '|Saves old||Backup 2 - Copy'
+        }
+        It 'reads its words from the settings file: a word of one''s own counts, and one that does not compile is named' {
+            $probe = "foreach (`$name in 'Saves spare', 'Saves old') { 'SCORE ' + `$name + '=' + (Get-SegmentScore `$name -Folder) }"
+            $own = Invoke-SettingsCase '{"OldCopyWords": {"en": ["spare"]}}' $probe
+            (@(($own.Output -split "`r?`n") | Where-Object { $_ -like 'SCORE *' }) -join '|') | Should Be 'SCORE Saves spare=-3|SCORE Saves old=1'
+            $bad = Invoke-SettingsCase '{"OldCopyWords": {"en": ["(old"]}}'
+            $bad.ExitCode | Should Be 1
+            $bad.Output | Should Match "invalid setting 'OldCopyWords' \(en\) regex '\(old'"
+        }
+    }
+
+    # Copies side by side (Get-BesideNames): a copy next to another copy of its row in the same folder, under another name
+    # and with a path that scores the same, is reviewed by hand and never ticked for you: a program may need each by its
+    # name (save slots, numbered autosaves). Real files in this run's folder: the last checks of a row open the kept copy.
+    Describe 'Copies side by side in one folder: reviewed by hand, never ticked for you' {
+        $sideRoot = Join-Path $runRoot 'side-by-side'
+        $sideFile = {
+            param([string]$Relative, [int]$Seed)
+            $path = Join-Path $sideRoot $Relative
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+            $bytes = New-Object byte[] 2048
+            (New-Object Random $Seed).NextBytes($bytes)
+            [IO.File]::WriteAllBytes($path, $bytes)
+        }
+        $sideMember = {
+            param([string]$Relative, [long]$Ticks, [bool]$IsFolder)
+            $path = Join-Path $sideRoot $Relative
+            [pscustomobject]@{ Path = $path; Name = [IO.Path]::GetFileName($path); Location = [IO.Path]::GetDirectoryName($path); Category = 'Other'; Size = [long]2048
+                Score = (Get-PathScore $path $IsFolder); Ticks = $Ticks; Depth = (Get-PathDepth $path); Locked = $false; LockReason = $null; KeptIn = $null; Protected = $false
+                Synced = $false; Note = $null; Keep = $false; Tie = $false; Delete = $false; Tier = ''; Role = 'copy' }
+        }
+        # Each copy as "path below this test's folder: kept, ticked or not ticked, its tier; its note".
+        $sideView = { param($Group) @($Group.Members | ForEach-Object { "$($_.Path.Substring($sideRoot.Length + 1)): $(if ($_.Keep) { 'kept' } elseif ($_.Delete) { 'ticked' } else { 'not ticked' }) $($_.Tier)$(if ($_.Note) { '; ' + $_.Note })" }) -join ' | ' }
+        $sideNote = { param([string]$Kind, [string]$Name) "the same $Kind is in this folder as '$Name' too, and a program may need each by its name: review by hand, not ticked for you" }
+        It 'leaves a copy next to another copy of its row unticked for review and says why; the copy elsewhere is still ticked' {
+            foreach ($relative in 'Quest\Profile\slot1.sav', 'Quest\Profile\slot2.sav', 'Elsewhere\Profile\slot1.sav') { & $sideFile $relative 4701 }
+            $files = New-DupGroup 'files' 'IDENTICAL' @((& $sideMember 'Elsewhere\Profile\slot1.sav' 100 $false), (& $sideMember 'Quest\Profile\slot2.sav' 200 $false), (& $sideMember 'Quest\Profile\slot1.sav' 300 $false))
+            Set-GroupKeeper $files $true
+            Complete-Group $files
+            & $sideView $files | Should Be ("Quest\Profile\slot1.sav: kept B | Quest\Profile\slot2.sav: not ticked R; $(& $sideNote 'file' 'slot1.sav') | Elsewhere\Profile\slot1.sav: ticked B")
+            ($files.Badges -join ',') | Should Be 'IDENTICAL,TIE,REVIEW'
+            # A row of folders: "Slot B" sits next to "Slot A", which stays.
+            foreach ($relative in 'Slots\Slot A', 'Slots\Slot B', 'Elsewhere\Slot A') { & $sideFile "$relative\state.dat" 4702 }
+            $folders = New-DupGroup 'folders' 'IDENTICAL' @((& $sideMember 'Elsewhere\Slot A' 100 $true), (& $sideMember 'Slots\Slot B' 200 $true), (& $sideMember 'Slots\Slot A' 300 $true))
+            Set-GroupKeeper $folders $true
+            Complete-Group $folders
+            & $sideView $folders | Should Be ("Slots\Slot A: kept B | Slots\Slot B: not ticked R; $(& $sideNote 'folder' 'Slot A') | Elsewhere\Slot A: ticked B")
+        }
+        It 'needs the same folder, the same score and a name not marked as a copy; reads a folder''s whole name' {
+            $copies = foreach ($c in @(@('Q:\Run\slot1.sav', 2), @('Q:\Run\slot1 - Copy.sav', 2), @('Q:\Run\Autosave (2).sav', 2), @('Q:\Run\quick.sav', 1), @('Q:\Other\slot1.sav', 2), @('Q:\RUN\Spare.sav', 1))) { [pscustomobject]@{ Path = $c[0]; Score = $c[1] } }
+            # A name marked as a copy is ticked as before (it still counts as the copy next to another); folders in any case.
+            # The list comes back whole, as one object: kept in a variable, never in @( ).
+            $names = Get-BesideNames $copies $false
+            ($names | ForEach-Object { "$_" }) -join '|' | Should Be 'slot1 - Copy.sav|||Spare.sav||quick.sav'
+            # "v1.0 - Copy" is a folder's whole name; as a file's, ".0 - Copy" would be its extension.
+            $dotted = foreach ($path in 'Q:\Run\v1.0 - Copy', 'Q:\Run\v1.0') { [pscustomobject]@{ Path = $path; Score = 1 } }
+            $asFolders = Get-BesideNames $dotted $true; $asFiles = Get-BesideNames $dotted $false
+            "$(($asFolders | ForEach-Object { "$_" }) -join '|') / $(($asFiles | ForEach-Object { "$_" }) -join '|')" | Should Be '|v1.0 - Copy / v1.0|v1.0 - Copy'
+            # No list when no copy is next to another: one copy; two in two folders, with two scores, or both marked as a copy.
+            $copy = { param([string]$Path, [int]$Score) [pscustomobject]@{ Path = $Path; Score = $Score } }
+            $none = @(
+                $null -eq (Get-BesideNames @((& $copy 'Q:\Run\one.sav' 0)) $false)
+                $null -eq (Get-BesideNames @((& $copy 'Q:\Run\a.sav' 0), (& $copy 'Q:\Away\a.sav' 0)) $false)
+                $null -eq (Get-BesideNames @((& $copy 'Q:\Run\a.sav' 0), (& $copy 'Q:\Run\b.sav' 1)) $false)
+                $null -eq (Get-BesideNames @((& $copy 'Q:\Run\a - Copy.sav' 0), (& $copy 'Q:\Run\a (2).sav' 0)) $false))
+            ($none -join ',') | Should Be 'True,True,True,True'
+            # Two copies in one folder, its name in two cases.
+            ((Get-BesideNames @((& $copy 'Q:\RUN\a.sav' 0), (& $copy 'Q:\run\b.sav' 0)) $false) -join '|') | Should Be 'b.sav|a.sav'
+        }
+        It 'works it out again each time the keeper is chosen: a copy no longer next to another is ticked again' {
+            foreach ($relative in 'Rows\Slot A', 'Rows\Slot B', 'Away\Slot A') { & $sideFile "$relative\state.dat" 4703 }
+            $group = New-DupGroup 'folders' 'IDENTICAL' @((& $sideMember 'Rows\Slot A' 300 $true), (& $sideMember 'Rows\Slot B' 200 $true), (& $sideMember 'Away\Slot A' 250 $true))
+            Set-GroupKeeper $group $true
+            (@($group.Members | ForEach-Object { "$($_.Path.Substring($sideRoot.Length + 1)) $([bool]$_.Delete) $($_.Beside)" }) -join ', ') | Should Be 'Rows\Slot A False , Away\Slot A True , Rows\Slot B False Slot A'
+            # As the step that reports only the highest matching folders does: a copy leaves the row and the keeper is chosen again.
+            $group.Members = @($group.Members | Where-Object { $_.Name -ne 'Slot A' -or $_.Path -notlike '*\Rows\*' })
+            Set-GroupKeeper $group $true
+            (@($group.Members | ForEach-Object { "$($_.Path.Substring($sideRoot.Length + 1)) $([bool]$_.Delete) $($_.Beside)" }) -join ', ') | Should Be 'Away\Slot A False , Rows\Slot B True '
+        }
+        It 'leaves the rest as it was: a book''s zip next to its plain copy, a name that scores lower, folders with the same files under other names' {
+            # The zip stays and the plain copy next to it is ticked, as before: copies of one book are not the same file.
+            $book = New-DupGroup 'files' 'SAME_BOOK' @((& $sideMember 'Books\novel.fb2' 100 $false), (& $sideMember 'Books\novel.zip' 100 $false))
+            Set-GroupKeeper $book $true
+            (@($book.Members | ForEach-Object { "$($_.Name) $($_.Keep) $($_.Delete) $([bool]$_.Beside)" }) -join ', ') | Should Be 'novel.zip True False False, novel.fb2 False True False'
+            # A name a camera made scores lower than a word: the copy under it is ticked, as before.
+            $named = New-DupGroup 'files' 'IDENTICAL' @((& $sideMember 'Harbour\IMG_1234.jpg' 200 $false), (& $sideMember 'Harbour\Lighthouse.jpg' 100 $false))
+            Set-GroupKeeper $named $true
+            (@($named.Members | ForEach-Object { "$($_.Name) $($_.Keep) $($_.Delete) $([bool]$_.Beside)" }) -join ', ') | Should Be 'Lighthouse.jpg True False False, IMG_1234.jpg False True False'
+            # The same files under other names: reviewed already, with no second note.
+            $content = New-DupGroup 'folders' 'SAME_CONTENT' @((& $sideMember 'Rows\Slot A' 300 $true), (& $sideMember 'Rows\Slot B' 200 $true))
+            Set-GroupKeeper $content $false
+            @($content.Members | Where-Object { $_.Beside -or $_.Delete }).Count | Should Be 0
+        }
+        It 'says the same under the copy in the duplicates listed while a scan runs' {
+            $saved = @{ Job = $script:Job; Files = $script:Files; Keep = $script:ScanKeepFolders }
+            try {
+                # Paths only, on no folder of this run: the list reads no file, and this run's folder is under AppData,
+                # where every copy is locked (a row with every copy locked is not listed).
+                $script:Files = New-Object 'System.Collections.Generic.List[object]'
+                foreach ($c in @(@('Quest\Profile\slot1.sav', 300), @('Quest\Profile\slot2.sav', 200), @('Elsewhere\Profile\slot1.sav', 100))) {
+                    $path = 'Q:\' + $c[0]
+                    [void]$script:Files.Add([pscustomobject]@{ Path = $path; Name = [IO.Path]::GetFileName($path); Dir = [IO.Path]::GetDirectoryName($path); Size = [long]2048; Ticks = [long]$c[1]; Hash = 'H-side'; Category = 'Other' })
+                }
+                $count = New-Object 'System.Collections.Generic.Dictionary[string,int]'; $count['H-side'] = 3
+                $script:ScanKeepFolders = @()
+                $script:Job = @{ Phase = 'folders'; HashCount = $count; LiveGroups = $null; LiveTotals = $null; LiveSorted = $null }
+                $live = Get-LiveDuplicates ([pscustomobject]@{ category = 'All'; offset = 0; limit = 100; sort = ''; desc = $false })
+                (@($live.Groups[0].Members | ForEach-Object { "$($_.Path.Substring(3))|$($_.Keep)|$($_.Note)" }) -join ' / ') |
+                    Should Be "Quest\Profile\slot1.sav|True| / Quest\Profile\slot2.sav|False|$(& $sideNote 'file' 'slot1.sav') / Elsewhere\Profile\slot1.sav|False|"
+            } finally { $script:Job = $saved.Job; $script:Files = $saved.Files; $script:ScanKeepFolders = $saved.Keep }
+        }
+        It 'works out thousands of copies in one folder in one pass' {
+            $many = foreach ($k in 1..5000) { [pscustomobject]@{ Path = "Q:\Autosaves\auto$k.sav"; Score = 2 } }
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            $names = Get-BesideNames $many $false
+            $watch.Stop()
+            "$($names.Count) $(@($names | Where-Object { $_ }).Count) $($names[0]) $($names[4999])" | Should Be '5000 5000 auto2.sav auto1.sav'
+            # Copy by copy against every other, 5000 copies are 25 million comparisons: minutes in PowerShell. One pass: well under a second.
+            $watch.Elapsed.TotalSeconds | Should BeLessThan 10
+        }
+    }
+    Describe 'A folder right inside a folder of games: one game, kept, compared and sorted whole' {
+        $gfRoot = "$moveSrc\U48"
+        $gfReason = "game (a folder right inside 'Games', kept whole like a game)"
+        function New-GamesFolderFile([string]$Relative, [int]$Seed, [int]$Size = 4096) {
+            $path = Join-Path $gfRoot $Relative
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+            $bytes = New-Object byte[] $Size
+            (New-Object Random $Seed).NextBytes($bytes)
+            [IO.File]::WriteAllBytes($path, $bytes)
+        }
+        function Remove-GamesFolderFixture { if (Test-Path -LiteralPath $gfRoot) { Remove-Item -LiteralPath $gfRoot -Recurse -Force -ErrorAction SilentlyContinue } }
+        # The row that holds $Path, from the last scan.
+        function Get-GamesFolderRow([string]$Path) { return @($script:DupGroups | Where-Object { @($_.Members | Where-Object { $_.Path -eq $Path }).Count }) }
+        It 'is one game: what is inside is locked to the whole, its copy elsewhere is the one ticked' {
+            Remove-GamesFolderFixture
+            try {
+                $box = "$gfRoot\Games\Slot box"
+                New-GamesFolderFile 'Games\Slot box\slot1.sav' 4801; New-GamesFolderFile 'Games\Slot box\slot2.sav' 4802
+                New-GamesFolderFile 'Games\Slot box\auto\a.sav' 4803; New-GamesFolderFile 'Games\Slot box\auto\b.sav' 4803
+                New-GamesFolderFile 'Downloads\slot1.sav' 4801
+                Invoke-TestScan @("$gfRoot\Games", "$gfRoot\Downloads")
+                $info = Get-UnitInfo $script:Dirs[$box]
+                "$($info.Kind) | $($info.Reason) | $($info.GamesFolder)" | Should Be "Game | $gfReason | Games"
+                Get-LockReason "$box\slot1.sav" $false | Should Be "inside the $gfReason at $($box): only the whole game can be removed"
+                Get-LockReason "$box\auto" $true | Should Be "inside the $gfReason at $($box): only the whole game can be removed"
+                $row = @(Get-GamesFolderRow "$gfRoot\Downloads\slot1.sav")
+                $row.Count | Should Be 1
+                (@($row[0].Members | Sort-Object Path | ForEach-Object { "$($_.Path.Substring($gfRoot.Length)) $([bool]$_.Locked) $([bool]$_.Delete)" }) -join ', ') | Should Be '\Downloads\slot1.sav False True, \Games\Slot box\slot1.sav True False'
+                # Two copies that both sit inside it are not listed: it is compared only as a whole.
+                @(Get-GamesFolderRow "$box\auto\a.sav").Count | Should Be 0
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-GamesFolderFixture }
+        }
+        It 'is sorted to Games for sure, whatever its screenshots weigh; the same folder elsewhere goes to Pictures' {
+            Remove-GamesFolderFixture
+            try {
+                foreach ($k in 1..6) { New-GamesFolderFile "Games\Run shots\shot$k.png" (4810 + $k) 16384; New-GamesFolderFile "Downloads\Run shots\shot$k.png" (4820 + $k) 16384 }
+                # A save folder full of screenshots, two of them the same.
+                New-GamesFolderFile 'Games\Run shots\shot7.png' 4816 16384
+                New-GamesFolderFile 'Games\Run shots\run.sav' 4830; New-GamesFolderFile 'Downloads\Run shots\run.sav' 4831
+                Invoke-TestScan @("$gfRoot\Games", "$gfRoot\Downloads")
+                $shots = @($script:Tops | Where-Object { $_.Path -eq "$gfRoot\Games\Run shots" })[0]
+                ([long]$shots.Stats.CategoryBytes['Pictures'] / [double]$shots.Size) -gt 0.8 | Should Be $true
+                $class = $shots.Class
+                "$($class.Category) $($class.Sure) $($class.Score) | $(@($class.Reasons) -join '; ')" | Should Be "Games True 100 | a $gfReason"
+                # Nothing inside it is compared: its two same screenshots are no row.
+                @(Get-GamesFolderRow "$gfRoot\Games\Run shots\shot6.png").Count | Should Be 0
+                $elsewhere = @($script:Tops | Where-Object { $_.Path -eq "$gfRoot\Downloads\Run shots" })[0].Class
+                $elsewhere.Category | Should Be 'Pictures'
+                (Get-UnitInfo $script:Dirs["$gfRoot\Downloads\Run shots"]).GamesFolder | Should BeNullOrEmpty
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-GamesFolderFixture }
+        }
+        It 'is listed among the games found, also when it is the folder chosen; a folder chosen inside it stays' {
+            Remove-GamesFolderFixture
+            try {
+                $pack = "$gfRoot\Games\Mod pack"
+                New-GamesFolderFile 'Games\Mod pack\mods\m1.dat' 4840; New-GamesFolderFile 'Games\Mod pack\readme.txt' 4841
+                New-GamesFolderFile 'Games\Tool game\tool.exe' 4842; New-GamesFolderFile 'Games\Tool game\tool.dll' 4843
+                Invoke-TestScan @("$gfRoot\Games")
+                (@($script:AppUnits | ForEach-Object { "$($_.Kind):$($_.Name):$($_.GamesFolder)" } | Sort-Object) -join ', ') | Should Be 'Game:Mod pack:Games, Game:Tool game:'
+                @($script:AppUnits | Where-Object { $_.Name -eq 'Mod pack' })[0].Reason | Should Be $gfReason
+                [IO.File]::ReadAllText($script:LogPath) | Should Match 'Found 2 games and 0 programs\.'
+                # Chosen itself: one game that moves only whole, to Games for sure.
+                Invoke-TestScan @($pack)
+                $role = @($script:RootRoles | Where-Object { $_.Path -eq $pack })[0]
+                "$($role.AutoRole) $($role.CanSwitch) | $($role.Reason)" | Should Be "group False | one $($gfReason): it moves only as a whole"
+                $class = $script:TopById[$role.GroupId].Class
+                "$($class.Category) $($class.Sure)" | Should Be 'Games True'
+                (@($script:AppUnits | ForEach-Object { "$($_.Path)|$($_.GamesFolder)" }) -join ', ') | Should Be "$pack|Games"
+                # A folder chosen inside it: searched, but nothing in it is moved or removed. What is above it is read from the disk.
+                $mods = "$pack\mods"
+                Invoke-TestScan @($mods)
+                $role = @($script:RootRoles | Where-Object { $_.Path -eq $mods })[0]
+                $role.Reason | Should Be "inside the $gfReason at $($pack): it stays where it is; it is still searched for duplicates"
+                Get-LockReason "$mods\m1.dat" $false | Should Be "inside the $gfReason at $($pack): only the whole game can be removed"
+                # Above a chosen folder, a generic name right inside a folder of games counts too.
+                New-GamesFolderFile 'Games\Old\keep\k.dat' 4844
+                Invoke-TestScan @("$gfRoot\Games\Old\keep")
+                @($script:RootRoles | Where-Object { $_.Path -eq "$gfRoot\Games\Old\keep" })[0].Reason | Should Be "inside the $gfReason at $gfRoot\Games\Old: it stays where it is; it is still searched for duplicates"
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-GamesFolderFixture }
+        }
+        It 'is no unit in a folder of programs, two levels down, holding several games, holding no file, or as a loose file' {
+            Remove-GamesFolderFixture
+            try {
+                New-GamesFolderFile 'Programs\Old slots\s.sav' 4850
+                New-GamesFolderFile 'Games\Shelf\Inner\i.sav' 4851
+                foreach ($g in 'G1', 'G2') { New-GamesFolderFile "Games\Several\$g\$g.exe" 4852; New-GamesFolderFile "Games\Several\$g\$g.dll" 4853 }
+                [void][IO.Directory]::CreateDirectory("$gfRoot\Games\Empty box\Nothing")
+                New-GamesFolderFile 'Games\loose.zip' 4854
+                New-GamesFolderFile 'Games\GOG Games\Old slots\o.sav' 4855
+                Invoke-TestScan @("$gfRoot\Games", "$gfRoot\Programs")
+                $unitOf = { param($Relative) $record = $script:Dirs["$gfRoot\$Relative"]; if (-not $record) { return "$Relative not scanned" }; $info = Get-UnitInfo $record; return "$Relative = $(if ($info) { $info.Reason } else { 'none' })" }
+                & $unitOf 'Programs\Old slots' | Should Be 'Programs\Old slots = none'
+                # Two levels down: covered only through the folder above it.
+                & $unitOf 'Games\Shelf\Inner' | Should Be 'Games\Shelf\Inner = none'
+                (Get-OutermostUnit "$gfRoot\Games\Shelf\Inner").Path | Should Be "$gfRoot\Games\Shelf"
+                # A folder of several games is none, each game in it is one.
+                & $unitOf 'Games\Several' | Should Be 'Games\Several = none'
+                & $unitOf 'Games\Several\G1' | Should Be 'Games\Several\G1 = game (has .exe and .dll files)'
+                & $unitOf 'Games\Empty box' | Should Be 'Games\Empty box = none'
+                Get-LockReason "$gfRoot\Games\loose.zip" $false | Should BeNullOrEmpty
+                # A folder of games inside one is none; what is right inside it is one, for it.
+                & $unitOf 'Games\GOG Games' | Should Be 'Games\GOG Games = none'
+                & $unitOf 'Games\GOG Games\Old slots' | Should Be "Games\GOG Games\Old slots = game (a folder right inside 'GOG Games', kept whole like a game)"
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-GamesFolderFixture }
+        }
+        It 'takes a folder of archives for one game: moved to Games whole, its copy elsewhere ticked' {
+            Remove-GamesFolderFixture
+            try {
+                $setups = "$gfRoot\Games\Old setups"
+                New-GamesFolderFile 'Games\Old setups\part1.zip' 4860; New-GamesFolderFile 'Games\Old setups\part2.rar' 4861; New-GamesFolderFile 'Games\Old setups\disc.iso' 4862
+                New-GamesFolderFile 'Downloads\part1.zip' 4860
+                Invoke-TestScan @("$gfRoot\Games", "$gfRoot\Downloads")
+                (Get-UnitInfo $script:Dirs[$setups]).Reason | Should Be $gfReason
+                $class = @($script:Tops | Where-Object { $_.Path -eq $setups })[0].Class
+                "$($class.Category) $($class.Sure)" | Should Be 'Games True'
+                @($script:Tops | Where-Object { $_.Path -like "$setups\*" }).Count | Should Be 0
+                $row = @(Get-GamesFolderRow "$gfRoot\Downloads\part1.zip")
+                (@($row[0].Members | Sort-Object Path | ForEach-Object { "$($_.Path.Substring($gfRoot.Length)) $([bool]$_.Locked) $([bool]$_.Delete)" }) -join ', ') | Should Be '\Downloads\part1.zip False True, \Games\Old setups\part1.zip True False'
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-GamesFolderFixture }
+        }
+        It 'takes an album, a photo set and a generic or library name right inside a folder of games for one game too' {
+            Remove-GamesFolderFixture
+            try {
+                foreach ($k in 1..3) { New-GamesFolderFile "Games\Soundtrack\0$k Theme.mp3" (4870 + $k) 16384; New-GamesFolderFile "Downloads\Soundtrack\0$k Theme.mp3" (4880 + $k) 16384 }
+                New-GamesFolderFile 'Games\Soundtrack\cover.jpg' 4874; New-GamesFolderFile 'Downloads\Soundtrack\cover.jpg' 4884
+                foreach ($k in 1..4) { New-GamesFolderFile "Games\Trip 2019\p$k.jpg" (4890 + $k); New-GamesFolderFile "Downloads\Trip 2019\p$k.jpg" (4900 + $k) }
+                New-GamesFolderFile 'Games\New folder\n.dat' 4895
+                New-GamesFolderFile 'Games\Pictures\s.png' 4896
+                Invoke-TestScan @("$gfRoot\Games", "$gfRoot\Downloads")
+                foreach ($folderName in 'Soundtrack', 'Trip 2019', 'New folder', 'Pictures') {
+                    $info = Get-UnitInfo $script:Dirs["$gfRoot\Games\$folderName"]
+                    $class = @($script:Tops | Where-Object { $_.Path -eq "$gfRoot\Games\$folderName" })[0].Class
+                    "$folderName | $($info.Kind) | $($info.Reason) | $($class.Category) $($class.Sure)" | Should Be "$folderName | Game | $gfReason | Games True"
+                }
+                # The same album and photo set elsewhere are what they were.
+                (Get-UnitInfo $script:Dirs["$gfRoot\Downloads\Soundtrack"]).Reason | Should Be 'music album (has cover.jpg)'
+                (Get-UnitInfo $script:Dirs["$gfRoot\Downloads\Trip 2019"]).Kind | Should Be 'Photos'
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-GamesFolderFixture }
+        }
+    }
+    Describe 'Step times add up: whole seconds, rounded down (S44)' {
+        # A made-up scan with no clock running: 4.9 s in all, steps 2, 3 and 4 started at 4.6, 4.7 and 4.8 s. Rounded to
+        # the nearest second, step 1 (4.6 s) would show 5 s against a total of 4 s.
+        $stSaved = @{ Job = $script:Job; StatePath = $script:ScanStatePath; ReportPath = $script:ScanReportPath }
+        $stJob = {
+            param([double]$Offset, $Starts)
+            $byStep = @{}; foreach ($key in $Starts.Keys) { $byStep[$key] = [double]$Starts[$key] }
+            @{ ElapsedOffset = $Offset; Watch = (New-Object Diagnostics.Stopwatch); StepStart = $byStep; Roots = @('X:\Chosen'); RootIndex = 0; NextTop = 0
+                DirsScanned = 0; FilesFound = 0; Stack = (New-Object 'System.Collections.Generic.Stack[object]'); OnlineOnly = 0; OnlineFolders = 0
+                CatFiles = @{}; CatDups = @{}; CatBytes = @{}; CatDupBytes = @{} }
+        }
+        $stRoot = Join-Path $runRoot 'step-times'
+        [void][IO.Directory]::CreateDirectory($stRoot)
+
+        It 'rounds each step and the total down: no step shows more than the total, and the steps add up to no more than it' {
+            try {
+                $script:Job = & $stJob 4.9 ([ordered]@{ enumerate = 0; partial = 4.6; hash = 4.7; folders = 4.8 })
+                $seconds = Get-StepSeconds
+                "$($seconds.enumerate) $($seconds.partial) $($seconds.hash) $($seconds.folders)" | Should Be '4 0 0 0'
+                Format-StepTimes $seconds (Get-ScanElapsed) | Should Be ('1 Find files 00:00:04 · 2 Same size → quick check 00:00:00 · ' +
+                    '3 Byte-for-byte check (SHA-256) 00:00:00 · 4 Compare folders 00:00:00 · total 00:00:04')
+                # Whole seconds, rounded down, never below 0: the halves [int] would round to the even number too.
+                "$(Get-WholeSeconds 4.6) $(Get-WholeSeconds 5.5) $(Get-WholeSeconds 2.5) $(Get-WholeSeconds -0.4) $(Get-WholeSeconds 59.999)" | Should Be '4 5 2 0 59'
+                Format-Hms 3599.9 | Should Be '00:59:59'
+            } finally { $script:Job = $stSaved.Job }
+        }
+        It 'counts the running step up to the time it is given, read once with the total' {
+            try {
+                $script:Job = & $stJob 4.9 ([ordered]@{ enumerate = 0; partial = 4.6; hash = 4.7; folders = 4.8 })
+                (Get-StepSeconds 10.2).folders | Should Be 5
+                (Get-StepSeconds).folders | Should Be 0
+                # The page's status: the total and the steps from one reading of the clock, both whole seconds.
+                $script:Job.Phase = 'folders'
+                $progress = Get-ScanProgress
+                "$($progress.Elapsed) $($progress.StepSeconds.enumerate)" | Should Be '4 4'
+            } finally { $script:Job = $stSaved.Job }
+        }
+        It 'rounds down the step times the testing data takes from an unfinished scan''s saved state' {
+            try {
+                # The testing data reads the saved state with the name coder, which it builds the first time it is needed.
+                Initialize-NameCoder
+                $script:Job = $null; $script:ScanReportPath = $null
+                $script:ScanStatePath = Join-Path $stRoot 'saved'
+                [void][IO.Directory]::CreateDirectory($script:ScanStatePath)
+                [IO.File]::WriteAllText((Join-Path $script:ScanStatePath 'meta.json'), '{"Elapsed":4.9,"StepStart":{"enumerate":0,"partial":4.6}}', (New-Object System.Text.UTF8Encoding($false)))
+                $times = Get-TestingStepTimes
+                $times.Source | Should Be 'the saved state of the unfinished scan'
+                $times.Text | Should Be '1 Find files 00:00:04 · 2 Same size → quick check 00:00:00 · total 00:00:04'
+                "$($times.Seconds.enumerate) $($times.TotalSeconds)" | Should Be '4 4'
+            } finally { $script:Job = $stSaved.Job; $script:ScanStatePath = $stSaved.StatePath; $script:ScanReportPath = $stSaved.ReportPath }
+        }
+        It 'saves the time of an unfinished scan as it is, not rounded, so a step that goes on never starts after it' {
+            try {
+                $script:Job = & $stJob 4.9 ([ordered]@{ enumerate = 0; partial = 4.6 })
+                $script:ScanStatePath = Join-Path $stRoot 'state'
+                Save-ScanState $false
+                $meta = [IO.File]::ReadAllText((Join-Path $script:ScanStatePath 'meta.json')) | ConvertFrom-Json
+                [double]$meta.Elapsed | Should Be 4.9
+            } finally { $script:Job = $stSaved.Job; $script:ScanStatePath = $stSaved.StatePath }
+        }
+        [IO.Directory]::Delete($stRoot, $true)
+    }
+
+    Describe 'Read errors in plain words, one line each (S43)' {
+        # A friend's log said: Could not read '...': Exception calling ".ctor" with "5" argument(s): "Operation did not
+        # complete successfully because the file contains a virus or potentially unwanted software." and the line broke
+        # in two at the message's own line break. The words now come from Windows' error code, the message only last.
+        # The error as PowerShell hands it on when a .NET call throws it: wrapped, the error itself inside.
+        $ewWrap = { param($Inner) try { [Runtime.ExceptionServices.ExceptionDispatchInfo]::Capture($Inner).Throw() } catch { $_.Exception } }
+        $ewError = { param([int]$Code, [string]$Message) New-Object IO.IOException($Message, (0x80070000 -bor $Code)) }
+        $ewVirus = $script:ErrorWords[225]
+        $ewInUse = 'in use by another program, which does not let others open it (sharing violation)'
+        $ewRoot = Join-Path $runRoot 'read-errors'
+        [void][IO.Directory]::CreateDirectory($ewRoot)
+
+        It 'names each known cause by Windows'' error code, not by its text, under PowerShell''s wrapper' {
+            # The text is in Windows' own language: a German one here, with the line break a Windows message ends with.
+            $other = "Der Vorgang wurde nicht erfolgreich beendet.`r`n"
+            foreach ($case in @(
+                    @(225, 'blocked as a threat by Windows Security or another antivirus; it may be in quarantine now: see Windows Security > Virus & threat protection > Protection history'),
+                    @(226, 'removed as a threat by Windows Security or another antivirus: see Windows Security > Virus & threat protection > Protection history'),
+                    @(32, $ewInUse), @(33, 'part of it is locked by another program (lock violation)'),
+                    @(5, 'access denied by Windows: this account may not open it, it is read-only, or another program holds it'),
+                    @(2, 'not found: moved, renamed or deleted in the meantime'), @(3, 'not found: moved, renamed or deleted in the meantime'),
+                    @(21, 'the drive is not ready or not connected'), @(1167, 'the drive is not ready or not connected'), @(1006, 'the drive is not ready or not connected'),
+                    @(23, 'a read error on the disk (data or device error); the file or the disk may be damaged'), @(1392, 'a read error on the disk (data or device error); the file or the disk may be damaged'),
+                    @(53, 'the network location could not be reached'), @(1231, 'the network location could not be reached'),
+                    @(121, 'the drive or network location did not answer in time'), @(206, 'the path is too long for Windows to open'),
+                    @(112, 'not enough free space on the drive'), @(362, 'its cloud provider (OneDrive or the like) could not supply it'),
+                    @(389, 'its cloud provider (OneDrive or the like) could not supply it'))) {
+                $inner = & $ewError $case[0] $other
+                $caught = try { throw (& $ewWrap $inner) } catch { $_ }
+                "$($case[0]) $(Get-ErrorWords $caught)" | Should BeExactly "$($case[0]) $($case[1])"
+                "$($case[0]) $(Get-ErrorWords $caught -Log)" | Should BeExactly "$($case[0]) $($case[1]). System message: Der Vorgang wurde nicht erfolgreich beendet."
+                "$($case[0]) $(Get-ErrorWords $inner)" | Should BeExactly "$($case[0]) $($case[1])"
+            }
+            # Windows' own errors, as the scan meets them: a file another program holds with no sharing, a folder that is
+            # not there, and the error a Win32 call gives, or a drive PowerShell does not know.
+            $held = Join-Path $ewRoot 'held.bin'
+            [IO.File]::WriteAllBytes($held, [byte[]](1, 2, 3))
+            $lock = New-Object IO.FileStream($held, 'Open', 'ReadWrite', 'None')
+            try {
+                $caught = try { New-Object IO.FileStream($held, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite, 65536) } catch { $_ }
+                $caught.Exception.GetType().Name | Should Be 'MethodInvocationException'
+                Get-ErrorWords $caught | Should BeExactly $ewInUse
+                Get-ErrorWords $caught -Log | Should Match ('^' + [regex]::Escape("$ewInUse. System message: ") + '.*' + [regex]::Escape("'$held'"))
+            } finally { $lock.Dispose() }
+            $caught = try { New-Object IO.FileStream((Join-Path $ewRoot 'gone\x.bin'), [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite, 65536) } catch { $_ }
+            Get-ErrorWords $caught | Should BeExactly 'not found: moved, renamed or deleted in the meantime'
+            Get-ErrorWords (New-Object ComponentModel.Win32Exception(5)) | Should BeExactly 'access denied by Windows: this account may not open it, it is read-only, or another program holds it'
+            $caught = try { Get-ChildItem -LiteralPath 'QQ:\nothing' -ErrorAction Stop } catch { $_ }
+            Get-ErrorWords $caught | Should BeExactly 'the drive is not ready or not connected'
+        }
+        It 'keeps the organizer''s own words and any other error''s message, on one line' {
+            $caught = try { throw 'folder changed since the scan' } catch { $_ }
+            Get-ErrorWords $caught | Should BeExactly 'folder changed since the scan'
+            Get-ErrorWords $caught -Log | Should BeExactly 'folder changed since the scan'
+            # An own text of several lines (a broken settings file's list) stays as it is: the page shows it line by line.
+            $caught = try { throw "must be fixed first:`n  - line 2, position 25: a stray comma" } catch { $_ }
+            Get-ErrorWords $caught | Should BeExactly "must be fixed first:`n  - line 2, position 25: a stray comma"
+            # Codes that are not Windows' own errors are never read as one, even where their last digits are: COM 0x80040040
+            # ends in 64 (a network error's number), a picture decoder's 0x88982F50; nor is the local web server's error.
+            Get-ErrorWords (New-Object IO.IOException('stand-in COM', [int]0x80040040)) | Should BeExactly 'stand-in COM'
+            Get-ErrorWords (New-Object Runtime.InteropServices.COMException('The component cannot be found.', [int]0x88982F50)) | Should BeExactly 'The component cannot be found.'
+            Get-ErrorWords (New-Object Net.HttpListenerException(64)) | Should Not Match 'network location'
+            # Any other message: one line, its line breaks a space each, as Windows' message under a wrapper.
+            $caught = try { throw (& $ewWrap (New-Object IO.IOException("first part`r`nsecond part`r`n"))) } catch { $_ }
+            Get-ErrorWords $caught | Should BeExactly 'first part second part'
+            Get-ErrorWords 'a plain text' | Should BeExactly 'a plain text'
+        }
+        It 'writes each log line and each line of a removal report as one line, still seen as a problem' {
+            $ewSaved = @{ Log = $script:LogPath; Problem = $script:LogProblem; OpLog = $script:OpLog }
+            try {
+                $script:LogPath = Join-Path $ewRoot 'one-line.log'
+                $script:OpLog = New-Object 'System.Collections.Generic.List[string]'
+                $script:LogProblem = $false
+                Write-Log '  * NeverRemoveNames = ["failed"]'
+                $script:LogProblem | Should Be $false
+                Write-Log "Could not read 'X:\a.bin': blocked.`r`n"
+                Write-Log ("`r`nCould not hash 'X:\b.bin': first" + [char]0x2028 + 'second')
+                $script:LogProblem = $false
+                Write-Log "`nCould not read 'X:\c.bin': x"
+                $script:LogProblem | Should Be $true
+                Add-Report "Left alone (one`r`ntwo): X:\d.bin"
+                $lines = @([IO.File]::ReadAllLines($script:LogPath) | ForEach-Object { $_ -replace '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  ', '' })
+                $lines -join '|' | Should BeExactly ('  * NeverRemoveNames = ["failed"]|Could not read ''X:\a.bin'': blocked.|Could not hash ''X:\b.bin'': first second|' +
+                    'Could not read ''X:\c.bin'': x|Left alone (one two): X:\d.bin')
+                @($script:OpLog) -join '|' | Should BeExactly 'Left alone (one two): X:\d.bin'
+            } finally { $script:LogPath = $ewSaved.Log; $script:LogProblem = $ewSaved.Problem; $script:OpLog = $ewSaved.OpLog }
+        }
+        It 'logs a file steps 2 and 3 could not read in plain words, Windows'' message last, and lists the words only; the testing zip codes the path whole' {
+            # Four files, two sizes, so step 2 reads them all. An antivirus blocks one in step 2 (a stand-in: Windows does
+            # this only to real threats); another program holds one of two equal files when step 3 opens it.
+            $ewFolder = Join-Path $fixtureRoot 'Читанка Остапа'
+            $ewBlocked = "$($fixtureLetter):\Читанка Остапа\Зошит Ярини.bin"
+            $ewHeld = "$($fixtureLetter):\Читанка Остапа\Щоденник Тараса.bin"
+            [void][IO.Directory]::CreateDirectory($ewFolder)
+            $same = New-Object byte[] 300000; (New-Object Random 43).NextBytes($same)
+            [IO.File]::WriteAllBytes((Join-Path $ewFolder 'Щоденник Тараса.bin'), $same)
+            [IO.File]::WriteAllBytes((Join-Path $ewFolder 'Щоденник Тараса копія.bin'), $same)
+            $other = New-Object byte[] 300001; (New-Object Random 44).NextBytes($other)
+            [IO.File]::WriteAllBytes((Join-Path $ewFolder 'Зошит Ярини.bin'), $other); $other[7] = [byte](($other[7] + 1) % 256)
+            [IO.File]::WriteAllBytes((Join-Path $ewFolder 'Зошит Ярини 2.bin'), $other)
+            $script:ewBlocked = $ewBlocked; $script:ewHeld = $ewHeld; $script:ewOpens = @{}; $script:ewWrap = $ewWrap; $script:ewError = $ewError
+            $ewRealOpen = ${function:Open-ReadStream}
+            function Open-ReadStream([string]$Path) {
+                $script:ewOpens[$Path] = [int]$script:ewOpens[$Path] + 1
+                if ($Path -eq $script:ewBlocked) { throw (& $script:ewWrap (& $script:ewError 225 "Operation did not complete successfully because the file contains a virus or potentially unwanted software.`r`n")) }
+                if ($Path -eq $script:ewHeld -and $script:ewOpens[$Path] -ge 2) { throw (& $script:ewWrap (& $script:ewError 32 "The process cannot access the file '$Path' because it is being used by another process.")) }
+                & $ewRealOpen $Path
+            }
+            try {
+                $before = if (Test-Path -LiteralPath $script:LogPath) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 }
+                $script:LogProblem = $false
+                Invoke-TestScan @("$($fixtureLetter):\Читанка Остапа")
+                $script:ewOpens[$ewHeld] | Should Be 2
+                $logged = [IO.File]::ReadAllText($script:LogPath).Substring($before)
+                # Every line starts with its time: none broke in two.
+                @($logged -split "`r`n" | Where-Object { $_ -and $_ -notmatch '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  ' }).Count | Should Be 0
+                $read = @($logged -split "`r`n" | ForEach-Object { $_ -replace '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  ', '' } | Where-Object { $_ -like 'Could not read*' })
+                $read -join '|' | Should BeExactly ("Could not read '$ewBlocked': $ewVirus. System message: Operation did not complete successfully because the file contains a virus or potentially unwanted software.|" +
+                    "Could not read '$ewHeld': $ewInUse. System message: The process cannot access the file '$ewHeld' because it is being used by another process.")
+                $script:LogProblem | Should Be $true
+                @($script:Skipped | Where-Object { $_.Path -eq $ewBlocked } | ForEach-Object { $_.Reason }) -join '|' | Should BeExactly "File could not be read, so it was not compared: $ewVirus"
+                @($script:Skipped | Where-Object { $_.Path -eq $ewHeld } | ForEach-Object { $_.Reason }) -join '|' | Should BeExactly "File could not be read, so it was not compared: $ewInUse"
+            } finally {
+                if (Test-ScanRunning) { Stop-ScanJob }
+            }
+            # The testing zip: no name of the folder or the files, in any form; the line stays readable, and the file has
+            # one code in it: the one in Windows' message after the words.
+            $texts = Read-ZipTexts (New-TestingDataZip $null).Path
+            (Find-NamesInZip $texts @('Читанка Остапа', 'Зошит Ярини', 'Щоденник Тараса', 'Остапа', 'Ярини', 'Тараса') -AnyCase) -join "`n" | Should BeNullOrEmpty
+            ($texts.Values -join "`n") | Should Match ('\d\d  Could not read ''([A-Z]:\\N\d+\\N\d+\.bin)'': ' + [regex]::Escape("$ewInUse. System message: ") + '[^\r\n]*''\1''')
+            ($texts.Values -join "`n") | Should Match ('\d\d  Could not read ''[A-Z]:\\N\d+\\N\d+\.bin'': ' + [regex]::Escape("$ewVirus. System message: "))
+            [IO.Directory]::Delete($ewFolder, $true)
+        }
+        [IO.Directory]::Delete($ewRoot, $true)
+        # The remover also runs on its own (remove.ps1: its file plus one line, src\Removal.ps1) without Settings.ps1, so it
+        # keeps Windows' own message: its refusal is still written and shown, not lost to a function that does not exist there.
+        It 'leaves Windows'' message in the remover that runs on its own, so its refusal is still written and shown' {
+            $erRoot = Join-Path $runRoot ('s43-remover-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            $erFolder = Join-Path $erRoot 'File-Organizer-v2-main'
+            $erTmp = Join-Path $erRoot 'tmp'
+            [void][IO.Directory]::CreateDirectory($erFolder); [void][IO.Directory]::CreateDirectory($erTmp)
+            [IO.File]::WriteAllText((Join-Path $erFolder 'Organize-Files.ps1'), 'stays')
+            $erResult = Join-Path $erRoot 'result.json'; $erMessage = Join-Path $erRoot 'message.txt'
+            # A mutex name Windows refuses (a backslash past the first): whether the organizer started again cannot be checked.
+            $erMutex = 'Foo\Bar\Baz'
+            $erCreated = $false
+            $erWindows = try { [void](New-Object System.Threading.Mutex($false, $erMutex, [ref]$erCreated)); '' } catch { $erInner = $_.Exception; while ($erInner.InnerException) { $erInner = $erInner.InnerException }; $erInner.Message }
+            $erWindows | Should Not BeNullOrEmpty
+            try {
+                $erInfo = Start-OrganizerRemoval $true @{ Folder = $erFolder; WaitPids = @(); TempRoot = $erTmp; MessageFile = $erMessage; ResultFile = $erResult; MutexName = $erMutex; Retries = 3; RetryDelayMs = 200; TimeoutSeconds = 30 }
+                try { Wait-Process -Id $erInfo.ProcessId -Timeout 90 -ErrorAction Stop } catch {}
+                for ($wait = 0; $wait -lt 100 -and [IO.Directory]::Exists($erInfo.Work); $wait++) { Start-Sleep -Milliseconds 200 }
+                $erExpected = "The organizer was not removed: whether it was started again from this folder could not be checked ($erWindows). Nothing was changed."
+                [IO.File]::Exists($erResult) | Should Be $true
+                $erOutcome = [IO.File]::ReadAllText($erResult) | ConvertFrom-Json
+                $erOutcome.Outcome | Should Be 'refused'
+                $erOutcome.Text | Should BeExactly $erExpected
+                [IO.File]::ReadAllText($erMessage) | Should BeExactly $erExpected
+                [IO.File]::ReadAllText((Join-Path $erFolder 'Organize-Files.ps1')) | Should Be 'stays'
+                [IO.Directory]::Exists($erInfo.Work) | Should Be $false
+            } finally {
+                try { [IO.Directory]::Delete($erRoot, $true) } catch {}
+            }
+        }
+    }
+
+    Describe 'Item sizes in the scan report: what the scan read, and the rest (S45)' {
+        # The rows gave the size a move takes, which counts what the scan does not read (names starting with a dot,
+        # Windows' own files, Thumbs.db): more than the files found. Rows now show what the scan read; a note gives the
+        # rest, by kind.
+        $usFolder = Join-Path $fixtureRoot 'S45'
+        $usDownloads = "$($fixtureLetter):\S45\Downloads"
+        $usNewFolder = "$($fixtureLetter):\S45\New folder"
+        $usFile = {
+            param([string]$Relative, [long]$Size, [switch]$HiddenSystem)
+            $path = Join-Path $usFolder $Relative
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+            $stream = [IO.File]::Create($path); try { $stream.SetLength($Size) } finally { $stream.Dispose() }
+            if ($HiddenSystem) { [IO.File]::SetAttributes($path, [IO.FileAttributes]'Hidden, System') }
+        }
+        # Two catch-all folders, sorted item by item: Art holds a picture, a dot file, a dot folder and a Thumbs.db; a copied
+        # PC holds Windows' own hidden system file; a dot folder sits right in a chosen folder.
+        & $usFile 'Downloads\Art\Picture.jpg' 3MB
+        & $usFile 'Downloads\Art\.big' 2MB
+        & $usFile 'Downloads\Art\.cache\data.bin' 1.5MB
+        & $usFile 'Downloads\Art\Thumbs.db' 10KB
+        & $usFile 'Downloads\Notes.txt' 1KB
+        & $usFile 'Downloads\.top\cache.bin' 1.25MB
+        & $usFile 'New folder\Old PC\Windows\System32\config\SYSTEM' 4KB
+        & $usFile 'New folder\Old PC\hiberfil.sys' 1258291 -HiddenSystem
+        # A row of the "Where files were found" section: its size and its note, by the item's path.
+        $usRow = {
+            param([string]$Report, [string]$Path)
+            $row = [regex]::Match($Report, "<tr><td title='$([regex]::Escape((Get-HtmlText $Path)))'>[^<]*</td><td class='path'>[^<]*</td><td class='num'>[^<]*</td><td class='num'>([^<]*)</td><td class='muted'>([^<]*)</td></tr>")
+            if (-not $row.Success) { return "no row for $Path" }
+            return "$($row.Groups[1].Value)|$([Net.WebUtility]::HtmlDecode($row.Groups[2].Value))"
+        }
+        $usArtNote = "+ $(Format-Bytes (3.5MB + 10KB)) not scanned (names starting with a dot)"
+
+        It 'shows the size the scan read, notes the rest by kind, and the rows add up to the summary' {
+            Invoke-TestScan @($usDownloads, $usNewFolder)
+            $art = @($script:Tops | Where-Object { $_.Path -eq "$usDownloads\Art" })[0]
+            $pc = @($script:Tops | Where-Object { $_.Path -eq "$usNewFolder\Old PC" })[0]
+            # The parts by kind; the size a move takes is the same as before, and the move check finds it.
+            "$($art.Size) $($art.MoveSize) $($art.Unscanned.Dot) $($art.Unscanned.Windows) $($art.Unscanned.Junk)" | Should Be "$(3MB) $(6.5MB + 10KB) $(3.5MB) 0 $(10KB)"
+            Get-FolderSize $art.Path | Should Be $art.MoveSize
+            "$($pc.Size) $($pc.MoveSize) $($pc.Unscanned.Windows)" | Should Be '0 1258291 1258291'
+            $report = [IO.File]::ReadAllText($script:ScanReportPath)
+            $report | Should Match ([regex]::Escape('Size is what the scan read. A note gives what else an item holds that the scan did not read; a move takes that along.'))
+            & $usRow $report $art.Path | Should BeExactly "$(Format-Bytes 3MB)|$usArtNote"
+            # The note comes first, the reason the item stays after it.
+            & $usRow $report $pc.Path | Should BeExactly "$(Format-Bytes 0)|+ $(Format-Bytes 1258291) not scanned (Windows' own system files) · $($pc.UnsafeReason)"
+            & $usRow $report "$usDownloads\Notes.txt" | Should Match ('^' + [regex]::Escape("$(Format-Bytes 1KB)|") + '(?!.*not scanned)')
+            # Each drive's line: the size read, and the rest.
+            $art.Class.Category | Should Not Be @($script:Tops | Where-Object { $_.Path -eq "$usDownloads\Notes.txt" })[0].Class.Category
+            $art.Class.Category | Should Not Be $pc.Class.Category
+            $report | Should Match ([regex]::Escape("<summary>$($art.Class.Category) &mdash; 1 items &middot; $($fixtureLetter):\ 1 items ($(Format-Bytes 3MB); + $(Format-Bytes (3.5MB + 10KB)) not scanned)</summary>"))
+            # The rows add up to the summary's "Size of files".
+            # Not @() around the list: PowerShell 5.1 throws "Argument types do not match" on it.
+            [long]($script:Tops | Measure-Object Size -Sum).Sum | Should Be $script:Job.BytesFound
+            $report | Should Match ([regex]::Escape("<tfoot><tr><td>Total</td><td class='num'>$(Format-Count $script:Job.FilesFound)</td><td class='num'>$(Format-Bytes $script:Job.BytesFound)</td>"))
+            # The page keeps the size a move takes.
+            @((Get-OrganizerState).Categories | Where-Object { $_.Name -eq $art.Class.Category })[0].TotalSize | Should Be $art.MoveSize
+        }
+        It 'notes the rest from 1 MB, names the kinds biggest first, and the rest of a chosen folder measured whole as other' {
+            $item = {
+                param([long]$Size, [long]$MoveSize, $Dot, [long]$Windows = 0, [long]$Junk = 0)
+                [pscustomobject]@{ Size = $Size; MoveSize = $MoveSize; Unscanned = $(if ($null -ne $Dot) { @{ Dot = [long]$Dot; Windows = $Windows; Junk = $Junk } }) }
+            }
+            $words = $script:UnscannedKindWords
+            # A Thumbs.db alone, and just under 1 MB in all: no note.
+            Get-UnscannedNote (& $item 5MB (5MB + 20KB) 0 0 20KB) | Should BeExactly ''
+            Get-UnscannedNote (& $item 5MB (6MB - 1) 0 0 (1MB - 1)) | Should BeExactly ''
+            Get-UnscannedNote (& $item 5MB 6MB 0 0 1MB) | Should BeExactly "+ $(Format-Bytes 1MB) not scanned ($($words.Junk))"
+            # Biggest first; a kind under 1 MB is not named, unless it is the biggest; of the same size, dot names first.
+            Get-UnscannedNote (& $item 1MB 6MB 1.5MB 3MB 0.5MB) | Should BeExactly "+ $(Format-Bytes 5MB) not scanned ($($words.Windows); $($words.Dot))"
+            Get-UnscannedNote (& $item 1MB 2.1MB 0.6MB 0 0.5MB) | Should BeExactly "+ $(Format-Bytes 1.1MB) not scanned ($($words.Dot))"
+            Get-UnscannedNote (& $item 1MB 5MB 2MB 2MB) | Should BeExactly "+ $(Format-Bytes 4MB) not scanned ($($words.Dot); $($words.Windows))"
+            # A chosen folder measured whole holds more than its items: the rest is other.
+            Get-UnscannedNote (& $item 10MB 15MB 2MB) | Should BeExactly "+ $(Format-Bytes 5MB) not scanned ($($words.Other); $($words.Dot))"
+            # Saved by an earlier version, which did not count the kinds: all of it is other.
+            Get-UnscannedNote (& $item 1MB 4MB $null) | Should BeExactly "+ $(Format-Bytes 3MB) not scanned ($($words.Other))"
+            # Smaller since the listing: never negative, and never more than the gap.
+            Get-UnscannedNote (& $item 10MB 9MB 3MB) | Should BeExactly ''
+            Get-UnscannedNote (& $item 10MB 12MB 3MB) | Should BeExactly "+ $(Format-Bytes 2MB) not scanned ($($words.Dot))"
+        }
+        It 'lists the biggest names starting with a dot first, folders with the size the scan measured' {
+            $report = [IO.File]::ReadAllText($script:ScanReportPath)
+            $dots = $report.Substring($report.IndexOf('<h2>Names starting with a dot (skipped)</h2>'))
+            $dots | Should Match ([regex]::Escape('Biggest first. A folder right in a chosen folder is not measured, so it has no size here.'))
+            $rows = @([regex]::Matches($dots, "<tr><td class='path'>([^<]*)</td><td>(?:folder|file)</td><td class='num'>([^<]*)</td></tr>") | ForEach-Object { "$($_.Groups[1].Value)=$($_.Groups[2].Value)" })
+            $rows -join '|' | Should BeExactly "$usDownloads\Art\.big=$(Format-Bytes 2MB)|$usDownloads\Art\.cache=$(Format-Bytes 1.5MB)|$usDownloads\.top="
+            @($script:DotItems | Where-Object { $_.Name -eq '.cache' })[0].Size | Should Be 1.5MB
+        }
+        It 'keeps the parts in saved results and saved step 1 progress; progress saved without them names the rest other' {
+            Invoke-TestScan @($usDownloads, $usNewFolder)
+            $parts = { $art = @($script:Tops | Where-Object { $_.Path -eq "$usDownloads\Art" })[0]; "$($art.Unscanned.Dot) $($art.Unscanned.Windows) $($art.Unscanned.Junk)" }
+            $groupNote = { Get-UnscannedNote @($script:GroupTops | Where-Object { $_.Path -eq $usDownloads })[0] }
+            # A catch-all folder can be switched to move as one: measured whole, it holds .top too, which belongs to no item.
+            $groupWords = "+ $(Format-Bytes (4.75MB + 10KB)) not scanned (names starting with a dot; other files the scan does not read)"
+            & $groupNote | Should BeExactly $groupWords
+            # The group keeps its own kind while it adds up its items' parts.
+            @($script:GroupTops | Where-Object { $_.Path -eq $usDownloads })[0].Kind | Should Be 'group'
+            Save-ScanResults
+            Import-ScanResults
+            & $parts | Should Be "$(3.5MB) 0 $(10KB)"
+            & $groupNote | Should BeExactly $groupWords
+            # Step 1 progress is saved while a scan runs, from what it read: so from a scan again, not from the loaded
+            # results, which keep no counts to tell an item's type by.
+            Invoke-TestScan @($usDownloads, $usNewFolder)
+            try {
+                Save-ScanState $false
+                $resume = {
+                    Start-ScanJob @($usDownloads, $usNewFolder) $true
+                    $slices = 0
+                    while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
+                    "$($script:Job.Phase) $($script:Job.Error)" | Should Be 'done '
+                }
+                & $resume
+                & $parts | Should Be "$(3.5MB) 0 $(10KB)"
+                & $usRow ([IO.File]::ReadAllText($script:ScanReportPath)) "$usDownloads\Art" | Should BeExactly "$(Format-Bytes 3MB)|$usArtNote"
+                # Progress saved by an earlier version has no parts: the item still notes the rest, as other.
+                Save-ScanState $false
+                $metaFile = Join-Path $script:ScanStatePath 'meta.json'
+                $meta = [IO.File]::ReadAllText($metaFile)
+                $stripped = [regex]::Replace($meta, ',"Unscanned":\{[^{}]*\}', '')
+                ($meta.Length - $stripped.Length) | Should BeGreaterThan 0
+                $stripped | Should Not Match 'Unscanned'
+                [IO.File]::WriteAllText($metaFile, $stripped, (New-Object System.Text.UTF8Encoding($false)))
+                & $resume
+                & $parts | Should Be '0 0 0'
+                & $usRow ([IO.File]::ReadAllText($script:ScanReportPath)) "$usDownloads\Art" | Should BeExactly "$(Format-Bytes 3MB)|+ $(Format-Bytes (3.5MB + 10KB)) not scanned (other files the scan does not read)"
+            } finally { Remove-ScanState }
+        }
+        [IO.Directory]::Delete($usFolder, $true)
+    }
+
+    Describe 'A chosen folder that moves as one is one item in the scan report (S46)' {
+        # The report listed the items inside a chosen game one by one, each "Part of the game", while Review & move
+        # sorts the game as one item. It now lists the items Review & move sorts, in the page's categories.
+        $goFolder = Join-Path $fixtureRoot 'S46'
+        $goDrive = "$($fixtureLetter):\S46"
+        $goFile = {
+            param([string]$Relative, [int]$Seed, [int]$Size = 3000)
+            $path = Join-Path $goFolder $Relative
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+            $bytes = New-Object byte[] $Size; (New-Object Random $Seed).NextBytes($bytes); [IO.File]::WriteAllBytes($path, $bytes)
+        }
+        # A chosen game (five items right in it), a chosen folder of its own, and a catch-all folder whose archive goes
+        # with the folder of the same name next to it.
+        & $goFile 'My Game\steam_api.dll' 461; & $goFile 'My Game\Game.exe' 462 5000; & $goFile 'My Game\Music\theme.mp3' 463 7000
+        & $goFile 'My Game\Pictures\cover.jpg' 464 4000; & $goFile 'My Game\Saves\slot1.sav' 465 1000
+        & $goFile 'Thesis\chapter1.docx' 466 2000; & $goFile 'Thesis\chapter2.docx' 467 2100; & $goFile 'Thesis\refs.txt' 468 300
+        & $goFile 'Downloads\manual.pdf' 469 2500; & $goFile 'Downloads\list.txt' 470 200; & $goFile 'Downloads\Pics\beach.jpg' 471 6000
+        Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+        $goZip = [IO.Compression.ZipFile]::Open((Join-Path $goFolder 'Downloads\Pics.zip'), 'Create')
+        try { $entry = $goZip.CreateEntry('beach.jpg'); $stream = $entry.Open(); try { $stream.Write((New-Object byte[] 64), 0, 64) } finally { $stream.Dispose() } } finally { $goZip.Dispose() }
+        $goRoots = @("$goDrive\My Game", "$goDrive\Thesis", "$goDrive\Downloads")
+        # The rows of one category's section: path (the row's title) and note.
+        $goRows = {
+            param([string]$Report, [string]$Category)
+            $section = [regex]::Match($Report, "<details><summary>$([regex]::Escape($Category)) &mdash; .*?</details>", 'Singleline')
+            if (-not $section.Success) { return @() }
+            return @([regex]::Matches($section.Value, "<tr><td title='([^']*)'>.*?<td class='muted'>([^<]*)</td></tr>") | ForEach-Object { [pscustomobject]@{ Path = [Net.WebUtility]::HtmlDecode($_.Groups[1].Value); Note = [Net.WebUtility]::HtmlDecode($_.Groups[2].Value) } })
+        }
+        # The cells of one category's row in the summary.
+        $goSummary = {
+            param([string]$Report, [string]$Category)
+            $row = [regex]::Match($Report, "<tr><td>$([regex]::Escape($Category))</td>((?:<td[^>]*>[^<]*</td>){7})</tr>")
+            return @([regex]::Matches($row.Groups[1].Value, '<td[^>]*>([^<]*)</td>') | ForEach-Object { $_.Groups[1].Value })
+        }
+
+        It 'lists a chosen game as one Games row with its item count, and no row for its parts' {
+            Invoke-TestScan $goRoots
+            $game = @($script:GroupTops | Where-Object { $_.Path -eq "$goDrive\My Game" })[0]
+            "$($game.Class.Category) $(@($game.Members).Count)" | Should Be 'Games 5'
+            $report = [IO.File]::ReadAllText($script:ScanReportPath)
+            $rows = & $goRows $report 'Games'
+            (@($rows | ForEach-Object { "$($_.Path)|$($_.Note)" }) -join "`n") | Should BeExactly "$goDrive\My Game|one game, moved as a whole: 5 items in it"
+            # None of its parts has a row, in any category.
+            $report | Should Not Match ([regex]::Escape("title='$goDrive\My Game\"))
+            $report | Should Not Match 'Part of the '
+            # The summary: one item to sort, with the size the scan read in it.
+            $cells = & $goSummary $report 'Games'
+            "$($cells[2]) $($cells[3])" | Should Be "1 $(Format-Bytes $game.Size)"
+            # A chosen folder of its own is one row too.
+            $thesis = @(@($script:Categories | ForEach-Object { & $goRows $report $_ }) | Where-Object { $_.Path -eq "$goDrive\Thesis" })
+            (@($thesis | ForEach-Object { $_.Note }) -join '|') | Should BeExactly 'chosen folder, moved as a whole: 3 items in it'
+        }
+        It 'counts the same items per category as the page, and their sizes and notes add up to the page''s size' {
+            $report = [IO.File]::ReadAllText($script:ScanReportPath)
+            $state = Get-OrganizerState
+            $plan = Get-PlanTops
+            $byPath = @{}
+            foreach ($top in $plan) { $byPath[[string]$top.Path] = $top }
+            $checked = 0
+            foreach ($category in $state.Categories) {
+                $rows = @(& $goRows $report $category.Name)
+                $cells = & $goSummary $report $category.Name
+                "$($category.Name) $($rows.Count) $($cells[2])" | Should Be "$($category.Name) $($category.ItemCount) $(Format-Count $category.ItemCount)"
+                [long]$bytes = 0
+                foreach ($row in $rows) { $top = $byPath[$row.Path]; $bytes += [long]$top.Size + (Get-UnscannedBytes $top) }
+                "$($category.Name) $bytes" | Should Be "$($category.Name) $($category.TotalSize)"
+                if ($rows.Count) { $checked++ }
+            }
+            $checked | Should BeGreaterThan 2
+            # The archive goes with the folder of the same name: in its category, on the page and in the report.
+            $pics = @($script:Tops | Where-Object { $_.Path -eq "$goDrive\Downloads\Pics" })[0]
+            @(& $goRows $report $pics.Class.Category | ForEach-Object { $_.Path }) -contains "$goDrive\Downloads\Pics.zip" | Should Be $true
+        }
+        It 'still lists the items of a chosen catch-all folder one by one' {
+            $report = [IO.File]::ReadAllText($script:ScanReportPath)
+            $paths = @(@($script:Categories | ForEach-Object { & $goRows $report $_ }) | ForEach-Object { $_.Path } | Where-Object { $_ -like "$goDrive\Downloads*" } | Sort-Object)
+            ($paths -join '|') | Should Be (@("$goDrive\Downloads\list.txt", "$goDrive\Downloads\manual.pdf", "$goDrive\Downloads\Pics", "$goDrive\Downloads\Pics.zip") -join '|')
+        }
+        [IO.Directory]::Delete($goFolder, $true)
     }
 } finally {
     if (Test-ScanRunning) { Stop-ScanJob }

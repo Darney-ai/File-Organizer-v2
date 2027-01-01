@@ -4,7 +4,7 @@ This guide is for friends who test the File Organizer: how to download and start
 
 You got this link from a friend who is building it. Thank you for testing it. No programming, installation or setting changes are needed.
 
-**This is test version 2.0-beta.21.** What is new in it is [at the end of this page](#8-new-in-this-version).
+**This is test version 2.0-beta.22.** What is new in it is [at the end of this page](#8-new-in-this-version).
 
 **The short version**
 
@@ -157,6 +157,25 @@ When you send the archive, a few words help:
 - **If you moved or removed anything,** those items are in the Windows Recycle Bin. A folder named `_to_delete` may also be on a drive. Delete these yourself when you no longer need them.
 
 ## 8. New in this version
+
+**2.0-beta.22:**
+
+- **Save slots and files a program needs by name are no longer ticked.** When the same file is in one folder twice under two names, such as save slots, numbered autosaves or files a program looks for by name, neither copy is ticked for you any more. The copy goes to **Review** (tier R) instead of **Tie** or **Sure**, with the note "the same file is in this folder as 'slot1.sav' too, and a program may need each by its name: review by hand, not ticked for you". Two identical folders side by side in one folder are treated the same way. A copy whose name is marked as a copy, such as `- Copy` or `(2)`, is compared as before. **Tick all** and the red button leave such a copy alone, so they free no space there. To free it, tick the copy you don't need yourself on **Duplicates** (pictures also in **🖼 Visual compare**, where **Keep this one** ticks the other copies).
+- **Folders in a folder of games stay whole.** Every folder right inside a folder of games (`Games`, `GOG Games`, `steamapps\common` and the others in the setting `GameLibraryNames`) is now one game, whatever its name or what it holds: saves, screenshots, a game's archives or mods. Its files are no longer compared one by one or sorted to Pictures or Music. It goes to Games for sure, at 100, and when one of its files has a copy elsewhere, that copy is the one ticked. A folder that holds several games, or no file at all, is not one. Chosen to scan on its own, it moves only as a whole. If you keep other things in a folder named `Games` (or `Ігри`, `Игры`), such as photos or papers, take that name out of the setting `GameLibraryNames` in `Organize-Files.settings.json`; otherwise each folder right inside it is kept whole like a game.
+- **A copy in an "old" or "backup" folder loses.** A folder whose name says it holds an old copy or a backup, also inside a longer name (`Saves old`, `old_saves`, `Backup 2`, `Старі сейви`), now scores as low as `New folder`. The copy outside it stays, even when the one inside is newer or closer to the top of its drive. Only whole words count, so `Golden` and `Holder` don't; the words are in English, Ukrainian and Russian (setting `OldCopyWords`). Only folder names count, not a file's own name. The keep reason names the folder: "the other copy's path holds 'Backup 2', a name for an old copy or a backup". A place name or a title with such a word counts too, such as `Old Town 2015` or `Family archive`: a copy there loses to one in an otherwise equal place, so it is the one offered for removal. The other copy always stays, so the file itself is kept.
+- **Read errors in plain words.** When a file or folder can't be read, moved or removed, the log, the reports, the CSV files and the page now say why in their own words. The words are chosen by Windows' error code, so they read the same on a PC in any language, for example:
+  - "in use by another program, which does not let others open it (sharing violation)"
+  - "not found: moved, renamed or deleted in the meantime"
+  - "access denied by Windows: this account may not open it, it is read-only, or another program holds it"
+  - "blocked as a threat by Windows Security or another antivirus", with where to look
+
+  The log adds Windows' own message after the words ("System message: …"), and an error with no known code keeps Windows' message. Each entry in the log and the reports now stays on one line, also when Windows' message holds a line break.
+- **The scan report's sizes add up.** An item's **Size** in the scan report is now what the scan read, so a drive's items add up to its **Size of files**. What else an item holds shows as a note from 1 MB, such as "+ 3.5 MB not scanned (names starting with a dot)": names starting with a dot, Windows' own system files in a copied Windows, files such as Thumbs.db, or other files the scan doesn't read. A move takes them along, so **Review & move** still shows an item's size with them. Each drive's line adds "+ … not scanned" too.
+  - **Names starting with a dot** lists the biggest first. A folder there has the size the scan measured; a folder right in a folder you chose to scan isn't measured, so it has no size.
+  - Results and unfinished scans of earlier versions load, and their notes call everything the scan didn't read "other files the scan does not read". 2.0-beta.21 loads results and continues unfinished scans saved by this version.
+- **The scan report lists what Review & move sorts.** **Where files were found** and the summary's **Items to sort** now count the items **Review & move** sorts, in the categories it gives them. A chosen folder that moves as one (a game, a program, a project, or a folder of its own) is one row with how many items it holds, such as "one game, moved as a whole: 5 items in it", instead of its parts one by one. Profile folders side by side on a drive are one row too. A new summary column, **Size of these items**, gives what the scan read in each category's items, so a game's size shows in the Games row.
+- **Step times add up.** The steps' times and the total are whole seconds, rounded down, so no step shows more time than the whole scan. The report's header gives the scan time to the second ("scan time 00:04:29"). The log's "Scan finished in …" counts the whole scan, also one resumed with **Continue unfinished scan**.
+- **Keeping the folder inside.** In a row "“A” is fully inside “B”", only A can be removed. The user guide now says how to keep A instead: move B's extra files into A in File Explorer, into the same subfolders, and scan again. The row then turns around and offers B for removal.
 
 **2.0-beta.21:**
 

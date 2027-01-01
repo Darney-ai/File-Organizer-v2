@@ -53,7 +53,7 @@ function Get-OrganizerRemovalOffer([bool]$NoData = $false) {
             else { [void]$reasons.Add('A move to another drive was cut off and is not finished; Data holds the only record of how to finish it. Finish it first.') }
         }
         $real = $null
-        try { $real = Get-CopyRealPath $folder } catch { [void]$reasons.Add($_.Exception.Message) }
+        try { $real = Get-CopyRealPath $folder } catch { [void]$reasons.Add((Get-ErrorWords $_)) }
         if ($real) {
             $offer.Real = $real
             $plan = Get-RemovalPlan $folder $real (Get-RemovalExtraNever) @(Get-RemovalOneDriveRoots)
@@ -63,7 +63,7 @@ function Get-OrganizerRemovalOffer([bool]$NoData = $false) {
             $copyProblem = Test-TestingCopy $folder
             if ($copyProblem) { [void]$reasons.Add($copyProblem); $offer.NeedsNoData = $true }
         }
-    } catch { [void]$reasons.Add("The removal could not be checked: $($_.Exception.Message)") }
+    } catch { [void]$reasons.Add("The removal could not be checked: $(Get-ErrorWords $_)") }
     $offer.Reasons = @($reasons)
     $offer.Available = ($reasons.Count -eq 0)
     return [pscustomobject]$offer

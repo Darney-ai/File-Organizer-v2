@@ -14,23 +14,30 @@ function Test-GenericFolderName([string]$Name) {
 
 # How well one folder or file name describes what it holds: years, seasons and events score up;
 # "- Copy", "(1)", New folder, Downloads, Desktop, camera dumps and made-up names score down.
-function Get-SegmentScore([string]$Segment) {
+# With -Folder, the name of a folder in a copy's path (Get-PathScore): one that holds a word for an old copy or a backup
+# (OldCopyWords: "Saves old", "Backup 2") scores as low as a generic name. The other rules that read a name's score (a
+# photo set's name) leave -Folder off, so "Old Town" is still a descriptive name there.
+function Get-SegmentScore([string]$Segment, [switch]$Folder) {
+    # The two kinds of score are kept apart: a folder's under its name with a '/' before it, which no name can hold.
+    $key = if ($Folder) { '/' + $Segment } else { $Segment }
     $score = 0
-    if ($script:SegmentScores.TryGetValue($Segment, [ref]$score)) { return $score }
+    if ($script:SegmentScores.TryGetValue($key, [ref]$score)) { return $score }
     $score = 0
     $name = $Segment.Trim()
     if ($script:CopyNameRegex.IsMatch($name)) { $score -= 5; $name = $script:CopyNameRegex.Replace($name, '').Trim() }
     if (Test-GenericFolderName $name) { $score -= 3 }
+    elseif ($Folder -and $script:OldCopyWordRegex.IsMatch($name)) { $score -= 3 }
     elseif ($script:LibraryNameRegex.IsMatch($name)) { $score -= 1 }
     elseif ($script:MachineNameRegex.IsMatch($name)) { $score -= 1 }
     elseif ($name -match '\p{L}{3,}') { $score += 1 }
     if ($script:YearRegex.IsMatch($name)) { $score += 2 }
     if ($script:EventNameRegex.IsMatch($name)) { $score += 2 }
-    $script:SegmentScores[$Segment] = $score
+    $script:SegmentScores[$key] = $score
     return $score
 }
 
-# Score of a whole path (the name itself counts double), plus the preferred-drive setting.
+# Score of a whole path (the name itself counts double), plus the preferred-drive setting. The names of folders, the
+# copy's own name when it is a folder among them, are read as folder names (Get-SegmentScore -Folder); a file's name is not.
 function Get-PathScore([string]$Path, [bool]$IsFolder) {
     $parts = $Path.Split('\')
     $score = 0
@@ -38,9 +45,9 @@ function Get-PathScore([string]$Path, [bool]$IsFolder) {
         $part = $parts[$i]
         if (-not $part) { continue }
         if ($i -eq $parts.Length - 1) {
-            if (-not $IsFolder) { $part = [IO.Path]::GetFileNameWithoutExtension($part) }
-            $score += 2 * (Get-SegmentScore $part)
-        } else { $score += Get-SegmentScore $part }
+            if ($IsFolder) { $score += 2 * (Get-SegmentScore $part -Folder) }
+            else { $score += 2 * (Get-SegmentScore ([IO.Path]::GetFileNameWithoutExtension($part))) }
+        } else { $score += Get-SegmentScore $part -Folder }
     }
     $preferences = @($Settings.KeepDrivePreference)
     if ($preferences.Count) {
@@ -127,6 +134,13 @@ function Test-InGameLibrary([string]$Path) {
         $current = [IO.Path]::GetDirectoryName($current)
     }
     return $false
+}
+
+# The name of the folder of games (Games, steamapps\common...) that $Path sits right inside, or $null.
+function Get-GamesFolderAbove([string]$Path) {
+    $parentPath = [IO.Path]::GetDirectoryName($Path.TrimEnd('\'))
+    if (-not $parentPath -or -not $script:GameLibraryLeafSet.Contains([IO.Path]::GetFileName($parentPath))) { return $null }
+    return Get-LibraryMatch $parentPath $script:GameLibraryTails
 }
 
 # The program in a program folder (bin, bin_ship, Binaries\Win64...) right inside $Record, such as
@@ -290,14 +304,17 @@ function Get-AlbumSign($Record) {
 # programs (Games, steamapps\common, Programs...) is never a unit itself: each game or program in it is. A chosen folder
 # (Depth 0) is one only on clear signs: a marker file or folder, a program folder (bin...), a folder of games or
 # programs above it, or the signs of a music album. A disc folder (CD 2) of a music album is part of that album, not
-# an album of its own, so a lock names the whole album.
+# an album of its own, so a lock names the whole album. A folder right inside a folder of games is one game whatever
+# its name or what it holds, unless it holds several games or no file at all.
 function Get-UnitInfo($Record) {
     $cached = $null
     if ($script:UnitCache.TryGetValue($Record.Path, [ref]$cached)) { return $cached }
     $info = $null
     $name = $Record.Name
     $isRoot = $Record.Depth -eq 0
-    $skip = (-not $name) -or (Test-GenericFolderName $name) -or $script:LibraryNameRegex.IsMatch($name) -or
+    # Right inside a folder of games, any name counts, a generic or library one too (Games\Old, Games\Pictures).
+    $gamesFolder = if ($name) { Get-GamesFolderAbove $Record.Path } else { $null }
+    $skip = (-not $name) -or (-not $gamesFolder -and ((Test-GenericFolderName $name) -or $script:LibraryNameRegex.IsMatch($name))) -or
         [bool](Get-LibraryMatch $Record.Path $script:GameLibraryTails) -or [bool](Get-LibraryMatch $Record.Path $script:AppLibraryTails) -or
         [bool](Get-LibraryMatch $Record.Path $script:GameDataTails) -or ($isRoot -and (Test-BroadRoot $Record.Path))
     if (-not $skip) {
@@ -343,6 +360,14 @@ function Get-UnitInfo($Record) {
             if (-not $library) { $library = Get-LibraryMatch $parentPath $script:AppLibraryTails; $libraryKind = 'App' }
             if ($library -and ($ownExe -or $Record.Dll -gt 0) -and -not (Test-ProgramCollection $Record $ownExe)) { $kind = $libraryKind; $why = "a program inside '$library'" }
         }
+        # Right inside a folder of games with nothing above to say what it is (saves, screenshots, a game's archives or
+        # mods): kept whole like a game, before the album, name and photo-set rules, so it never goes to Pictures or
+        # Music, and sorted to Games for sure (GamesFolder). Not a folder of several games, each of which is one, and not
+        # a folder with no file. A chosen folder can be one.
+        $sureGames = $null
+        if (-not $kind -and $gamesFolder -and $Record.Count -gt 0 -and -not (Test-ProgramCollection $Record $ownExe)) {
+            $kind = 'Game'; $why = "a folder right inside '$gamesFolder', kept whole like a game"; $sureGames = $gamesFolder
+        }
         # Before the names: an album called "... (Deluxe Version)" or "... Project" is still an album, not a project; and
         # before photo sets: an album with many scans is still an album. A chosen folder can be one.
         if (-not $kind) {
@@ -354,7 +379,7 @@ function Get-UnitInfo($Record) {
         if ($kind) {
             # A program is a game when something marks one: a game file or folder below it, or a folder of games above it.
             if ($kind -eq 'App' -and ($Record.GameHint -or (Test-InGameLibrary $Record.Path))) { $kind = 'Game' }
-            $info = [pscustomobject]@{ Kind = $kind; Reason = "$(Get-UnitWord $kind) ($why)" }
+            $info = [pscustomobject]@{ Kind = $kind; Reason = "$(Get-UnitWord $kind) ($why)"; GamesFolder = $sureGames }
         }
     }
     $script:UnitCache[$Record.Path] = $info
@@ -530,10 +555,14 @@ function New-ProbeRecord([string]$Dir) {
     }
     $ownExe = $exe -gt 0
     $binProgram = $null
+    # The files it holds as far as they are listed here, its own and its folders' own: enough to tell a folder with no
+    # file at all (Get-UnitInfo).
+    $fileCount = $listing.Files.Count + $listing.Online.Count
     foreach ($sub in $listing.Folders) {
         [void]$record.Subdirs.Add($sub.FullName)
         # A folder you excluded from the scan is never read (Read-ProbeFolder): taken as one that could not be read.
         $inner = Read-ProbeFolder $sub.FullName $inWindows
+        if ($inner) { $fileCount += $inner.Files.Count + $inner.Online.Count }
         $isDisc = $script:DiscFolderRegex.IsMatch($sub.Name)
         $subExe = 0; $subDll = 0; $subHint = $null; $subExeName = $null; [long]$subMusic = 0; [long]$subBytes = 0
         # What a disc folder of an album may hold, as Get-MusicShare reads it from a scan: music, pictures and the small
@@ -573,7 +602,7 @@ function New-ProbeRecord([string]$Dir) {
         if (-not $binProgram -and $subExe -gt 0 -and $script:ProgramBinSet.Contains($sub.Name) -and ($subDll -gt 0 -or $subHint)) { $binProgram = $sub.Name + '\' + $subExeName }
     }
     $record.Exe = $exe; $record.Dll = $dll; $record.GameHint = $hint; $record.Dots = ($listing.Dots -join '|')
-    $record.Links = $listing.Link; $record.Unlisted = $listing.Unlisted
+    $record.Links = $listing.Link; $record.Unlisted = $listing.Unlisted; $record.Count = $fileCount
     return [pscustomobject]@{ Record = $record; BinProgram = $binProgram }
 }
 
@@ -594,7 +623,8 @@ function Get-UnitOfFolder([string]$Dir) {
     if (-not $skip -and (Test-InExcluded $trimmed)) { $skip = $true }
     if (-not $skip) {
         $leaf = [IO.Path]::GetFileName($trimmed)
-        $skip = (Test-GenericFolderName $leaf) -or $script:LibraryNameRegex.IsMatch($leaf) -or
+        # Right inside a folder of games any name counts (Get-UnitInfo).
+        $skip = (-not (Get-GamesFolderAbove $trimmed) -and ((Test-GenericFolderName $leaf) -or $script:LibraryNameRegex.IsMatch($leaf))) -or
             [bool](Get-LibraryMatch $trimmed $script:GameLibraryTails) -or [bool](Get-LibraryMatch $trimmed $script:AppLibraryTails) -or
             [bool](Get-LibraryMatch $trimmed $script:GameDataTails)
     }
@@ -683,8 +713,9 @@ function Test-SameUnit([string[]]$DirPaths) {
     return [bool]$first
 }
 
-# The games and programs found (outermost ones; never what sits inside a project), biggest first. Only
-# folders with a program somewhere below them are looked at.
+# The games and programs found (outermost ones; never what sits inside a project), biggest first. The walk goes only
+# into folders with a program somewhere below them; game data and the folders right inside a folder of games are
+# looked at on their own. GamesFolder: the folder of games a folder is one game for, sitting right inside it.
 function Get-AppUnits {
     $units = New-Object 'System.Collections.Generic.List[object]'
     if (-not $script:RootRecs) { return , $units.ToArray() }
@@ -695,24 +726,29 @@ function Get-AppUnits {
         $info = Get-UnitInfo $record
         if ($info) {
             if ($info.Kind -eq 'Game' -or $info.Kind -eq 'App') {
-                [void]$units.Add([pscustomobject]@{ Path = $record.Path; Name = $(if ($record.Name) { $record.Name } else { $record.Path }); Kind = $info.Kind; Reason = $info.Reason; Size = [long]$record.Size; Files = [int]$record.Count })
+                [void]$units.Add([pscustomobject]@{ Path = $record.Path; Name = $(if ($record.Name) { $record.Name } else { $record.Path }); Kind = $info.Kind; Reason = $info.Reason; Size = [long]$record.Size; Files = [int]$record.Count; GamesFolder = $info.GamesFolder })
             }
             continue
         }
         foreach ($subPath in $record.Subdirs) { $sub = $script:Dirs[$subPath]; if ($sub -and ($sub.Exe -gt 0 -or $sub.Dll -gt 0)) { $pending.Push($sub) } }
     }
-    # Game data (Documents\BioWare\Dragon Age...) holds no program, so the walk above does not reach it.
-    if ($script:GameDataLeafSet -and $script:GameDataLeafSet.Count) {
+    # Game data (Documents\BioWare\Dragon Age...) and a folder right inside a folder of games that holds no program (saves,
+    # a game's archives) have none, so the walk above does not reach them.
+    $dataLeaves = $script:GameDataLeafSet; $gamesLeaves = $script:GameLibraryLeafSet
+    if (($dataLeaves -and $dataLeaves.Count) -or ($gamesLeaves -and $gamesLeaves.Count)) {
         $listed = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
         foreach ($unit in $units) { [void]$listed.Add($unit.Path) }
         $candidates = @($script:Dirs.Values) + @($script:RootRecs.Values)
         foreach ($record in $candidates) {
             $parentPath = [IO.Path]::GetDirectoryName($record.Path)
-            if (-not $parentPath -or -not $script:GameDataLeafSet.Contains([IO.Path]::GetFileName($parentPath)) -or $listed.Contains($record.Path)) { continue }
+            if (-not $parentPath -or $listed.Contains($record.Path)) { continue }
+            $parentLeaf = [IO.Path]::GetFileName($parentPath)
+            if (-not ($dataLeaves -and $dataLeaves.Contains($parentLeaf)) -and -not ($gamesLeaves -and $gamesLeaves.Contains($parentLeaf) -and (Get-LibraryMatch $parentPath $script:GameLibraryTails))) { continue }
             $outer = Get-OutermostUnit $record.Path
             if (-not $outer -or -not $outer.Path.Equals($record.Path, [StringComparison]::OrdinalIgnoreCase) -or $outer.Kind -ne 'Game') { continue }
             [void]$listed.Add($record.Path)
-            [void]$units.Add([pscustomobject]@{ Path = $record.Path; Name = $(if ($record.Name) { $record.Name } else { $record.Path }); Kind = 'Game'; Reason = $outer.Reason; Size = [long]$record.Size; Files = [int]$record.Count })
+            $own = Get-UnitInfo $record
+            [void]$units.Add([pscustomobject]@{ Path = $record.Path; Name = $(if ($record.Name) { $record.Name } else { $record.Path }); Kind = 'Game'; Reason = $outer.Reason; Size = [long]$record.Size; Files = [int]$record.Count; GamesFolder = $(if ($own) { $own.GamesFolder } else { $null }) })
         }
     }
     return , @($units.ToArray() | Sort-Object @{ Expression = { $_.Size }; Descending = $true })
@@ -995,13 +1031,33 @@ function Get-KeeperSortKeys([scriptblock]$Guard, [scriptblock]$Zip, [switch]$ByL
     return , $keys.ToArray()
 }
 
-# Words for why the kept copy was chosen over the next best one.
-function Get-KeepReason($Keeper, $Next, [bool]$Tie, [bool]$Book = $false) {
+# The first folder name in $Path (its own name too, when it is a folder) that scores lower for a word for an old copy or
+# a backup in it (OldCopyWords, Get-SegmentScore -Folder), or $null. A name that is generic as a whole ("old") is not one:
+# it scored low before such words counted.
+function Get-OldCopyFolderName([string]$Path, [bool]$IsFolder) {
+    $parts = $Path.Split('\')
+    $last = if ($IsFolder) { $parts.Length - 1 } else { $parts.Length - 2 }
+    for ($i = 1; $i -le $last; $i++) {
+        $name = $parts[$i].Trim()
+        if ($script:CopyNameRegex.IsMatch($name)) { $name = $script:CopyNameRegex.Replace($name, '').Trim() }
+        if ($name -and $script:OldCopyWordRegex.IsMatch($name) -and -not (Test-GenericFolderName $name)) { return $parts[$i] }
+    }
+    return $null
+}
+
+# Words for why the kept copy was chosen over the next best one. $IsFolder: the copies are folders.
+function Get-KeepReason($Keeper, $Next, [bool]$Tie, [bool]$Book = $false, [bool]$IsFolder = $false) {
     if (-not $Next) { return 'the only copy left to keep' }
     $guard = { param($m) if ($m.Locked) { 3 } elseif ($m.KeptIn) { 2 } elseif ($m.Protected) { 1 } else { 0 } }
     $k = & $guard $Keeper; $n = & $guard $Next
     if ($k -gt $n) { return $(if ($k -eq 3) { "cannot be removed anyway: $($Keeper.LockReason)" } elseif ($k -eq 2) { "in a folder you keep in place ($($Keeper.KeptIn)); the other copy is not" } else { 'part of a project, game or program; the other copy is loose' }) }
-    if ([double]$Keeper.Score -gt [double]$Next.Score) { return "better described by its name or drive (score $($Keeper.Score) against $($Next.Score))" }
+    if ([double]$Keeper.Score -gt [double]$Next.Score) {
+        $reason = "better described by its name or drive (score $($Keeper.Score) against $($Next.Score))"
+        # The other copy's path says it is an old copy or a backup, and this one's does not: the words say which name.
+        $oldName = Get-OldCopyFolderName ([string]$Next.Path) $IsFolder
+        if ($oldName -and -not (Get-OldCopyFolderName ([string]$Keeper.Path) $IsFolder)) { $reason += "; the other copy's path holds '$oldName', a name for an old copy or a backup" }
+        return $reason
+    }
     # Copies of one book: a zip stays over a plain copy when the copies are otherwise equal.
     if ($Book -and $Keeper.Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase) -and -not $Next.Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) { return 'the zipped copy: the same book, smaller, and the copies are otherwise equal' }
     $prefix = if ($Tie) { 'TIE: names score the same; ' } else { '' }
@@ -1020,7 +1076,8 @@ function Get-KeepReason($Keeper, $Next, [bool]$Tie, [bool]$Book = $false) {
 # Get-KeptCopyPlan (Duplicates-Removal.ps1): the copy that stays is never one ticked or inside a folder taken in the same
 # removal, and with no such copy left the row is left alone. When the best two are equally locked, kept and protected
 # and score the same, the group is a TIE: either copy is fine. A copy in a folder you keep in place that is not the
-# keeper is never ticked for you (tier R, see Complete-Group).
+# keeper is never ticked for you (tier R, see Complete-Group); nor is a copy next to another copy of the row in the same
+# folder under another name (Beside, Get-BesideNames).
 function Set-GroupKeeper($Group, [bool]$Suggest) {
     # Copies of one book, zipped or not: after the guards and the path score, a zip is kept over a plain file.
     $isBook = $Group.Relation -eq 'SAME_BOOK'
@@ -1036,10 +1093,75 @@ function Set-GroupKeeper($Group, [bool]$Suggest) {
         $Group.Tie = $true
         foreach ($member in $ranked) { if (& $same $member $keeper) { $member.Tie = $true } }
     }
-    $Group.KeepReason = Get-KeepReason $keeper $(if ($ranked.Count -ge 2) { $ranked[1] } else { $null }) $Group.Tie $isBook
+    $Group.KeepReason = Get-KeepReason $keeper $(if ($ranked.Count -ge 2) { $ranked[1] } else { $null }) $Group.Tie $isBook ($Group.Kind -ne 'files')
+    # Copies side by side in one folder under other names, in a row of identical files or folders (not copies of one book:
+    # the zip stays over its plain copy, side by side or not). Worked out again on every call, as the copies of a row of
+    # folders can change between calls. A member gets the field only when it first needs it, so the data the page
+    # reads grows by those copies only.
+    $beside = if ($Group.Relation -eq 'IDENTICAL') { Get-BesideNames $ranked ($Group.Kind -ne 'files') } else { $null }
+    if ($null -eq $beside) {
+        # No copy next to another, as in most rows: only a field an earlier call set is cleared.
+        foreach ($member in $ranked) { if ($member.Beside) { $member.Beside = $null } }
+    } else {
+        for ($i = 0; $i -lt $ranked.Count; $i++) {
+            $value = if ($ranked[$i].Keep) { $null } else { $beside[$i] }
+            $field = $ranked[$i].PSObject.Properties['Beside']
+            if ($field) { $field.Value = $value }
+            elseif ($value) { $ranked[$i].PSObject.Properties.Add([Management.Automation.PSNoteProperty]::new('Beside', $value)) }
+        }
+    }
     # A kept copy in a cloud provider's sync root: the other copies are never ticked for you (Complete-Group says why).
-    if ($Suggest -and -not $keeper.Synced) { foreach ($member in $ranked) { if (-not $member.Keep -and -not $member.Locked -and -not $member.Note -and -not $member.KeptIn) { $member.Delete = $true } } }
+    if ($Suggest -and -not $keeper.Synced) { foreach ($member in $ranked) { if (-not $member.Keep -and -not $member.Locked -and -not $member.Note -and -not $member.KeptIn -and -not $member.Beside) { $member.Delete = $true } } }
     $Group.Members = @($ranked)
+}
+
+# Copies side by side: for each of $Copies (objects with Path and Score), the name of another copy in the same folder whose
+# path scores the same, or $null; one item per copy, in their order. $null instead of the list when no copy is next to
+# another. A program often keeps the same bytes under several names in one folder (save slots, numbered autosaves, files
+# it looks for by name), and removing one of them breaks it, so such copies are never ticked for you. A copy whose own
+# name is marked as a copy ("- Copy", "(2)", "Copy of") is not one: the mark says which to remove. One pass over the copies
+# with a dictionary keyed by folder and score, so a folder with thousands of copies takes no longer per copy than one
+# with two; and two copies in two folders, most rows, need no dictionary.
+function Get-BesideNames($Copies, [bool]$IsFolder) {
+    $list = @($Copies)
+    if ($list.Count -lt 2) { return $null }
+    if ($list.Count -eq 2) {
+        $a = [string]$list[0].Path; $b = [string]$list[1].Path
+        $cut = $a.LastIndexOf('\')
+        if ($cut -ne $b.LastIndexOf('\') -or [double]$list[0].Score -ne [double]$list[1].Score -or [string]::Compare($a, 0, $b, 0, [Math]::Max(0, $cut), [StringComparison]::OrdinalIgnoreCase) -ne 0) { return $null }
+    }
+    $names = [object[]]::new($list.Count)
+    $found = $false
+    $keys = [string[]]::new($list.Count)
+    # The first two copies of each folder and score: one of them is "another copy" of any copy with that key.
+    $first = [Collections.Generic.Dictionary[string,int]]::new([StringComparer]::OrdinalIgnoreCase)
+    $second = [Collections.Generic.Dictionary[string,int]]::new([StringComparer]::OrdinalIgnoreCase)
+    for ($i = 0; $i -lt $list.Count; $i++) {
+        $path = [string]$list[$i].Path
+        $cut = $path.LastIndexOf('\')
+        $keys[$i] = ([double]$list[$i].Score).ToString([Globalization.CultureInfo]::InvariantCulture) + '|' + $(if ($cut -ge 0) { $path.Substring(0, $cut) } else { '' })
+        if (-not $first.ContainsKey($keys[$i])) { $first[$keys[$i]] = $i }
+        elseif (-not $second.ContainsKey($keys[$i])) { $second[$keys[$i]] = $i }
+    }
+    for ($i = 0; $i -lt $list.Count; $i++) {
+        if (-not $second.ContainsKey($keys[$i])) { continue }
+        $path = [string]$list[$i].Path
+        $own = $path.Substring($path.LastIndexOf('\') + 1)
+        # The name without its extension, as the score reads a file's name; a folder's whole name has none to lose.
+        $plain = if ($IsFolder) { $own } else { [IO.Path]::GetFileNameWithoutExtension($own) }
+        if ($script:CopyNameRegex.IsMatch($plain.Trim())) { continue }
+        $other = if ($first[$keys[$i]] -eq $i) { $second[$keys[$i]] } else { $first[$keys[$i]] }
+        $otherPath = [string]$list[$other].Path
+        $names[$i] = $otherPath.Substring($otherPath.LastIndexOf('\') + 1)
+        $found = $true
+    }
+    if (-not $found) { return $null }
+    return ,$names
+}
+
+# The note on a copy next to another copy of its row in the same folder (Get-BesideNames, Complete-Group).
+function Get-BesideNote([string]$Name, [bool]$IsFolder) {
+    return "the same $(if ($IsFolder) { 'folder' } else { 'file' }) is in this folder as '$Name' too, and a program may need each by its name: review by hand, not ticked for you"
 }
 
 # Marks the folders of a group of matching folders for the steps that follow.
@@ -1309,6 +1431,15 @@ function Complete-Group($Group) {
                 if ($member.Keep -or $member.Locked -or $member.Role -in @('container', 'pairA', 'pairB')) { continue }
                 $member.Delete = $false
                 $member.Note = if ($member.Note) { $member.Note + '; ' + $syncNote } else { $syncNote }
+            }
+        }
+        # A copy next to another copy of the row in the same folder under another name (Set-GroupKeeper did not tick it):
+        # it says so under its name, and is reviewed by hand.
+        if (-not $Group.Alias) {
+            foreach ($member in $Group.Members) {
+                if ($member.Keep -or $member.Locked -or -not $member.Beside) { continue }
+                $besideNote = Get-BesideNote ([string]$member.Beside) $isFolder
+                $member.Note = if ($member.Note) { $member.Note + '; ' + $besideNote } else { $besideNote }
             }
         }
     }
