@@ -469,8 +469,9 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 try { $actual = $(if ($task.Inner) { Get-ZipInnerHash $task.Path } else { Step-RecheckHash $item $task.Path $Watch $Milliseconds }) }
                 catch {
                     # Made online-only since the scan (a kept copy in a sync root): not downloaded to be checked, so nothing goes.
+                    # The raw message on purpose: those two are the organizer's own words for this case (Get-ErrorWords is for people).
                     if (@('online-only', 'the zip is online-only') -ccontains [string]$_.Exception.Message) { throw "'$($task.Path)' is online-only now (not stored on this PC), so it is not downloaded to be checked again" }
-                    throw "could not read '$($task.Path)' to check it again: $($_.Exception.Message)"
+                    throw "could not read '$($task.Path)' to check it again: $(Get-ErrorWords $_)"
                 }
                 # A big file not read to its end yet: on with it in the next slice.
                 if ($item.Part) { return $true }
@@ -518,11 +519,12 @@ function Invoke-DedupeStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 Write-Log "Removing duplicates stopped: $($job.Halted)"
             }
         } catch {
-            Add-Report "Left alone ($($_.Exception.Message)): $path"
-            $job.Results[$key] = "Left alone: $($_.Exception.Message)"
+            Add-Report "Left alone ($(Get-ErrorWords $_)): $path"
+            $job.Results[$key] = "Left alone: $(Get-ErrorWords $_)"
             $job.LeftAlone++
             # It, or the copy kept, changed since the scan, or a folder is still there after Windows was asked to take it
             # (perhaps in part): its row is marked when the list is brought up to date (Update-ResultsAfterRemoval).
+            # The raw message on purpose: Test-ChangedReason looks for the organizer's own words, which plain words would not keep.
             if ($null -ne $job.Changed -and ((Test-ChangedReason $_.Exception.Message) -or ($sending -and $isFolder -and (Test-Path -LiteralPath $path)))) { [void]$job.Changed.Add($group.Id) }
         }
         Close-RecheckPart $job.Item
@@ -722,8 +724,8 @@ function Remove-EmptyFolders($Payload) {
             $removed++
             [void]$went.Add([pscustomobject]@{ Path = $path; IsFolder = $true; Size = $junk.Bytes; FileCount = $junk.Files.Count })
         } catch {
-            Add-Report "Empty folder left alone ($($_.Exception.Message)): $path"
-            $row.Result = "Left alone: $($_.Exception.Message)"
+            Add-Report "Empty folder left alone ($(Get-ErrorWords $_)): $path"
+            $row.Result = "Left alone: $(Get-ErrorWords $_)"
             $leftAlone++
         }
     }
@@ -920,7 +922,7 @@ function Invoke-ResultsUpdate($Gone, $Tried = @(), $Changed = @(), $Empty = @())
     if (-not (@($Gone).Count + @($Tried).Count + @($Changed).Count + @($Empty).Count)) { return $true }
     try { Update-ResultsAfterRemoval $Gone $Tried $Changed $Empty; return $true }
     catch {
-        Write-Log "The list could not be brought up to date after the removal, so scan again: $($_.Exception.Message)"
+        Write-Log "The list could not be brought up to date after the removal, so scan again: $(Get-ErrorWords $_ -Log)"
         Update-ResultsVersion
         return $false
     }
@@ -995,7 +997,7 @@ $script:NaturalComparerError = $null
 try {
     Add-Type -TypeDefinition 'public class OrganizerNaturalComparer : System.Collections.Generic.IComparer<string>, System.Collections.IComparer { [System.Runtime.InteropServices.DllImport("shlwapi.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern int StrCmpLogicalW(string a, string b); public int Compare(string a, string b) { return StrCmpLogicalW(a ?? "", b ?? ""); } public int Compare(object a, object b) { return Compare(a as string, b as string); } }'
     $script:NaturalComparer = New-Object OrganizerNaturalComparer
-} catch { $script:NaturalComparer = [StringComparer]::OrdinalIgnoreCase; $script:NaturalComparerError = $_.Exception.Message }
+} catch { $script:NaturalComparer = [StringComparer]::OrdinalIgnoreCase; $script:NaturalComparerError = (Get-ErrorWords $_) }
 
 # The duplicate groups in the order of one column, kept once worked out.
 function Get-LiveOrder([string]$Sort) {

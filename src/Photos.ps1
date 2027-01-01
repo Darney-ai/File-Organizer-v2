@@ -295,7 +295,7 @@ function Initialize-PhotoCodecs {
     if ($script:PhotoCodecsLoaded) { return }
     if ($script:PhotoCodecsError) { throw $script:PhotoCodecsError }
     try { Add-Type -AssemblyName PresentationCore, WindowsBase; $script:PhotoCodecsLoaded = $true }
-    catch { $script:PhotoCodecsError = "Windows' picture decoders could not be loaded ($($_.Exception.Message))"; throw $script:PhotoCodecsError }
+    catch { $script:PhotoCodecsError = "Windows' picture decoders could not be loaded ($(Get-ErrorWords $_))"; throw $script:PhotoCodecsError }
 }
 
 # EXIF orientation 1-8 (JPEG and TIFF), 1 when there is none.
@@ -395,7 +395,7 @@ function ConvertTo-PhotoJpeg([IO.Stream]$Stream, [int]$Side, [int]$Quality, [str
         $encoder.Save($output)
     } catch {
         if ($own) { throw $own }
-        throw "Windows could not read it as a picture ($(([string]$_.Exception.Message).Trim().TrimEnd('.')))"
+        throw "Windows could not read it as a picture ($(([string](Get-ErrorWords $_)).Trim().TrimEnd('.')))"
     }
     return [pscustomobject]@{ Bytes = $output.ToArray(); Width = $width; Height = $height; Orientation = $orientation }
 }
@@ -444,7 +444,7 @@ function Get-PhotoReply([int]$Rv, [int]$Number, [string]$Kind) {
                 try { $picture = ConvertTo-PhotoJpeg $stream $script:PhotoSides[$Kind] $script:PhotoQuality[$Kind] ([IO.Path]::GetExtension($path)) } finally { $stream.Dispose(); Clear-PhotoWork $large }
             } catch {
                 if ($script:PhotoFailed.Count -ge 2000) { $script:PhotoFailed.Clear() }
-                $script:PhotoFailed[$key] = [string]$_.Exception.Message
+                $script:PhotoFailed[$key] = (Get-ErrorWords $_)
                 throw
             }
             $bytes = $picture.Bytes
@@ -453,7 +453,7 @@ function Get-PhotoReply([int]$Rv, [int]$Number, [string]$Kind) {
         if ($large) { [void]$script:PhotoRefusalLogged.Remove($path); Write-Log "Photo review: shown full size: $path" }
         return [pscustomobject]@{ Status = 200; Type = 'image/jpeg'; Body = [byte[]]$bytes; Policy = "default-src 'none'; sandbox" }
     } catch {
-        $why = [string]$_.Exception.Message
+        $why = (Get-ErrorWords $_)
         $logged = $null
         if ($large -and -not ($script:PhotoRefusalLogged.TryGetValue($path, [ref]$logged) -and $logged -ceq $why)) {
             if ($script:PhotoRefusalLogged.Count -ge 2000) { $script:PhotoRefusalLogged.Clear() }
@@ -493,7 +493,7 @@ function Get-PhotoInfo([int]$Rv, [int]$Number) {
                 }
             } finally { $stream.Dispose(); Clear-PhotoWork $false }
         } catch {}
-    } catch { $answer.Problem = [string]$_.Exception.Message }
+    } catch { $answer.Problem = (Get-ErrorWords $_) }
     return New-JsonResponse ([pscustomobject]$answer)
 }
 
@@ -547,7 +547,7 @@ function Invoke-PhotoOpen($Payload) {
         Write-Log "Photo review: $done`: $path"
         return (New-JsonResponse ([pscustomobject]@{ ok = $true }))
     } catch {
-        $why = [string]$_.Exception.Message
+        $why = (Get-ErrorWords $_)
         Write-Log "Photo review: not $done ($why): $path"
         return (New-JsonResponse ([pscustomobject]@{ Error = "Not $(if ($how -eq 'folder') { 'shown in File Explorer' } else { 'opened' }): $why." }))
     } finally {

@@ -1075,12 +1075,13 @@ try { Start-ScanJob @() $false } catch { if ($_.Exception.Message -match 'Choose
             # Per category: rows, extra copies and space to free say the same as the page.
             $checked = 0
             foreach ($category in $pageState.Categories) {
-                $row = [regex]::Match($summary, "<tr><td>$([regex]::Escape($category.Name))</td>((?:<td[^>]*>[^<]*</td>){6})</tr>")
+                # Seven cells since "Size of these items" came after "Items to sort" (S46).
+                $row = [regex]::Match($summary, "<tr><td>$([regex]::Escape($category.Name))</td>((?:<td[^>]*>[^<]*</td>){7})</tr>")
                 $row.Success | Should Be $true
                 $cells = @([regex]::Matches($row.Groups[1].Value, '<td[^>]*>([^<]*)</td>') | ForEach-Object { $_.Groups[1].Value })
-                $cells[3] | Should Be (Format-Count ([int]$pageState.DupSummary.TotalsByCategory.($category.Name)))
-                $cells[4] | Should Be (Format-Count $category.DupCount)
-                $cells[5] | Should Be (Format-Bytes $totals[$category.Name].Bytes)
+                $cells[4] | Should Be (Format-Count ([int]$pageState.DupSummary.TotalsByCategory.($category.Name)))
+                $cells[5] | Should Be (Format-Count $category.DupCount)
+                $cells[6] | Should Be (Format-Bytes $totals[$category.Name].Bytes)
                 if ($category.DupCount) { $checked++ }
             }
             $checked | Should BeGreaterThan 0
@@ -4307,7 +4308,9 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 @($tdLines | Where-Object { $_ -like 'Scan finished in *' -and $_ -like '* 1 folders unreadable,*' }).Count | Should Be 1
                 $tdSkipped = @($script:Skipped | Where-Object { $_.Path -eq $tdClosed })
                 $tdSkipped.Count | Should Be 1
-                $tdSkipped[0].Reason | Should Match ('^Folder could not be read, so it was not compared: .*' + [regex]::Escape("'$tdClosed'"))
+                # The reason in plain words (S43): the list shows the path in a column of its own; Windows' message, with the
+                # path in it, stays in the log line below.
+                $tdSkipped[0].Reason | Should BeExactly 'Folder could not be read, so it was not compared: access denied by Windows: this account may not open it, it is read-only, or another program holds it'
                 # One line for it, the path in quotes, with the reason.
                 $tdRead = @($tdLines | Where-Object { $_ -like 'Could not read*' })
                 $tdRead.Count | Should Be 1
@@ -14883,6 +14886,446 @@ Read-InterruptedMove
                 (Get-UnitInfo $script:Dirs["$gfRoot\Downloads\Trip 2019"]).Kind | Should Be 'Photos'
             } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-GamesFolderFixture }
         }
+    }
+    Describe 'Step times add up: whole seconds, rounded down (S44)' {
+        # A made-up scan with no clock running: 4.9 s in all, steps 2, 3 and 4 started at 4.6, 4.7 and 4.8 s. Rounded to
+        # the nearest second, step 1 (4.6 s) would show 5 s against a total of 4 s.
+        $stSaved = @{ Job = $script:Job; StatePath = $script:ScanStatePath; ReportPath = $script:ScanReportPath }
+        $stJob = {
+            param([double]$Offset, $Starts)
+            $byStep = @{}; foreach ($key in $Starts.Keys) { $byStep[$key] = [double]$Starts[$key] }
+            @{ ElapsedOffset = $Offset; Watch = (New-Object Diagnostics.Stopwatch); StepStart = $byStep; Roots = @('X:\Chosen'); RootIndex = 0; NextTop = 0
+                DirsScanned = 0; FilesFound = 0; Stack = (New-Object 'System.Collections.Generic.Stack[object]'); OnlineOnly = 0; OnlineFolders = 0
+                CatFiles = @{}; CatDups = @{}; CatBytes = @{}; CatDupBytes = @{} }
+        }
+        $stRoot = Join-Path $runRoot 'step-times'
+        [void][IO.Directory]::CreateDirectory($stRoot)
+
+        It 'rounds each step and the total down: no step shows more than the total, and the steps add up to no more than it' {
+            try {
+                $script:Job = & $stJob 4.9 ([ordered]@{ enumerate = 0; partial = 4.6; hash = 4.7; folders = 4.8 })
+                $seconds = Get-StepSeconds
+                "$($seconds.enumerate) $($seconds.partial) $($seconds.hash) $($seconds.folders)" | Should Be '4 0 0 0'
+                Format-StepTimes $seconds (Get-ScanElapsed) | Should Be ('1 Find files 00:00:04 · 2 Same size → quick check 00:00:00 · ' +
+                    '3 Byte-for-byte check (SHA-256) 00:00:00 · 4 Compare folders 00:00:00 · total 00:00:04')
+                # Whole seconds, rounded down, never below 0: the halves [int] would round to the even number too.
+                "$(Get-WholeSeconds 4.6) $(Get-WholeSeconds 5.5) $(Get-WholeSeconds 2.5) $(Get-WholeSeconds -0.4) $(Get-WholeSeconds 59.999)" | Should Be '4 5 2 0 59'
+                Format-Hms 3599.9 | Should Be '00:59:59'
+            } finally { $script:Job = $stSaved.Job }
+        }
+        It 'counts the running step up to the time it is given, read once with the total' {
+            try {
+                $script:Job = & $stJob 4.9 ([ordered]@{ enumerate = 0; partial = 4.6; hash = 4.7; folders = 4.8 })
+                (Get-StepSeconds 10.2).folders | Should Be 5
+                (Get-StepSeconds).folders | Should Be 0
+                # The page's status: the total and the steps from one reading of the clock, both whole seconds.
+                $script:Job.Phase = 'folders'
+                $progress = Get-ScanProgress
+                "$($progress.Elapsed) $($progress.StepSeconds.enumerate)" | Should Be '4 4'
+            } finally { $script:Job = $stSaved.Job }
+        }
+        It 'rounds down the step times the testing data takes from an unfinished scan''s saved state' {
+            try {
+                # The testing data reads the saved state with the name coder, which it builds the first time it is needed.
+                Initialize-NameCoder
+                $script:Job = $null; $script:ScanReportPath = $null
+                $script:ScanStatePath = Join-Path $stRoot 'saved'
+                [void][IO.Directory]::CreateDirectory($script:ScanStatePath)
+                [IO.File]::WriteAllText((Join-Path $script:ScanStatePath 'meta.json'), '{"Elapsed":4.9,"StepStart":{"enumerate":0,"partial":4.6}}', (New-Object System.Text.UTF8Encoding($false)))
+                $times = Get-TestingStepTimes
+                $times.Source | Should Be 'the saved state of the unfinished scan'
+                $times.Text | Should Be '1 Find files 00:00:04 · 2 Same size → quick check 00:00:00 · total 00:00:04'
+                "$($times.Seconds.enumerate) $($times.TotalSeconds)" | Should Be '4 4'
+            } finally { $script:Job = $stSaved.Job; $script:ScanStatePath = $stSaved.StatePath; $script:ScanReportPath = $stSaved.ReportPath }
+        }
+        It 'saves the time of an unfinished scan as it is, not rounded, so a step that goes on never starts after it' {
+            try {
+                $script:Job = & $stJob 4.9 ([ordered]@{ enumerate = 0; partial = 4.6 })
+                $script:ScanStatePath = Join-Path $stRoot 'state'
+                Save-ScanState $false
+                $meta = [IO.File]::ReadAllText((Join-Path $script:ScanStatePath 'meta.json')) | ConvertFrom-Json
+                [double]$meta.Elapsed | Should Be 4.9
+            } finally { $script:Job = $stSaved.Job; $script:ScanStatePath = $stSaved.StatePath }
+        }
+        [IO.Directory]::Delete($stRoot, $true)
+    }
+
+    Describe 'Read errors in plain words, one line each (S43)' {
+        # A friend's log said: Could not read '...': Exception calling ".ctor" with "5" argument(s): "Operation did not
+        # complete successfully because the file contains a virus or potentially unwanted software." and the line broke
+        # in two at the message's own line break. The words now come from Windows' error code, the message only last.
+        # The error as PowerShell hands it on when a .NET call throws it: wrapped, the error itself inside.
+        $ewWrap = { param($Inner) try { [Runtime.ExceptionServices.ExceptionDispatchInfo]::Capture($Inner).Throw() } catch { $_.Exception } }
+        $ewError = { param([int]$Code, [string]$Message) New-Object IO.IOException($Message, (0x80070000 -bor $Code)) }
+        $ewVirus = $script:ErrorWords[225]
+        $ewInUse = 'in use by another program, which does not let others open it (sharing violation)'
+        $ewRoot = Join-Path $runRoot 'read-errors'
+        [void][IO.Directory]::CreateDirectory($ewRoot)
+
+        It 'names each known cause by Windows'' error code, not by its text, under PowerShell''s wrapper' {
+            # The text is in Windows' own language: a German one here, with the line break a Windows message ends with.
+            $other = "Der Vorgang wurde nicht erfolgreich beendet.`r`n"
+            foreach ($case in @(
+                    @(225, 'blocked as a threat by Windows Security or another antivirus; it may be in quarantine now: see Windows Security > Virus & threat protection > Protection history'),
+                    @(226, 'removed as a threat by Windows Security or another antivirus: see Windows Security > Virus & threat protection > Protection history'),
+                    @(32, $ewInUse), @(33, 'part of it is locked by another program (lock violation)'),
+                    @(5, 'access denied by Windows: this account may not open it, it is read-only, or another program holds it'),
+                    @(2, 'not found: moved, renamed or deleted in the meantime'), @(3, 'not found: moved, renamed or deleted in the meantime'),
+                    @(21, 'the drive is not ready or not connected'), @(1167, 'the drive is not ready or not connected'), @(1006, 'the drive is not ready or not connected'),
+                    @(23, 'a read error on the disk (data or device error); the file or the disk may be damaged'), @(1392, 'a read error on the disk (data or device error); the file or the disk may be damaged'),
+                    @(53, 'the network location could not be reached'), @(1231, 'the network location could not be reached'),
+                    @(121, 'the drive or network location did not answer in time'), @(206, 'the path is too long for Windows to open'),
+                    @(112, 'not enough free space on the drive'), @(362, 'its cloud provider (OneDrive or the like) could not supply it'),
+                    @(389, 'its cloud provider (OneDrive or the like) could not supply it'))) {
+                $inner = & $ewError $case[0] $other
+                $caught = try { throw (& $ewWrap $inner) } catch { $_ }
+                "$($case[0]) $(Get-ErrorWords $caught)" | Should BeExactly "$($case[0]) $($case[1])"
+                "$($case[0]) $(Get-ErrorWords $caught -Log)" | Should BeExactly "$($case[0]) $($case[1]). System message: Der Vorgang wurde nicht erfolgreich beendet."
+                "$($case[0]) $(Get-ErrorWords $inner)" | Should BeExactly "$($case[0]) $($case[1])"
+            }
+            # Windows' own errors, as the scan meets them: a file another program holds with no sharing, a folder that is
+            # not there, and the error a Win32 call gives, or a drive PowerShell does not know.
+            $held = Join-Path $ewRoot 'held.bin'
+            [IO.File]::WriteAllBytes($held, [byte[]](1, 2, 3))
+            $lock = New-Object IO.FileStream($held, 'Open', 'ReadWrite', 'None')
+            try {
+                $caught = try { New-Object IO.FileStream($held, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite, 65536) } catch { $_ }
+                $caught.Exception.GetType().Name | Should Be 'MethodInvocationException'
+                Get-ErrorWords $caught | Should BeExactly $ewInUse
+                Get-ErrorWords $caught -Log | Should Match ('^' + [regex]::Escape("$ewInUse. System message: ") + '.*' + [regex]::Escape("'$held'"))
+            } finally { $lock.Dispose() }
+            $caught = try { New-Object IO.FileStream((Join-Path $ewRoot 'gone\x.bin'), [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite, 65536) } catch { $_ }
+            Get-ErrorWords $caught | Should BeExactly 'not found: moved, renamed or deleted in the meantime'
+            Get-ErrorWords (New-Object ComponentModel.Win32Exception(5)) | Should BeExactly 'access denied by Windows: this account may not open it, it is read-only, or another program holds it'
+            $caught = try { Get-ChildItem -LiteralPath 'QQ:\nothing' -ErrorAction Stop } catch { $_ }
+            Get-ErrorWords $caught | Should BeExactly 'the drive is not ready or not connected'
+        }
+        It 'keeps the organizer''s own words and any other error''s message, on one line' {
+            $caught = try { throw 'folder changed since the scan' } catch { $_ }
+            Get-ErrorWords $caught | Should BeExactly 'folder changed since the scan'
+            Get-ErrorWords $caught -Log | Should BeExactly 'folder changed since the scan'
+            # An own text of several lines (a broken settings file's list) stays as it is: the page shows it line by line.
+            $caught = try { throw "must be fixed first:`n  - line 2, position 25: a stray comma" } catch { $_ }
+            Get-ErrorWords $caught | Should BeExactly "must be fixed first:`n  - line 2, position 25: a stray comma"
+            # Codes that are not Windows' own errors are never read as one, even where their last digits are: COM 0x80040040
+            # ends in 64 (a network error's number), a picture decoder's 0x88982F50; nor is the local web server's error.
+            Get-ErrorWords (New-Object IO.IOException('stand-in COM', [int]0x80040040)) | Should BeExactly 'stand-in COM'
+            Get-ErrorWords (New-Object Runtime.InteropServices.COMException('The component cannot be found.', [int]0x88982F50)) | Should BeExactly 'The component cannot be found.'
+            Get-ErrorWords (New-Object Net.HttpListenerException(64)) | Should Not Match 'network location'
+            # Any other message: one line, its line breaks a space each, as Windows' message under a wrapper.
+            $caught = try { throw (& $ewWrap (New-Object IO.IOException("first part`r`nsecond part`r`n"))) } catch { $_ }
+            Get-ErrorWords $caught | Should BeExactly 'first part second part'
+            Get-ErrorWords 'a plain text' | Should BeExactly 'a plain text'
+        }
+        It 'writes each log line and each line of a removal report as one line, still seen as a problem' {
+            $ewSaved = @{ Log = $script:LogPath; Problem = $script:LogProblem; OpLog = $script:OpLog }
+            try {
+                $script:LogPath = Join-Path $ewRoot 'one-line.log'
+                $script:OpLog = New-Object 'System.Collections.Generic.List[string]'
+                $script:LogProblem = $false
+                Write-Log '  * NeverRemoveNames = ["failed"]'
+                $script:LogProblem | Should Be $false
+                Write-Log "Could not read 'X:\a.bin': blocked.`r`n"
+                Write-Log ("`r`nCould not hash 'X:\b.bin': first" + [char]0x2028 + 'second')
+                $script:LogProblem = $false
+                Write-Log "`nCould not read 'X:\c.bin': x"
+                $script:LogProblem | Should Be $true
+                Add-Report "Left alone (one`r`ntwo): X:\d.bin"
+                $lines = @([IO.File]::ReadAllLines($script:LogPath) | ForEach-Object { $_ -replace '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  ', '' })
+                $lines -join '|' | Should BeExactly ('  * NeverRemoveNames = ["failed"]|Could not read ''X:\a.bin'': blocked.|Could not hash ''X:\b.bin'': first second|' +
+                    'Could not read ''X:\c.bin'': x|Left alone (one two): X:\d.bin')
+                @($script:OpLog) -join '|' | Should BeExactly 'Left alone (one two): X:\d.bin'
+            } finally { $script:LogPath = $ewSaved.Log; $script:LogProblem = $ewSaved.Problem; $script:OpLog = $ewSaved.OpLog }
+        }
+        It 'logs a file steps 2 and 3 could not read in plain words, Windows'' message last, and lists the words only; the testing zip codes the path whole' {
+            # Four files, two sizes, so step 2 reads them all. An antivirus blocks one in step 2 (a stand-in: Windows does
+            # this only to real threats); another program holds one of two equal files when step 3 opens it.
+            $ewFolder = Join-Path $fixtureRoot 'Читанка Остапа'
+            $ewBlocked = "$($fixtureLetter):\Читанка Остапа\Зошит Ярини.bin"
+            $ewHeld = "$($fixtureLetter):\Читанка Остапа\Щоденник Тараса.bin"
+            [void][IO.Directory]::CreateDirectory($ewFolder)
+            $same = New-Object byte[] 300000; (New-Object Random 43).NextBytes($same)
+            [IO.File]::WriteAllBytes((Join-Path $ewFolder 'Щоденник Тараса.bin'), $same)
+            [IO.File]::WriteAllBytes((Join-Path $ewFolder 'Щоденник Тараса копія.bin'), $same)
+            $other = New-Object byte[] 300001; (New-Object Random 44).NextBytes($other)
+            [IO.File]::WriteAllBytes((Join-Path $ewFolder 'Зошит Ярини.bin'), $other); $other[7] = [byte](($other[7] + 1) % 256)
+            [IO.File]::WriteAllBytes((Join-Path $ewFolder 'Зошит Ярини 2.bin'), $other)
+            $script:ewBlocked = $ewBlocked; $script:ewHeld = $ewHeld; $script:ewOpens = @{}; $script:ewWrap = $ewWrap; $script:ewError = $ewError
+            $ewRealOpen = ${function:Open-ReadStream}
+            function Open-ReadStream([string]$Path) {
+                $script:ewOpens[$Path] = [int]$script:ewOpens[$Path] + 1
+                if ($Path -eq $script:ewBlocked) { throw (& $script:ewWrap (& $script:ewError 225 "Operation did not complete successfully because the file contains a virus or potentially unwanted software.`r`n")) }
+                if ($Path -eq $script:ewHeld -and $script:ewOpens[$Path] -ge 2) { throw (& $script:ewWrap (& $script:ewError 32 "The process cannot access the file '$Path' because it is being used by another process.")) }
+                & $ewRealOpen $Path
+            }
+            try {
+                $before = if (Test-Path -LiteralPath $script:LogPath) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 }
+                $script:LogProblem = $false
+                Invoke-TestScan @("$($fixtureLetter):\Читанка Остапа")
+                $script:ewOpens[$ewHeld] | Should Be 2
+                $logged = [IO.File]::ReadAllText($script:LogPath).Substring($before)
+                # Every line starts with its time: none broke in two.
+                @($logged -split "`r`n" | Where-Object { $_ -and $_ -notmatch '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  ' }).Count | Should Be 0
+                $read = @($logged -split "`r`n" | ForEach-Object { $_ -replace '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  ', '' } | Where-Object { $_ -like 'Could not read*' })
+                $read -join '|' | Should BeExactly ("Could not read '$ewBlocked': $ewVirus. System message: Operation did not complete successfully because the file contains a virus or potentially unwanted software.|" +
+                    "Could not read '$ewHeld': $ewInUse. System message: The process cannot access the file '$ewHeld' because it is being used by another process.")
+                $script:LogProblem | Should Be $true
+                @($script:Skipped | Where-Object { $_.Path -eq $ewBlocked } | ForEach-Object { $_.Reason }) -join '|' | Should BeExactly "File could not be read, so it was not compared: $ewVirus"
+                @($script:Skipped | Where-Object { $_.Path -eq $ewHeld } | ForEach-Object { $_.Reason }) -join '|' | Should BeExactly "File could not be read, so it was not compared: $ewInUse"
+            } finally {
+                if (Test-ScanRunning) { Stop-ScanJob }
+            }
+            # The testing zip: no name of the folder or the files, in any form; the line stays readable, and the file has
+            # one code in it: the one in Windows' message after the words.
+            $texts = Read-ZipTexts (New-TestingDataZip $null).Path
+            (Find-NamesInZip $texts @('Читанка Остапа', 'Зошит Ярини', 'Щоденник Тараса', 'Остапа', 'Ярини', 'Тараса') -AnyCase) -join "`n" | Should BeNullOrEmpty
+            ($texts.Values -join "`n") | Should Match ('\d\d  Could not read ''([A-Z]:\\N\d+\\N\d+\.bin)'': ' + [regex]::Escape("$ewInUse. System message: ") + '[^\r\n]*''\1''')
+            ($texts.Values -join "`n") | Should Match ('\d\d  Could not read ''[A-Z]:\\N\d+\\N\d+\.bin'': ' + [regex]::Escape("$ewVirus. System message: "))
+            [IO.Directory]::Delete($ewFolder, $true)
+        }
+        [IO.Directory]::Delete($ewRoot, $true)
+        # The remover also runs on its own (remove.ps1: its file plus one line, src\Removal.ps1) without Settings.ps1, so it
+        # keeps Windows' own message: its refusal is still written and shown, not lost to a function that does not exist there.
+        It 'leaves Windows'' message in the remover that runs on its own, so its refusal is still written and shown' {
+            $erRoot = Join-Path $runRoot ('s43-remover-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
+            $erFolder = Join-Path $erRoot 'File-Organizer-v2-main'
+            $erTmp = Join-Path $erRoot 'tmp'
+            [void][IO.Directory]::CreateDirectory($erFolder); [void][IO.Directory]::CreateDirectory($erTmp)
+            [IO.File]::WriteAllText((Join-Path $erFolder 'Organize-Files.ps1'), 'stays')
+            $erResult = Join-Path $erRoot 'result.json'; $erMessage = Join-Path $erRoot 'message.txt'
+            # A mutex name Windows refuses (a backslash past the first): whether the organizer started again cannot be checked.
+            $erMutex = 'Foo\Bar\Baz'
+            $erCreated = $false
+            $erWindows = try { [void](New-Object System.Threading.Mutex($false, $erMutex, [ref]$erCreated)); '' } catch { $erInner = $_.Exception; while ($erInner.InnerException) { $erInner = $erInner.InnerException }; $erInner.Message }
+            $erWindows | Should Not BeNullOrEmpty
+            try {
+                $erInfo = Start-OrganizerRemoval $true @{ Folder = $erFolder; WaitPids = @(); TempRoot = $erTmp; MessageFile = $erMessage; ResultFile = $erResult; MutexName = $erMutex; Retries = 3; RetryDelayMs = 200; TimeoutSeconds = 30 }
+                try { Wait-Process -Id $erInfo.ProcessId -Timeout 90 -ErrorAction Stop } catch {}
+                for ($wait = 0; $wait -lt 100 -and [IO.Directory]::Exists($erInfo.Work); $wait++) { Start-Sleep -Milliseconds 200 }
+                $erExpected = "The organizer was not removed: whether it was started again from this folder could not be checked ($erWindows). Nothing was changed."
+                [IO.File]::Exists($erResult) | Should Be $true
+                $erOutcome = [IO.File]::ReadAllText($erResult) | ConvertFrom-Json
+                $erOutcome.Outcome | Should Be 'refused'
+                $erOutcome.Text | Should BeExactly $erExpected
+                [IO.File]::ReadAllText($erMessage) | Should BeExactly $erExpected
+                [IO.File]::ReadAllText((Join-Path $erFolder 'Organize-Files.ps1')) | Should Be 'stays'
+                [IO.Directory]::Exists($erInfo.Work) | Should Be $false
+            } finally {
+                try { [IO.Directory]::Delete($erRoot, $true) } catch {}
+            }
+        }
+    }
+
+    Describe 'Item sizes in the scan report: what the scan read, and the rest (S45)' {
+        # The rows gave the size a move takes, which counts what the scan does not read (names starting with a dot,
+        # Windows' own files, Thumbs.db): more than the files found. Rows now show what the scan read; a note gives the
+        # rest, by kind.
+        $usFolder = Join-Path $fixtureRoot 'S45'
+        $usDownloads = "$($fixtureLetter):\S45\Downloads"
+        $usNewFolder = "$($fixtureLetter):\S45\New folder"
+        $usFile = {
+            param([string]$Relative, [long]$Size, [switch]$HiddenSystem)
+            $path = Join-Path $usFolder $Relative
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+            $stream = [IO.File]::Create($path); try { $stream.SetLength($Size) } finally { $stream.Dispose() }
+            if ($HiddenSystem) { [IO.File]::SetAttributes($path, [IO.FileAttributes]'Hidden, System') }
+        }
+        # Two catch-all folders, sorted item by item: Art holds a picture, a dot file, a dot folder and a Thumbs.db; a copied
+        # PC holds Windows' own hidden system file; a dot folder sits right in a chosen folder.
+        & $usFile 'Downloads\Art\Picture.jpg' 3MB
+        & $usFile 'Downloads\Art\.big' 2MB
+        & $usFile 'Downloads\Art\.cache\data.bin' 1.5MB
+        & $usFile 'Downloads\Art\Thumbs.db' 10KB
+        & $usFile 'Downloads\Notes.txt' 1KB
+        & $usFile 'Downloads\.top\cache.bin' 1.25MB
+        & $usFile 'New folder\Old PC\Windows\System32\config\SYSTEM' 4KB
+        & $usFile 'New folder\Old PC\hiberfil.sys' 1258291 -HiddenSystem
+        # A row of the "Where files were found" section: its size and its note, by the item's path.
+        $usRow = {
+            param([string]$Report, [string]$Path)
+            $row = [regex]::Match($Report, "<tr><td title='$([regex]::Escape((Get-HtmlText $Path)))'>[^<]*</td><td class='path'>[^<]*</td><td class='num'>[^<]*</td><td class='num'>([^<]*)</td><td class='muted'>([^<]*)</td></tr>")
+            if (-not $row.Success) { return "no row for $Path" }
+            return "$($row.Groups[1].Value)|$([Net.WebUtility]::HtmlDecode($row.Groups[2].Value))"
+        }
+        $usArtNote = "+ $(Format-Bytes (3.5MB + 10KB)) not scanned (names starting with a dot)"
+
+        It 'shows the size the scan read, notes the rest by kind, and the rows add up to the summary' {
+            Invoke-TestScan @($usDownloads, $usNewFolder)
+            $art = @($script:Tops | Where-Object { $_.Path -eq "$usDownloads\Art" })[0]
+            $pc = @($script:Tops | Where-Object { $_.Path -eq "$usNewFolder\Old PC" })[0]
+            # The parts by kind; the size a move takes is the same as before, and the move check finds it.
+            "$($art.Size) $($art.MoveSize) $($art.Unscanned.Dot) $($art.Unscanned.Windows) $($art.Unscanned.Junk)" | Should Be "$(3MB) $(6.5MB + 10KB) $(3.5MB) 0 $(10KB)"
+            Get-FolderSize $art.Path | Should Be $art.MoveSize
+            "$($pc.Size) $($pc.MoveSize) $($pc.Unscanned.Windows)" | Should Be '0 1258291 1258291'
+            $report = [IO.File]::ReadAllText($script:ScanReportPath)
+            $report | Should Match ([regex]::Escape('Size is what the scan read. A note gives what else an item holds that the scan did not read; a move takes that along.'))
+            & $usRow $report $art.Path | Should BeExactly "$(Format-Bytes 3MB)|$usArtNote"
+            # The note comes first, the reason the item stays after it.
+            & $usRow $report $pc.Path | Should BeExactly "$(Format-Bytes 0)|+ $(Format-Bytes 1258291) not scanned (Windows' own system files) · $($pc.UnsafeReason)"
+            & $usRow $report "$usDownloads\Notes.txt" | Should Match ('^' + [regex]::Escape("$(Format-Bytes 1KB)|") + '(?!.*not scanned)')
+            # Each drive's line: the size read, and the rest.
+            $art.Class.Category | Should Not Be @($script:Tops | Where-Object { $_.Path -eq "$usDownloads\Notes.txt" })[0].Class.Category
+            $art.Class.Category | Should Not Be $pc.Class.Category
+            $report | Should Match ([regex]::Escape("<summary>$($art.Class.Category) &mdash; 1 items &middot; $($fixtureLetter):\ 1 items ($(Format-Bytes 3MB); + $(Format-Bytes (3.5MB + 10KB)) not scanned)</summary>"))
+            # The rows add up to the summary's "Size of files".
+            # Not @() around the list: PowerShell 5.1 throws "Argument types do not match" on it.
+            [long]($script:Tops | Measure-Object Size -Sum).Sum | Should Be $script:Job.BytesFound
+            $report | Should Match ([regex]::Escape("<tfoot><tr><td>Total</td><td class='num'>$(Format-Count $script:Job.FilesFound)</td><td class='num'>$(Format-Bytes $script:Job.BytesFound)</td>"))
+            # The page keeps the size a move takes.
+            @((Get-OrganizerState).Categories | Where-Object { $_.Name -eq $art.Class.Category })[0].TotalSize | Should Be $art.MoveSize
+        }
+        It 'notes the rest from 1 MB, names the kinds biggest first, and the rest of a chosen folder measured whole as other' {
+            $item = {
+                param([long]$Size, [long]$MoveSize, $Dot, [long]$Windows = 0, [long]$Junk = 0)
+                [pscustomobject]@{ Size = $Size; MoveSize = $MoveSize; Unscanned = $(if ($null -ne $Dot) { @{ Dot = [long]$Dot; Windows = $Windows; Junk = $Junk } }) }
+            }
+            $words = $script:UnscannedKindWords
+            # A Thumbs.db alone, and just under 1 MB in all: no note.
+            Get-UnscannedNote (& $item 5MB (5MB + 20KB) 0 0 20KB) | Should BeExactly ''
+            Get-UnscannedNote (& $item 5MB (6MB - 1) 0 0 (1MB - 1)) | Should BeExactly ''
+            Get-UnscannedNote (& $item 5MB 6MB 0 0 1MB) | Should BeExactly "+ $(Format-Bytes 1MB) not scanned ($($words.Junk))"
+            # Biggest first; a kind under 1 MB is not named, unless it is the biggest; of the same size, dot names first.
+            Get-UnscannedNote (& $item 1MB 6MB 1.5MB 3MB 0.5MB) | Should BeExactly "+ $(Format-Bytes 5MB) not scanned ($($words.Windows); $($words.Dot))"
+            Get-UnscannedNote (& $item 1MB 2.1MB 0.6MB 0 0.5MB) | Should BeExactly "+ $(Format-Bytes 1.1MB) not scanned ($($words.Dot))"
+            Get-UnscannedNote (& $item 1MB 5MB 2MB 2MB) | Should BeExactly "+ $(Format-Bytes 4MB) not scanned ($($words.Dot); $($words.Windows))"
+            # A chosen folder measured whole holds more than its items: the rest is other.
+            Get-UnscannedNote (& $item 10MB 15MB 2MB) | Should BeExactly "+ $(Format-Bytes 5MB) not scanned ($($words.Other); $($words.Dot))"
+            # Saved by an earlier version, which did not count the kinds: all of it is other.
+            Get-UnscannedNote (& $item 1MB 4MB $null) | Should BeExactly "+ $(Format-Bytes 3MB) not scanned ($($words.Other))"
+            # Smaller since the listing: never negative, and never more than the gap.
+            Get-UnscannedNote (& $item 10MB 9MB 3MB) | Should BeExactly ''
+            Get-UnscannedNote (& $item 10MB 12MB 3MB) | Should BeExactly "+ $(Format-Bytes 2MB) not scanned ($($words.Dot))"
+        }
+        It 'lists the biggest names starting with a dot first, folders with the size the scan measured' {
+            $report = [IO.File]::ReadAllText($script:ScanReportPath)
+            $dots = $report.Substring($report.IndexOf('<h2>Names starting with a dot (skipped)</h2>'))
+            $dots | Should Match ([regex]::Escape('Biggest first. A folder right in a chosen folder is not measured, so it has no size here.'))
+            $rows = @([regex]::Matches($dots, "<tr><td class='path'>([^<]*)</td><td>(?:folder|file)</td><td class='num'>([^<]*)</td></tr>") | ForEach-Object { "$($_.Groups[1].Value)=$($_.Groups[2].Value)" })
+            $rows -join '|' | Should BeExactly "$usDownloads\Art\.big=$(Format-Bytes 2MB)|$usDownloads\Art\.cache=$(Format-Bytes 1.5MB)|$usDownloads\.top="
+            @($script:DotItems | Where-Object { $_.Name -eq '.cache' })[0].Size | Should Be 1.5MB
+        }
+        It 'keeps the parts in saved results and saved step 1 progress; progress saved without them names the rest other' {
+            Invoke-TestScan @($usDownloads, $usNewFolder)
+            $parts = { $art = @($script:Tops | Where-Object { $_.Path -eq "$usDownloads\Art" })[0]; "$($art.Unscanned.Dot) $($art.Unscanned.Windows) $($art.Unscanned.Junk)" }
+            $groupNote = { Get-UnscannedNote @($script:GroupTops | Where-Object { $_.Path -eq $usDownloads })[0] }
+            # A catch-all folder can be switched to move as one: measured whole, it holds .top too, which belongs to no item.
+            $groupWords = "+ $(Format-Bytes (4.75MB + 10KB)) not scanned (names starting with a dot; other files the scan does not read)"
+            & $groupNote | Should BeExactly $groupWords
+            # The group keeps its own kind while it adds up its items' parts.
+            @($script:GroupTops | Where-Object { $_.Path -eq $usDownloads })[0].Kind | Should Be 'group'
+            Save-ScanResults
+            Import-ScanResults
+            & $parts | Should Be "$(3.5MB) 0 $(10KB)"
+            & $groupNote | Should BeExactly $groupWords
+            # Step 1 progress is saved while a scan runs, from what it read: so from a scan again, not from the loaded
+            # results, which keep no counts to tell an item's type by.
+            Invoke-TestScan @($usDownloads, $usNewFolder)
+            try {
+                Save-ScanState $false
+                $resume = {
+                    Start-ScanJob @($usDownloads, $usNewFolder) $true
+                    $slices = 0
+                    while ((Test-ScanRunning) -and $slices -lt 5000) { Invoke-ScanSlice 250 | Out-Null; $slices++ }
+                    "$($script:Job.Phase) $($script:Job.Error)" | Should Be 'done '
+                }
+                & $resume
+                & $parts | Should Be "$(3.5MB) 0 $(10KB)"
+                & $usRow ([IO.File]::ReadAllText($script:ScanReportPath)) "$usDownloads\Art" | Should BeExactly "$(Format-Bytes 3MB)|$usArtNote"
+                # Progress saved by an earlier version has no parts: the item still notes the rest, as other.
+                Save-ScanState $false
+                $metaFile = Join-Path $script:ScanStatePath 'meta.json'
+                $meta = [IO.File]::ReadAllText($metaFile)
+                $stripped = [regex]::Replace($meta, ',"Unscanned":\{[^{}]*\}', '')
+                ($meta.Length - $stripped.Length) | Should BeGreaterThan 0
+                $stripped | Should Not Match 'Unscanned'
+                [IO.File]::WriteAllText($metaFile, $stripped, (New-Object System.Text.UTF8Encoding($false)))
+                & $resume
+                & $parts | Should Be '0 0 0'
+                & $usRow ([IO.File]::ReadAllText($script:ScanReportPath)) "$usDownloads\Art" | Should BeExactly "$(Format-Bytes 3MB)|+ $(Format-Bytes (3.5MB + 10KB)) not scanned (other files the scan does not read)"
+            } finally { Remove-ScanState }
+        }
+        [IO.Directory]::Delete($usFolder, $true)
+    }
+
+    Describe 'A chosen folder that moves as one is one item in the scan report (S46)' {
+        # The report listed the items inside a chosen game one by one, each "Part of the game", while Review & move
+        # sorts the game as one item. It now lists the items Review & move sorts, in the page's categories.
+        $goFolder = Join-Path $fixtureRoot 'S46'
+        $goDrive = "$($fixtureLetter):\S46"
+        $goFile = {
+            param([string]$Relative, [int]$Seed, [int]$Size = 3000)
+            $path = Join-Path $goFolder $Relative
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+            $bytes = New-Object byte[] $Size; (New-Object Random $Seed).NextBytes($bytes); [IO.File]::WriteAllBytes($path, $bytes)
+        }
+        # A chosen game (five items right in it), a chosen folder of its own, and a catch-all folder whose archive goes
+        # with the folder of the same name next to it.
+        & $goFile 'My Game\steam_api.dll' 461; & $goFile 'My Game\Game.exe' 462 5000; & $goFile 'My Game\Music\theme.mp3' 463 7000
+        & $goFile 'My Game\Pictures\cover.jpg' 464 4000; & $goFile 'My Game\Saves\slot1.sav' 465 1000
+        & $goFile 'Thesis\chapter1.docx' 466 2000; & $goFile 'Thesis\chapter2.docx' 467 2100; & $goFile 'Thesis\refs.txt' 468 300
+        & $goFile 'Downloads\manual.pdf' 469 2500; & $goFile 'Downloads\list.txt' 470 200; & $goFile 'Downloads\Pics\beach.jpg' 471 6000
+        Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+        $goZip = [IO.Compression.ZipFile]::Open((Join-Path $goFolder 'Downloads\Pics.zip'), 'Create')
+        try { $entry = $goZip.CreateEntry('beach.jpg'); $stream = $entry.Open(); try { $stream.Write((New-Object byte[] 64), 0, 64) } finally { $stream.Dispose() } } finally { $goZip.Dispose() }
+        $goRoots = @("$goDrive\My Game", "$goDrive\Thesis", "$goDrive\Downloads")
+        # The rows of one category's section: path (the row's title) and note.
+        $goRows = {
+            param([string]$Report, [string]$Category)
+            $section = [regex]::Match($Report, "<details><summary>$([regex]::Escape($Category)) &mdash; .*?</details>", 'Singleline')
+            if (-not $section.Success) { return @() }
+            return @([regex]::Matches($section.Value, "<tr><td title='([^']*)'>.*?<td class='muted'>([^<]*)</td></tr>") | ForEach-Object { [pscustomobject]@{ Path = [Net.WebUtility]::HtmlDecode($_.Groups[1].Value); Note = [Net.WebUtility]::HtmlDecode($_.Groups[2].Value) } })
+        }
+        # The cells of one category's row in the summary.
+        $goSummary = {
+            param([string]$Report, [string]$Category)
+            $row = [regex]::Match($Report, "<tr><td>$([regex]::Escape($Category))</td>((?:<td[^>]*>[^<]*</td>){7})</tr>")
+            return @([regex]::Matches($row.Groups[1].Value, '<td[^>]*>([^<]*)</td>') | ForEach-Object { $_.Groups[1].Value })
+        }
+
+        It 'lists a chosen game as one Games row with its item count, and no row for its parts' {
+            Invoke-TestScan $goRoots
+            $game = @($script:GroupTops | Where-Object { $_.Path -eq "$goDrive\My Game" })[0]
+            "$($game.Class.Category) $(@($game.Members).Count)" | Should Be 'Games 5'
+            $report = [IO.File]::ReadAllText($script:ScanReportPath)
+            $rows = & $goRows $report 'Games'
+            (@($rows | ForEach-Object { "$($_.Path)|$($_.Note)" }) -join "`n") | Should BeExactly "$goDrive\My Game|one game, moved as a whole: 5 items in it"
+            # None of its parts has a row, in any category.
+            $report | Should Not Match ([regex]::Escape("title='$goDrive\My Game\"))
+            $report | Should Not Match 'Part of the '
+            # The summary: one item to sort, with the size the scan read in it.
+            $cells = & $goSummary $report 'Games'
+            "$($cells[2]) $($cells[3])" | Should Be "1 $(Format-Bytes $game.Size)"
+            # A chosen folder of its own is one row too.
+            $thesis = @(@($script:Categories | ForEach-Object { & $goRows $report $_ }) | Where-Object { $_.Path -eq "$goDrive\Thesis" })
+            (@($thesis | ForEach-Object { $_.Note }) -join '|') | Should BeExactly 'chosen folder, moved as a whole: 3 items in it'
+        }
+        It 'counts the same items per category as the page, and their sizes and notes add up to the page''s size' {
+            $report = [IO.File]::ReadAllText($script:ScanReportPath)
+            $state = Get-OrganizerState
+            $plan = Get-PlanTops
+            $byPath = @{}
+            foreach ($top in $plan) { $byPath[[string]$top.Path] = $top }
+            $checked = 0
+            foreach ($category in $state.Categories) {
+                $rows = @(& $goRows $report $category.Name)
+                $cells = & $goSummary $report $category.Name
+                "$($category.Name) $($rows.Count) $($cells[2])" | Should Be "$($category.Name) $($category.ItemCount) $(Format-Count $category.ItemCount)"
+                [long]$bytes = 0
+                foreach ($row in $rows) { $top = $byPath[$row.Path]; $bytes += [long]$top.Size + (Get-UnscannedBytes $top) }
+                "$($category.Name) $bytes" | Should Be "$($category.Name) $($category.TotalSize)"
+                if ($rows.Count) { $checked++ }
+            }
+            $checked | Should BeGreaterThan 2
+            # The archive goes with the folder of the same name: in its category, on the page and in the report.
+            $pics = @($script:Tops | Where-Object { $_.Path -eq "$goDrive\Downloads\Pics" })[0]
+            @(& $goRows $report $pics.Class.Category | ForEach-Object { $_.Path }) -contains "$goDrive\Downloads\Pics.zip" | Should Be $true
+        }
+        It 'still lists the items of a chosen catch-all folder one by one' {
+            $report = [IO.File]::ReadAllText($script:ScanReportPath)
+            $paths = @(@($script:Categories | ForEach-Object { & $goRows $report $_ }) | ForEach-Object { $_.Path } | Where-Object { $_ -like "$goDrive\Downloads*" } | Sort-Object)
+            ($paths -join '|') | Should Be (@("$goDrive\Downloads\list.txt", "$goDrive\Downloads\manual.pdf", "$goDrive\Downloads\Pics", "$goDrive\Downloads\Pics.zip") -join '|')
+        }
+        [IO.Directory]::Delete($goFolder, $true)
     }
 } finally {
     if (Test-ScanRunning) { Stop-ScanJob }

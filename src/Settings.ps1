@@ -1,4 +1,90 @@
-﻿# ---------------------------------------------------------------- reading the settings file
+﻿# ---------------------------------------------------------------- errors and lines in plain words
+# In the first part read, so that every part can use them, the reading of the settings file at start too.
+
+# A text as one line of the log or of a report: each line break in it (CR, LF, or the Unicode ones: next line, line
+# and paragraph separator), with the spaces around it, becomes one space. Windows' messages often end with a line
+# break, which split a log line in two. Breaks and spaces at the very start go, so the line still starts with its first
+# word (Write-Log's problem check reads the start); a line with no break, indented on purpose, stays as it is.
+$script:LineBreakChars = [char[]]@([char]13, [char]10, [char]0x85, [char]0x2028, [char]0x2029)
+function ConvertTo-OneLine([string]$Text) {
+    if ($Text.IndexOfAny($script:LineBreakChars) -lt 0) { return $Text }
+    $Text = [regex]::Replace($Text, '^\s*[\r\n\u0085\u2028\u2029]\s*', '')
+    return [regex]::Replace($Text, '\s*[\r\n\u0085\u2028\u2029]+\s*', ' ').TrimEnd()
+}
+
+# The cause of an error in plain words, for the log, the reports and the page. A known cause is told by Windows' error
+# code, never by the message, which is in Windows' own language. PowerShell's wrapper around the error of a .NET call
+# ('Exception calling ".ctor" with "5" argument(s): "..."') is taken off first. Any other error gives its message as
+# it is: the organizer's own texts (thrown as words) pass through unchanged. With -Log, the message Windows gave
+# follows the words, last on the line, for whoever reads the log. One line, except an own text of several lines (a
+# broken settings file's list of problems, which the page shows line by line).
+$script:ErrorWords = @{
+    225 = 'blocked as a threat by Windows Security or another antivirus; it may be in quarantine now: see Windows Security > Virus & threat protection > Protection history'
+    226 = 'removed as a threat by Windows Security or another antivirus: see Windows Security > Virus & threat protection > Protection history'
+    32 = 'in use by another program, which does not let others open it (sharing violation)'
+    33 = 'part of it is locked by another program (lock violation)'
+    5 = 'access denied by Windows: this account may not open it, it is read-only, or another program holds it'
+    2 = 'not found: moved, renamed or deleted in the meantime'
+    3 = 'not found: moved, renamed or deleted in the meantime'
+    15 = 'the drive is not ready or not connected'
+    21 = 'the drive is not ready or not connected'
+    1006 = 'the drive is not ready or not connected'
+    1167 = 'the drive is not ready or not connected'
+    23 = 'a read error on the disk (data or device error); the file or the disk may be damaged'
+    483 = 'a read error on the disk (data or device error); the file or the disk may be damaged'
+    1117 = 'a read error on the disk (data or device error); the file or the disk may be damaged'
+    1392 = 'a read error on the disk (data or device error); the file or the disk may be damaged'
+    53 = 'the network location could not be reached'
+    55 = 'the network location could not be reached'
+    59 = 'the network location could not be reached'
+    64 = 'the network location could not be reached'
+    67 = 'the network location could not be reached'
+    1231 = 'the network location could not be reached'
+    121 = 'the drive or network location did not answer in time'
+    206 = 'the path is too long for Windows to open'
+    39 = 'not enough free space on the drive'
+    112 = 'not enough free space on the drive'
+}
+$script:CloudErrorWords = 'its cloud provider (OneDrive or the like) could not supply it'
+
+# The error under PowerShell's wrappers: the one a .NET call, a property or a script block invoked as .NET threw.
+function Get-InnermostError($Problem) {
+    $exception = if ($Problem -is [Management.Automation.ErrorRecord]) { $Problem.Exception } else { $Problem }
+    # A command's error stopped by -ErrorAction Stop may come as a stop that holds the error record, with no inner error.
+    if ($exception -is [Management.Automation.ActionPreferenceStopException] -and -not $exception.InnerException -and $exception.ErrorRecord -and
+        -not [object]::ReferenceEquals($exception.ErrorRecord.Exception, $exception)) { $exception = $exception.ErrorRecord.Exception }
+    while ($exception -is [Exception] -and $exception.InnerException -and ($exception -is [Management.Automation.ExtendedTypeSystemException] -or
+            $exception -is [Reflection.TargetInvocationException] -or $exception -is [Management.Automation.ActionPreferenceStopException] -or
+            $exception -is [Management.Automation.CmdletInvocationException] -or $exception -is [AggregateException])) { $exception = $exception.InnerException }
+    return $exception
+}
+
+# Windows' error code of an error, or $null: only a Win32 error (a Win32 exception's own code, or an HResult of the
+# Win32 facility, 0x8007xxxx), so that a code of .NET, COM or a picture decoder is never read as one. An error of the
+# local web server is never one either: a browser tab that closed is not a network that could not be reached.
+function Get-ErrorCode($Exception) {
+    if ($Exception -isnot [Exception] -or $Exception -is [Net.HttpListenerException]) { return $null }
+    if ($Exception -is [ComponentModel.Win32Exception]) { return [int]$Exception.NativeErrorCode }
+    if ($Exception -is [Management.Automation.DriveNotFoundException]) { return 15 }
+    $hresult = [int]$Exception.HResult
+    if (($hresult -band 0xFFFF0000) -eq 0x80070000) { return ($hresult -band 0xFFFF) }
+    return $null
+}
+
+function Get-ErrorWords($Problem, [switch]$Log) {
+    $exception = Get-InnermostError $Problem
+    $message = if ($exception -is [Exception]) { [string]$exception.Message } else { [string]$exception }
+    # Words thrown by the organizer itself stay as they are; any other message becomes one line.
+    if ($exception -isnot [Exception] -or $exception.GetType() -eq [Management.Automation.RuntimeException]) { return $message.Trim() }
+    $message = ConvertTo-OneLine $message.Trim()
+    $code = Get-ErrorCode $exception
+    $words = if ($null -eq $code) { $null } elseif ($script:ErrorWords.ContainsKey($code)) { $script:ErrorWords[$code] } elseif ($code -ge 362 -and $code -le 404) { $script:CloudErrorWords } else { $null }
+    if (-not $words) { return $message }
+    if ($Log -and $message) { return "$words. System message: $message" }
+    return $words
+}
+
+# ---------------------------------------------------------------- reading the settings file
 # Organize-Files.settings.json is read strictly. Anything that is not plain JSON (a stray comma, a comment,
 # single quotes, a name without quotes, the same name twice), a value of the wrong type or out of range, and
 # a regular expression that does not compile stop the organizer, with the line and position or with the
@@ -45,6 +131,7 @@ if (-not ('OrganizerJson' -as [type])) {
     # of a folder "Organizer 2" next to it).
     try { Add-Type -LiteralPath (Join-Path $script:AppRoot 'csharp\OrganizerJson.cs') }
     catch {
+        # The raw message on purpose: Get-CodeBlockedText reads the compiler's own words to tell what blocked the build.
         Write-Host ("File Organizer can't start: " + (Get-CodeBlockedText 'OrganizerJson' $_.Exception.Message) + ' Nothing was changed. If your antivirus says it blocked something, allow File Organizer there and start it again; otherwise use another PC.') -ForegroundColor Red
         $script:ExitNow = 1
         return
@@ -170,7 +257,7 @@ function ConvertTo-SettingValue([string]$Name, $Value, $Default) {
             if ($language.StartsWith('_')) { continue }
             if ($language -cnotmatch '^(any|[a-z]{2,3})$') { throw "language '$language' must be a short language code in small letters, such as ""en"", ""ua"" or ""ru"" (or ""any"" for names that are the same in every language)" }
             try { $languages[$language] = ConvertTo-SettingValue $Name $Value[$key] @() }
-            catch { throw "language '$language': $($_.Exception.Message)" }
+            catch { throw "language '$language': $(Get-ErrorWords $_)" }
         }
         return $languages
     }
@@ -259,11 +346,11 @@ function Read-OrganizerSettings([string]$Path) {
     foreach ($name in $script:DefaultSettings.Keys) { $result.Values[$name] = $script:DefaultSettings[$name] }
     if (-not (Test-Path -LiteralPath $Path)) {
         try { Write-DefaultSettingsFile $Path; $result.Wrote = $true; $result.Origin = 'built-in defaults' }
-        catch { [void]$result.Errors.Add("the settings file could not be written: $($_.Exception.Message)"); return $result }
+        catch { [void]$result.Errors.Add("the settings file could not be written: $(Get-ErrorWords $_)"); return $result }
     }
     $result.Stamp = Get-SettingsStamp $Path
     try { $text = [IO.File]::ReadAllText($Path) }
-    catch { [void]$result.Errors.Add("the settings file could not be read: $($_.Exception.Message)"); return $result }
+    catch { [void]$result.Errors.Add("the settings file could not be read: $(Get-ErrorWords $_)"); return $result }
     try { $parsed = [OrganizerJson]::Parse($text) }
     catch {
         $problem = $_.Exception.GetBaseException()
@@ -284,7 +371,7 @@ function Read-OrganizerSettings([string]$Path) {
         if (-not $canonical.Count) { [void]$unknown.Add([pscustomobject]@{ Name = $name; Closest = (Get-ClosestSettingName $name $known) }); continue }
         $canonical = [string]$canonical[0]
         try { $result.Values[$canonical] = ConvertTo-SettingValue $canonical $parsed[$key] $script:DefaultSettings[$canonical] }
-        catch { [void]$result.Errors.Add("invalid setting '$canonical': $($_.Exception.Message)") }
+        catch { [void]$result.Errors.Add("invalid setting '$canonical': $(Get-ErrorWords $_)") }
     }
     $result.Unknown = @($unknown.ToArray())
     $result.Retired = @($retired.ToArray())
@@ -568,11 +655,13 @@ function Test-SystemDotFolder([string]$Path, [string]$Name) {
 # tool and program data: they are never scanned, compared, moved or removed, and are listed separately.
 # Junk files such as .DS_Store are simply ignored, as everywhere else.
 function Test-DotName([string]$Name) { return ($Name.StartsWith('.') -and -not $script:JunkSet.Contains($Name)) }
-function Add-DotItem($Info, $ParentRecord) {
+# A folder's size is the one the scan measured (Invoke-EnumerateStep), or none: a folder right in a chosen folder is not
+# measured.
+function Add-DotItem($Info, $ParentRecord, $FolderSize = $null) {
     $isFolder = $Info -is [IO.DirectoryInfo]
     [void]$script:DotItems.Add([pscustomobject]@{
         Name = $Info.Name; Path = $Info.FullName; Location = [IO.Path]::GetDirectoryName($Info.FullName); IsFolder = $isFolder
-        Size = $(if ($isFolder) { $null } else { [long]$Info.Length })
+        Size = $(if (-not $isFolder) { [long]$Info.Length } elseif ($null -ne $FolderSize) { [long]$FolderSize } else { $null })
     })
     if ($ParentRecord) { $ParentRecord.Dots = $(if ($ParentRecord.Dots) { $ParentRecord.Dots + '|' + $Info.Name } else { $Info.Name }) }
 }
@@ -655,6 +744,21 @@ class TopRec {
     $Stats
     $Class
     $Modified
+    # What it holds that the scan does not read, in bytes by kind (New-UnscannedParts): MoveSize is Size plus these.
+    # The scan report notes them (Get-UnscannedNote).
+    $Unscanned
+}
+
+# The kinds of what an item holds that the scan does not read: names starting with a dot (Dot), Windows' own files in a
+# copied Windows installation (Windows), and junk files such as Thumbs.db (Junk, JunkFiles).
+function New-UnscannedParts { return @{ Dot = [long]0; Windows = [long]0; Junk = [long]0 } }
+
+# Bytes an item holds that the scan does not read: the move takes them along, so they count in the size a move takes
+# (MoveSize), and by kind in Unscanned.
+function Add-UnscannedBytes($Top, [string]$Kind, [long]$Bytes) {
+    $Top.MoveSize += $Bytes
+    if ($null -eq $Top.Unscanned) { $Top.Unscanned = New-UnscannedParts }
+    $Top.Unscanned[$Kind] += $Bytes
 }
 
 # The collections of one scan's results and their caches, made empty: when the organizer starts (below) and when a

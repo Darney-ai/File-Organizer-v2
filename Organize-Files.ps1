@@ -313,7 +313,7 @@ try {
     }
 } catch {
     # An error that ends the server: its text goes to the log too, then on as before (the console shows it, exit code 1).
-    Write-StopReason "The organizer stopped after an error: $($_.Exception.Message)" -LogOnly
+    Write-StopReason "The organizer stopped after an error: $(Get-ErrorWords $_ -Log)" -LogOnly
     throw
 } finally {
     # A second start from now on waits for this one to stop (src\Server.ps1).

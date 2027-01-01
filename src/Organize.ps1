@@ -243,10 +243,13 @@ function New-GroupTop([string]$Id, [string]$Kind, [string]$Path, [string]$Name, 
     if ($Unit) { $units.Self = $Unit.Kind; $units.SelfReason = $Unit.Reason; $units.SelfGames = $Unit.GamesFolder }
     $partReason = if ($Unit) { Get-UnitPartReason $Unit $Path } else { $null }
     [long]$size = 0; [long]$moveSize = 0; $fileCount = 0; $blocked = $null; $modified = ''
+    $unscanned = New-UnscannedParts
     $ids = New-Object 'System.Collections.Generic.List[string]'
     foreach ($member in @($Members)) {
         [void]$ids.Add([string]$member.Id)
         $size += [long]$member.Size; $moveSize += [long]$member.MoveSize; $fileCount += [int]$member.FileCount
+        # $part, not $kind: names ignore case, and $Kind is this function's parameter.
+        if ($member.Unscanned) { foreach ($part in @($unscanned.Keys)) { $unscanned[$part] += [long]$member.Unscanned[$part] } }
         if ([string]::CompareOrdinal([string]$member.Modified, $modified) -gt 0) { $modified = [string]$member.Modified }
         if (-not $blocked -and $member.UnsafeReason -and $member.UnsafeReason -ne $partReason) { $blocked = "Holds an item that is never moved, $($member.Name): $($member.UnsafeReason)" }
         $memberStats = $member.Stats
@@ -261,6 +264,8 @@ function New-GroupTop([string]$Id, [string]$Kind, [string]$Path, [string]$Name, 
     $group = [pscustomobject]@{
         Id = $Id; Kind = $Kind; Path = $Path; Name = $Name; IsDirectory = $true; Size = $size; MoveSize = $moveSize; FileCount = $fileCount
         Root = $Path; RootLength = $Path.TrimEnd('\').Length; UnsafeReason = $blocked; Stats = $stats; Class = $null; Modified = $modified; Members = $ids.ToArray()
+        # Its items' parts. A chosen folder measured whole (Set-RootRoles) can hold more: the scan report names the rest.
+        Unscanned = $unscanned
     }
     if (-not $script:TopUnits) { $script:TopUnits = @{} }
     $script:TopUnits[$Id] = $units
@@ -300,7 +305,7 @@ function Get-GroupFolderBlock([string]$Path, $LocalRoots) {
             if (Get-ScanSkip $context.Folder $entry.Name $true $context) { return "Contains a protected Windows folder: $($entry.FullName)" }
             if (Test-SystemDotFolder $entry.FullName $entry.Name) { return "Holds a dot folder that was not scanned: $($entry.FullName)" }
         }
-    } catch { return "Could not be read: $($_.Exception.Message)" }
+    } catch { return "Could not be read: $(Get-ErrorWords $_)" }
     return $null
 }
 
@@ -344,7 +349,7 @@ function Set-RootRoles {
             if (-not $group.UnsafeReason) { $group.UnsafeReason = Get-GroupFolderBlock $rootPath $localRoots }
             if (-not $group.UnsafeReason) {
                 # It moves whole, so the size checked just before moving is all of it, what the scan skips included.
-                try { $group.MoveSize = Get-FolderSize $rootPath } catch { $group.UnsafeReason = $_.Exception.Message }
+                try { $group.MoveSize = Get-FolderSize $rootPath } catch { $group.UnsafeReason = (Get-ErrorWords $_) }
             }
             [void]$script:GroupTops.Add($group); $script:TopById[$group.Id] = $group; $info.GroupId = $group.Id
         }
@@ -410,7 +415,7 @@ function Save-RootRoles([string]$Folder = $script:ResultsPath) {
         if (-not (Test-Path -LiteralPath $Folder)) { return }
         $roles = @(foreach ($entry in $script:RoleOverrides.GetEnumerator()) { [pscustomobject]@{ Path = [string]$entry.Key; Role = [string]$entry.Value } })
         [IO.File]::WriteAllText((Join-Path $Folder 'roles.json'), (ConvertTo-Json -InputObject ([pscustomobject]@{ Roles = $roles }) -Depth 4 -Compress), (New-Object System.Text.UTF8Encoding($false)))
-    } catch { Write-Log "The roles of the chosen folders could not be saved: $($_.Exception.Message)" }
+    } catch { Write-Log "The roles of the chosen folders could not be saved: $(Get-ErrorWords $_ -Log)" }
 }
 
 function Read-RootRoles {
@@ -425,7 +430,7 @@ function Read-RootRoles {
                 if ($root.CanSwitch -and ([string]$root.Path).Equals([string]$entry.Path, [StringComparison]::OrdinalIgnoreCase) -and [string]$entry.Role -ne $root.AutoRole) { $script:RoleOverrides[[string]$root.Path] = [string]$entry.Role }
             }
         }
-    } catch { Write-Log "The roles of the chosen folders could not be read, so each has its own again: $($_.Exception.Message)" }
+    } catch { Write-Log "The roles of the chosen folders could not be read, so each has its own again: $(Get-ErrorWords $_ -Log)" }
 }
 
 # Rule 2 of zipped books (a look inside), and the copies of one book, for every zip the scan found (in any folder, however
@@ -560,7 +565,8 @@ function Invoke-ZipLookStep([Diagnostics.Stopwatch]$Watch, [int]$Milliseconds) {
                 # Each file that could not be read has a line of its own, as in steps 2 and 3, the path in quotes so
                 # that the testing zip codes it whole. A file that is only online is left unread on purpose: counted,
                 # with no line, as the scan writes none for what it leaves alone (step 1's links and placeholders).
-                if (@('online-only', 'the zip is online-only') -cnotcontains [string]$_.Exception.Message) { Write-Log "Could not read '$($file.Path)': $($_.Exception.Message)" }
+                # The raw message on purpose in the test: those two are the organizer's own words for this case.
+                if (@('online-only', 'the zip is online-only') -cnotcontains [string]$_.Exception.Message) { Write-Log "Could not read '$($file.Path)': $(Get-ErrorWords $_ -Log)" }
             }
         }
         # Copies of one book: the same hash, at least one of them a zip (plain copies are step 3's own), and not only
@@ -620,13 +626,13 @@ function Complete-Scan {
     $kindCounts = @{}
     foreach ($group in $script:DupGroups) { $label = "$($group.Kind) $($group.Relation)".ToLowerInvariant(); $kindCounts[$label] = [int]$kindCounts[$label] + 1 }
     $byKind = $kindCounts.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Value) $($_.Key)" }
-    Write-Log ("Scan finished in {0:N0} s: {1} files, {2} cache hits, {3} files and {4} folders unreadable, {5} names starting with a dot skipped, {10} names ending in a dot or a space left out (never opened), {11} names Windows reserves for a device left out (never opened), {8} online-only files and {9} online-only folders left out (not downloaded); duplicate groups: {6}; empty folders: {7}." -f $job.Watch.Elapsed.TotalSeconds, $job.FilesFound, $job.CacheHits, $job.HashFailed, $job.UnreadableFolders, $script:DotItems.Count, ($(if ($byKind) { $byKind -join ', ' } else { 'none' })), $script:EmptyFolders.Count, [int]$job.OnlineOnly, [int]$job.OnlineFolders, @($script:Skipped | Where-Object { $_.Reason -eq $script:TrimmedNameReason }).Count, @($script:Skipped | Where-Object { $_.Reason -eq $script:DeviceNameReason }).Count)
+    Write-Log ("Scan finished in {0:N0} s: {1} files, {2} cache hits, {3} files and {4} folders unreadable, {5} names starting with a dot skipped, {10} names ending in a dot or a space left out (never opened), {11} names Windows reserves for a device left out (never opened), {8} online-only files and {9} online-only folders left out (not downloaded); duplicate groups: {6}; empty folders: {7}." -f (Get-WholeSeconds (Get-ScanElapsed)), $job.FilesFound, $job.CacheHits, $job.HashFailed, $job.UnreadableFolders, $script:DotItems.Count, ($(if ($byKind) { $byKind -join ', ' } else { 'none' })), $script:EmptyFolders.Count, [int]$job.OnlineOnly, [int]$job.OnlineFolders, @($script:Skipped | Where-Object { $_.Reason -eq $script:TrimmedNameReason }).Count, @($script:Skipped | Where-Object { $_.Reason -eq $script:DeviceNameReason }).Count)
     try {
         $script:ScanReportPath = Save-ScanReport
         Write-Log "Scan report saved: $($script:ScanReportPath)"
     } catch {
         $script:ScanReportPath = $null
-        Write-Log "Scan report could not be saved: $($_.Exception.Message)"
+        Write-Log "Scan report could not be saved: $(Get-ErrorWords $_ -Log)"
     }
     Save-ScanResults
 }
@@ -635,7 +641,7 @@ function Complete-Scan {
 
 function Get-HtmlText([string]$Text) { return [Net.WebUtility]::HtmlEncode($Text) }
 function Format-Count($Value) { return '{0:N0}' -f [double]$Value }
-function Format-Hms([double]$Seconds) { $s = [long][Math]::Floor($Seconds); return '{0:00}:{1:00}:{2:00}' -f [Math]::Floor($s / 3600), ([Math]::Floor($s / 60) % 60), ($s % 60) }
+function Format-Hms([double]$Seconds) { $s = Get-WholeSeconds $Seconds; return '{0:00}:{1:00}:{2:00}' -f [Math]::Floor($s / 3600), ([Math]::Floor($s / 60) % 60), ($s % 60) }
 function Write-CsvRow([IO.StreamWriter]$Writer, [object[]]$Values) {
     $parts = New-Object 'string[]' $Values.Length
     for ($i = 0; $i -lt $Values.Length; $i++) { $parts[$i] = '"' + ([string]$Values[$i]).Replace('"', '""') + '"' }
@@ -757,37 +763,90 @@ function Get-BetweenUnitIds([switch]$Fresh) {
     return , $ids
 }
 
+# What an item holds that the scan did not read, as its note in the scan report: "+ 3.5 MB not scanned (names starting
+# with a dot)". The amount is all a move takes beyond the size the scan read (MoveSize - Size); none under 1 MB, as
+# nearly every picture folder holds a Thumbs.db or desktop.ini of a few KB. Named biggest first: each kind of at least
+# 1 MB, and the biggest one always. What the kinds the scan counted (TopRec.Unscanned) do not cover is "other": for a
+# chosen folder that moves as one, what sits right in it outside its items (Set-RootRoles measures it whole); for an
+# item saved by an earlier version, which did not count the kinds, all of it.
+$script:UnscannedKindWords = [ordered]@{
+    Dot = 'names starting with a dot'
+    Windows = "Windows' own system files"
+    Junk = 'files such as Thumbs.db and desktop.ini (JunkFiles)'
+    Other = 'other files the scan does not read'
+}
+function Get-UnscannedBytes($Top) { return [Math]::Max([long]0, [long]$Top.MoveSize - [long]$Top.Size) }
+function Get-UnscannedNote($Top) {
+    [long]$gap = Get-UnscannedBytes $Top
+    if ($gap -lt 1MB) { return '' }
+    $bytes = @{}; [long]$known = 0
+    foreach ($kind in 'Dot', 'Windows', 'Junk') { $bytes[$kind] = $(if ($Top.Unscanned) { [long]$Top.Unscanned[$kind] } else { [long]0 }); $known += $bytes[$kind] }
+    $bytes.Other = [Math]::Max([long]0, $gap - $known)
+    # Biggest first; of the same size, in the order above.
+    $kinds = @(@($script:UnscannedKindWords.Keys) | Where-Object { $bytes[$_] -gt 0 } | Sort-Object @{ Expression = { $bytes[$_] }; Descending = $true }, @{ Expression = { @($script:UnscannedKindWords.Keys).IndexOf($_) } })
+    $named = @(for ($i = 0; $i -lt $kinds.Count; $i++) { if ($i -eq 0 -or $bytes[$kinds[$i]] -ge 1MB) { $script:UnscannedKindWords[$kinds[$i]] } })
+    return "+ $(Format-Bytes $gap) not scanned ($($named -join '; '))"
+}
+
+# The note of a row of the scan report for a chosen folder that moves as one (a group item, Get-PlanTops): what it is
+# and how many items it holds; for one that stays, why first. The kind of a game, program, project... is the unit's own
+# (TopUnits Self), whatever unit it is.
+function Get-GroupRowNote($Group) {
+    $count = @($Group.Members).Count
+    $items = "$(Format-Count $count) $(if ($count -eq 1) { 'item' } else { 'items' }) in it"
+    if ($Group.UnsafeReason) { return "$($Group.UnsafeReason) · $items" }
+    if ($Group.Kind -eq 'profiles') {
+        $names = @(foreach ($id in @($Group.Members)) { $member = $script:TopById[[string]$id]; if ($member) { [string]$member.Name } })
+        return "profile folders side by side on the drive, moved together: $($names -join ', ')"
+    }
+    $units = if ($script:TopUnits) { $script:TopUnits[[string]$Group.Id] } else { $null }
+    if ($units -and $units.Self) { return "one $(Get-UnitWord ([string]$units.Self)), moved as a whole: $items" }
+    return "chosen folder, moved as a whole: $items"
+}
+
 # Writes Reports\Scan-Report-<date>.html (summary, where files are, every duplicate group, empty and
 # skipped folders) and a CSV of every duplicate copy. Read-only: it only describes the scan.
 function Save-ScanReport {
     $job = $script:Job
     $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
+    # One reading of the clock for the header, the steps and the total, so they all say the same whole seconds.
+    $elapsed = Get-ScanElapsed
     $sb = New-Object Text.StringBuilder
     $null = $sb.Append('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="organizer-report-format" content="2"><title>Scan report</title><style>body{font:14px/1.45 "Segoe UI",Arial,sans-serif;color:#18222d;background:#eef2f5;margin:0;padding:24px}main{max-width:1200px;margin:0 auto;background:#fff;border:1px solid #dfe5eb;border-radius:10px;padding:24px}h1{margin:0 0 4px;font-size:22px}h2{font-size:18px;margin:28px 0 8px;border-bottom:2px solid #dfe5eb;padding-bottom:4px}.muted{color:#5d6b79}table{border-collapse:collapse;width:100%;margin:8px 0}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #dfe5eb;vertical-align:top}th{background:#f5f7f9;font-size:12.5px;color:#5d6b79}.num{text-align:right;white-space:nowrap}tfoot td{font-weight:700;border-top:2px solid #b8c4cf}.path{font:12.5px Consolas,monospace;overflow-wrap:anywhere}.hot{color:#b42318;font-weight:700}details{border:1px solid #dfe5eb;border-radius:8px;padding:6px 12px;margin:8px 0}summary{cursor:pointer;font-weight:600}.group{margin:6px 0 10px;padding:6px 10px;background:#f5f7f9;border-radius:6px}.group b{font-size:12.5px}.keep{color:#1b7a45;font-size:11.5px;font-weight:700}.lock{color:#b54708;font-size:11.5px;font-weight:600}.badge{display:inline-block;font-size:11px;font-weight:700;border-radius:99px;padding:0 7px;background:#e7f0fb;color:#1662b8}.group.child{margin:6px 0 6px 24px;background:#fff;border:1px dashed #dfe5eb}</style></head><body><main>')
-    $null = $sb.Append("<h1>Scan report</h1><p class='muted'>Created $(Get-OrganizerStamp) &middot; Scanned: $(Get-HtmlText ($script:ScanRoots -join ', ')) &middot; $(Format-Count $job.FilesFound) files in $(Format-Count $job.DirsScanned) folders &middot; $(Format-Bytes $job.BytesFound) &middot; scan time $([int]((Get-ScanElapsed) / 60)) min &middot; $(Format-Count $job.CacheHits) files reused from earlier checks &middot; $(Format-Count $job.HashFailed) files and $(Format-Count $job.UnreadableFolders) folders unreadable &middot; $(Format-Count $script:DotItems.Count) names starting with a dot skipped</p>")
+    $null = $sb.Append("<h1>Scan report</h1><p class='muted'>Created $(Get-OrganizerStamp) &middot; Scanned: $(Get-HtmlText ($script:ScanRoots -join ', ')) &middot; $(Format-Count $job.FilesFound) files in $(Format-Count $job.DirsScanned) folders &middot; $(Format-Bytes $job.BytesFound) &middot; scan time $(Format-Hms $elapsed) &middot; $(Format-Count $job.CacheHits) files reused from earlier checks &middot; $(Format-Count $job.HashFailed) files and $(Format-Count $job.UnreadableFolders) folders unreadable &middot; $(Format-Count $script:DotItems.Count) names starting with a dot skipped</p>")
 
     # The folders you excluded, right after the folders scanned.
     if ($script:ScanExcluded.Count) { $null = $sb.Append("<p class='muted'>Excluded from this scan ($(Format-Count $script:ScanExcluded.Count)): not read, so nothing in them is compared, moved or removed: $(Get-HtmlText ($script:ScanExcluded -join ', '))</p>") }
-    $stepSeconds = Get-StepSeconds
+    $stepSeconds = Get-StepSeconds $elapsed
     $stepLabels = [ordered]@{ enumerate = '1 Find files'; partial = '2 Same size &rarr; quick check'; hash = '3 Byte-for-byte check (SHA-256)'; folders = '4 Compare folders' }
     $stepParts = foreach ($stepName in $stepLabels.Keys) { if ($null -ne $stepSeconds.$stepName) { "$($stepLabels[$stepName]) <b>$(Format-Hms $stepSeconds.$stepName)</b>" } }
-    $null = $sb.Append("<p class='muted'>Time per step (pauses not counted): $($stepParts -join ' &middot; ') &middot; total <b>$(Format-Hms (Get-ScanElapsed))</b></p>")
+    $null = $sb.Append("<p class='muted'>Time per step (pauses not counted): $($stepParts -join ' &middot; ') &middot; total <b>$(Format-Hms $elapsed)</b></p>")
 
     # Rows where every copy is inside a different game, program or project: listed in their own section.
     $betweenIds = Get-BetweenUnitIds
 
+    # The items Review & move sorts, each in the category the page gives it (Get-Plan): a chosen folder that moves as one
+    # is one item (Get-PlanTops), and an archive next to a folder of the same name counts with that folder. The roles of
+    # the chosen folders are the scan's own (Set-RootRoles): the report is written once, when the scan finishes.
+    $planEntries = Get-Plan
+    $planByCategory = @{}
+    foreach ($category in $script:Categories) { $planByCategory[$category] = New-Object 'System.Collections.Generic.List[object]' }
+    foreach ($entry in $planEntries) { if ($planByCategory.ContainsKey([string]$entry.Category)) { [void]$planByCategory[[string]$entry.Category].Add($entry.Top) } }
+
     # Summary by category: what was found, then the duplicates, counted the way the page counts them.
     $dupByCategory = Get-DupTotalsByCategory $betweenIds
-    $null = $sb.Append('<h2>Summary by category</h2><table><thead><tr><th>Category</th><th class="num">Files found</th><th class="num">Size of files</th><th class="num">Items to sort (top level)</th><th class="num">Rows in the duplicates list</th><th class="num">Extra copies (a folder counts as one)</th><th class="num">Space to free (up to)</th></tr></thead><tbody>')
-    $totals = @{ Files = 0.0; Bytes = 0.0; Items = 0.0; Rows = 0.0; Copies = 0.0; Free = 0.0 }
+    $null = $sb.Append('<h2>Summary by category</h2><table><thead><tr><th>Category</th><th class="num">Files found</th><th class="num">Size of files</th><th class="num">Items to sort (top level)</th><th class="num">Size of these items</th><th class="num">Rows in the duplicates list</th><th class="num">Extra copies (a folder counts as one)</th><th class="num">Space to free (up to)</th></tr></thead><tbody>')
+    $totals = @{ Files = 0.0; Bytes = 0.0; Items = 0.0; ItemBytes = 0.0; Rows = 0.0; Copies = 0.0; Free = 0.0 }
     foreach ($category in $script:Categories) {
-        $itemCount = @($script:Tops | Where-Object { $_.Class.Category -eq $category }).Count
+        $itemCount = $planByCategory[$category].Count
+        [long]$itemBytes = 0
+        foreach ($top in $planByCategory[$category]) { $itemBytes += [long]$top.Size }
         $dups = $dupByCategory[$category]
-        $totals.Files += $job.CatFiles[$category]; $totals.Bytes += $job.CatBytes[$category]; $totals.Items += $itemCount
+        $totals.Files += $job.CatFiles[$category]; $totals.Bytes += $job.CatBytes[$category]; $totals.Items += $itemCount; $totals.ItemBytes += $itemBytes
         $totals.Rows += $dups.Rows; $totals.Copies += $dups.Copies; $totals.Free += $dups.Bytes
-        $null = $sb.Append("<tr><td>$category</td><td class='num'>$(Format-Count $job.CatFiles[$category])</td><td class='num'>$(Format-Bytes $job.CatBytes[$category])</td><td class='num'>$(Format-Count $itemCount)</td><td class='num'>$(Format-Count $dups.Rows)</td><td class='num$(if ($dups.Copies) { ' hot' })'>$(Format-Count $dups.Copies)</td><td class='num$(if ($dups.Bytes) { ' hot' })'>$(Format-Bytes $dups.Bytes)</td></tr>")
+        $null = $sb.Append("<tr><td>$category</td><td class='num'>$(Format-Count $job.CatFiles[$category])</td><td class='num'>$(Format-Bytes $job.CatBytes[$category])</td><td class='num'>$(Format-Count $itemCount)</td><td class='num'>$(Format-Bytes $itemBytes)</td><td class='num'>$(Format-Count $dups.Rows)</td><td class='num$(if ($dups.Copies) { ' hot' })'>$(Format-Count $dups.Copies)</td><td class='num$(if ($dups.Bytes) { ' hot' })'>$(Format-Bytes $dups.Bytes)</td></tr>")
     }
-    $null = $sb.Append("</tbody><tfoot><tr><td>Total</td><td class='num'>$(Format-Count $totals.Files)</td><td class='num'>$(Format-Bytes $totals.Bytes)</td><td class='num'>$(Format-Count $totals.Items)</td><td class='num'>$(Format-Count $totals.Rows)</td><td class='num'>$(Format-Count $totals.Copies)</td><td class='num'>$(Format-Bytes $totals.Free)</td></tr></tfoot></table>")
+    $null = $sb.Append("</tbody><tfoot><tr><td>Total</td><td class='num'>$(Format-Count $totals.Files)</td><td class='num'>$(Format-Bytes $totals.Bytes)</td><td class='num'>$(Format-Count $totals.Items)</td><td class='num'>$(Format-Bytes $totals.ItemBytes)</td><td class='num'>$(Format-Count $totals.Rows)</td><td class='num'>$(Format-Count $totals.Copies)</td><td class='num'>$(Format-Bytes $totals.Free)</td></tr></tfoot></table>")
     # Rows whose copies are all in cloud sync roots: their space is not in the total above; it is shown here.
     $synced = @{ Rows = 0; Bytes = [double]0 }
     foreach ($entry in $dupByCategory.Values) { $synced.Rows += $entry.SyncedRows; $synced.Bytes += $entry.SyncedBytes }
@@ -796,23 +855,30 @@ function Save-ScanReport {
     }
     $null = $sb.Append('<ul class="muted" style="margin:4px 0;padding-left:20px">' +
         '<li><b>Files found</b>, <b>Size of files</b>: every file in the scanned folders, counted one by one by its own type, so a game&rsquo;s .dll and .pak files count as Other.</li>' +
-        '<li><b>Items to sort (top level)</b>: the items right inside the scanned folders, each judged as a whole: a game folder is one Games item. These are what Review &amp; move sorts.</li>' +
+        '<li><b>Items to sort (top level)</b>: the items right inside the scanned folders, each judged as a whole: a game folder is one Games item, and so is a chosen folder that moves as one (a game, a program, a project, or a folder of its own). These are the items Review &amp; move sorts.</li>' +
+        '<li><b>Size of these items</b>: what the scan read in those items, all their files together, so a game&rsquo;s size shows in the Games row.</li>' +
         '<li><b>Rows in the duplicates list</b>: the rows of the main duplicates list, on the page and below. Duplicate files listed under a pair of folders count with that pair. Matches between different games, programs, projects, photo sets and music albums are not counted; they have a section of their own.</li>' +
         '<li><b>Extra copies</b>: the copies beyond the one that stays, in those rows. A duplicate folder counts as one copy, however many files it holds; a pair of folders that only partly match counts through the duplicate files listed under it. The Categories list on the page shows the same number.</li>' +
         '<li><b>Space to free (up to)</b>: the space those extra copies take; for a folder inside another, only the part also found elsewhere. The total is the page&rsquo;s &ldquo;up to &hellip; to free&rdquo;. Locked copies are counted too, so removing what can be removed may free less. Rows whose copies are all in cloud sync roots are not: their space is shown under this table.</li>' +
         '<li>While a scan runs, the progress card on the page counts duplicate files one by one, before folders are compared, so its numbers are bigger.</li></ul>')
 
     # Where each category was found
-    $null = $sb.Append('<h2>Where files were found, by category</h2><p class="muted">Top-level items of the scanned folders, biggest first. A folder counts as one unit.</p>')
+    $null = $sb.Append('<h2>Where files were found, by category</h2><p class="muted">Top-level items of the scanned folders, biggest first: the items Review &amp; move sorts. A folder counts as one unit, and so does a chosen folder that moves as one. Size is what the scan read. A note gives what else an item holds that the scan did not read; a move takes that along.</p>')
     foreach ($category in $script:Categories) {
-        $inCategory = @($script:Tops | Where-Object { $_.Class.Category -eq $category } | Sort-Object MoveSize -Descending)
+        $inCategory = @($planByCategory[$category] | Sort-Object Size -Descending)
         if (-not $inCategory.Count) { continue }
-        $byDrive = $inCategory | Group-Object { [IO.Path]::GetPathRoot($_.Path) } | ForEach-Object { '{0} {1} items ({2})' -f $_.Name, (Format-Count $_.Count), (Format-Bytes (($_.Group | Measure-Object MoveSize -Sum).Sum)) }
+        $byDrive = $inCategory | Group-Object { [IO.Path]::GetPathRoot($_.Path) } | ForEach-Object {
+            [long]$read = 0; [long]$notRead = 0
+            foreach ($top in $_.Group) { $read += [long]$top.Size; $notRead += Get-UnscannedBytes $top }
+            '{0} {1} items ({2}{3})' -f $_.Name, (Format-Count $_.Count), (Format-Bytes $read), $(if ($notRead -ge 1MB) { "; + $(Format-Bytes $notRead) not scanned" })
+        }
         $null = $sb.Append("<details><summary>$category &mdash; $(Format-Count $inCategory.Count) items &middot; $(@($byDrive | ForEach-Object { Get-HtmlText $_ }) -join ' &middot; ')</summary><table><thead><tr><th>Name</th><th>Location</th><th class='num'>Files</th><th class='num'>Size</th><th>Note</th></tr></thead><tbody>")
         foreach ($top in $inCategory) {
-            $note = if ($top.UnsafeReason) { $top.UnsafeReason } elseif (-not $top.Class.Sure) { "unclear type (score $($top.Class.Score))" } else { '' }
+            $note = if ($top.Kind) { Get-GroupRowNote $top } elseif ($top.UnsafeReason) { $top.UnsafeReason } elseif (-not $top.Class.Sure) { "unclear type (score $($top.Class.Score))" } else { '' }
+            # What it holds that the scan did not read comes first.
+            $note = @((Get-UnscannedNote $top), $note | Where-Object { $_ }) -join ' · '
             # The full path in the title of the name: the testing data learns the name from it (a name here stands without its folder).
-            $null = $sb.Append("<tr><td title='$(Get-HtmlText $top.Path)'>$(if ($top.IsDirectory) { '&#128193; ' })$(Get-HtmlText $top.Name)</td><td class='path'>$(Get-HtmlText ([IO.Path]::GetDirectoryName($top.Path)))</td><td class='num'>$(Format-Count $top.FileCount)</td><td class='num'>$(Format-Bytes $top.MoveSize)</td><td class='muted'>$(Get-HtmlText $note)</td></tr>")
+            $null = $sb.Append("<tr><td title='$(Get-HtmlText $top.Path)'>$(if ($top.IsDirectory) { '&#128193; ' })$(Get-HtmlText $top.Name)</td><td class='path'>$(Get-HtmlText $(if ($top.Kind -eq 'profiles') { $top.Path } else { [IO.Path]::GetDirectoryName($top.Path) }))</td><td class='num'>$(Format-Count $top.FileCount)</td><td class='num'>$(Format-Bytes $top.Size)</td><td class='muted'>$(Get-HtmlText $note)</td></tr>")
         }
         $null = $sb.Append('</tbody></table></details>')
     }
@@ -949,9 +1015,10 @@ function Save-ScanReport {
     }
     if ($script:DotItems.Count) {
         $dotFolders = @($script:DotItems | Where-Object IsFolder).Count
-        $null = $sb.Append("<h2>Names starting with a dot (skipped)</h2><p class='muted'>Folders and files such as .git, .idea or .gitignore hold tool and program data. They are never scanned, compared, moved or removed, and a folder that holds one is never removed as a duplicate.</p><details><summary>$(Format-Count $dotFolders) folders, $(Format-Count ($script:DotItems.Count - $dotFolders)) files</summary><table><thead><tr><th>Path</th><th>Type</th><th class='num'>Size</th></tr></thead><tbody>")
+        $null = $sb.Append("<h2>Names starting with a dot (skipped)</h2><p class='muted'>Folders and files such as .git, .idea or .gitignore hold tool and program data. They are never scanned, compared, moved or removed, and a folder that holds one is never removed as a duplicate. Biggest first. A folder right in a chosen folder is not measured, so it has no size here.</p><details><summary>$(Format-Count $dotFolders) folders, $(Format-Count ($script:DotItems.Count - $dotFolders)) files</summary><table><thead><tr><th>Path</th><th>Type</th><th class='num'>Size</th></tr></thead><tbody>")
         $listed = 0
-        foreach ($item in @($script:DotItems | Sort-Object @{ Expression = { -not $_.IsFolder } }, Path)) {
+        # Biggest first; then those with no size (a folder right in a chosen folder), folders first, by path.
+        foreach ($item in @($script:DotItems | Sort-Object @{ Expression = { $null -eq $_.Size } }, @{ Expression = { [long]$_.Size }; Descending = $true }, @{ Expression = { -not $_.IsFolder } }, Path)) {
             if ($listed -ge 20000) { $null = $sb.Append("<tr><td colspan='3' class='muted'>&hellip;and $(Format-Count ($script:DotItems.Count - $listed)) more</td></tr>"); break }
             $null = $sb.Append("<tr><td class='path'>$(Get-HtmlText $item.Path)</td><td>$(if ($item.IsFolder) { 'folder' } else { 'file' })</td><td class='num'>$(if ($null -ne $item.Size) { Format-Bytes $item.Size })</td></tr>")
             $listed++
@@ -988,11 +1055,12 @@ function Invoke-ScanSlice([int]$Milliseconds) {
             }
         }
     } catch {
-        $job.Error = $_.Exception.Message
+        $job.Error = (Get-ErrorWords $_)
+        $failedWhy = Get-ErrorWords $_ -Log
         $job.Phase = 'failed'
         Close-HashStream
         Save-HashCache
-        Write-Log "Scan failed: $($job.Error)"
+        Write-Log "Scan failed: $failedWhy"
     }
     return $true
 }
@@ -1003,6 +1071,8 @@ function Get-ScanProgress {
     $categories = foreach ($category in $script:Categories) {
         [pscustomobject]@{ Name = $category; Files = [int]$job.CatFiles[$category]; Dups = [int]$job.CatDups[$category]; Bytes = [long]$job.CatBytes[$category]; DupBytes = [long]$job.CatDupBytes[$category] }
     }
+    # One reading of the clock for the total and the running step, so the step never shows more than the total.
+    $elapsed = Get-ScanElapsed
     return [pscustomobject]@{
         Phase = $job.Phase; Error = $job.Error
         FilesFound = $job.FilesFound; DirsScanned = $job.DirsScanned; BytesFound = $job.BytesFound
@@ -1013,11 +1083,11 @@ function Get-ScanProgress {
         UnreadableFiles = $job.HashFailed; UnreadableFolders = [int]$job.UnreadableFolders; DotNames = $script:DotItems.Count
         Paused = [bool]$job.Paused
         SavedAt = if ($job.SavedAt) { $job.SavedAt.ToString('HH:mm', [Globalization.CultureInfo]::InvariantCulture) } else { $null }
-        Elapsed = [int](Get-ScanElapsed)
+        Elapsed = Get-WholeSeconds $elapsed
         RestoreTotal = $job.RestoreTotal
         FoldStage = $job.FoldStage; FoldDone = $job.FoldDone; FoldTotal = $job.FoldTotal
         LiveReady = [bool](Test-LiveReady $job)
-        StepSeconds = Get-StepSeconds
+        StepSeconds = Get-StepSeconds $elapsed
         CurrentPath = $job.CurrentPath
         Categories = @($categories)
     }
@@ -1070,7 +1140,7 @@ function Read-KeepListFile([string]$Path, [string]$ListName, [string]$Lead, [str
     catch {
         $problem = $_.Exception.GetBaseException()
         # In use by another program for a moment (an editor saving it, say), or not readable at all.
-        $result.Error = if ($problem -is [IO.IOException]) { "$lead is in use; try again ($($problem.Message))" } else { "$lead could not be read: $($problem.Message)" }
+        $result.Error = if ($problem -is [IO.IOException]) { "$lead is in use; try again ($(Get-ErrorWords $problem))" } else { "$lead could not be read: $(Get-ErrorWords $problem)" }
         $result.ReadFailed = $true
         return $result
     }
@@ -1705,7 +1775,7 @@ function Invoke-LocationOpen($Payload) {
         Write-Log "Location: shown in File Explorer: $path"
         return (New-JsonResponse ([pscustomobject]@{ ok = $true; Name = $name }))
     } catch {
-        $why = [string]$_.Exception.Message
+        $why = (Get-ErrorWords $_)
         Write-Log "Location: not shown in File Explorer ($why): $path"
         return (New-JsonResponse ([pscustomobject]@{ Error = "Not shown in File Explorer: $why." }))
     } finally {

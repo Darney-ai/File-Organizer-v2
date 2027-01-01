@@ -184,7 +184,7 @@ function Sync-PartitionTypes([int]$WaitMs = 0) {
                     $script:PartitionTypeRead = @{ Shell = $shell; Async = $shell.BeginInvoke(); Letters = $letters; Age = [Diagnostics.Stopwatch]::StartNew() }
                 } catch {
                     if ($shell) { try { $shell.Dispose() } catch {} }
-                    Set-PartitionTypesFailed $_.Exception.Message $letters
+                    Set-PartitionTypesFailed (Get-ErrorWords $_ -Log) $letters
                     return
                 }
             }
@@ -212,10 +212,10 @@ function Sync-PartitionTypes([int]$WaitMs = 0) {
             $problem = $null
             try {
                 $rows = $read.Shell.EndInvoke($read.Async)
-                if ($read.Shell.Streams.Error.Count -and -not @($rows).Count) { $problem = $read.Shell.Streams.Error[0].Exception.Message }
+                if ($read.Shell.Streams.Error.Count -and -not @($rows).Count) { $problem = Get-ErrorWords $read.Shell.Streams.Error[0] -Log }
                 else { $map = ConvertTo-PartitionTypeMap $rows }
             } catch {
-                $problem = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
+                $problem = Get-ErrorWords $_ -Log
             } finally { try { $read.Shell.Dispose() } catch {} }
             if ($problem) { Set-PartitionTypesFailed $problem $read.Letters }
             else {
@@ -462,12 +462,14 @@ $script:LogPath = Join-Path $script:ReportFolder ("FileOrganizer-$($script:Sessi
 $script:LogProblem = $false
 $script:ProblemLineRegex = New-Object regex '^(?!\s)(?:WARNING\b|STOPPED:|The organizer stopped\b|Interrupted move found\b|.*(?<!\d\s)\b(?:failed|could not|cannot|were not read)\b)', 'IgnoreCase'
 function Write-Log([string]$Text) {
+    $Text = ConvertTo-OneLine $Text
     $line = '{0:yyyy-MM-dd HH:mm:ss}  {1}' -f (Get-Date), $Text
     try { [IO.File]::AppendAllText($script:LogPath, $line + [Environment]::NewLine, [Text.Encoding]::UTF8) } catch {}
     if (-not $script:LogProblem -and $script:ProblemLineRegex.IsMatch($Text)) { $script:LogProblem = $true }
 }
 
 function Add-Report([string]$Text) {
+    $Text = ConvertTo-OneLine $Text
     [void]$script:OpLog.Add($Text)
     Write-Host $Text
     Write-Log $Text
@@ -509,7 +511,7 @@ function Add-ProtectedRoot([string]$Path, [System.Collections.Generic.List[strin
         foreach ($broadFolder in $Broad) { if ($full.Equals($broadFolder, [StringComparison]::OrdinalIgnoreCase)) { return } }
         if (-not $Roots.Contains($full)) { [void]$Roots.Add($full) }
     } catch {
-        Write-Log "Could not interpret a protected application path '$candidate': $($_.Exception.Message)"
+        Write-Log "Could not interpret a protected application path '$candidate': $(Get-ErrorWords $_ -Log)"
     }
 }
 
@@ -659,7 +661,7 @@ function Get-ProtectedRoots {
     try {
         $processes = @(Invoke-WindowsQuery 'list the running programs' 'Win32_Process')
     } catch {
-        throw "Cannot inspect running processes safely: $($_.Exception.Message)"
+        throw "Cannot inspect running processes safely: $(Get-ErrorWords $_)"
     }
     foreach ($process in $processes) {
         if (-not [string]::IsNullOrWhiteSpace($process.ExecutablePath)) {
@@ -691,7 +693,7 @@ function Get-ProtectedRoots {
                 }
             }
         } catch {
-            throw "Cannot inspect installed-application registry data safely at '$registryPath': $($_.Exception.GetBaseException().Message)"
+            throw "Cannot inspect installed-application registry data safely at '$registryPath': $(Get-ErrorWords $_)"
         }
     }
     return ,$roots
@@ -737,7 +739,7 @@ function Update-GuardRoots {
     if (-not $script:Job) { return }
     try { $guard = Get-GuardRoots (Get-ProtectedRoots) }
     catch {
-        Write-Log "WARNING: Running programs and installed apps could not be read again when comparing began, so the list from the start of the scan stays in use: $($_.Exception.Message)"
+        Write-Log "WARNING: Running programs and installed apps could not be read again when comparing began, so the list from the start of the scan stays in use: $(Get-ErrorWords $_ -Log)"
         return
     }
     $script:Job.GuardRoots = $guard
@@ -746,7 +748,7 @@ function Update-GuardRoots {
         try { [void]$script:LockRootSet.Add(([string]$root).TrimEnd('\')) }
         catch {
             # The folder in quotes, as in "Could not read '...'": the testing zip then codes it whole, not with the words after it.
-            Write-Log "WARNING: A folder of a running program or installed app could not be added to the protected folders, so the scan stops: '$root': $($_.Exception.Message)"
+            Write-Log "WARNING: A folder of a running program or installed app could not be added to the protected folders, so the scan stops: '$root': $(Get-ErrorWords $_ -Log)"
             throw
         }
     }
