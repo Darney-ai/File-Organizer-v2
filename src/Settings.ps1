@@ -143,6 +143,8 @@ $script:RuleRegexBuilders = [ordered]@{
     ContainerNames          = { param($Value) New-RuleRegex (Get-LanguageItems $Value) '\A' '(?:\s+\(\d+\))?\z' }
     # A whole word: no letter right before or after it, so "summer_2019" and "Літо2019" count, "Fallout" does not.
     EventWords              = { param($Value) New-RuleRegex (Get-LanguageItems $Value) '(?<!\p{L})' '(?!\p{L})' }
+    # A whole word too, as EventWords: "Saves old" and "old_saves" count, "Golden" and "Holder" do not.
+    OldCopyWords            = { param($Value) New-RuleRegex (Get-LanguageItems $Value) '(?<!\p{L})' '(?!\p{L})' }
     YearPattern             = { param($Value) New-Object regex($Value) }
     MachineNamePattern      = { param($Value) New-Object regex('(?i)' + $Value) }
     # The marks of the settings file and the built-in ones above, which the file cannot take away. Also the copy mark of
@@ -410,6 +412,8 @@ function Update-RuleState {
     # Catch-all chosen folders (Downloads, New folder, Unsorted...): their items are sorted one by one.
     $script:ContainerNameRegex = & $script:RuleRegexBuilders.ContainerNames $Settings.ContainerNames
     $script:EventNameRegex = & $script:RuleRegexBuilders.EventWords $Settings.EventWords
+    # Words for an old copy or a backup in a folder's name: the path under it scores lower (Get-SegmentScore -Folder).
+    $script:OldCopyWordRegex = & $script:RuleRegexBuilders.OldCopyWords $Settings.OldCopyWords
     $script:YearRegex = & $script:RuleRegexBuilders.YearPattern $Settings.YearPattern
     # Names a camera or a website made up (IMG_1234, 20161219_182622...) say nothing either.
     $script:MachineNameRegex = & $script:RuleRegexBuilders.MachineNamePattern $Settings.MachineNamePattern
@@ -430,6 +434,9 @@ function Update-RuleState {
     $script:GameFolderSet = New-RuleSet $Settings.GameFolderMarkers
     $script:ProgramBinSet = New-RuleSet $Settings.ProgramBinFolders
     $script:GameLibraryTails = [string[]]@(foreach ($libraryName in (Get-LanguageItems $Settings.GameLibraryNames)) { '\' + $libraryName.Trim('\') })
+    # Their last names, for a quick first check of the folder above each folder (Get-GamesFolderAbove).
+    $script:GameLibraryLeafSet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($libraryTail in $script:GameLibraryTails) { [void]$script:GameLibraryLeafSet.Add([IO.Path]::GetFileName($libraryTail)) }
     $script:AppLibraryTails = [string[]]@(foreach ($libraryName in (Get-LanguageItems $Settings.AppLibraryNames)) { '\' + $libraryName.Trim('\') })
     # Folders of game data (Documents\BioWare...): the tails, and their last names for a quick first check.
     $script:GameDataTails = [string[]]@(foreach ($dataName in (Get-LanguageItems $Settings.GameDataFolders)) { '\' + $dataName.Trim('\') })

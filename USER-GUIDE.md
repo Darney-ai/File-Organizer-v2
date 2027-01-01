@@ -211,8 +211,8 @@ Each filter has a small heading that says what it does. They work together: a ro
 - **Tier** · how sure the removal is: **All**, **Sure**, **Tie** or **Review**. The text under the filters says what the chosen one means:
   - **All**: "Choose Sure, Tie or Review to see only those rows and what they mean."
   - **Sure** (tier A): an exact duplicate, and the copy to keep is clearly the better one by its name, place or drive. **Tick all** ticks these.
-  - **Tie** (tier B): an exact duplicate, but the copies are equally good by name, place and drive, so either one can stay. **Tick all** ticks all but one copy; check which one you'd rather keep.
-  - **Review** (tier R): never ticked for you. Look yourself first: the same files under other names, a folder that only partly matches, something inside project, game or program internals (`bin`, `saves`, `src`…), or what looks like personal papers (passport, taxes…). It also covers a copy in a folder you keep in place, and a copy whose kept copy is in OneDrive or another synced folder.
+  - **Tie** (tier B): an exact duplicate, but the copies are equally good by name, place and drive, so either one can stay; copies side by side in one folder go to Review instead. **Tick all** ticks all but one copy; check which one you'd rather keep.
+  - **Review** (tier R): never ticked for you. Look yourself first: the same files under other names, a copy next to another copy in the same folder under another name (save slots, numbered autosaves, files a program looks for by name), a folder that only partly matches, something inside project, game or program internals (`bin`, `saves`, `src`…), or what looks like personal papers (passport, taxes…). It also covers a copy in a folder you keep in place, and a copy whose kept copy is in OneDrive or another synced folder.
   - A row shows when at least one of its copies has the chosen tier.
   - Under a chosen tier, the text also says what the totals count: **Tick all** ticks only that tier's copies, but the total, the per-tier sums, the CSV and the red button count *every* ticked copy in the rows shown, of any tier, such as a copy you ticked earlier.
 - **Games and programs** · rows that have them or not: **All rows**, **🎮 Only rows with a game or program** (at least one copy is a game or program, or inside one), **Only rows without games or programs**.
@@ -313,7 +313,7 @@ They are closed; click one to open it. None of them counts in "up to … to free
 
 - **🔗 Matches between different games, programs, projects, photo sets and music albums (N) — every copy sits inside one of them, so nothing here can be removed on its own; listed for checking**: copies inside one and the same unit are never compared; these sit inside different ones, which are only removed whole. With many, only the biggest are listed ("· the N biggest are listed").
 - **📭 Empty folders (N) — not duplicates, listed for information**.
-- **🎮 Games and programs found (N) — each is compared and removed only as a whole; what is inside one is never compared with itself**: each with 🎮 or 🧩, its path, its size and how it was recognised. With many, only the biggest are listed ("· the N biggest are listed").
+- **🎮 Games and programs found (N) — each is compared and removed only as a whole; what is inside one is never compared with itself**: each with 🎮 or 🧩, its path, its size and how it was recognised. A folder right inside a folder of games (`Games`, `steamapps\common`…) that holds a file is listed as one game whatever it holds, such as saves or screenshots: "game (a folder right inside 'Games', kept whole like a game)"; a folder there that holds several games is not, each game in it is. With many, only the biggest are listed ("· the N biggest are listed").
 
 ### Removing: the Final summary, and after
 
@@ -449,7 +449,7 @@ The heading has the **DRY RUN** badge. Under it: "The same rows, ticks, filters 
   - **Name**: ▸ for a folder, its name and number of files, and a note for a group.
   - **Location**: the folder it is in.
   - **Size**: its size as it would move.
-  - **Detected (score · reasons)**: the category the organizer found, its score, "(unclear)", and the reasons.
+  - **Detected (score · reasons)**: the category the organizer found, its score, "(unclear)", and the reasons. A folder right inside a folder of games is Games for sure, at 100, whatever its pictures or music weigh: "a game (a folder right inside 'Games', kept whole like a game)".
   - **Category**: change the item's category. The notice "… moved to …" means the item now belongs to that category in the plan; nothing moves yet.
   - **What happens**:
     - **→** a path: where it will go; if that name is taken there, " (1)", " (2)"… is added to it, before the extension;
@@ -493,7 +493,7 @@ The heading has **DRY RUN** until a move starts, and not for the results a move 
 - **Chosen folders: moved as one group, or sorted item by item**: one row per folder you chose to scan.
   - A group is a chosen folder whose contents belong together, such as a backup, a copy of a flash drive or an old profile: it moves whole, and you choose where under Needs review. The items of the other chosen folders (drives, your user folders, Downloads, libraries, folders of games) are sorted one by one.
   - **Chosen folder**; **How it moves**: **📦 Moved as one group** or **🗂️ Sorted item by item**, "(your choice)" when you switched it; **Why**: the reason, "Profile folders side by side here move together, after you choose where: …", or "⛔ It stays where it is: …"; **Switch**: **Sort item by item** or **Move as one group**, or "always moves as a whole" / "always stays where it is" / "always sorted item by item" when it can't switch.
-  - A chosen folder that is one game, program, project or music album moves as one group with no switch: "one music album (has folder.jpg): it moves only as a whole". A chosen folder inside one, such as a disc folder (CD 2) of a music album, is a group that stays where it is: "inside the music album (music in 3 disc folders) at …: it stays where it is; it is still searched for duplicates".
+  - A chosen folder that is one game, program, project or music album moves as one group with no switch: "one music album (has folder.jpg): it moves only as a whole". So does a chosen folder right inside a folder of games: "one game (a folder right inside 'Games', kept whole like a game): it moves only as a whole". A chosen folder inside one, such as a disc folder (CD 2) of a music album, is a group that stays where it is: "inside the music album (music in 3 disc folders) at …: it stays where it is; it is still searched for duplicates".
 - **Folders not to move**: the same block as on [the first screen](#the-first-screen-what-to-scan).
 - **⚠** a note, when a move to another drive was cut off (a crash, or the window closed): what is where. The page also shows it once as a notice.
   - When a drive of that move is not connected now (an external drive, say), the note says so, and the organizer keeps the move's record until you connect that drive and start the organizer again. Meanwhile no other move to another drive starts: its row says why.
@@ -592,6 +592,7 @@ A note marks a copy you can still tick by hand, but that is never ticked for you
 
 - "personal papers? ('…' in the path): review by hand, not ticked for you": a name like passport, taxes or resume in the path; "personal papers inside? (…): review by hand, not ticked for you" when a file in the folder has such a name;
 - "project, game or program internals ('…'): review by hand, not ticked for you": `bin`, `saves`, `src`, `node_modules` and the like;
+- "the same file is in this folder as '…' too, and a program may need each by its name: review by hand, not ticked for you" ("the same folder …" in a row of folders): another copy of the row is in the same folder under another name, and both paths score the same, as a game's save slots or numbered autosaves, or files a program looks for by name. A copy whose name is marked as a copy (`- Copy`, `(2)`) is ticked as before, and copies of one book (a zip and its plain copy) are not side by side in this sense;
 - "the kept copy is in the … sync root, so this copy is not ticked for you: …" (or "the kept copy holds the … sync root, …"): the copy that stays is in OneDrive (or the like), which can make it online-only or delete it from another device.
 
 ### Keep reasons
@@ -601,7 +602,7 @@ After "· keep": why that copy stays.
 - "cannot be removed anyway: …": it is locked;
 - "in a folder you keep in place (…); the other copy is not";
 - "part of a project, game or program; the other copy is loose";
-- "better described by its name or drive (score N against M)": its path scores higher (a year, an event, a descriptive name, a preferred drive);
+- "better described by its name or drive (score N against M)": its path scores higher (a year, an event, a descriptive name, a preferred drive); with "; the other copy's path holds '…', a name for an old copy or a backup" when a folder in the other copy's path is named like one (`Saves old`, `old_saves`, `Backup 2`, `Старі сейви`: a word such as old, backup or archive, also inside a longer name, setting `OldCopyWords`) and none in this copy's path is;
 - "the zipped copy: the same book, smaller, and the copies are otherwise equal";
 - "closer to the top of its drive", "newer copy", "shorter path": the next rules, in that order, when the scores are the same (closer to the top: fewer folders in its path as the scan saw it, so a copy on a drive letter made with subst, or mapped to a network folder, counts from that letter, and a copy on a network share reached as `\\server\share\…` counts three folders deeper than the same folders at the top of a drive);
 - "TIE: names score the same; …": a tie, decided by the rule that follows;

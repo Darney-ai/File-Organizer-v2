@@ -1079,14 +1079,21 @@ function Get-LiveDuplicates($Payload) {
         # them for you.
         $keeperSynced = Get-SyncProvider $keeperPath $false
         $syncNote = if ($keeperSynced) { Get-SyncedKeeperNote $keeperSynced } else { $null }
+        # A copy next to another copy in the same folder under another name: the results never tick it for you either.
+        $beside = Get-BesideNames $scored $false
         [void]$page.Add([pscustomobject]@{
             Id = $list[0].Hash; Category = $groupCategory; Size = $list[0].Size
-            Members = @($scored | ForEach-Object {
-                $note = Get-PaperNote $_.File.Path $null
-                if ($syncNote -and $_.File.Path -ne $keeperPath -and -not $_.Lock) { $note = if ($note) { $note + '; ' + $syncNote } else { $syncNote } }
-                [pscustomobject]@{ Path = $_.File.Path; Name = $_.File.Name; Location = $_.File.Dir; Size = $_.File.Size
-                    Modified = (Format-FileTime $_.File.Ticks); Keep = ($_.File.Path -eq $keeperPath)
-                    LockReason = $_.Lock; KeptIn = $_.KeptIn; Note = $note }
+            Members = @(for ($i = 0; $i -lt $scored.Count; $i++) {
+                $row = $scored[$i]
+                $note = Get-PaperNote $row.File.Path $null
+                if ($syncNote -and $row.File.Path -ne $keeperPath -and -not $row.Lock) { $note = if ($note) { $note + '; ' + $syncNote } else { $syncNote } }
+                if ($null -ne $beside -and $beside[$i] -and $row.File.Path -ne $keeperPath -and -not $row.Lock) {
+                    $besideNote = Get-BesideNote ([string]$beside[$i]) $false
+                    $note = if ($note) { $note + '; ' + $besideNote } else { $besideNote }
+                }
+                [pscustomobject]@{ Path = $row.File.Path; Name = $row.File.Name; Location = $row.File.Dir; Size = $row.File.Size
+                    Modified = (Format-FileTime $row.File.Ticks); Keep = ($row.File.Path -eq $keeperPath)
+                    LockReason = $row.Lock; KeptIn = $row.KeptIn; Note = $note }
             })
         })
     }
