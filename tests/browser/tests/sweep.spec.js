@@ -12,15 +12,16 @@ const LEFT_OUT = /remove|move selected|apply|start moving|confirm|delete|quit|sh
 const MAX_BUTTONS = 14;
 async function sweep(page, problems, { prepare, scope, label, keep = [] }) {
   await prepare();
-  const locations = new Set((await scope().locator('.loc').allInnerTexts()).map(t => t.trim()));
-  const names = [...new Set((await scope().getByRole('button').allInnerTexts()).map(t => t.trim()).filter(t => t && !LEFT_OUT.test(t) && !locations.has(t)))].slice(0, MAX_BUTTONS);
+  // A row's Location is a control (class loc, role button) that opens File Explorer: never clicked here.
+  const texts = await scope().getByRole('button').evaluateAll(els => els.filter(e => !e.classList.contains('loc')).map(e => e.innerText));
+  const names = [...new Set(texts.map(t => t.trim()).filter(t => t && !LEFT_OUT.test(t)))].slice(0, MAX_BUTTONS);
   expect(names.length, label + ' has buttons').toBeGreaterThan(0);
   for (const name of names) {
     // A click can change what the page offers (answering a question removes it from "Needs your choice"): then this view is done.
     let why = null;
     await prepare().catch(e => { why = String(e.message).split('\n')[0]; });
     if (why) { if (process.env.FO_VERBOSE) console.log(`  [${label}] the view changed, stopping here (${why})`); break; }
-    const button = scope().getByRole('button', { name, exact: true }).first();
+    const button = scope().getByRole('button', { name, exact: true }).and(page.locator(':not(.loc)')).first();
     if (!(await button.isVisible()) || !(await button.isEnabled())) continue;
     const before = problems.length, t0 = Date.now();
     await button.click({ timeout: 5000 });
@@ -34,6 +35,8 @@ async function sweep(page, problems, { prepare, scope, label, keep = [] }) {
 test.describe('every button', () => {
   test.setTimeout(10 * 60 * 1000);
   test.afterEach(async ({ request }) => { await rescan(request); });
+  // Belt and braces: a request that would open File Explorer or the photo app never reaches the organizer from these tests.
+  test.beforeEach(async ({ context }) => { await context.route(/\/api\/(open-location|open-folder|photo-open)(\?|$)/, route => route.abort()); });
 
   test('every button on the results pages works without errors', async ({ page }) => {
     const problems = [];

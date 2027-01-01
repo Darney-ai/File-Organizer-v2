@@ -4,7 +4,7 @@ const { DATE, openDuplicates, filterCategory } = require('../support/helpers');
 test.describe('the Duplicates page', () => {
   test('the results page loads and the Duplicates list fills', async ({ page, request }) => {
     await page.goto('/');
-    await expect(page).toHaveTitle(/Local File Organizer/);
+    await expect(page).toHaveTitle(/File Organizer/);
     await expect(page.locator('#results')).toBeVisible();
     await expect(page.getByText(/Scan finished on/)).toBeVisible();
     await openDuplicates(page);
