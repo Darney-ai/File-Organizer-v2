@@ -4310,7 +4310,7 @@ Show-Zip (New-TestingDataZip $null) 'STOPPED'
                 $tdSkipped.Count | Should Be 1
                 # The reason in plain words (S43): the list shows the path in a column of its own; Windows' message, with the
                 # path in it, stays in the log line below.
-                $tdSkipped[0].Reason | Should BeExactly 'Folder could not be read, so it was not compared: access denied: this Windows account may not open it'
+                $tdSkipped[0].Reason | Should BeExactly 'Folder could not be read, so it was not compared: access denied by Windows: this account may not open it, it is read-only, or another program holds it'
                 # One line for it, the path in quotes, with the reason.
                 $tdRead = @($tdLines | Where-Object { $_ -like 'Could not read*' })
                 $tdRead.Count | Should Be 1
@@ -14653,7 +14653,7 @@ Read-InterruptedMove
                     @(225, 'blocked as a threat by Windows Security or another antivirus; it may be in quarantine now: see Windows Security > Virus & threat protection > Protection history'),
                     @(226, 'removed as a threat by Windows Security or another antivirus: see Windows Security > Virus & threat protection > Protection history'),
                     @(32, $ewInUse), @(33, 'part of it is locked by another program (lock violation)'),
-                    @(5, 'access denied: this Windows account may not open it'),
+                    @(5, 'access denied by Windows: this account may not open it, it is read-only, or another program holds it'),
                     @(2, 'not found: moved, renamed or deleted in the meantime'), @(3, 'not found: moved, renamed or deleted in the meantime'),
                     @(21, 'the drive is not ready or not connected'), @(1167, 'the drive is not ready or not connected'), @(1006, 'the drive is not ready or not connected'),
                     @(23, 'a read error on the disk (data or device error); the file or the disk may be damaged'), @(1392, 'a read error on the disk (data or device error); the file or the disk may be damaged'),
@@ -14680,7 +14680,7 @@ Read-InterruptedMove
             } finally { $lock.Dispose() }
             $caught = try { New-Object IO.FileStream((Join-Path $ewRoot 'gone\x.bin'), [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite, 65536) } catch { $_ }
             Get-ErrorWords $caught | Should BeExactly 'not found: moved, renamed or deleted in the meantime'
-            Get-ErrorWords (New-Object ComponentModel.Win32Exception(5)) | Should BeExactly 'access denied: this Windows account may not open it'
+            Get-ErrorWords (New-Object ComponentModel.Win32Exception(5)) | Should BeExactly 'access denied by Windows: this account may not open it, it is read-only, or another program holds it'
             $caught = try { Get-ChildItem -LiteralPath 'QQ:\nothing' -ErrorAction Stop } catch { $_ }
             Get-ErrorWords $caught | Should BeExactly 'the drive is not ready or not connected'
         }
