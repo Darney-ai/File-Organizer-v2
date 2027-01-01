@@ -434,6 +434,9 @@ function Update-RuleState {
     $script:GameFolderSet = New-RuleSet $Settings.GameFolderMarkers
     $script:ProgramBinSet = New-RuleSet $Settings.ProgramBinFolders
     $script:GameLibraryTails = [string[]]@(foreach ($libraryName in (Get-LanguageItems $Settings.GameLibraryNames)) { '\' + $libraryName.Trim('\') })
+    # Their last names, for a quick first check of the folder above each folder (Get-GamesFolderAbove).
+    $script:GameLibraryLeafSet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($libraryTail in $script:GameLibraryTails) { [void]$script:GameLibraryLeafSet.Add([IO.Path]::GetFileName($libraryTail)) }
     $script:AppLibraryTails = [string[]]@(foreach ($libraryName in (Get-LanguageItems $Settings.AppLibraryNames)) { '\' + $libraryName.Trim('\') })
     # Folders of game data (Documents\BioWare...): the tails, and their last names for a quick first check.
     $script:GameDataTails = [string[]]@(foreach ($dataName in (Get-LanguageItems $Settings.GameDataFolders)) { '\' + $dataName.Trim('\') })

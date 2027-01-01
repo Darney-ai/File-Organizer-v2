@@ -14078,10 +14078,12 @@ Read-InterruptedMove
             # Media is read, and Media\Saves is wholly inside Copies).
             $thing = "$exBase\Kit\Thing"; $thingSaves = "$thing\Saves"
             & $exFile 'Kit\Thing\steam_api.dll' 'steam'; & $exFile 'Kit\Thing\Thing.exe' 'thing'; & $exFile 'Kit\Thing\Saves\t.sav' 'tango'; & $exFile 'Tango\t.sav' 'tango'; & $exFile 'Tango\own.txt' 'oscar'
-            # Empty folders: in the chosen folder inside Thing, in Witcher (which holds its excluded bin), and one elsewhere.
+            # Empty folders: in the chosen folder inside Thing, in Witcher (which holds its excluded bin, and is one game
+            # for sitting right inside Games), and one elsewhere.
             $emptyHere = @("$thingSaves\emptydir", "$exBase\Games\Witcher\emptylogs", "$exBase\Photos\emptyok")
             foreach ($folder in $emptyHere) { [void][IO.Directory]::CreateDirectory($folder) }
             try {
+                $logStart = if ([IO.File]::Exists($script:LogPath)) { [IO.File]::ReadAllText($script:LogPath).Length } else { 0 }
                 & $exScan @($exBase, $thingSaves) @($thing, "$exBase\Games\Witcher\bin")
                 (@($script:ScanRoots) -join '|') | Should Be "$exBase|$thingSaves"
                 Get-UnitOfFolder $thing | Should BeNullOrEmpty
@@ -14099,10 +14101,13 @@ Read-InterruptedMove
                 (@((Get-LiveSnapshot "$exBase\Games\Witcher" $true).Keys) -join '|') | Should Be 'data\d.dat'
                 (Get-ErrorText { Get-LiveSnapshot "$exBase\Games\Witcher" $false }) | Should Be "Holds $exBase\Games\Witcher\bin, which you excluded from the scan, so it is not read"
                 # Nothing in them is removed, empty folders included: not listed, and refused with the reason of the lock.
+                # Witcher's is inside a game, and an empty folder's unit comes before what was excluded.
                 (@($script:EmptyFolders | Where-Object { $_.Path -like "$exBase\*" } | ForEach-Object { $_.Path }) -join '|') | Should Be "$exBase\Photos\emptyok"
-                [IO.File]::ReadAllText($script:LogPath) | Should Match ([regex]::Escape('Empty folders inside a folder you excluded from the scan, or inside one that holds it, are not listed: 2.'))
+                $scanLog = [IO.File]::ReadAllText($script:LogPath).Substring($logStart)
+                $scanLog | Should Match ([regex]::Escape('Empty folders inside games, programs and other units are not listed: 1.'))
+                $scanLog | Should Match ([regex]::Escape('Empty folders inside a folder you excluded from the scan, or inside one that holds it, are not listed: 1.'))
                 Get-EmptyFolderBlock "$thingSaves\emptydir" | Should Be $member.LockReason
-                Get-EmptyFolderBlock "$exBase\Games\Witcher\emptylogs" | Should Be "inside $exBase\Games\Witcher, which holds $exBase\Games\Witcher\bin, a folder you excluded from the scan: a game or program there may not be recognised, so nothing in it is removed"
+                Get-EmptyFolderBlock "$exBase\Games\Witcher\emptylogs" | Should Be "inside the game (a folder right inside 'Games', kept whole like a game) at $exBase\Games\Witcher: only the whole game can be removed"
                 Get-EmptyFolderBlock "$exBase\Photos\emptyok" | Should BeNullOrEmpty
             } finally {
                 foreach ($folder in $emptyHere) { if ([IO.Directory]::Exists($folder)) { [IO.Directory]::Delete($folder) } }
@@ -14737,6 +14742,146 @@ Read-InterruptedMove
             "$($names.Count) $(@($names | Where-Object { $_ }).Count) $($names[0]) $($names[4999])" | Should Be '5000 5000 auto2.sav auto1.sav'
             # Copy by copy against every other, 5000 copies are 25 million comparisons: minutes in PowerShell. One pass: well under a second.
             $watch.Elapsed.TotalSeconds | Should BeLessThan 10
+        }
+    }
+    Describe 'A folder right inside a folder of games: one game, kept, compared and sorted whole' {
+        $gfRoot = "$moveSrc\U48"
+        $gfReason = "game (a folder right inside 'Games', kept whole like a game)"
+        function New-GamesFolderFile([string]$Relative, [int]$Seed, [int]$Size = 4096) {
+            $path = Join-Path $gfRoot $Relative
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+            $bytes = New-Object byte[] $Size
+            (New-Object Random $Seed).NextBytes($bytes)
+            [IO.File]::WriteAllBytes($path, $bytes)
+        }
+        function Remove-GamesFolderFixture { if (Test-Path -LiteralPath $gfRoot) { Remove-Item -LiteralPath $gfRoot -Recurse -Force -ErrorAction SilentlyContinue } }
+        # The row that holds $Path, from the last scan.
+        function Get-GamesFolderRow([string]$Path) { return @($script:DupGroups | Where-Object { @($_.Members | Where-Object { $_.Path -eq $Path }).Count }) }
+        It 'is one game: what is inside is locked to the whole, its copy elsewhere is the one ticked' {
+            Remove-GamesFolderFixture
+            try {
+                $box = "$gfRoot\Games\Slot box"
+                New-GamesFolderFile 'Games\Slot box\slot1.sav' 4801; New-GamesFolderFile 'Games\Slot box\slot2.sav' 4802
+                New-GamesFolderFile 'Games\Slot box\auto\a.sav' 4803; New-GamesFolderFile 'Games\Slot box\auto\b.sav' 4803
+                New-GamesFolderFile 'Downloads\slot1.sav' 4801
+                Invoke-TestScan @("$gfRoot\Games", "$gfRoot\Downloads")
+                $info = Get-UnitInfo $script:Dirs[$box]
+                "$($info.Kind) | $($info.Reason) | $($info.GamesFolder)" | Should Be "Game | $gfReason | Games"
+                Get-LockReason "$box\slot1.sav" $false | Should Be "inside the $gfReason at $($box): only the whole game can be removed"
+                Get-LockReason "$box\auto" $true | Should Be "inside the $gfReason at $($box): only the whole game can be removed"
+                $row = @(Get-GamesFolderRow "$gfRoot\Downloads\slot1.sav")
+                $row.Count | Should Be 1
+                (@($row[0].Members | Sort-Object Path | ForEach-Object { "$($_.Path.Substring($gfRoot.Length)) $([bool]$_.Locked) $([bool]$_.Delete)" }) -join ', ') | Should Be '\Downloads\slot1.sav False True, \Games\Slot box\slot1.sav True False'
+                # Two copies that both sit inside it are not listed: it is compared only as a whole.
+                @(Get-GamesFolderRow "$box\auto\a.sav").Count | Should Be 0
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-GamesFolderFixture }
+        }
+        It 'is sorted to Games for sure, whatever its screenshots weigh; the same folder elsewhere goes to Pictures' {
+            Remove-GamesFolderFixture
+            try {
+                foreach ($k in 1..6) { New-GamesFolderFile "Games\Run shots\shot$k.png" (4810 + $k) 16384; New-GamesFolderFile "Downloads\Run shots\shot$k.png" (4820 + $k) 16384 }
+                # A save folder full of screenshots, two of them the same.
+                New-GamesFolderFile 'Games\Run shots\shot7.png' 4816 16384
+                New-GamesFolderFile 'Games\Run shots\run.sav' 4830; New-GamesFolderFile 'Downloads\Run shots\run.sav' 4831
+                Invoke-TestScan @("$gfRoot\Games", "$gfRoot\Downloads")
+                $shots = @($script:Tops | Where-Object { $_.Path -eq "$gfRoot\Games\Run shots" })[0]
+                ([long]$shots.Stats.CategoryBytes['Pictures'] / [double]$shots.Size) -gt 0.8 | Should Be $true
+                $class = $shots.Class
+                "$($class.Category) $($class.Sure) $($class.Score) | $(@($class.Reasons) -join '; ')" | Should Be "Games True 100 | a $gfReason"
+                # Nothing inside it is compared: its two same screenshots are no row.
+                @(Get-GamesFolderRow "$gfRoot\Games\Run shots\shot6.png").Count | Should Be 0
+                $elsewhere = @($script:Tops | Where-Object { $_.Path -eq "$gfRoot\Downloads\Run shots" })[0].Class
+                $elsewhere.Category | Should Be 'Pictures'
+                (Get-UnitInfo $script:Dirs["$gfRoot\Downloads\Run shots"]).GamesFolder | Should BeNullOrEmpty
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-GamesFolderFixture }
+        }
+        It 'is listed among the games found, also when it is the folder chosen; a folder chosen inside it stays' {
+            Remove-GamesFolderFixture
+            try {
+                $pack = "$gfRoot\Games\Mod pack"
+                New-GamesFolderFile 'Games\Mod pack\mods\m1.dat' 4840; New-GamesFolderFile 'Games\Mod pack\readme.txt' 4841
+                New-GamesFolderFile 'Games\Tool game\tool.exe' 4842; New-GamesFolderFile 'Games\Tool game\tool.dll' 4843
+                Invoke-TestScan @("$gfRoot\Games")
+                (@($script:AppUnits | ForEach-Object { "$($_.Kind):$($_.Name):$($_.GamesFolder)" } | Sort-Object) -join ', ') | Should Be 'Game:Mod pack:Games, Game:Tool game:'
+                @($script:AppUnits | Where-Object { $_.Name -eq 'Mod pack' })[0].Reason | Should Be $gfReason
+                [IO.File]::ReadAllText($script:LogPath) | Should Match 'Found 2 games and 0 programs\.'
+                # Chosen itself: one game that moves only whole, to Games for sure.
+                Invoke-TestScan @($pack)
+                $role = @($script:RootRoles | Where-Object { $_.Path -eq $pack })[0]
+                "$($role.AutoRole) $($role.CanSwitch) | $($role.Reason)" | Should Be "group False | one $($gfReason): it moves only as a whole"
+                $class = $script:TopById[$role.GroupId].Class
+                "$($class.Category) $($class.Sure)" | Should Be 'Games True'
+                (@($script:AppUnits | ForEach-Object { "$($_.Path)|$($_.GamesFolder)" }) -join ', ') | Should Be "$pack|Games"
+                # A folder chosen inside it: searched, but nothing in it is moved or removed. What is above it is read from the disk.
+                $mods = "$pack\mods"
+                Invoke-TestScan @($mods)
+                $role = @($script:RootRoles | Where-Object { $_.Path -eq $mods })[0]
+                $role.Reason | Should Be "inside the $gfReason at $($pack): it stays where it is; it is still searched for duplicates"
+                Get-LockReason "$mods\m1.dat" $false | Should Be "inside the $gfReason at $($pack): only the whole game can be removed"
+                # Above a chosen folder, a generic name right inside a folder of games counts too.
+                New-GamesFolderFile 'Games\Old\keep\k.dat' 4844
+                Invoke-TestScan @("$gfRoot\Games\Old\keep")
+                @($script:RootRoles | Where-Object { $_.Path -eq "$gfRoot\Games\Old\keep" })[0].Reason | Should Be "inside the $gfReason at $gfRoot\Games\Old: it stays where it is; it is still searched for duplicates"
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-GamesFolderFixture }
+        }
+        It 'is no unit in a folder of programs, two levels down, holding several games, holding no file, or as a loose file' {
+            Remove-GamesFolderFixture
+            try {
+                New-GamesFolderFile 'Programs\Old slots\s.sav' 4850
+                New-GamesFolderFile 'Games\Shelf\Inner\i.sav' 4851
+                foreach ($g in 'G1', 'G2') { New-GamesFolderFile "Games\Several\$g\$g.exe" 4852; New-GamesFolderFile "Games\Several\$g\$g.dll" 4853 }
+                [void][IO.Directory]::CreateDirectory("$gfRoot\Games\Empty box\Nothing")
+                New-GamesFolderFile 'Games\loose.zip' 4854
+                New-GamesFolderFile 'Games\GOG Games\Old slots\o.sav' 4855
+                Invoke-TestScan @("$gfRoot\Games", "$gfRoot\Programs")
+                $unitOf = { param($Relative) $record = $script:Dirs["$gfRoot\$Relative"]; if (-not $record) { return "$Relative not scanned" }; $info = Get-UnitInfo $record; return "$Relative = $(if ($info) { $info.Reason } else { 'none' })" }
+                & $unitOf 'Programs\Old slots' | Should Be 'Programs\Old slots = none'
+                # Two levels down: covered only through the folder above it.
+                & $unitOf 'Games\Shelf\Inner' | Should Be 'Games\Shelf\Inner = none'
+                (Get-OutermostUnit "$gfRoot\Games\Shelf\Inner").Path | Should Be "$gfRoot\Games\Shelf"
+                # A folder of several games is none, each game in it is one.
+                & $unitOf 'Games\Several' | Should Be 'Games\Several = none'
+                & $unitOf 'Games\Several\G1' | Should Be 'Games\Several\G1 = game (has .exe and .dll files)'
+                & $unitOf 'Games\Empty box' | Should Be 'Games\Empty box = none'
+                Get-LockReason "$gfRoot\Games\loose.zip" $false | Should BeNullOrEmpty
+                # A folder of games inside one is none; what is right inside it is one, for it.
+                & $unitOf 'Games\GOG Games' | Should Be 'Games\GOG Games = none'
+                & $unitOf 'Games\GOG Games\Old slots' | Should Be "Games\GOG Games\Old slots = game (a folder right inside 'GOG Games', kept whole like a game)"
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-GamesFolderFixture }
+        }
+        It 'takes a folder of archives for one game: moved to Games whole, its copy elsewhere ticked' {
+            Remove-GamesFolderFixture
+            try {
+                $setups = "$gfRoot\Games\Old setups"
+                New-GamesFolderFile 'Games\Old setups\part1.zip' 4860; New-GamesFolderFile 'Games\Old setups\part2.rar' 4861; New-GamesFolderFile 'Games\Old setups\disc.iso' 4862
+                New-GamesFolderFile 'Downloads\part1.zip' 4860
+                Invoke-TestScan @("$gfRoot\Games", "$gfRoot\Downloads")
+                (Get-UnitInfo $script:Dirs[$setups]).Reason | Should Be $gfReason
+                $class = @($script:Tops | Where-Object { $_.Path -eq $setups })[0].Class
+                "$($class.Category) $($class.Sure)" | Should Be 'Games True'
+                @($script:Tops | Where-Object { $_.Path -like "$setups\*" }).Count | Should Be 0
+                $row = @(Get-GamesFolderRow "$gfRoot\Downloads\part1.zip")
+                (@($row[0].Members | Sort-Object Path | ForEach-Object { "$($_.Path.Substring($gfRoot.Length)) $([bool]$_.Locked) $([bool]$_.Delete)" }) -join ', ') | Should Be '\Downloads\part1.zip False True, \Games\Old setups\part1.zip True False'
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-GamesFolderFixture }
+        }
+        It 'takes an album, a photo set and a generic or library name right inside a folder of games for one game too' {
+            Remove-GamesFolderFixture
+            try {
+                foreach ($k in 1..3) { New-GamesFolderFile "Games\Soundtrack\0$k Theme.mp3" (4870 + $k) 16384; New-GamesFolderFile "Downloads\Soundtrack\0$k Theme.mp3" (4880 + $k) 16384 }
+                New-GamesFolderFile 'Games\Soundtrack\cover.jpg' 4874; New-GamesFolderFile 'Downloads\Soundtrack\cover.jpg' 4884
+                foreach ($k in 1..4) { New-GamesFolderFile "Games\Trip 2019\p$k.jpg" (4890 + $k); New-GamesFolderFile "Downloads\Trip 2019\p$k.jpg" (4900 + $k) }
+                New-GamesFolderFile 'Games\New folder\n.dat' 4895
+                New-GamesFolderFile 'Games\Pictures\s.png' 4896
+                Invoke-TestScan @("$gfRoot\Games", "$gfRoot\Downloads")
+                foreach ($folderName in 'Soundtrack', 'Trip 2019', 'New folder', 'Pictures') {
+                    $info = Get-UnitInfo $script:Dirs["$gfRoot\Games\$folderName"]
+                    $class = @($script:Tops | Where-Object { $_.Path -eq "$gfRoot\Games\$folderName" })[0].Class
+                    "$folderName | $($info.Kind) | $($info.Reason) | $($class.Category) $($class.Sure)" | Should Be "$folderName | Game | $gfReason | Games True"
+                }
+                # The same album and photo set elsewhere are what they were.
+                (Get-UnitInfo $script:Dirs["$gfRoot\Downloads\Soundtrack"]).Reason | Should Be 'music album (has cover.jpg)'
+                (Get-UnitInfo $script:Dirs["$gfRoot\Downloads\Trip 2019"]).Kind | Should Be 'Photos'
+            } finally { if (Test-ScanRunning) { Stop-ScanJob }; Remove-GamesFolderFixture }
         }
     }
 } finally {

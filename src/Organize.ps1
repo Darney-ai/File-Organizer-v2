@@ -37,6 +37,11 @@ function Get-Classification($Top) {
 
     # A game or program found in step 4: the item itself, or what most of it holds.
     $units = if ($script:TopUnits) { $script:TopUnits[$Top.Id] } else { $null }
+    # A folder right inside a folder of games that nothing else names (saves, screenshots, a game's archives) goes with
+    # the games for sure, whatever its pictures or music weigh.
+    if ($units -and $units.Self -eq 'Game' -and $units.SelfGames) {
+        return [pscustomobject]@{ Category = 'Games'; Score = 100; Sure = $true; Reasons = @("a $($units.SelfReason)"); Choices = @() }
+    }
     if ($units) {
         if ($units.Self -eq 'Game') { $scores.Games += 60; $reasons.Games.Add("a $($units.SelfReason)") }
         elseif ($units.Self -eq 'App') { $scores.Applications += 60; $reasons.Applications.Add("a $($units.SelfReason)") }
@@ -162,8 +167,8 @@ function Update-TopUnits {
         $record = $script:Dirs[$unit.Path]
         if (-not $record) { continue }
         $entry = $script:TopUnits[$record.TopId]
-        if (-not $entry) { $entry = @{ Self = $null; SelfReason = $null; Game = [long]0; App = [long]0; GameCount = 0; AppCount = 0 }; $script:TopUnits[$record.TopId] = $entry }
-        if ($record.Depth -eq 1) { $entry.Self = $unit.Kind; $entry.SelfReason = $unit.Reason }
+        if (-not $entry) { $entry = @{ Self = $null; SelfReason = $null; SelfGames = $null; Game = [long]0; App = [long]0; GameCount = 0; AppCount = 0 }; $script:TopUnits[$record.TopId] = $entry }
+        if ($record.Depth -eq 1) { $entry.Self = $unit.Kind; $entry.SelfReason = $unit.Reason; $entry.SelfGames = $unit.GamesFolder }
         $entry[$unit.Kind] += [long]$unit.Size
         $entry[$unit.Kind + 'Count'] += 1
     }
@@ -234,8 +239,8 @@ function Get-ChosenFolderRole([string]$Path) {
 # folder that is one game, program or project, not for being a part of it).
 function New-GroupTop([string]$Id, [string]$Kind, [string]$Path, [string]$Name, $Members, $Unit) {
     $stats = New-TopStats
-    $units = @{ Self = $null; SelfReason = $null; Game = [long]0; App = [long]0; GameCount = 0; AppCount = 0 }
-    if ($Unit) { $units.Self = $Unit.Kind; $units.SelfReason = $Unit.Reason }
+    $units = @{ Self = $null; SelfReason = $null; SelfGames = $null; Game = [long]0; App = [long]0; GameCount = 0; AppCount = 0 }
+    if ($Unit) { $units.Self = $Unit.Kind; $units.SelfReason = $Unit.Reason; $units.SelfGames = $Unit.GamesFolder }
     $partReason = if ($Unit) { Get-UnitPartReason $Unit $Path } else { $null }
     [long]$size = 0; [long]$moveSize = 0; $fileCount = 0; $blocked = $null; $modified = ''
     $ids = New-Object 'System.Collections.Generic.List[string]'

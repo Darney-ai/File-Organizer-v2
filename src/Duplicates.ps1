@@ -136,6 +136,13 @@ function Test-InGameLibrary([string]$Path) {
     return $false
 }
 
+# The name of the folder of games (Games, steamapps\common...) that $Path sits right inside, or $null.
+function Get-GamesFolderAbove([string]$Path) {
+    $parentPath = [IO.Path]::GetDirectoryName($Path.TrimEnd('\'))
+    if (-not $parentPath -or -not $script:GameLibraryLeafSet.Contains([IO.Path]::GetFileName($parentPath))) { return $null }
+    return Get-LibraryMatch $parentPath $script:GameLibraryTails
+}
+
 # The program in a program folder (bin, bin_ship, Binaries\Win64...) right inside $Record, such as
 # "bin_ship\DAOrigins.exe", or $null. A lone program with no .dll beside it does not count.
 function Get-BinProgram($Record) {
@@ -297,14 +304,17 @@ function Get-AlbumSign($Record) {
 # programs (Games, steamapps\common, Programs...) is never a unit itself: each game or program in it is. A chosen folder
 # (Depth 0) is one only on clear signs: a marker file or folder, a program folder (bin...), a folder of games or
 # programs above it, or the signs of a music album. A disc folder (CD 2) of a music album is part of that album, not
-# an album of its own, so a lock names the whole album.
+# an album of its own, so a lock names the whole album. A folder right inside a folder of games is one game whatever
+# its name or what it holds, unless it holds several games or no file at all.
 function Get-UnitInfo($Record) {
     $cached = $null
     if ($script:UnitCache.TryGetValue($Record.Path, [ref]$cached)) { return $cached }
     $info = $null
     $name = $Record.Name
     $isRoot = $Record.Depth -eq 0
-    $skip = (-not $name) -or (Test-GenericFolderName $name) -or $script:LibraryNameRegex.IsMatch($name) -or
+    # Right inside a folder of games, any name counts, a generic or library one too (Games\Old, Games\Pictures).
+    $gamesFolder = if ($name) { Get-GamesFolderAbove $Record.Path } else { $null }
+    $skip = (-not $name) -or (-not $gamesFolder -and ((Test-GenericFolderName $name) -or $script:LibraryNameRegex.IsMatch($name))) -or
         [bool](Get-LibraryMatch $Record.Path $script:GameLibraryTails) -or [bool](Get-LibraryMatch $Record.Path $script:AppLibraryTails) -or
         [bool](Get-LibraryMatch $Record.Path $script:GameDataTails) -or ($isRoot -and (Test-BroadRoot $Record.Path))
     if (-not $skip) {
@@ -350,6 +360,14 @@ function Get-UnitInfo($Record) {
             if (-not $library) { $library = Get-LibraryMatch $parentPath $script:AppLibraryTails; $libraryKind = 'App' }
             if ($library -and ($ownExe -or $Record.Dll -gt 0) -and -not (Test-ProgramCollection $Record $ownExe)) { $kind = $libraryKind; $why = "a program inside '$library'" }
         }
+        # Right inside a folder of games with nothing above to say what it is (saves, screenshots, a game's archives or
+        # mods): kept whole like a game, before the album, name and photo-set rules, so it never goes to Pictures or
+        # Music, and sorted to Games for sure (GamesFolder). Not a folder of several games, each of which is one, and not
+        # a folder with no file. A chosen folder can be one.
+        $sureGames = $null
+        if (-not $kind -and $gamesFolder -and $Record.Count -gt 0 -and -not (Test-ProgramCollection $Record $ownExe)) {
+            $kind = 'Game'; $why = "a folder right inside '$gamesFolder', kept whole like a game"; $sureGames = $gamesFolder
+        }
         # Before the names: an album called "... (Deluxe Version)" or "... Project" is still an album, not a project; and
         # before photo sets: an album with many scans is still an album. A chosen folder can be one.
         if (-not $kind) {
@@ -361,7 +379,7 @@ function Get-UnitInfo($Record) {
         if ($kind) {
             # A program is a game when something marks one: a game file or folder below it, or a folder of games above it.
             if ($kind -eq 'App' -and ($Record.GameHint -or (Test-InGameLibrary $Record.Path))) { $kind = 'Game' }
-            $info = [pscustomobject]@{ Kind = $kind; Reason = "$(Get-UnitWord $kind) ($why)" }
+            $info = [pscustomobject]@{ Kind = $kind; Reason = "$(Get-UnitWord $kind) ($why)"; GamesFolder = $sureGames }
         }
     }
     $script:UnitCache[$Record.Path] = $info
@@ -537,10 +555,14 @@ function New-ProbeRecord([string]$Dir) {
     }
     $ownExe = $exe -gt 0
     $binProgram = $null
+    # The files it holds as far as they are listed here, its own and its folders' own: enough to tell a folder with no
+    # file at all (Get-UnitInfo).
+    $fileCount = $listing.Files.Count + $listing.Online.Count
     foreach ($sub in $listing.Folders) {
         [void]$record.Subdirs.Add($sub.FullName)
         # A folder you excluded from the scan is never read (Read-ProbeFolder): taken as one that could not be read.
         $inner = Read-ProbeFolder $sub.FullName $inWindows
+        if ($inner) { $fileCount += $inner.Files.Count + $inner.Online.Count }
         $isDisc = $script:DiscFolderRegex.IsMatch($sub.Name)
         $subExe = 0; $subDll = 0; $subHint = $null; $subExeName = $null; [long]$subMusic = 0; [long]$subBytes = 0
         # What a disc folder of an album may hold, as Get-MusicShare reads it from a scan: music, pictures and the small
@@ -580,7 +602,7 @@ function New-ProbeRecord([string]$Dir) {
         if (-not $binProgram -and $subExe -gt 0 -and $script:ProgramBinSet.Contains($sub.Name) -and ($subDll -gt 0 -or $subHint)) { $binProgram = $sub.Name + '\' + $subExeName }
     }
     $record.Exe = $exe; $record.Dll = $dll; $record.GameHint = $hint; $record.Dots = ($listing.Dots -join '|')
-    $record.Links = $listing.Link; $record.Unlisted = $listing.Unlisted
+    $record.Links = $listing.Link; $record.Unlisted = $listing.Unlisted; $record.Count = $fileCount
     return [pscustomobject]@{ Record = $record; BinProgram = $binProgram }
 }
 
@@ -601,7 +623,8 @@ function Get-UnitOfFolder([string]$Dir) {
     if (-not $skip -and (Test-InExcluded $trimmed)) { $skip = $true }
     if (-not $skip) {
         $leaf = [IO.Path]::GetFileName($trimmed)
-        $skip = (Test-GenericFolderName $leaf) -or $script:LibraryNameRegex.IsMatch($leaf) -or
+        # Right inside a folder of games any name counts (Get-UnitInfo).
+        $skip = (-not (Get-GamesFolderAbove $trimmed) -and ((Test-GenericFolderName $leaf) -or $script:LibraryNameRegex.IsMatch($leaf))) -or
             [bool](Get-LibraryMatch $trimmed $script:GameLibraryTails) -or [bool](Get-LibraryMatch $trimmed $script:AppLibraryTails) -or
             [bool](Get-LibraryMatch $trimmed $script:GameDataTails)
     }
@@ -690,8 +713,9 @@ function Test-SameUnit([string[]]$DirPaths) {
     return [bool]$first
 }
 
-# The games and programs found (outermost ones; never what sits inside a project), biggest first. Only
-# folders with a program somewhere below them are looked at.
+# The games and programs found (outermost ones; never what sits inside a project), biggest first. The walk goes only
+# into folders with a program somewhere below them; game data and the folders right inside a folder of games are
+# looked at on their own. GamesFolder: the folder of games a folder is one game for, sitting right inside it.
 function Get-AppUnits {
     $units = New-Object 'System.Collections.Generic.List[object]'
     if (-not $script:RootRecs) { return , $units.ToArray() }
@@ -702,24 +726,29 @@ function Get-AppUnits {
         $info = Get-UnitInfo $record
         if ($info) {
             if ($info.Kind -eq 'Game' -or $info.Kind -eq 'App') {
-                [void]$units.Add([pscustomobject]@{ Path = $record.Path; Name = $(if ($record.Name) { $record.Name } else { $record.Path }); Kind = $info.Kind; Reason = $info.Reason; Size = [long]$record.Size; Files = [int]$record.Count })
+                [void]$units.Add([pscustomobject]@{ Path = $record.Path; Name = $(if ($record.Name) { $record.Name } else { $record.Path }); Kind = $info.Kind; Reason = $info.Reason; Size = [long]$record.Size; Files = [int]$record.Count; GamesFolder = $info.GamesFolder })
             }
             continue
         }
         foreach ($subPath in $record.Subdirs) { $sub = $script:Dirs[$subPath]; if ($sub -and ($sub.Exe -gt 0 -or $sub.Dll -gt 0)) { $pending.Push($sub) } }
     }
-    # Game data (Documents\BioWare\Dragon Age...) holds no program, so the walk above does not reach it.
-    if ($script:GameDataLeafSet -and $script:GameDataLeafSet.Count) {
+    # Game data (Documents\BioWare\Dragon Age...) and a folder right inside a folder of games that holds no program (saves,
+    # a game's archives) have none, so the walk above does not reach them.
+    $dataLeaves = $script:GameDataLeafSet; $gamesLeaves = $script:GameLibraryLeafSet
+    if (($dataLeaves -and $dataLeaves.Count) -or ($gamesLeaves -and $gamesLeaves.Count)) {
         $listed = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
         foreach ($unit in $units) { [void]$listed.Add($unit.Path) }
         $candidates = @($script:Dirs.Values) + @($script:RootRecs.Values)
         foreach ($record in $candidates) {
             $parentPath = [IO.Path]::GetDirectoryName($record.Path)
-            if (-not $parentPath -or -not $script:GameDataLeafSet.Contains([IO.Path]::GetFileName($parentPath)) -or $listed.Contains($record.Path)) { continue }
+            if (-not $parentPath -or $listed.Contains($record.Path)) { continue }
+            $parentLeaf = [IO.Path]::GetFileName($parentPath)
+            if (-not ($dataLeaves -and $dataLeaves.Contains($parentLeaf)) -and -not ($gamesLeaves -and $gamesLeaves.Contains($parentLeaf) -and (Get-LibraryMatch $parentPath $script:GameLibraryTails))) { continue }
             $outer = Get-OutermostUnit $record.Path
             if (-not $outer -or -not $outer.Path.Equals($record.Path, [StringComparison]::OrdinalIgnoreCase) -or $outer.Kind -ne 'Game') { continue }
             [void]$listed.Add($record.Path)
-            [void]$units.Add([pscustomobject]@{ Path = $record.Path; Name = $(if ($record.Name) { $record.Name } else { $record.Path }); Kind = 'Game'; Reason = $outer.Reason; Size = [long]$record.Size; Files = [int]$record.Count })
+            $own = Get-UnitInfo $record
+            [void]$units.Add([pscustomobject]@{ Path = $record.Path; Name = $(if ($record.Name) { $record.Name } else { $record.Path }); Kind = 'Game'; Reason = $outer.Reason; Size = [long]$record.Size; Files = [int]$record.Count; GamesFolder = $(if ($own) { $own.GamesFolder } else { $null }) })
         }
     }
     return , @($units.ToArray() | Sort-Object @{ Expression = { $_.Size }; Descending = $true })

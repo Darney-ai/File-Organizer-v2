@@ -313,7 +313,7 @@ They are closed; click one to open it. None of them counts in "up to … to free
 
 - **🔗 Matches between different games, programs, projects, photo sets and music albums (N) — every copy sits inside one of them, so nothing here can be removed on its own; listed for checking**: copies inside one and the same unit are never compared; these sit inside different ones, which are only removed whole. With many, only the biggest are listed ("· the N biggest are listed").
 - **📭 Empty folders (N) — not duplicates, listed for information**.
-- **🎮 Games and programs found (N) — each is compared and removed only as a whole; what is inside one is never compared with itself**: each with 🎮 or 🧩, its path, its size and how it was recognised. With many, only the biggest are listed ("· the N biggest are listed").
+- **🎮 Games and programs found (N) — each is compared and removed only as a whole; what is inside one is never compared with itself**: each with 🎮 or 🧩, its path, its size and how it was recognised. A folder right inside a folder of games (`Games`, `steamapps\common`…) that holds a file is listed as one game whatever it holds, such as saves or screenshots: "game (a folder right inside 'Games', kept whole like a game)"; a folder there that holds several games is not, each game in it is. With many, only the biggest are listed ("· the N biggest are listed").
 
 ### Removing: the Final summary, and after
 
@@ -449,7 +449,7 @@ The heading has the **DRY RUN** badge. Under it: "The same rows, ticks, filters 
   - **Name**: ▸ for a folder, its name and number of files, and a note for a group.
   - **Location**: the folder it is in.
   - **Size**: its size as it would move.
-  - **Detected (score · reasons)**: the category the organizer found, its score, "(unclear)", and the reasons.
+  - **Detected (score · reasons)**: the category the organizer found, its score, "(unclear)", and the reasons. A folder right inside a folder of games is Games for sure, at 100, whatever its pictures or music weigh: "a game (a folder right inside 'Games', kept whole like a game)".
   - **Category**: change the item's category. The notice "… moved to …" means the item now belongs to that category in the plan; nothing moves yet.
   - **What happens**:
     - **→** a path: where it will go; if that name is taken there, " (1)", " (2)"… is added to it, before the extension;
@@ -493,7 +493,7 @@ The heading has **DRY RUN** until a move starts, and not for the results a move 
 - **Chosen folders: moved as one group, or sorted item by item**: one row per folder you chose to scan.
   - A group is a chosen folder whose contents belong together, such as a backup, a copy of a flash drive or an old profile: it moves whole, and you choose where under Needs review. The items of the other chosen folders (drives, your user folders, Downloads, libraries, folders of games) are sorted one by one.
   - **Chosen folder**; **How it moves**: **📦 Moved as one group** or **🗂️ Sorted item by item**, "(your choice)" when you switched it; **Why**: the reason, "Profile folders side by side here move together, after you choose where: …", or "⛔ It stays where it is: …"; **Switch**: **Sort item by item** or **Move as one group**, or "always moves as a whole" / "always stays where it is" / "always sorted item by item" when it can't switch.
-  - A chosen folder that is one game, program, project or music album moves as one group with no switch: "one music album (has folder.jpg): it moves only as a whole". A chosen folder inside one, such as a disc folder (CD 2) of a music album, is a group that stays where it is: "inside the music album (music in 3 disc folders) at …: it stays where it is; it is still searched for duplicates".
+  - A chosen folder that is one game, program, project or music album moves as one group with no switch: "one music album (has folder.jpg): it moves only as a whole". So does a chosen folder right inside a folder of games: "one game (a folder right inside 'Games', kept whole like a game): it moves only as a whole". A chosen folder inside one, such as a disc folder (CD 2) of a music album, is a group that stays where it is: "inside the music album (music in 3 disc folders) at …: it stays where it is; it is still searched for duplicates".
 - **Folders not to move**: the same block as on [the first screen](#the-first-screen-what-to-scan).
 - **⚠** a note, when a move to another drive was cut off (a crash, or the window closed): what is where. The page also shows it once as a notice.
   - When a drive of that move is not connected now (an external drive, say), the note says so, and the organizer keeps the move's record until you connect that drive and start the organizer again. Meanwhile no other move to another drive starts: its row says why.
