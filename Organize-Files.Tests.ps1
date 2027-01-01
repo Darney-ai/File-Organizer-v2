@@ -14852,7 +14852,8 @@ Read-InterruptedMove
             $art.Class.Category | Should Not Be $pc.Class.Category
             $report | Should Match ([regex]::Escape("<summary>$($art.Class.Category) &mdash; 1 items &middot; $($fixtureLetter):\ 1 items ($(Format-Bytes 3MB); + $(Format-Bytes (3.5MB + 10KB)) not scanned)</summary>"))
             # The rows add up to the summary's "Size of files".
-            [long](@($script:Tops) | Measure-Object Size -Sum).Sum | Should Be $script:Job.BytesFound
+            # Not @() around the list: PowerShell 5.1 throws "Argument types do not match" on it.
+            [long]($script:Tops | Measure-Object Size -Sum).Sum | Should Be $script:Job.BytesFound
             $report | Should Match ([regex]::Escape("<tfoot><tr><td>Total</td><td class='num'>$(Format-Count $script:Job.FilesFound)</td><td class='num'>$(Format-Bytes $script:Job.BytesFound)</td>"))
             # The page keeps the size a move takes.
             @((Get-OrganizerState).Categories | Where-Object { $_.Name -eq $art.Class.Category })[0].TotalSize | Should Be $art.MoveSize
@@ -14900,6 +14901,9 @@ Read-InterruptedMove
             Import-ScanResults
             & $parts | Should Be "$(3.5MB) 0 $(10KB)"
             & $groupNote | Should BeExactly $groupWords
+            # Step 1 progress is saved while a scan runs, from what it read: so from a scan again, not from the loaded
+            # results, which keep no counts to tell an item's type by.
+            Invoke-TestScan @($usDownloads, $usNewFolder)
             try {
                 Save-ScanState $false
                 $resume = {
